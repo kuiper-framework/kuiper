@@ -79,11 +79,10 @@ for REMOTE in $REPOS; do
         echo "[$REMOTE] 分支头已是 $VERSION，跳过"
         continue
     fi
-    # 分支头已被别的 tag 占用，说明这次 split 没有推送成功或目标版本不对
+    # 分支头已有其它 tag：包内容与上个版本相同（split 提交 SHA 未变），
+    # 属"内容未变的新版本"，在同一提交上补打目标 tag 即可
     if [[ -n $HEAD_TAGS ]]; then
-        echo "[$REMOTE] 跳过：分支头已有其它 tag（$(echo "$HEAD_TAGS" | tr '\n' ' ')）" >&2
-        FAILED+=("$REMOTE")
-        continue
+        echo "[$REMOTE] 分支头已有其它 tag（$(echo "$HEAD_TAGS" | tr '\n' ' ')），在同一提交上补打 $VERSION"
     fi
 
     if git -C "$DIR" rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
