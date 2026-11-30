@@ -52,10 +52,10 @@ flowchart LR
 |------|------|------|---------|
 | HTTP 入站 | `middleware\TraceWebRequest`（PSR-15） | SERVER span，提取 `traceparent` | `application.web.middleware`（自动插到最前） |
 | HTTP 出站 | `middleware\TraceGuzzleRequest`（Guzzle 中间件） | CLIENT span，注入 `traceparent` | `application.http_client.default.middleware`（自动追加） |
-| 数据库 | `event\TraceDbQuery`（监听 `StatementQueriedEvent`） | CLIENT span | `application.listeners`（自动追加） |
+| 数据库 | `kuiper\db\otel\TraceDbQuery`（监听 `StatementQueriedEvent`） | CLIENT span | `application.listeners`（由 `kuiper/db` 自动追加） |
 | Redis | `redis\TracingRedis`（`\Redis` 子类，经 `RedisFactory` 的 `class` 选项替换连接） | CLIENT span（含命令名） | `\Redis` Bean 自动替换 |
-| RPC 客户端 | `middleware\TraceRpcClient` | CLIENT span（rpc.* 属性），注入 traceparent | `application.rpc.default.middlewares`（自动追加） |
-| RPC 服务端 | `middleware\TraceRpcServer` | SERVER span（rpc.* 属性），提取 traceparent | `application.rpc.server.middleware`（自动插到最前） |
+| RPC 客户端 | `kuiper\rpc\otel\TraceRpcClient` | CLIENT span（rpc.* 属性），注入 traceparent | `application.rpc.default.middlewares`（由 `kuiper/rpc` 自动追加） |
+| RPC 服务端 | `kuiper\rpc\otel\TraceRpcServer` | SERVER span（rpc.* 属性），提取 traceparent | `application.rpc.server.middleware`（由 `kuiper/rpc` 自动插到最前） |
 
 trace 上下文按 **W3C Trace Context** 规范传播（`traceparent` 请求头），
 HTTP 入站提取、HTTP/RPC 出站注入，跨服务 span 归属同一条 trace。

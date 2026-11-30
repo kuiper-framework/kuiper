@@ -82,12 +82,18 @@ return [
 
 `OtelConfiguration` 会在启用时自动完成埋点挂载，应用代码无需改动：
 
-1. `TraceWebRequest` 插入 `application.web.middleware` 最前（最外层）；
-2. `TraceGuzzleRequest` 追加到 `application.http_client.default.middleware`；
-3. `TraceRpcClient` 追加到 `application.rpc.default.middlewares`；
-4. `TraceRpcServer` **插入最前**到 `application.rpc.server.middleware`（代码用 `array_unshift`）；
-5. `TraceDbQuery` 追加到 `application.listeners`；
-6. `\Redis` Bean 的连接替换为 `TracingRedis`。
+`kuiper/otel` 自身负责挂载 4 处：
+
+1. `kuiper\otel\middleware\TraceWebRequest` 插入 `application.web.middleware` 最前（最外层）；
+2. `kuiper\otel\middleware\TraceGuzzleRequest` 追加到 `application.http_client.default.middleware`；
+3. `kuiper\otel\redis\TracingRedis` 替换 `\Redis` Bean 的连接；
+4. `kuiper\otel\event\FlushTelemetryOnRequest` 追加到 `application.listeners`（请求结束自动冲刷）。
+
+其余埋点由**被观测的包自己装配**（它们与埋点类同包，`kuiper/otel` 未安装时整段 Bean 不注册）：
+
+- `kuiper/rpc`：`TraceRpcClient` 追加到 `application.rpc.default.middlewares`；
+  `TraceRpcServer` **插入最前**到 `application.rpc.server.middleware`（代码用 `array_unshift`）；
+- `kuiper/db`：`TraceDbQuery` 追加到 `application.listeners`（监听 `StatementQueriedEvent`）。
 
 ### 请求结束时自动冲刷
 
@@ -124,10 +130,10 @@ return [
 'application' => [
     'rpc' => [
         'default' => [
-            'middlewares' => [kuiper\otel\middleware\TraceRpcClient::class],
+            'middlewares' => [kuiper\rpc\otel\TraceRpcClient::class],
         ],
         'services' => [
-            ['pattern' => 'IpService', 'middlewares' => [kuiper\otel\middleware\TraceRpcClient::class]],
+            ['pattern' => 'IpService', 'middlewares' => [kuiper\rpc\otel\TraceRpcClient::class]],
         ],
     ],
 ],
