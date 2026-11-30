@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+#
+# 对暂存的 PHP 文件跑 php-cs-fixer（无 fixer 或缺少配置时跳过）。
+
+set -euo pipefail
+
+REPO_ROOT=$(git rev-parse --show-toplevel)
+cd "$REPO_ROOT"
+
+PHP_CS_FIXER="vendor/bin/php-cs-fixer"
+BATCH_SIZE=50
+
+if [ ! -x "$PHP_CS_FIXER" ]; then
+    echo ""
+    echo "php-cs-fixer was not found, please run:"
+    echo ""
+    echo "  composer install"
+    echo ""
+    exit 0
+fi
+
+# 传多个文件给 php-cs-fixer 时必须显式指定配置；缺失时不要回退到默认规则，避免静默改写代码
+if [ -f .php-cs-fixer.php ]; then
+    PHP_CS_FIXER_OPTIONS=("--config=.php-cs-fixer.php" "--path-mode=intersection")
+elif [ -f .php-cs-fixer.dist.php ]; then
+    PHP_CS_FIXER_OPTIONS=("--config=.php-cs-fixer.dist.php" "--path-mode=intersection")
+else
+    echo "php-cs-fixer config not found, skip code style check."
+    exit 0
+fi
+
+# 只处理已暂存的 PHP 文件（新增/复制/修改/重命名），避免把未暂存的改动带进本次提交
+FILES=()
+while IFS= read -r -d '' file; do
+    # 跳过已在工作区删除的文件，否则 fixer 会直接报错
+    [ -f "$file" ] && FILES+=("$file")
+done < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.php')
+
+if [ "${#FILES[@]}" -eq 0 ]; then
+    exit 0
+fi
+
+# php-cs-fixer 对无法解析的文件只报告错误、不返回非零，先做语法检查避免提交坏代码
+if command -v php >/dev/null 2>&1; then
+    for file in "${FILES[@]}"; do
+        if ! php -l "$file" >/dev/null 2>&1; then
+            echo "PHP syntax error in $file:"
+            php -l "$file"
+            exit 1
+        fi
+    done
+fi
+
+for ((index = 0; index < ${#FILES[@]}; index += BATCH_SIZE)); do
+    chunk=("${FILES[@]:index:BATCH_SIZE}")
+    # fixer 自身报错（配置错误等）时中止提交
+    "$PHP_CS_FIXER" fix "${PHP_CS_FIXER_OPTIONS[@]}" "${chunk[@]}" || exit 1
+    git add -- "${chunk[@]}" || exit 1
+done
