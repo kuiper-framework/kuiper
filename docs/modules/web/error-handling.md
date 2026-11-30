@@ -96,7 +96,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
 
-#[ErrorHandler([ValidationException::class])]
+#[ErrorHandler(ValidationException::class)]
 final class ValidationFailedHandler
 {
     public function __construct(
@@ -128,17 +128,25 @@ final class ValidationFailedHandler
 ```
 
 ::: tip 处理多个异常类型
-`#[ErrorHandler]` 的参数传数组即可让同一个处理器处理多个异常类型：
+传数组可以让同一个处理器处理多个异常类型。
+
+::: warning 数组元素里写 `::class` 不会生效
+组件扫描用 `kuiper\reflection` 做**静态源码解析**，数组元素里的 `ValidationException::class`
+会被原样序列化成字符串 `"ValidationException::class"`，注册出的异常键永远匹配不到。
+
+可用写法只有三种：
 
 ```php
+// ① 顶层类常量（标量参数）
+#[ErrorHandler(ValidationException::class)]
+
+// ② 数组 + 字面量类名字符串
 #[ErrorHandler([
-    ValidationException::class,
-    UserNotFoundException::class,
+    'App\Exception\ValidationException',
+    'App\Exception\UserNotFoundException',
 ])]
-final class ApiErrorHandler
-{
-    // ...
-}
+
+// ③ application.web.error.handlers 配置注册
 ```
 :::
 
@@ -302,7 +310,7 @@ use Psr\Http\Message\ServerRequestInterface;
 use Slim\Exception\HttpNotFoundException;
 use Throwable;
 
-#[ErrorHandler([HttpNotFoundException::class])]
+#[ErrorHandler(HttpNotFoundException::class)]
 final class NotFoundErrorHandler extends AbstractErrorHandler
 {
     protected function respondHtml(
@@ -482,8 +490,8 @@ use Slim\Exception\HttpNotFoundException;
 use Throwable;
 
 #[ErrorHandler([
-    ValidationException::class,
-    UserNotFoundException::class,
+    'App\Exception\ValidationException',
+    'App\Exception\UserNotFoundException',
 ])]
 final class ApiErrorHandler
 {

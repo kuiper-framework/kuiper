@@ -209,7 +209,7 @@ return [
                 ],
             ],
             'server' => [
-                'codec' => env('RPC_SERVER_CODEC', 'default'),
+                'codec' => env('RPC_SERVER_CODEC', 'tars'),
                 'paths' => ['/', '/rpc'],
                 'middleware' => [],
                 'services' => [

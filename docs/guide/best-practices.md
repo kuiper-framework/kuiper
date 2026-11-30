@@ -548,7 +548,15 @@ class UserException extends BusinessException implements ErrorCodeInterface
 ### 错误日志记录
 
 **记录所有异常**：在全局异常处理器中记录。`#[ErrorHandler]` 只能标注在**类**上，
-处理器类必须可调用（`__invoke()` 签名与 Slim 的 `ErrorHandlerInterface` 一致）：
+处理器类必须可调用（`__invoke()` 签名与 Slim 的 `ErrorHandlerInterface` 一致）。
+
+::: warning 两个坑
+1. **用标量而不是数组**：属性参数里的 `::class` 会被 `kuiper\reflection` 解析成字面量
+   字符串（`"OrderCreationException::class"`），因此 `#[ErrorHandler([X::class])]` 注册不上，
+   要写 `#[ErrorHandler(X::class)]`；
+2. **按精确异常类名匹配**：Slim 不会用父类兜底，标 `Throwable` 之类的基类永不命中，
+   应标具体业务异常类。
+:::
 
 ```php
 use kuiper\web\attribute\ErrorHandler;
@@ -558,7 +566,7 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
 use Throwable;
 
-#[ErrorHandler([Throwable::class])]
+#[ErrorHandler(OrderCreationException::class)]
 class LoggingErrorHandler
 {
     public function __construct(

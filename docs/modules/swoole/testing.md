@@ -202,14 +202,14 @@ class CoroutineContextTest extends TestCase
                 $childContext = Coroutine::getContext();
                 $childContext['data'] = 'child';
 
-                // 子协程可以访问父协程的数据
+                // 子协程的上下文与父协程相互独立（Swoole 6.2.3 实测，不会继承父协程数据）
                 $this->assertSame('child', $childContext['data']);
             });
 
             \Swoole\Coroutine::sleep(0.001);
 
-            // 父协程的数据被修改
-            $this->assertSame('child', $parentContext['data']);
+            // 父协程的上下文未被子协程改动
+            $this->assertNull($parentContext['data'] ?? null);
         });
     }
 

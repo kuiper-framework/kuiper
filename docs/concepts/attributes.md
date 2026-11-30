@@ -218,7 +218,7 @@ class DatabaseConfiguration
 ```
 
 **参数**：
-- `name` (string, optional): Bean 名称，默认为方法名
+- `name` (string, optional): Bean 名称；不写时按规则推导——返回类型**非内置类型**时用其**完全限定名**（接口也一样），只有内置类型或没有返回类型时才用方法名
 
 ### Web 属性
 
@@ -403,7 +403,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
 
-#[ErrorHandler([ValidationException::class])]
+#[ErrorHandler(ValidationException::class)]
 final class ValidationFailedHandler
 {
     public function __construct(private readonly ResponseFactoryInterface $responseFactory)

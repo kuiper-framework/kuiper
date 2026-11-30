@@ -461,11 +461,17 @@ class B
 
 - **Bean 之间相互依赖**（构造函数或 Bean 方法参数互相引用）：在真正解析 Bean 时由 PHP-DI 抛出 `DI\DependencyException`（集成测试 `tests/integration/di/AdvancedTest.php` 对此有断言）；
 - **配置类之间的循环依赖**（`#[Configuration(dependsOn: [...])]` 形成环）：在 `ContainerBuilder::addConfiguration()` 阶段抛出 `\RuntimeException`，消息形如 `Circular dependency detected in configuration classes: A -> B -> A`。
+  注意 `dependsOn` 里引用的类必须实现 `kuiper\di\DefinitionConfiguration`，否则装配阶段抛 `\InvalidArgumentException`；普通的 `#[Configuration]` 类无需实现该接口。
 :::
 
 #### 解决方案
 
 **方案 1: 使用 Setter 注入**
+
+::: warning 实测：Setter 注入**不能**打破构造期循环
+PHP-DI 在实例化期间就会执行方法注入，构造参数里的循环依赖会先抛
+`DI\DependencyException`，走不到 setter。真正可行的是方案 3（重构）与延迟注入。
+:::
 
 Setter 注入必须显式标注 `#[Inject]` 才会生效（`#[Inject]` 来自 PHP-DI：`use DI\Attribute\Inject;`）：
 

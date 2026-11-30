@@ -73,8 +73,10 @@ $container->get(\kuiper\resilience\circuitbreaker\StateStore::class);
 
 ## 计数器与指标工厂
 
-`CounterFactory` 决定统计数据的共享范围，替换方式同上（`CounterFactory::class`
-定义）：
+`CounterFactory` 决定统计数据的共享范围，替换方式同上：定义一个**返回该接口的
+配置类 Bean**（`CounterFactory::class`）。注意：替换必须写在**配置类**里——
+配置类的定义优先级高于 `addDefinitions()`，用 `addDefinitions()` 覆盖不会生效；
+用户自己的配置类又晚于框架自动装配，因此可以覆盖框架默认实现：
 
 | 实现 | 共享范围 | 备注 |
 |---|---|---|

@@ -85,7 +85,7 @@ return [
 1. `TraceWebRequest` 插入 `application.web.middleware` 最前（最外层）；
 2. `TraceGuzzleRequest` 追加到 `application.http_client.default.middleware`；
 3. `TraceRpcClient` 追加到 `application.rpc.default.middlewares`；
-4. `TraceRpcServer` 追加到 `application.rpc.server.middleware`；
+4. `TraceRpcServer` **插入最前**到 `application.rpc.server.middleware`（代码用 `array_unshift`）；
 5. `TraceDbQuery` 追加到 `application.listeners`；
 6. `\Redis` Bean 的连接替换为 `TracingRedis`。
 
