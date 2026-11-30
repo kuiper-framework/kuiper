@@ -63,6 +63,25 @@ Kuiper 的配置系统分为两个层面：
 `container.php` 因此可以只保留应用自身的 `component_scan`，
 确需覆盖框架默认时再显式列出 `configuration`。
 
+#### 实现位置与排查
+
+| 环节 | 位置 |
+|---|---|
+| 实现 | `kuiper/runtime/src/AutoConfigurationLoader.php` |
+| 调用 | `kuiper/runtime/src/Runtime.php`（构建容器前） |
+| 聚合来源 | 根 `composer.json` 的 `extra.kuiper` + `vendor/composer/installed.json` 中每个已安装包的 `extra.kuiper` |
+| 聚合缓存 | 系统临时目录下的 `kuiper-auto-configuration-<hash>.php` |
+
+排查某个配置类为什么没被装配：
+
+1. 看该包的 `composer.json` 是否声明了 `extra.kuiper.configuration`；
+2. 确认 `composer update` 更新了 `vendor/composer/installed.json`
+   （新增依赖后必须 update，installed.json 里的 extra 才会变）；
+3. 删除系统临时目录下的 `kuiper-auto-configuration-*.php`，或设
+   `AUTO_CONFIGURATION_ENABLED=false` 关闭自动装配做对照；
+4. 配置类被发现了但没生效，多半是 `#[ConditionalOnClass]` 等运行时条件
+   没满足（例如可选依赖未安装），这与自动装配无关。
+
 ### 两者的区别
 
 | 特性 | config.php | container.php |
