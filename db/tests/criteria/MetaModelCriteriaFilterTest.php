@@ -1,0 +1,114 @@
+<?php
+
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+declare(strict_types=1);
+
+namespace kuiper\db\tests\criteria;
+
+use kuiper\db\attribute\Embeddable;
+use kuiper\db\attribute\Entity;
+use kuiper\db\attribute\Id;
+use kuiper\db\attribute\Table;
+use kuiper\db\converter\AttributeConverterRegistry;
+use kuiper\db\criteria\MetaModelCriteriaFilter;
+use kuiper\db\metadata\MetaModelFactory;
+use kuiper\db\metadata\NamingStrategy;
+use kuiper\reflection\ReflectionDocBlockFactory;
+use PHPUnit\Framework\TestCase;
+
+#[Embeddable]
+class MetaModelCriteriaFilterAddress
+{
+    public string $city = '';
+
+    public string $street = '';
+}
+
+#[Entity]
+#[Table('filter_user')]
+class MetaModelCriteriaFilterUser
+{
+    #[Id]
+    public int $id = 0;
+
+    public ?MetaModelCriteriaFilterAddress $address = null;
+}
+
+/**
+ * 依据 MetaModel 把实体属性名翻译为列名，并把内嵌对象展开为多列条件.
+ */
+class MetaModelCriteriaFilterTest extends TestCase
+{
+    private \kuiper\db\metadata\MetaModelInterface $metaModel;
+
+    protected function setUp(): void
+    {
+        $factory = new MetaModelFactory(
+            AttributeConverterRegistry::createDefault(),
+            new NamingStrategy(''),
+            ReflectionDocBlockFactory::getInstance()
+        );
+        $this->metaModel = $factory->create(MetaModelCriteriaFilterUser::class);
+    }
+
+    public function testUnknownColumnIsKeptAsIs(): void
+    {
+        $filter = new MetaModelCriteriaFilter($this->metaModel);
+
+        $clause = $filter->filter(new \kuiper\db\criteria\ExpressionClause('unknown_col', '=', 1));
+
+        $this->assertInstanceOf(\kuiper\db\criteria\ExpressionClause::class, $clause);
+        $this->assertSame('unknown_col', $clause->getColumn());
+    }
+
+    public function testSingleColumnPropertyIsRenamedToColumnName(): void
+    {
+        $filter = new MetaModelCriteriaFilter($this->metaModel);
+
+        $clause = $filter->filter(new \kuiper\db\criteria\ExpressionClause('id', '=', 3));
+
+        $this->assertSame('id', $clause->getColumn());
+        $this->assertSame(3, $clause->getValue());
+    }
+
+    public function testEmbeddablePropertyIsExpandedToMultipleColumns(): void
+    {
+        $filter = new MetaModelCriteriaFilter($this->metaModel);
+        $address = new MetaModelCriteriaFilterAddress();
+        $address->city = 'SH';
+        $address->street = 'Rd';
+
+        $clause = $filter->filter(new \kuiper\db\criteria\ExpressionClause('address', '=', $address));
+
+        $this->assertInstanceOf(\kuiper\db\criteria\AndClause::class, $clause);
+        $this->assertSame('city', $clause->getLeft()->getColumn());
+        $this->assertSame('street', $clause->getRight()->getColumn());
+    }
+
+    public function testUnsupportedOperatorOnEmbeddablePropertyIsRejected(): void
+    {
+        $filter = new MetaModelCriteriaFilter($this->metaModel);
+        $address = new MetaModelCriteriaFilterAddress();
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('only = or in can apply to');
+
+        $filter->filter(new \kuiper\db\criteria\ExpressionClause('address', 'LIKE', '%x%'));
+    }
+
+    public function testNonExpressionClauseIsReturnedUnchanged(): void
+    {
+        $filter = new MetaModelCriteriaFilter($this->metaModel);
+        $raw = new \kuiper\db\criteria\RawClause('NOW()', []);
+
+        $this->assertSame($raw, $filter->filter($raw));
+    }
+}

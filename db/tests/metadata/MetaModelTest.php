@@ -1,0 +1,319 @@
+<?php
+
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+declare(strict_types=1);
+
+namespace kuiper\db\tests\metadata;
+
+use kuiper\db\attribute\Convert;
+use kuiper\db\attribute\CreationTimestamp;
+use kuiper\db\attribute\Embeddable;
+use kuiper\db\attribute\Entity;
+use kuiper\db\attribute\GeneratedValue;
+use kuiper\db\attribute\Id;
+use kuiper\db\attribute\NaturalId;
+use kuiper\db\attribute\Table;
+use kuiper\db\converter\AttributeConverterRegistry;
+use kuiper\db\converter\DateConverter;
+use kuiper\db\criteria\Sort;
+use kuiper\db\Criteria;
+use kuiper\db\metadata\MetaModelFactory;
+use kuiper\db\metadata\MetaModelInterface;
+use kuiper\db\metadata\NamingStrategy;
+use kuiper\reflection\ReflectionDocBlockFactory;
+use PHPUnit\Framework\TestCase;
+
+#[Embeddable]
+class MetaModelTestAddress
+{
+    public string $city = '';
+
+    public string $street = '';
+}
+
+#[Entity]
+#[Table('meta_model_user')]
+class MetaModelTestUser
+{
+    #[Id]
+    #[GeneratedValue('AUTO')]
+    public int $id = 0;
+
+    #[NaturalId('uk_code')]
+    public string $code = '';
+
+    #[NaturalId]
+    public ?string $alias = null;
+
+    #[CreationTimestamp]
+    #[Convert(DateConverter::class)]
+    public ?\DateTimeImmutable $createdAt = null;
+
+    public ?MetaModelTestAddress $address = null;
+}
+
+#[Entity]
+class MetaModelTestWithoutNaturalId
+{
+    #[Id]
+    public int $id = 0;
+
+    public string $name = '';
+}
+
+/**
+ * 元模型：列映射、id/自然键取值、实体与列值互转以及条件翻译.
+ */
+class MetaModelTest extends TestCase
+{
+    private MetaModelInterface $metaModel;
+
+    protected function setUp(): void
+    {
+        $registry = AttributeConverterRegistry::createDefault();
+        $registry->register(DateConverter::class, new DateConverter(new \kuiper\db\DateTimeFactory()));
+
+        $factory = new MetaModelFactory(
+            $registry,
+            new NamingStrategy(''),
+            ReflectionDocBlockFactory::getInstance()
+        );
+        $this->metaModel = $factory->create(MetaModelTestUser::class);
+    }
+
+    public function testTableAndEntityClassAreExposed(): void
+    {
+        $this->assertSame('meta_model_user', $this->metaModel->getTable());
+        $this->assertSame(MetaModelTestUser::class, $this->metaModel->getEntityClass()->getName());
+    }
+
+    public function testColumnNamesAndColumnsAreConsistent(): void
+    {
+        $names = $this->metaModel->getColumnNames();
+        $columns = $this->metaModel->getColumns();
+
+        $this->assertSame($names, array_map(static function ($column): string {
+            return $column->getName();
+        }, $columns));
+        $this->assertContains('code', $names);
+        $this->assertContains('city', $names);
+    }
+
+    public function testAutoIncrementColumnIsDetected(): void
+    {
+        $this->assertSame('id', $this->metaModel->getAutoIncrement());
+    }
+
+    public function testCreationTimestampColumnIsDetected(): void
+    {
+        $this->assertSame('created_at', $this->metaModel->getCreationTimestamp());
+        $this->assertNull($this->metaModel->getUpdateTimestamp());
+    }
+
+    public function testNaturalIdIndexIsRead(): void
+    {
+        $this->assertSame('uk_code', $this->metaModel->getNaturalIdIndex());
+    }
+
+    public function testGetIdReturnsPropertyValue(): void
+    {
+        $user = new MetaModelTestUser();
+        $user->id = 42;
+
+        $this->assertSame(42, $this->metaModel->getId($user));
+    }
+
+    public function testGetIdValuesReturnsColumnValues(): void
+    {
+        $user = new MetaModelTestUser();
+        $user->id = 42;
+
+        $this->assertSame(['id' => 42], $this->metaModel->getIdValues($user));
+    }
+
+    public function testGetNaturalIdValuesReturnsColumnValues(): void
+    {
+        $user = new MetaModelTestUser();
+        $user->code = 'C1';
+        $user->alias = 'a';
+
+        $this->assertSame(['code' => 'C1', 'alias' => 'a'], $this->metaModel->getNaturalIdValues($user));
+    }
+
+    public function testGetUniqueKeyJoinsNaturalIdValues(): void
+    {
+        $user = new MetaModelTestUser();
+        $user->code = 'C1';
+        $user->alias = 'a';
+
+        // 实现里的默认分隔符是 "\0x1"（chr(0).'x1'），与 MetaModelInterface 声明的 "\x01" 不一致
+        $this->assertSame('c1'.chr(0).'x1a', $this->metaModel->getUniqueKey($user));
+    }
+
+    public function testGetUniqueKeyKeepsCaseWhenIgnoreCaseIsDisabled(): void
+    {
+        $user = new MetaModelTestUser();
+        $user->code = 'C1';
+        $user->alias = 'a';
+
+        $this->assertSame("C1\x01a", $this->metaModel->getUniqueKey($user, "\x01", false));
+    }
+
+    public function testGetUniqueKeyAcceptsCustomJoiner(): void
+    {
+        $user = new MetaModelTestUser();
+        $user->code = 'C1';
+        $user->alias = 'a';
+
+        $this->assertSame('c1|a', $this->metaModel->getUniqueKey($user, '|'));
+    }
+
+    public function testNullValueInNaturalIdColumnsIsRejected(): void
+    {
+        $user = new MetaModelTestUser();
+        $user->code = 'C1';
+        $user->alias = null;
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Entity contains null value in unique key columns: alias');
+
+        $this->metaModel->getUniqueKey($user);
+    }
+
+    public function testEntityWithoutNaturalIdIsRejected(): void
+    {
+        $registry = AttributeConverterRegistry::createDefault();
+        $factory = new MetaModelFactory($registry, new NamingStrategy(''), ReflectionDocBlockFactory::getInstance());
+        $model = $factory->create(MetaModelTestWithoutNaturalId::class);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('does not has natural id');
+
+        $model->getUniqueKey(new MetaModelTestWithoutNaturalId());
+    }
+
+    public function testForeignEntityIsRejected(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Expected '.MetaModelTestUser::class.', got stdClass');
+
+        $this->metaModel->getId(new \stdClass());
+    }
+
+    public function testFreezeSkipsNullColumnsByDefault(): void
+    {
+        $user = $this->createUser();
+
+        $this->assertSame([
+            'id' => 7,
+            'code' => 'C1',
+            'alias' => 'a',
+            'city' => 'SH',
+            'street' => 'Rd',
+        ], $this->metaModel->freeze($user));
+    }
+
+    public function testFreezeKeepsNullColumnsWhenIgnoreNullIsDisabled(): void
+    {
+        $user = $this->createUser();
+
+        $values = $this->metaModel->freeze($user, false);
+
+        $this->assertArrayHasKey('created_at', $values);
+        $this->assertNull($values['created_at']);
+    }
+
+    public function testThawRestoresEntityFromColumnValues(): void
+    {
+        $user = $this->metaModel->thaw([
+            'id' => 9,
+            'code' => 'C2',
+            'alias' => 'b',
+            'city' => 'BJ',
+            'street' => 'St',
+        ]);
+
+        $this->assertSame(9, $user->id);
+        $this->assertSame('C2', $user->code);
+        $this->assertSame('b', $user->alias);
+        $this->assertNotNull($user->address);
+        $this->assertSame('BJ', $user->address->city);
+        $this->assertSame('St', $user->address->street);
+    }
+
+    public function testThawIgnoresUnknownColumns(): void
+    {
+        $user = $this->metaModel->thaw(['id' => 9, 'unknown_column' => 'x']);
+
+        $this->assertSame(9, $user->id);
+    }
+
+    public function testGetValueAndSetValueRoundTrip(): void
+    {
+        $user = new MetaModelTestUser();
+
+        $this->metaModel->setValue($user, 'code', 'C3');
+
+        $this->assertSame('C3', $this->metaModel->getValue($user, 'code'));
+    }
+
+    public function testGetPropertyResolvesNestedPath(): void
+    {
+        $property = $this->metaModel->getProperty('address.city');
+
+        $this->assertNotNull($property);
+        $this->assertSame('address.city', $property->getPath());
+    }
+
+    public function testGetPropertyReturnsNullForUnknownPath(): void
+    {
+        $this->assertNull($this->metaModel->getProperty('address.unknown'));
+        $this->assertNull($this->metaModel->getProperty('unknown'));
+    }
+
+    public function testFilterCriteriaTranslatesPropertyNameToColumnName(): void
+    {
+        $criteria = $this->metaModel->filterCriteria(Criteria::create()->where('id', 3));
+
+        $this->assertSame(['id = ?', 3], $criteria->getQuery());
+    }
+
+    public function testFilterCriteriaKeepsUnknownColumnUntouched(): void
+    {
+        $criteria = $this->metaModel->filterCriteria(Criteria::create()->where('unknown_col', 3));
+
+        $this->assertSame(['unknown_col = ?', 3], $criteria->getQuery());
+    }
+
+    public function testFilterCriteriaAliasesSelectedColumns(): void
+    {
+        $criteria = $this->metaModel->filterCriteria(
+            Criteria::create()->select('id')->orderBy([Sort::descend('id')])
+        );
+
+        $this->assertSame(['id'], $criteria->getColumns());
+        $this->assertSame('id DESC', (string) $criteria->getOrderBy()[0]);
+    }
+
+    private function createUser(): MetaModelTestUser
+    {
+        $user = new MetaModelTestUser();
+        $user->id = 7;
+        $user->code = 'C1';
+        $user->alias = 'a';
+        $address = new MetaModelTestAddress();
+        $address->city = 'SH';
+        $address->street = 'Rd';
+        $user->address = $address;
+
+        return $user;
+    }
+}

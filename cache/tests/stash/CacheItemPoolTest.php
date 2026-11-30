@@ -1,0 +1,294 @@
+<?php
+
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+declare(strict_types=1);
+
+namespace kuiper\cache\tests\stash;
+
+use kuiper\cache\stash\CacheItemPool;
+use kuiper\cache\stash\driver\Ephemeral;
+use kuiper\cache\support\RecordingDriver;
+use PHPUnit\Framework\TestCase;
+use Psr\Cache\CacheItemInterface;
+
+/**
+ * CacheItemPool 的 TTL 语义与批量操作.
+ */
+class CacheItemPoolTest extends TestCase
+{
+    private RecordingDriver $driver;
+    private CacheItemPool $pool;
+
+    protected function setUp(): void
+    {
+        $this->driver = new RecordingDriver();
+        $this->pool = new CacheItemPool($this->driver);
+    }
+
+    public function testDefaultTtlIs300Seconds(): void
+    {
+        $this->assertSame(300, $this->pool->getDefaultTtl());
+    }
+
+    public function testSetDefaultTtlChangesThePoolDefault(): void
+    {
+        $this->pool->setDefaultTtl(60);
+
+        $this->assertSame(60, $this->pool->getDefaultTtl());
+    }
+
+    public function testItemInheritsThePoolDefaultTtl(): void
+    {
+        $item = $this->pool->getItem('k');
+        $item->set('v');
+        $this->pool->save($item);
+
+        $expiration = $this->driver->expirationOf('k');
+        $this->assertNotNull($expiration);
+        $this->assertGreaterThanOrEqual(time() + 299, $expiration);
+        $this->assertLessThanOrEqual(time() + 301, $expiration);
+    }
+
+    public function testItemInheritsTheCustomPoolDefaultTtl(): void
+    {
+        $this->pool->setDefaultTtl(60);
+
+        $item = $this->pool->getItem('k');
+        $item->set('v');
+        $this->pool->save($item);
+
+        $expiration = $this->driver->expirationOf('k');
+        $this->assertNotNull($expiration);
+        $this->assertGreaterThanOrEqual(time() + 59, $expiration);
+        $this->assertLessThanOrEqual(time() + 61, $expiration);
+    }
+
+    public function testExplicitExpiresAfterOverridesThePoolDefault(): void
+    {
+        $item = $this->pool->getItem('k');
+        $item->set('v');
+        $item->expiresAfter(10);
+        $this->pool->save($item);
+
+        $expiration = $this->driver->expirationOf('k');
+        $this->assertNotNull($expiration);
+        $this->assertGreaterThanOrEqual(time() + 9, $expiration);
+        $this->assertLessThanOrEqual(time() + 11, $expiration);
+    }
+
+    /**
+     * expiresAfter(null) 并不是「永久」：保存时回落到 CacheConstants::DEFAULT_TTL（300 秒）.
+     */
+    public function testExpiresAfterNullFallsBackToThe300SecondsDefault(): void
+    {
+        $this->pool->setDefaultTtl(60);
+
+        $item = $this->pool->getItem('k');
+        $item->set('v');
+        $item->expiresAfter(null);
+        $this->pool->save($item);
+
+        $expiration = $this->driver->expirationOf('k');
+        $this->assertNotNull($expiration);
+        $this->assertGreaterThanOrEqual(time() + 299, $expiration);
+        $this->assertLessThanOrEqual(time() + 301, $expiration);
+    }
+
+    /**
+     * TTL=0 也不是「永久」：到期时间就是当下，读取时立刻失效.
+     */
+    public function testExpiresAfterZeroExpiresImmediately(): void
+    {
+        $pool = new CacheItemPool(new Ephemeral());
+
+        $item = $pool->getItem('k');
+        $item->set('v');
+        $item->expiresAfter(0);
+        $pool->save($item);
+
+        $this->assertFalse($pool->hasItem('k'));
+        $this->assertNull($pool->getItem('k')->get());
+    }
+
+    public function testExpiresAfterNegativeTtlThrows(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('TTL cannot be negative');
+
+        $this->pool->getItem('k')->expiresAfter(-1);
+    }
+
+    public function testExpiresAfterDateIntervalIsSupported(): void
+    {
+        $item = $this->pool->getItem('k');
+        $item->set('v');
+        $item->expiresAfter(new \DateInterval('PT30S'));
+        $this->pool->save($item);
+
+        $expiration = $this->driver->expirationOf('k');
+        $this->assertNotNull($expiration);
+        $this->assertGreaterThanOrEqual(time() + 29, $expiration);
+        $this->assertLessThanOrEqual(time() + 31, $expiration);
+    }
+
+    public function testGetItemsReturnsOneItemPerRequestedKey(): void
+    {
+        $items = $this->pool->getItems(['a', 'b']);
+
+        $this->assertCount(2, $items);
+        $this->assertSame(['a', 'b'], array_keys(iterator_to_array($items)));
+    }
+
+    public function testGetItemsReturnsEmptyIteratorWhenNoKeyGiven(): void
+    {
+        $items = $this->pool->getItems();
+
+        $this->assertCount(0, $items);
+    }
+
+    public function testSaveDeferredDoesNotWriteBeforeCommit(): void
+    {
+        $item = $this->pool->getItem('k');
+        $item->set('v');
+
+        $this->assertTrue($this->pool->saveDeferred($item));
+        $this->assertArrayNotHasKey('k', $this->driver->stored);
+    }
+
+    public function testCommitPersistsDeferredItems(): void
+    {
+        $item = $this->pool->getItem('k');
+        $item->set('v');
+        $this->pool->saveDeferred($item);
+
+        $this->assertTrue($this->pool->commit());
+        $this->assertArrayHasKey('k', $this->driver->stored);
+    }
+
+    public function testCommitWithoutDeferredItemsSucceeds(): void
+    {
+        $this->assertTrue($this->pool->commit());
+        $this->assertSame([], $this->driver->stored);
+    }
+
+    public function testCommitClearsDeferredItemsSoSecondCommitIsNoop(): void
+    {
+        $item = $this->pool->getItem('k');
+        $item->set('v');
+        $this->pool->saveDeferred($item);
+        $this->pool->commit();
+
+        $this->driver->stored = [];
+        $this->assertTrue($this->pool->commit());
+        $this->assertSame([], $this->driver->stored);
+    }
+
+    public function testDeleteItemRemovesTheValue(): void
+    {
+        $pool = new CacheItemPool(new Ephemeral());
+        $item = $pool->getItem('k');
+        $item->set('v');
+        $pool->save($item);
+
+        $this->assertTrue($pool->deleteItem('k'));
+        $this->assertFalse($pool->hasItem('k'));
+    }
+
+    public function testDeleteItemsDeletesEveryKey(): void
+    {
+        $item = $this->pool->getItem('a');
+        $item->set('v');
+        $this->pool->save($item);
+        $item = $this->pool->getItem('b');
+        $item->set('v');
+        $this->pool->save($item);
+
+        $this->assertTrue($this->pool->deleteItems(['a', 'b']));
+        $this->assertSame(['a', 'b'], $this->driver->cleared);
+    }
+
+    public function testDeleteItemsWithEmptyListSucceeds(): void
+    {
+        $this->assertTrue($this->pool->deleteItems([]));
+        $this->assertSame([], $this->driver->cleared);
+    }
+
+    public function testClearEmptiesTheWholePool(): void
+    {
+        $pool = new CacheItemPool(new Ephemeral());
+        $item = $pool->getItem('k');
+        $item->set('v');
+        $pool->save($item);
+
+        $this->assertTrue($pool->clear());
+        $this->assertFalse($pool->hasItem('k'));
+    }
+
+    public function testHasItemReflectsExistence(): void
+    {
+        $pool = new CacheItemPool(new Ephemeral());
+
+        $this->assertFalse($pool->hasItem('k'));
+
+        $item = $pool->getItem('k');
+        $item->set('v');
+        $pool->save($item);
+
+        $this->assertTrue($pool->hasItem('k'));
+    }
+
+    public function testSaveRejectsForeignCacheItemImplementation(): void
+    {
+        $foreign = new class implements CacheItemInterface {
+            public function getKey(): string
+            {
+                return 'foreign';
+            }
+
+            public function get(): mixed
+            {
+                return null;
+            }
+
+            public function isHit(): bool
+            {
+                return false;
+            }
+
+            public function set(mixed $value): static
+            {
+                return $this;
+            }
+
+            public function expiresAt(?\DateTimeInterface $expiration): static
+            {
+                return $this;
+            }
+
+            public function expiresAfter(\DateInterval|int|null $time): static
+            {
+                return $this;
+            }
+        };
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Unsupported cache item implementation');
+        $this->pool->save($foreign);
+    }
+
+    public function testItemClassCanBeReplaced(): void
+    {
+        $this->assertSame(\kuiper\cache\stash\CacheItem::class, $this->pool->getItemClass());
+
+        $this->pool->setItemClass(\kuiper\cache\stash\CacheItem::class);
+        $this->assertSame(\kuiper\cache\stash\CacheItem::class, $this->pool->getItemClass());
+    }
+}

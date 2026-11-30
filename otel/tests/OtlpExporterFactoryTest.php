@@ -1,0 +1,107 @@
+<?php
+
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+declare(strict_types=1);
+
+namespace kuiper\otel\tests;
+
+use kuiper\otel\OtelException;
+use kuiper\otel\OtlpExporterFactory;
+use kuiper\otel\TelemetryOptions;
+use OpenTelemetry\API\Signals;
+use OpenTelemetry\Contrib\Otlp\MetricExporter;
+use OpenTelemetry\Contrib\Otlp\SpanExporter;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * OTLP/HTTP 导出地址的路径补全规则.
+ *
+ * 只构造导出器（不发送任何数据），因此不需要 Collector 服务。
+ */
+class OtlpExporterFactoryTest extends TestCase
+{
+    public function testTraceEndpointGetsTheDefaultSignalPath(): void
+    {
+        $factory = $this->createFactory('http://127.0.0.1:4318');
+
+        $this->assertSame('http://127.0.0.1:4318/v1/traces', $this->resolve($factory, Signals::TRACE));
+    }
+
+    public function testMetricsEndpointGetsTheDefaultSignalPath(): void
+    {
+        $factory = $this->createFactory('http://127.0.0.1:4318');
+
+        $this->assertSame('http://127.0.0.1:4318/v1/metrics', $this->resolve($factory, Signals::METRICS));
+    }
+
+    public function testTrailingSlashIsNormalizedBeforeAppendingThePath(): void
+    {
+        $factory = $this->createFactory('http://127.0.0.1:4318/');
+
+        $this->assertSame('http://127.0.0.1:4318/v1/traces', $this->resolve($factory, Signals::TRACE));
+    }
+
+    /**
+     * 已知行为：endpoint 显式带路径时不再补全，metrics 也会沿用同一个路径.
+     */
+    public function testExplicitPathIsKeptAsIs(): void
+    {
+        $factory = $this->createFactory('http://127.0.0.1:4318/v1/traces');
+
+        $this->assertSame('http://127.0.0.1:4318/v1/traces', $this->resolve($factory, Signals::TRACE));
+        $this->assertSame('http://127.0.0.1:4318/v1/traces', $this->resolve($factory, Signals::METRICS));
+    }
+
+    public function testUnsupportedSignalThrows(): void
+    {
+        $factory = $this->createFactory('http://127.0.0.1:4318');
+
+        $this->expectException(OtelException::class);
+        $this->expectExceptionMessage('不支持的 OTLP 信号');
+        $this->resolve($factory, 'logs');
+    }
+
+    public function testCreateSpanExporterReturnsAnOtlpSpanExporter(): void
+    {
+        $factory = $this->createFactory('http://127.0.0.1:4318');
+
+        $this->assertInstanceOf(SpanExporter::class, $factory->createSpanExporter());
+    }
+
+    public function testCreateMetricExporterReturnsAnOtlpMetricExporter(): void
+    {
+        $factory = $this->createFactory('http://127.0.0.1:4318');
+
+        $this->assertInstanceOf(MetricExporter::class, $factory->createMetricExporter());
+    }
+
+    private function createFactory(string $endpoint): OtlpExporterFactory
+    {
+        $options = TelemetryOptions::fromConfig([
+            'enabled' => true,
+            'service_name' => 'demo',
+            'exporter' => ['endpoint' => $endpoint],
+        ]);
+
+        return new OtlpExporterFactory($options);
+    }
+
+    /**
+     * 导出地址的推导是工厂内部的私有逻辑，只能通过反射观察其结果.
+     */
+    private function resolve(OtlpExporterFactory $factory, string $signal): string
+    {
+        $method = new \ReflectionMethod($factory, 'resolveEndpoint');
+        $method->setAccessible(true);
+
+        return (string) $method->invoke($factory, $signal);
+    }
+}
