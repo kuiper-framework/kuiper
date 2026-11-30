@@ -30,6 +30,7 @@ on:
       - 'swoole/**'
       - 'web/**'
       - 'composer.json'
+      - '.github/workflows/split-release.yml'
   workflow_dispatch:
     inputs:
       packages:

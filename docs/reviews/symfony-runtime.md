@@ -369,28 +369,20 @@ Kuiper 框架使用 Symfony Runtime 来启动应用程序：
 // demo/public/index.php
 <?php
 
-use kuiper\Application;
+use kuiper\runtime\MappedRequestHandler;
 use Psr\Http\Server\RequestHandlerInterface;
 
-if (!defined('APP_PATH')) {
-    function createContainer(): \Psr\Container\ContainerInterface
-    {
-        return Application::create([
-            'application' => [
-                'config_file' => APP_PATH . '/demo/src/config.php',
-                'container_config' => APP_PATH . '/demo/src/container.php',
-            ]
-        ])->getContainer();
-    }
+require_once dirname(__DIR__, 2).'/vendor/autoload_runtime.php';
 
-    define('APP_PATH', dirname(__DIR__, 2));
-    require_once APP_PATH . '/vendor/autoload_runtime.php';
-}
-
-return function () {
-    return createContainer()->get(RequestHandlerInterface::class);
+return function (\Psr\Container\ContainerInterface $container) {
+    return $container->get(RequestHandlerInterface::class);
 };
 ```
+
+> v0.9 起不再有 `kuiper\Application::create()`：容器由 `kuiper\runtime\Runtime` 构建，
+> 入口只负责从容器中取出 `RequestHandlerInterface`。
+> 容器配置文件的路径由 `APP_CONTAINER_CONFIG`（或 `composer.json` 的
+> `extra.kuiper.config-file`）决定，不再由入口代码传入。
 
 **Console 入口：**
 
@@ -399,10 +391,10 @@ return function () {
 #!/usr/bin/env php
 <?php
 
-require_once dirname(__DIR__).'/public/index.php';
+require_once dirname(__DIR__, 2).'/vendor/autoload_runtime.php';
 
-return function () {
-    return createContainer()->get(\Symfony\Component\Console\Application::class);
+return function (\Psr\Container\ContainerInterface $container) {
+    return $container->get(\Symfony\Component\Console\Application::class);
 };
 ```
 
@@ -1919,26 +1911,12 @@ $resolver = new DebugClosureResolver(
 // demo/public/index.php
 <?php
 
-use kuiper\Application;
 use Psr\Http\Server\RequestHandlerInterface;
 
-if (!defined('APP_PATH')) {
-    function createContainer(): \Psr\Container\ContainerInterface
-    {
-        return Application::create([
-            'application' => [
-                'config_file' => APP_PATH . '/demo/src/config.php',
-                'container_config' => APP_PATH . '/demo/src/container.php',
-            ]
-        ])->getContainer();
-    }
+require_once dirname(__DIR__, 2).'/vendor/autoload_runtime.php';
 
-    define('APP_PATH', dirname(__DIR__, 2));
-    require_once APP_PATH . '/vendor/autoload_runtime.php';
-}
-
-return function () {
-    return createContainer()->get(RequestHandlerInterface::class);
+return function (\Psr\Container\ContainerInterface $container) {
+    return $container->get(RequestHandlerInterface::class);
 };
 ```
 

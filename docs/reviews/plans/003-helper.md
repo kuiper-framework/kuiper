@@ -5,7 +5,7 @@
 **审查目标**: 对 Kuiper 框架的 Helper Component 进行全面的代码审查
 **审查范围**: `src/helper/` 目录及 `tests/helper/` 测试目录
 **审查标准**: OWASP Top 10 (2025)、SOLID 原则、PSR-12、PHP 8.1+ 最佳实践
-**参考文档**: `docs/di-module-code-review.md`（项目中已有的 DI 模块审查报告）
+**参考文档**: `docs/reviews/audit-di-reflection.md`（已有的 di / reflection 模块审核报告）
 
 ---
 
@@ -317,7 +317,7 @@ vendor/bin/phploc src/helper
 
 ## 📊 审查报告结构
 
-参考项目已有的 `docs/di-module-code-review.md` 格式，输出以下结构：
+参考项目已有的 `docs/reviews/audit-di-reflection.md` 格式，输出以下结构：
 
 ```markdown
 # Kuiper Helper 模块代码审查报告
@@ -539,8 +539,8 @@ vendor/bin/phploc src/helper
 
 ## 📦 交付物
 
-1. **主报告**: `docs/helper-module-code-review.md`
-2. **修复建议**: `docs/helper-module-fixes.md`
+1. **主报告**: `docs/reviews/audit-di-reflection.md`
+2. **修复建议**: 见主报告的整改建议章节
 3. **测试套件**:
    - `tests/helper/ArraysTest.php`
    - `tests/helper/TextTest.php`

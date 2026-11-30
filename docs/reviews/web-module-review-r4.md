@@ -906,7 +906,7 @@ return [
 ### 6.3 代码示例 ⭐⭐⭐⭐☆
 
 **优点**:
-- [CLAUDE.md](CLAUDE.md) 提供了使用示例
+- [CLAUDE.md](../../CLAUDE.md) 提供了使用示例
 - 清晰的属性用法
 
 ---

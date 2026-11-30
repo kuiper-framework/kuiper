@@ -174,7 +174,7 @@
 - 文档：docs/modules/serializer/index.md:8、355-378（三级缓存架构图 + 「带有 HMAC-SHA256 签名验证」）；docs/modules/serializer/configuration.md:88（`SERIALIZER_SECRET_KEY`「元数据签名密钥，用于验证缓存数据完整性」）
 - 代码：src/serializer/ClassMetadataFactory.php:34（内存缓存是无界 `private array $memoryCache`，无 TTL）、:56-89（持久缓存只有一个 PSR-6 `metadataCache` 池，文件驱动，`:106 expiresAfter(3600)`）；src/serializer/compiler/CompiledTypeValidator.php:38-39 `$secretKey` **从未被读取**（`@phpstan-ignore property.onlyWritten`），文件名只是 `sha256($code)`（:74），读取时（:77、:89）**无任何签名校验**
 - 影响：文档宣传的 Redis L3/60s/256 项/HMAC 均不存在；`SERIALIZER_SECRET_KEY` 是"生产强制要求设置、设置了也没用"的假开关（getSecretKey() 在 prod 缺失时抛异常，SerializerConfiguration.php:106-112）
-- 建议：要么补齐 HMAC 校验（用上 secretKey），要么文档删除相关声明；`docs/reviews/serializer-improvement-status.md` 也已确认 L3 Redis「未实施」，文档仍照宣传写
+- 建议：要么补齐 HMAC 校验（用上 secretKey），要么文档删除相关声明
 
 #### [major] serializer/configuration.md 大量幻影配置键与不符的清单
 - 文档：docs/modules/serializer/configuration.md
@@ -360,7 +360,7 @@
 
 ## 五、待确认
 
-1. **`docs/reviews/` 下的历史材料**（serializer-improvement-status.md、serializer-security-fixes.md 等）写于 2026-01，本次仅用于交叉印证「L3 Redis 元数据缓存未实施」「HMAC 签名计划」两点；其余历史结论未逐一复核，一律以当前代码实测为准。
+1. **本报告的结论一律以当前代码实测为准**：旧基线的审查材料（2025-01 / 2026-01 时期的 per-module 报告）已随本次清理从 `docs/reviews/` 移除，不再作为交叉印证来源。
 2. **Redis 相关结论未在真实 redis-server 上运行**：RedisDriver 层级键/级联失效的结论基于代码走读 + 反射调用 `makeKeyString`（不连接 Redis），`clear(null)` 行为是直接源码事实；若需端到端确认，需要本地 redis 实例。
 3. **Swoole 协程路径**：4 个相关测试因本机未装 Swoole 扩展而 skip，协程下的连接池代理（CacheConfiguration::redis）行为未验证。
 4. **`application.cache.namespace` 仅作用于 Redis 驱动前缀**：从 cacheItemPool（CacheConfiguration.php:240-247）读代码确认，但「namespace 对 File/Ephemeral 驱动无效」这一点未跑集成用例验证。

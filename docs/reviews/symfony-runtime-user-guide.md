@@ -590,28 +590,19 @@ Kuiper 框架已经集成了 Symfony Runtime，可以直接使用。
 // demo/public/index.php
 <?php
 
-use kuiper\Application;
 use Psr\Http\Server\RequestHandlerInterface;
 
-if (!defined('APP_PATH')) {
-    function createContainer(): \Psr\Container\ContainerInterface
-    {
-        return Application::create([
-            'application' => [
-                'config_file' => APP_PATH . '/demo/src/config.php',
-                'container_config' => APP_PATH . '/demo/src/container.php',
-            ]
-        ])->getContainer();
-    }
+require_once dirname(__DIR__, 2).'/vendor/autoload_runtime.php';
 
-    define('APP_PATH', dirname(__DIR__, 2));
-    require_once APP_PATH . '/vendor/autoload_runtime.php';
-}
-
-return function () {
-    return createContainer()->get(RequestHandlerInterface::class);
+return function (\Psr\Container\ContainerInterface $container) {
+    return $container->get(RequestHandlerInterface::class);
 };
 ```
+
+> v0.9 起不再有 `kuiper\Application::create()`：容器由 `kuiper\runtime\Runtime` 构建，
+> 入口只负责从容器中取出 `RequestHandlerInterface`。
+> 容器配置文件的路径由 `APP_CONTAINER_CONFIG`（或 `composer.json` 的
+> `extra.kuiper.config-file`）决定，不再由入口代码传入。
 
 **自定义 Runtime 扩展**：
 
@@ -623,11 +614,11 @@ declare(strict_types=1);
 
 namespace App\Runtime;
 
-use kuiper\Application;
+use kuiper\runtime\Runtime;
 use Psr\Container\ContainerInterface;
-use Symfony\Component\Runtime\SymfonyRuntime;
+use Symfony\Component\Runtime\RunnerInterface;
 
-class KuiperRuntime extends SymfonyRuntime
+class KuiperRuntime extends Runtime
 {
     private ?ContainerInterface $container = null;
 
@@ -635,7 +626,7 @@ class KuiperRuntime extends SymfonyRuntime
     {
         // 确保容器已创建
         if (null === $this->container) {
-            $this->container = $this->createKuiperContainer();
+            $this->container = $this->getContainer();
         }
 
         // 注入容器到应用
@@ -645,18 +636,12 @@ class KuiperRuntime extends SymfonyRuntime
 
         return parent::getRunner($application);
     }
-
-    private function createKuiperContainer(): ContainerInterface
-    {
-        return Application::create([
-            'application' => [
-                'config_file' => APP_PATH . '/src/config.php',
-                'container_config' => APP_PATH . '/src/container.php',
-            ]
-        ])->getContainer();
-    }
 }
 ```
+
+> v0.9 的 `kuiper\runtime\Runtime` 已经封装了容器构建（`getContainer()` /
+> `buildContainer()`），自定义 Runtime 直接继承它即可，
+> 无需再手写 `Application::create()` 那套配置数组。
 
 ---
 

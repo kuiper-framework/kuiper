@@ -1,26 +1,22 @@
 # 项目计划文档索引
 
-本目录包含所有项目计划和会话记录。
+本目录包含各模块的代码审查与优化实施计划文档。
 
 ---
 
 ## 计划文档
 
-### [001. Cache 模块代码审查报告](001-cache.md)
-- **状态**: ✅ 已完成
-- **创建日期**: 2026-01-09
-- **会话ID**: reactive-jingling-pnueli
-- **描述**: Kuiper 框架 cache 模块的全面代码审查，发现 20 个问题并提供修复建议
-- **修复报告**: [001-cache-fixes.md](001-cache-fixes.md) - 已修复 5 个关键问题
+| 文档 | 模块 | 说明 |
+|------|------|------|
+| [001-cache.md](001-cache.md) | cache | Cache 模块代码审查报告 |
+| [001-cache-optimizations-complete.md](001-cache-optimizations-complete.md) | cache | Cache 模块优化完成报告 |
+| [002-logger.md](002-logger.md) | logger | Logger 组件代码审查报告 |
+| [003-helper.md](003-helper.md) | helper | Helper 组件代码审查计划 |
+| [004-swoole.md](004-swoole.md) | swoole | Swoole 组件代码审查报告 |
+| [005-reflection.md](005-reflection.md) | reflection | Reflection 组件代码审查报告 |
 
 <!-- 在此处添加新计划 -->
 
 ---
 
-## 会话存档
-
-- **[2026年01月](sessions/202601/README.md)** - 1 个会话
-
----
-
-**最后更新**: 2026-01-09 06:31:12
+**最后更新**: 2026-11-30
