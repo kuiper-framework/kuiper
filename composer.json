@@ -9,11 +9,11 @@
             "email": "wenbinye@gmail.com"
         }
     ],
-    "homepage": "https://github.com/wenbinye/kuiper",
+    "homepage": "https://github.com/kuiper-framework/kuiper",
     "support": {
-        "issues": "https://github.com/wenbinye/kuiper/issues",
-        "source": "https://github.com/wenbinye/kuiper",
-        "docs": "https://github.com/wenbinye/kuiper/tree/v0.9/docs"
+        "issues": "https://github.com/kuiper-framework/kuiper/issues",
+        "source": "https://github.com/kuiper-framework/kuiper",
+        "docs": "https://github.com/kuiper-framework/kuiper/tree/v0.9/docs"
     },
     "require": {
         "php": ">=8.1",

@@ -291,6 +291,7 @@ declare(strict_types=1);
 namespace Tests\kuiper\logger;
 
 use kuiper\di\ContainerBuilder;
+use kuiper\helper\Config;
 use Psr\Container\ContainerInterface;
 use kuiper\logger\LoggerFactoryInterface;
 use PHPUnit\Framework\TestCase;
@@ -333,7 +334,19 @@ class LoggerConfigurationTest extends TestCase
 
     private function createContainer(): ContainerInterface
     {
-        $builder = new ContainerBuilder();
+        // ContainerBuilder 需要 ClassLoader 与 ConfigInterface 两个必需参数
+        $classLoader = require __DIR__ . '/../vendor/autoload.php';
+        $config = Config::create([
+            'application' => [
+                'logging' => [
+                    'loggers' => [
+                        'root' => ['level' => 'debug', 'console' => true],
+                    ],
+                ],
+            ],
+        ]);
+
+        $builder = new ContainerBuilder($classLoader, $config);
         $builder->addConfiguration(new \kuiper\logger\LoggerConfiguration());
         $builder->useAttributes(true);
 
@@ -352,6 +365,7 @@ declare(strict_types=1);
 namespace Tests\kuiper\logger;
 
 use kuiper\di\ContainerBuilder;
+use kuiper\helper\Config;
 use Psr\Container\ContainerInterface;
 use kuiper\logger\LoggerFactoryInterface;
 use PHPUnit\Framework\TestCase;
@@ -406,7 +420,9 @@ class MultipleLoggerTest extends TestCase
 
     private function createTestContainer(array $config): ContainerInterface
     {
-        $builder = new ContainerBuilder();
+        $classLoader = require __DIR__ . '/../vendor/autoload.php';
+
+        $builder = new ContainerBuilder($classLoader, Config::create(['application' => $config]));
         $builder->addDefinitions($config);
         $builder->addConfiguration(new \kuiper\logger\LoggerConfiguration());
 
@@ -429,6 +445,7 @@ declare(strict_types=1);
 namespace Tests\kuiper\logger;
 
 use kuiper\di\ContainerBuilder;
+use kuiper\helper\Config;
 use Psr\Container\ContainerInterface;
 use PHPUnit\Framework\TestCase;
 
@@ -537,7 +554,9 @@ class LogFileTest extends TestCase
 
     private function createContainer(array $config): ContainerInterface
     {
-        $builder = new ContainerBuilder();
+        $classLoader = require __DIR__ . '/../vendor/autoload.php';
+
+        $builder = new ContainerBuilder($classLoader, Config::create(['application' => $config]));
         $builder->addDefinitions($config);
         $builder->addConfiguration(new \kuiper\logger\LoggerConfiguration());
 

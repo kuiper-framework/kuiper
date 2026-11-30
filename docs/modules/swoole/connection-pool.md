@@ -743,4 +743,4 @@ class DatabaseWarmup implements ConnectionWarmupInterface
 
 - [Swoole 连接池文档](https://www.swoole.com/docs/modules/swoole-coroutine-connection-pool)
 - [数据库连接池最佳实践](https://github.com/swoole/ext-database)
-- [Kuiper 连接池源码](https://github.com/kuiper-framework/kuiper-v9)
+- [Kuiper 连接池源码](https://github.com/kuiper-framework/kuiper)

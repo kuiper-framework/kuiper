@@ -182,13 +182,13 @@ export default withMermaid({
 
     // 编辑链接
     editLink: {
-      pattern: 'https://github.com/kuiper-framework/kuiper-v9/edit/main/docs/:path',
+      pattern: 'https://github.com/kuiper-framework/kuiper/edit/main/docs/:path',
       text: '在 GitHub 上编辑此页'
     },
 
     // 社交链接
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/kuiper-framework/kuiper-v9' }
+      { icon: 'github', link: 'https://github.com/kuiper-framework/kuiper' }
     ],
 
     // 页脚

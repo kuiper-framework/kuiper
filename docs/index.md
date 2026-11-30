@@ -43,20 +43,23 @@ features:
 
 ## 快速开始
 
-```bash
-# 通过 Composer 安装
-composer create-project kuiper/app my-app
+Kuiper 按组件独立发包，按需引入（子包会自动带上各自的第三方依赖）：
 
-# 启动内置服务器
-cd my-app
-php -S localhost:8000 -t public
+```bash
+# 最小 Web 应用：运行时入口 + Web 框架
+composer require kuiper/runtime:^0.9 kuiper/web:^0.9 nyholm/psr7
+
+# 启动内置服务器（最后一个参数是 Symfony Runtime 入口）
+php -S localhost:8000 -t public vendor/autoload_runtime.php
 ```
+
+完整步骤见 [快速开始](/guide/getting-started)。
 
 ## 文档维护
 
-文档的**单一来源是 kuiper-v9 仓库的 `docs/`**（与代码同仓、同 PR，不会漂移）。
+文档的**单一来源是 kuiper-framework/kuiper 仓库的 `docs/`**（与代码同仓、同 PR，不会漂移）。
 
-- 改文档 → 在 kuiper-v9 的 `docs/` 下编辑并提交；
+- 改文档 → 在 `docs/` 下编辑并提交；
 - 推送 `v0.9` / `develop` / `main` 时，`Sync Docs` workflow 自动把 `docs/` 同步到
   [kuiper-framework.github.io](https://github.com/kuiper-framework/kuiper-framework.github.io)，
   该仓库的 `Deploy Docs` workflow 随即构建并部署 GitHub Pages；

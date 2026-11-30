@@ -1,6 +1,6 @@
 # Kuiper Framework
 
-[![CI](https://github.com/wenbinye/kuiper/actions/workflows/test.yml/badge.svg)](https://github.com/wenbinye/kuiper/actions/workflows/test.yml)
+[![CI](https://github.com/kuiper-framework/kuiper/actions/workflows/test.yml/badge.svg)](https://github.com/kuiper-framework/kuiper/actions/workflows/test.yml)
 [![Documentation](https://img.shields.io/badge/docs-kuiper--framework.github.io-blue)](https://kuiper-framework.github.io/)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![PHP](https://img.shields.io/badge/php-%3E%3D8.1-8892BF)](composer.json)
