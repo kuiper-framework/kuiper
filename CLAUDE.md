@@ -25,112 +25,308 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Kuiper 是一个现代化的 PHP 微服务框架，类似 Spring Boot 的开发体验。框架基于 PSR 标准实现，大量使用 PHP 8 Attribute 进行配置。
 
-**要求**: PHP 8.1+
+**要求**: PHP 8.1+（`composer.json` 约束 `php: >=8.1`）
 **文档**: https://kuiper-framework.github.io/
+**v0.8 → v0.9 迁移说明**: `docs/guide/migration-v0.9.md`（破坏性变更、已删除类、无需改动的部分）
+
+
+## Monorepo 包清单
+
+根 `composer.json` 用 psr-4 把每个包映射到 `kuiper\<命名空间>\` → `<包>/src/`，
+并用 path repository（`symlink: true`）把各包软链进 `vendor/`。共 16 个包：
+
+| 包 | 命名空间 | 说明 |
+|----|----------|------|
+| `cache/` | `kuiper\cache` | PSR-16 / PSR-6 缓存 |
+| `console/` | `kuiper\console` | Symfony Console 装配 |
+| `db/` | `kuiper\db` | 数据库、查询构造器、连接池 |
+| `di/` | `kuiper\di` | 依赖注入容器、组件扫描 |
+| `event/` | `kuiper\event` | 事件分发 |
+| `helper/` | `kuiper\helper` | 配置、Composer 元数据、`env()` 等工具函数 |
+| `http-client/` | `kuiper\http\client` | HTTP 客户端代理 |
+| `logger/` | `kuiper\logger` | Monolog 封装 |
+| `otel/` | `kuiper\otel` | OpenTelemetry 埋点 |
+| `reflection/` | `kuiper\reflection` | 类型解析、DocBlock 解析 |
+| `resilience/` | `kuiper\resilience` | 重试、熔断、限流等弹性组件 |
+| `rpc/` | `kuiper\rpc` | JSON-RPC / TARS RPC 客户端与服务端 |
+| `runtime/` | `kuiper\runtime` | Symfony Runtime 入口、请求生命周期 |
+| `serializer/` | `kuiper\serializer` | 序列化与类型校验 |
+| `swoole/` | `kuiper\swoole` | Swoole 连接池、协程、并发原语 |
+| `web/` | `kuiper\web` | Slim 4 Web 层 |
+
+新增包时必须同时补齐下列几处，缺一处就会静默失效：
+
+1. 根 `composer.json` 的 `autoload.psr-4` 与 `autoload-dev.psr-4`
+2. 根 `composer.json` 的 `repositories`（path，`symlink: true`）——**目前是休眠声明**：
+   根包并未 `require` 任何 `kuiper/*`，composer 因此不会创建 `vendor/kuiper/*` 软链。
+   只有当根包（或以本仓为 path 仓库的项目）`require "kuiper/<包>:*"` 时才真正生效
+3. `phpunit.xml` 的 `unit` testsuite 目录与 `<source><include>`
+4. `phpstan.neon.dist` 的 `paths`、`.php-cs-fixer.dist.php` 的 finder
+
+**代码来源**：本仓库即 v0.9 的唯一来源，不再从 `../kuiper-v9` 同步。
+
 
 ## 常用开发命令
 
+根目录提供 `Justfile`，`just`（或 `just --list`）可查看全部任务，等价于下列 composer 脚本：
+
+```bash
+just test          # 全量（lint + phpunit）
+just verify        # 发布前校验：lint + cs 检查 + composer 同步校验 + 全量测试
+just split         # 拆分并推送各包到拆包仓（BRANCH=v0.9 可改目标分支）
+just publish v0.9.0  # 完整发布：校验 → 打 tag → 拆分推送 → 拆包仓打 tag
+just composer-normalize  # 同步 + 规范化各 composer.json（键序/排序）
+```
+
+### composer.json 维护
+
+`bin/composer-json-fixer` 是唯一的 composer.json 维护工具（根文件 + 16 个子包）：
+
+```bash
+php bin/composer-json-fixer              # 同步：根 autoload / 配置清单以子包为准
+php bin/composer-json-fixer --normalize  # 同步 + 规范化：按 composer schema 排顶层键序，
+                                         #   排序 require/require-dev/keywords/psr-4
+php bin/composer-json-fixer --check      # 校验是否已同步且已规范化（CI 用，退出码 1）
+php bin/composer-json-fixer --dry-run    # 只看将要发生的变更
+```
+
+- 根 `autoload-dev` 里 `kuiper\` → `tests/` 由脚本内的 `ROOT_PSR4` 常量登记——
+  它不属于任何子包，靠子包声明无法推导，删除子包声明时仍需保留
+- 写文件走「临时文件 → `composer validate` → rename」的原子路径
+- 根 `composer.json` 已开启 `config.sort-packages`，`composer require` 不会打乱依赖顺序
+- 规范化后 `require` 内部按「平台包（`php`/`ext-*`/`lib-*`）优先、其余字母序」排列
+
+**发布已接入 CI**：`.github/workflows/split-release.yml`
+- 推 `v0.9` 分支 → 自动拆分并推送各拆包仓的分支（packagist 的 `dev-v0.9` 随之更新）
+- 推 `vN.N.N` tag → 自动拆分 + 给各拆包仓打同名 tag（packagist 出稳定版）
+- 也可 `workflow_dispatch` 手动指定包/分支/是否打 tag/是否重打 tag
+- 依赖 org secret `SPLIT_TOKEN`（对 kuiper-framework 全部仓库有 contents:write 的 PAT）；
+  packagist 侧由各拆包仓的 webhook 自动抓取，无需额外配置
+
 ### 测试
 ```bash
-# 运行所有测试
-./vendor/bin/phpunit
+# 全量（lint + phpunit）
+composer test
 
-# 运行单个测试文件
+# 只跑单元测试 / 集成测试
+composer test:unit
+composer test:integration
+
+# 不加载 Swoole 扩展跑单元测试
+composer test:without-swoole
+
+# 覆盖率
+composer test:coverage
+
+# 单个测试文件
 ./vendor/bin/phpunit di/tests/ConfigurationTest.php
 
-# 运行特定测试方法
+# 单个测试方法
 ./vendor/bin/phpunit --filter testMethodName <包>/tests/path/to/Test.php
 ```
 
 ### 代码质量
 ```bash
+# 静态检查（PHPStan level 9，paths 为各包 src/）
+composer lint
+
 # 自动修复代码风格问题
-./vendor/bin/php-cs-fixer fix
+composer fix
 
 # 检查代码风格（不修改文件）
 ./vendor/bin/php-cs-fixer fix --dry-run --diff
 ```
 
+### 文档
+```bash
+composer docs:dev     # 本地起 VitePress（cd docs && npm run dev）
+composer docs:build   # 构建静态站
+composer docs:api     # 生成 API 文档（依赖 scripts/generate-api-docs.php）
+```
+
+> `composer docs:api` 依赖的 `scripts/generate-api-docs.php` 目前只存在于 v0.9 源仓
+> （`../kuiper-v9/scripts/`），本仓尚未同步，同步前该命令会报文件不存在。
+
+
 ## 项目架构
 
-### 应用初始化流程
+### 应用启动流程（v0.9）
 
-1. **应用创建** (`src/Application.php`)
-   - `Application::create()` 自动检测项目路径
-   - 加载配置文件：`src/config.php`
-   - 构建依赖注入容器
+v0.8 的 `kuiper\Application::create()` 已移除，改由 Symfony Runtime 体系接管：
 
-2. **配置系统**
-   - `src/config.php`: 应用配置（数据库、缓存、日志等）
-   - `src/container.php`: 容器配置（组件扫描、配置类）
-   - 支持环境变量替换：`ENV.APP_NAME`
-
-3. **容器配置** (`src/container.php`)
+1. **入口**：应用项目的 `public/index.php` 返回一个 `ContainerInterface` 闭包
    ```php
-   return [
-       'component_scan' => [
-           'App\\attributes', // 扫描带 @Component 的类
-       ],
-       'configuration' => [
-           AppConfiguration::class, // 加载 @Configuration 配置类
-       ],
-   ];
+   require_once dirname(__DIR__, 1).'/vendor/autoload_runtime.php';
+
+   return function (ContainerInterface $container) {
+       return $container->get(RequestHandlerInterface::class);
+   };
    ```
+2. **Runtime**：`kuiper\runtime\Runtime`（`runtime/src/Runtime.php`）继承
+   `SymfonyRuntime`，负责加载配置、构建容器、挑选 runner
+   - `getContainer()` → `createContainer()`：读 `composer.json` 的
+     `extra.kuiper.config-file`（缺省用 `APP_CONTAINER_CONFIG`）拿到容器配置，
+     合并自动装配清单后交给 `ContainerBuilder`
+   - `getRunner()`：按 `SERVER_MODE` 环境变量选择 runner
+     - `php` / 未设置 → `Psr15Runner`（php-fpm、php -S）
+     - `swoole` → `SwooleHttpRunner`（需 ext-swoole，worker 内重建 handler）
+     - `frankenphp` → `FrankenPhpWorkerRunner`
+3. **自动装配**：`AutoConfigurationLoader`（`runtime/src/AutoConfigurationLoader.php`）
+   聚合根 `composer.json` 与 `vendor/composer/installed.json` 中各包的
+   `extra.kuiper` 声明（`configuration` 配置类清单、`component-scan` 扫描命名空间），
+   应用 `container.php` 显式列出的排在后面并从自动清单中去除。
+   设 `AUTO_CONFIGURATION_ENABLED=false` 可整体关闭
+4. **组件扫描**：`ContainerBuilder::componentScan()` 扫描命名空间下的
+   `#[Component]`（含子类）注册为 Bean
+
+### 配置系统
+
+配置键统一在 `application.*` 命名空间下：
+
+| 键 | 来源 | 说明 |
+|----|------|------|
+| `application.config_file` | `APP_CONFIG_FILE`，默认 `{basePath}/src/config.php` | 应用配置（数据库、缓存、日志等） |
+| `application.container_config` | `APP_CONTAINER_CONFIG`，默认 `{basePath}/src/container.php` | 容器配置 |
+| `application.logging.path` | `LOGGING_PATH`，默认 `{basePath}/logs` | 日志目录 |
+
+`src/config.php` / `src/container.php` 是**应用项目侧**的文件，不在本仓库内。
+容器配置支持两个键：
+
+```php
+return [
+    'component_scan' => [
+        'App\\attributes', // 扫描带 #[Component] 的类
+    ],
+    'configuration' => [
+        AppConfiguration::class, // 加载 #[Configuration] 配置类
+    ],
+];
+```
+
+配置值支持 `ENV.XXX` 占位符占位，构建容器后统一替换为真实环境变量值。
+
 
 ### 核心模块
 
-#### 依赖注入 (`src/di/`)
-- 基于 PHP-DI 容器
-- `@Component`: 标记为组件类
-- `@Configuration`: 配置类（包含 `@Bean` 方法）
-- `@Bean`: 定义 Bean
-- 组件扫描自动注册组件
+#### 依赖注入 (`di/src/`)
+- 基于 PHP-DI 容器，`ContainerBuilder` 是唯一入口
+- `#[Component]`：标记为组件类；`#[Configuration]`：配置类；
+  `#[Bean]`：定义 Bean；`#[Service]`：组件（带可选别名与描述）
+- 条件装配：`#[ConditionalOnClass]`、`#[ConditionalOnMissingClass]`、
+  `#[ConditionalOnMissingBean]`、`#[ConditionalOnProperty]`
+- `ComponentScanner` / `ComponentScannerBuilder`：组件扫描与扫描缓存
+- 组件元数据组件（`MetadataComponentInterface`，如 `#[RpcClient]`）由对应模块
+  生成代理，不创建对象定义
 
-#### Web 框架 (`src/web/`)
+#### Web 框架 (`web/src/`)
 - 基于 Slim 4
-- `@Controller`: 标记控制器类
-- 路由属性：
-  - `@GetMapping("/path")`
-  - `@PostMapping("/path")`
-  - `@PutMapping("/path")`
-  - `@DeleteMapping("/path")`
-  - `@RequestMapping(path="/path", methods={"GET", "POST"})`
-- 中间件：`@CsrfToken`, `@PreAuthorize`, `@LoginOnly`
-- 视图支持：PHP (`PhpView`) 和 Twig (`TwigView`)
+- `#[Controller]`：标记控制器类（`web/src/attribute/Controller.php`）
+- 路由属性：`#[GetMapping]`、`#[PostMapping]`、`#[PutMapping]`、`#[PatchMapping]`、
+  `#[DeleteMapping]`、`#[OptionsMapping]`、`#[RequestMapping]`
+- 中间件属性：`#[CsrfToken]`、`#[PreAuthorize]`、`#[LoginOnly]`、`#[RateLimit]`、
+  `#[ErrorHandler]`
+- 控制器基类：`web/src/controller/AbstractController.php`
+- 视图：`web/src/view/PhpView.php`（PHP 模板）、`TwigView.php`（Twig）
 
-#### RPC 框架 (`src/rpc/`)
-- 客户端：`RpcClient` + 传输器 (`TransporterInterface`)
-- 传输器类型：
-  - `GuzzleHttpTransporter`: 基于 Guzzle HTTP
-  - `SocketTcpTransporter`: TCP Socket
-  - `SwooleTcpTransporter`: Swoole TCP
-  - `SwooleCoroutineTcpTransporter`: Swoole 协程 TCP
-- 连接池：`PooledTransporter`
-- 中间件：`RetryMiddleware`, `CircuitBreakerMiddleware`
-- 服务发现接口：`ServiceDiscoveryInterface`
+#### RPC 框架 (`rpc/src/`)
+- 客户端：在接口上标 `#[RpcClient(service, version, ns, serialization, ...)]`
+  （`rpc/src/attribute/RpcClient.php`），由 `RpcClientConfiguration` 生成代理
+- 服务端：`#[RpcService]`（`rpc/src/attribute/RpcService.php`），
+  `server/RpcServer.php` 为 final，用 `MiddlewareInterface` 组合定制
+- 传输器（`rpc/src/transporter/`）：`GuzzleHttpTransporter`、`SocketTcpTransporter`、
+  `SwooleTcpTransporter`、`SwooleCoroutineTcpTransporter`、`PooledTransporter`
+- 中间件（`rpc/src/middleware/`）：`MiddlewareInterface`、`MiddlewareStack`、
+  `DelegateRequestHandler`
+- 服务发现（`rpc/src/servicediscovery/`）：`ServiceResolverInterface` 及其
+  `Static` / `Dns` / `Cached` / `Chained` 实现，含 `loadbalance/` 负载均衡
+- 编解码（`rpc/src/codec/`）：`HttpJsonRpcCodec`（JSON-RPC）、
+  `TarsHttpJsonRpcCodec`（TARS，客户端用 `#[RpcClient(serialization: 'tars')]` 选用）
 
-#### 缓存系统 (`src/cache/`)
-- PSR-6/PSR-16 缓存接口
-- 缓存实现：
-  - `RedisCache`: Redis 缓存
-  - `ArrayCache`: 内存缓存
-  - `SwooleTableCache`: Swoole Table 缓存
-- `ChainCache`: 链式缓存（多级缓存）
+#### 弹性组件 (`resilience/src/`)
+- 客户端中间件：`resilience/src/middleware/Retry.php`、`CircuitBreaker.php`
+- 重试器：`retry/`（`RetryImpl`、`RetryConfig`、`RetryFactory`）
+- 熔断器：`circuitbreaker/`（状态机 `ClosedState`/`OpenState`/`HalfOpenState`/
+  `ForcedOpenState`/`DisabledState`，状态存储支持内存、Redis、Swoole Table）
+- 指标与滑动窗口：`core/`（`Metrics`、`Clock`、`Counter`、`TryCall` 等）
 
-#### 反射系统 (`src/reflection/`)
-- `ReflectionType`: PHP 类型解析
-- `PhpstanTypeParser`: 解析 Phpstan 类型注解
-- `ReflectionDocBlockFactory`: 解析 PHPDoc 注解
+#### 缓存系统 (`cache/src/`)
+- PSR-16 实现：`ArrayCache`（内存）、`SimpleCache`、`SwooleTableCache`、
+  `ChainedCache`（多级链）
+- PSR-6 实现：`stash/CacheItemPool` + 驱动 `stash/driver/`
+  （`Ephemeral`、`FileDriver`、`RedisDriver`、`Composite`）
+- `RedisFactory`：Redis 客户端装配；`CacheConfiguration` 按 `application.cache`
+  与 `CACHE_*` 环境变量决定启用哪些驱动
 
-#### 日志系统 (`src/logger/`)
-- 基于 Monolog
-- 配置文件：`application.logging`
-- 日志路径：`application.logging.path` (默认 `logs/`)
+#### 数据库 (`db/src/`)
+- `Connection` / `ConnectionInterface`（继承 PDO，v0.9 起 `connect()` 改名为
+  `connectToDatabase()`，避免与 PHP 8.4 的静态 `PDO::connect()` 冲突）
+- `QueryBuilder`、`Criteria`、`Statement`
+- `AbstractCrudRepository` + `CrudRepositoryInterface`
+- 连接池：`ConnectionPool`、`SingleConnectionPool`、`PooledTransactionManager`
+- 实体属性（`db/src/attribute/`）：`#[Entity]`、`#[Column]`、`#[Id]`、`#[Table]`、
+  `#[Repository]`、`#[ShardKey]`、`#[GeneratedValue]`、`#[NaturalId]`、
+  `#[CreationTimestamp]`、`#[UpdateTimestamp]`、`#[Convert]`、`#[Embeddable]`、
+  `#[Enumerated]`（已废弃）、`#[Transient]`
 
-#### Swoole 支持 (`src/swoole/`)
-- `ConnectionPool`: 连接池管理
-- `Coroutine`: 协程支持
-- 连接代理生成器
+#### 事件系统 (`event/src/`)
+- `EventDispatcher` / `LazyEventDispatcher` / `InMemoryEventDispatcher`
+- 属性：`#[EventListener]`；`#[Async]` 所属的异步事件体系在 v0.9 已移除（仅占位）
+
+#### 序列化 (`serializer/src/`)
+- `Serializer`、`SerializerInterface`、`JsonSerializerInterface`
+- `ClassMetadataFactory` / `ClassMetadata`：基于属性的字段元数据
+- 归一化器：`normalizer/`（`DateTimeNormalizer`、`BinaryStringNormalizer`、
+  `PhpEnumNormalizer` 等）
+- 属性：`#[SerializeName]`、`#[SerializeIgnore]`
+
+#### 反射系统 (`reflection/src/`)
+- `ReflectionType`：类型解析（`parser/PhpstanTypeParser`、`parser/SimpleTypeParser`）
+- `ReflectionDocBlockFactory`：解析 Phpstan / DocBlock 注解
+- `analysis/`：静态类分析（`ClassMetadata`、`AttributeMetadata`）
+
+#### 日志系统 (`logger/src/`)
+- 基于 Monolog，`LoggerFactory` 产出 `LoggerInterface`
+- 配置：`application.logging`（path、level 等），路径来自 `LOGGING_PATH`
+- 处理器：`processor/CoroutineIdProcessor`（协程 ID）、
+  `processor/JsonUnescapeUnicode`
+
+#### Swoole 支持 (`swoole/src/`)
+- 连接池：`pool/DefaultConnectionPool`、`SingleConnectionPool`、`PoolFactory`、
+  `ConnectionProxyGenerator`（代理类生成）、`PoolConfig`
+- 协程：`coroutine/Coroutine`、`Channel`
+- 并发原语：`concurrency/`（`SwooleLock`、`SwooleCounter`，含无 Swoole 时的降级实现）
+
+#### HTTP 客户端 (`http-client/src/`)
+- `#[HttpClient(service, version, namespace, url, path, responseParser, ...)]`
+  （`http-client/src/attribute/HttpClient.php`）标注接口生成代理
+- `HttpProxyClientFactory` / `HttpClientFactory` / `HttpRpcExecutorFactory`
+- 4xx/5xx 统一抛 `HttpClientException`，原始异常通过 `getPrevious()` 取
+
+#### OpenTelemetry (`otel/src/`)
+- `OtelConfiguration`、`Telemetry`（trace + metric）
+- 中间件埋点：`middleware/TraceWebRequest`、`TraceRpcClient`、`TraceRpcServer`、
+  `TraceGuzzleRequest`
+- 数据库埋点：`event/TraceDbQuery`
+- 请求结束刷新：`event/FlushTelemetryOnRequest`（监听
+  `kuiper\runtime\event\RequestFinished`）
+- Redis 埋点：`redis/TracingRedis`（由 `CacheConfiguration` 按配置装配）
+
+#### 运行时 (`runtime/src/`)
+- `Runtime`：Symfony Runtime 入口（见上文启动流程）
+- `MappedRequestHandler`：把容器里的 `RequestHandlerInterface` 映射到请求
+- Runner：`Psr15Runner`、`SwooleHttpRunner`、`FrankenPhpWorkerRunner`
+- `AutoConfigurationLoader`：自动装配清单聚合
+- 请求生命周期事件：`event/RequestStarted`、`event/RequestFinished`
+
+#### 控制台 (`console/src/`)
+- `ConsoleApplicationConfiguration`：注册 `#[AsCommand]`（Symfony Console 7.1+）
+  命令，同时兼容 v0.8 的 `kuiper\di\attribute\Command`（`configure()`/`execute()` 写法）
+
+#### 工具包 (`helper/src/`)
+- `Config`：配置读写（`application.*` 命名空间）
+- `ComposerJson`：读 `composer.json` 的 `extra.kuiper` 等元数据
+- `functions.php`：`env()` 等全局函数（`autoload.files` 自动加载）
+
 
 ## 代码风格
 
@@ -141,19 +337,35 @@ Kuiper 是一个现代化的 PHP 微服务框架，类似 Spring Boot 的开发�
 ### 编码标准
 - 遵循 Symfony 编码标准
 - 使用 PHP-CS-Fixer 进行格式化
-- 配置文件：`.php-cs-fixer.dist.php`
+- 配置文件：`.php-cs-fixer.dist.php`（finder 覆盖各包 `src/` 与根 `tests/`）
 - 短数组语法：`[]` 而非 `array()`
 - 严格类型声明：所有方法参数和返回值类型
 
 ### 属性使用
 框架大量使用 PHP 8 Attribute（注解），而非 DocBlock 注解：
 - 优先使用 `#[Attribute]` 语法
-- 命名空间：`kuiper\di\attribute`, `kuiper\web\attribute`, 等
+- 命名空间：`kuiper\di\attribute`, `kuiper\web\attribute`,
+  `kuiper\http\client\attribute`, `kuiper\rpc\attribute`, `kuiper\db\attribute`,
+  `kuiper\event\attribute`, `kuiper\serializer\attribute`
 
 ### 测试
-- 测试类继承 `kuiper\TestCase`
-- 测试文件命名：`*Test.php`
-- 测试目录：`tests/`
+- 测试文件命名：`*Test.php`，放在所属包的 `<包>/tests/`
+- 测试目录：`tests/`（`autoload-dev` 中映射为 `kuiper\` → `tests/`）
+- 基类：多数直接继承 `PHPUnit\Framework\TestCase`；需要框架公共能力时用根
+  `tests/TestCase.php`（`kuiper\TestCase`）；Web 测试用
+  `kuiper\web\test\WebTestCase`（`web/tests/test/WebTestCase.php`）
+
+### Git hooks
+
+`.githooks/` 随仓库分发，`just hooks`（等价 `git config core.hooksPath .githooks`）启用后，
+`pre-commit` 会对**暂存的 PHP 文件**依次执行：
+
+1. `bin/add-docreader.php` 补齐 `.docreader` 版权头（仅 `<包>/src/`）
+2. `php-cs-fixer` 格式化（配置缺失或未安装时跳过）
+
+跳过检查用 `git commit --no-verify`。全量补头部可手动跑
+`php bin/add-docreader.php`（不传参数时扫描所有包 `src/`）。
+
 
 ## 组件扫描缓存配置
 
@@ -166,6 +378,8 @@ Kuiper 是一个现代化的 PHP 微服务框架，类似 Spring Boot 的开发�
 | `COMPONENT_SCAN_CACHE_ENABLED` | `"true"` | 是否启用组件扫描缓存 |
 | `COMPONENT_SCAN_CACHE_TYPE` | `"ephemeral"` | 缓存类型：`ephemeral`（内存）或 `file`（文件） |
 | `COMPONENT_SCAN_CACHE_DIR` | `sys_get_temp_dir()/kuiper-component-scan` | 文件缓存目录 |
+
+实现在 `runtime/src/Runtime.php` 的 `configureComponentScanCache()`。
 
 ### 配置示例
 
@@ -181,47 +395,26 @@ export COMPONENT_SCAN_CACHE_DIR=/var/cache/kuiper/component-scan
 
 ### 程序化配置
 
-如需手动配置缓存，可在 `container.php` 中：
+如需手动配置缓存，可在 `di/src/ContainerBuilder.php` 上调用：
 
 ```php
 $builder->setComponentScanCache($customCache);
 ```
 
-## 重要文件路径
-
-```
-src/
-├── Application.php              # 应用入口
-├── config.php                   # 应用配置（项目级）
-├── container.php                # 容器配置（项目级）
-├── di/                          # 依赖注入
-│   ├── ContainerBuilder.php     # 容器构建器
-│   └── attribute/               # DI 相关属性
-├── web/                         # Web 框架
-│   ├── WebConfiguration.php     # Web 配置类
-│   ├── attribute/               # Web 相关属性
-│   ├── controller/              # 控制器基类
-│   └── middleware/              # 中间件
-├── rpc/                         # RPC 框架
-│   ├── client/                  # RPC 客户端
-│   ├── server/                  # RPC 服务端
-│   ├── transporter/             # 传输器
-│   └── middleware/              # RPC 中间件
-├── cache/                       # 缓存系统
-├── logger/                      # 日志系统
-├── reflection/                  # 反射和类型解析
-├── serializer/                  # 序列化
-└── swoole/                      # Swoole 支持
-```
 
 ## 环境变量
 
 - `APP_ENV`: 应用环境（默认：dev）
 - `APP_NAME`: 应用名称（默认：app）
-- `APP_CONFIG_FILE`: 配置文件路径（默认：src/config.php）
-- `APP_CONTAINER_CONFIG`: 容器配置文件路径（默认：src/container.php）
+- `APP_CONFIG_FILE`: 配置文件路径（默认：{basePath}/src/config.php）
+- `APP_CONTAINER_CONFIG`: 容器配置文件路径（默认：{basePath}/src/container.php）
 - `LOGGING_PATH`: 日志目录（默认：{basePath}/logs）
-- `SYMFONY_DOTENV_PATH`: .env 文件路径（用于项目路径检测）
+- `SERVER_MODE`: 运行时模式，`php`（默认）/ `swoole` / `frankenphp`
+- `AUTO_CONFIGURATION_ENABLED`: 设为 `false` 关闭自动装配清单聚合
+- `COMPONENT_SCAN_CACHE_*`: 组件扫描缓存，见上文
+- `CACHE_*`、`DB_*`、`SWOOLE_*`、`WEB_*`、`VALINOR_*`：各包的配置项，
+  完整清单见各包 `*Configuration.php` 中的 `env()` 调用
+
 
 ## 配置示例
 
@@ -245,9 +438,10 @@ class AppConfiguration
 ```php
 use kuiper\web\attribute\Controller;
 use kuiper\web\attribute\GetMapping;
+use kuiper\web\controller\AbstractController;
 
 #[Controller]  // 已继承 Component，只需使用这一个
-class UserController
+class UserController extends AbstractController
 {
     #[GetMapping("/users")]
     public function list(): array
@@ -259,18 +453,28 @@ class UserController
 
 ### 创建 RPC 客户端
 ```php
-use kuiper\rpc\client\RpcClient;
-use kuiper\rpc\transporter\GuzzleHttpTransporter;
+use kuiper\rpc\attribute\RpcClient;
 
-$transporter = new GuzzleHttpTransporter('http://service-endpoint');
-$client = new RpcClient($transporter, $responseFactory);
+#[RpcClient(service: 'OrderService', version: '1.0', ns: 'order')]
+interface OrderClient
+{
+    public function find(int $id): array;
+}
 ```
+
+### 创建 HTTP 客户端
+```php
+use kuiper\http\client\attribute\HttpClient;
+
+#[HttpClient(url: 'https://api.example.com')]
+interface DemoClient
+{
+    public function get(string $path): array;
+}
+```
+
 
 ## 本地规则
 
-项目遵循 Claude Code 本地规则，位于 `~/.claude/rules/` 目录：
-
-- `common/` - 通用的编码规范、测试要求、性能优化等
-- `documentation.md` - 文档编写规范
-
-详细规则请参考对应目录下的 Markdown 文件。
+全局规则位于 `~/.claude/CLAUDE.md`（含语言、提问、kubectl/helm、ACR 镜像域名等约定），
+本仓库的专属约定以本文件为准。
