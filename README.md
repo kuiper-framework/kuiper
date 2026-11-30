@@ -49,20 +49,24 @@ https://kuiper-framework.github.io/.
 
 ## Installation
 
+Kuiper is a monorepo: every component ships as its own Composer package
+(`kuiper/runtime`, `kuiper/web`, `kuiper/rpc`, `kuiper/cache`, …). Install only what you need:
+
 ```bash
-composer require kuiper/kuiper
+composer require kuiper/runtime kuiper/web nyholm/psr7   # minimal web app
+composer require kuiper/rpc                              # RPC client & server
+composer require kuiper/cache kuiper/db kuiper/otel      # add-ons as needed
 ```
 
-Components are auto-wired: everything registered in a package's
-`extra.kuiper.configuration` is loaded automatically. Install only what you need:
+Each package pulls the third-party dependencies it always needs — `kuiper/web` brings
+`slim/slim`, `kuiper/logger` brings `monolog/monolog`, `kuiper/serializer` brings
+`cuyz/valinor`, `kuiper/console` brings `symfony/console`, `kuiper/otel` brings the
+OpenTelemetry SDK. A few dependencies stay optional and enable extra features:
 
 ```bash
-composer require slim/slim nyholm/psr7              # web
-composer require symfony/console symfony/serializer  # console, serializer
-composer require monolog/monolog                     # logging
-composer require guzzlehttp/guzzle                   # HTTP client, RPC client
-composer require open-telemetry/sdk open-telemetry/exporter-otlp  # OpenTelemetry
-composer require predis/predis                      # Redis cache
+composer require guzzlehttp/guzzle   # HTTP transport for kuiper/http-client & RPC client
+composer require twig/twig           # Twig views for kuiper/web
+composer require nyholm/psr7         # a PSR-7 implementation (web / OTel)
 ```
 
 `ext-swoole` is required for `SERVER_MODE=swoole` and for Swoole coroutine
@@ -79,7 +83,9 @@ config, and your own code.
 {
     "require": {
         "php": ">=8.1",
-        "kuiper/kuiper": "^0.9"
+        "kuiper/runtime": "^0.9",
+        "kuiper/web": "^0.9",
+        "nyholm/psr7": "^1"
     },
     "autoload": {
         "psr-4": {
