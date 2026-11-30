@@ -15,7 +15,10 @@
     "require": {
         "php": "^8.1",
         "kuiper/rpc": "^0.9",
-        "kuiper/http-client": "^0.9"
+        "kuiper/http-client": "^0.9",
+        "kuiper/di": "^0.9",
+        "kuiper/serializer": "^0.9",
+        "kuiper/swoole": "^0.9"
     },
     "autoload": {
         "psr-4": {

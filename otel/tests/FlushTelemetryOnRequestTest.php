@@ -6,6 +6,7 @@ namespace kuiper\otel\tests;
 
 use kuiper\otel\event\FlushTelemetryOnRequest;
 use kuiper\otel\Telemetry;
+use kuiper\otel\TelemetryFlushable;
 use kuiper\runtime\event\RequestFinished;
 use kuiper\runtime\event\RequestStarted;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -19,11 +20,34 @@ use PHPUnit\Framework\TestCase;
  */
 class FlushTelemetryOnRequestTest extends TestCase
 {
-    public function testSubscribesRequestFinished(): void
+    public function testSubscribesFlushableMarker(): void
     {
         $listener = new FlushTelemetryOnRequest($this->createTelemetry());
 
-        $this->assertSame([RequestFinished::class], $listener->getSubscribedEvents());
+        // 订阅标记接口: 实现该接口的事件(请求结束、消息处理完成等)都会触发冲刷
+        $this->assertSame([TelemetryFlushable::class], $listener->getSubscribedEvents());
+    }
+
+    public function testFlushesOnCustomFlushableEvent(): void
+    {
+        $meterProvider = $this->createMock(MeterProviderInterface::class);
+        $meterProvider->expects($this->once())->method('forceFlush')->willReturn(true);
+
+        $tracerProvider = $this->createMock(TracerProviderInterface::class);
+        $tracerProvider->expects($this->once())->method('forceFlush')->willReturn(true);
+
+        $telemetry = new Telemetry(
+            true,
+            $tracerProvider,
+            $meterProvider,
+            null,
+            TraceContextPropagator::getInstance()
+        );
+        $listener = new FlushTelemetryOnRequest($telemetry);
+
+        // 非 HTTP 的处理边界(如消息消费完成)实现同一标记接口即可复用冲刷
+        $listener(new class() implements TelemetryFlushable {
+        });
     }
 
     public function testFlushesTelemetryOnRequestFinished(): void

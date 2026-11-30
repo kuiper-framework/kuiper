@@ -15,8 +15,7 @@
         "kuiper/di": "^0.9",
         "kuiper/event": "^0.9",
         "kuiper/helper": "^0.9",
-        "kuiper/rpc": "^0.9",
-        "kuiper/runtime": "^0.9"
+        "kuiper/rpc": "^0.9"
     },
     "autoload": {
         "psr-4": {
