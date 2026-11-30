@@ -357,6 +357,9 @@ class Statement implements StatementInterface
      *
      * @param array<mixed> $orderSpec
      */
+    /**
+     * @param array<string, string> $orderSpec 列名 => 方向（ASC/DESC）映射或扁平字符串列表
+     */
     public function orderBy(array $orderSpec): static
     {
         /** @var Select $query */
@@ -364,7 +367,15 @@ class Statement implements StatementInterface
         if (empty($orderSpec)) {
             $query->resetOrderBy();
         } else {
-            $query->orderBy($orderSpec);
+            // Aura 期望扁平的「列 方向」字符串（如 'created_at DESC'）；
+            // 这里兼容 ['created_at' => 'DESC'] 的映射写法
+            $columns = [];
+            foreach ($orderSpec as $column => $direction) {
+                $columns[] = is_int($column)
+                    ? (string) $direction
+                    : $column.' '.strtoupper((string) $direction);
+            }
+            $query->orderBy($columns);
         }
 
         return $this;
