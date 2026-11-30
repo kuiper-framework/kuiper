@@ -1,0 +1,274 @@
+<?php
+
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+declare(strict_types=1);
+
+namespace kuiper\rpc\tests\transporter;
+
+use kuiper\rpc\transporter\Endpoint;
+use kuiper\rpc\transporter\message\TcpTransportRequest;
+use kuiper\rpc\transporter\SwooleCoroutineTcpTransporter;
+use kuiper\rpc\transporter\SwooleTcpTransporter;
+use kuiper\rpc\transporter\TransporterInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * SwooleTcpTransporter / SwooleCoroutineTcpTransporter 的报文收发与错误映射.
+ *
+ * 两个实现类代码完全一致（历史原因存在两份），因此用 data provider 同时覆盖。
+ */
+class SwooleTcpTransporterTest extends TestCase
+{
+    /**
+     * @return array<string, array{class-string<TransporterInterface>}>
+     */
+    public static function transporterClassProvider(): array
+    {
+        return [
+            'swoole tcp transporter' => [SwooleTcpTransporter::class],
+            'swoole coroutine tcp transporter' => [SwooleCoroutineTcpTransporter::class],
+        ];
+    }
+
+    /**
+     * @param class-string<TransporterInterface> $transporterClass
+     */
+    #[DataProvider('transporterClassProvider')]
+    public function testSendDirectRejectsNonSocketConnection(string $transporterClass): void
+    {
+        $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', 12345));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Expected Swoole\Coroutine\Socket');
+
+        $transporter->sendDirect('not-a-swoole-socket', new TcpTransportRequest('ping'));
+    }
+
+    /**
+     * @param class-string<TransporterInterface> $transporterClass
+     */
+    #[DataProvider('transporterClassProvider')]
+    public function testSendDirectSendsContentAndReturnsResponse(string $transporterClass): void
+    {
+        $this->requireSwoole();
+
+        $socket = $this->createMock(\Swoole\Coroutine\Socket::class);
+        $socket->expects($this->once())
+            ->method('send')
+            ->with('ping')
+            ->willReturn(4);
+        $socket->expects($this->once())
+            ->method('recv')
+            ->willReturn('pong');
+
+        $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', 12345));
+        $response = $transporter->sendDirect($socket, new TcpTransportRequest('ping'));
+
+        $this->assertSame('pong', $response->getContent());
+    }
+
+    /**
+     * recv() 返回 false（对端关闭连接）时必须映射为空字符串响应，而不是抛出异常.
+     *
+     * @param class-string<TransporterInterface> $transporterClass
+     */
+    #[DataProvider('transporterClassProvider')]
+    public function testSendDirectReturnsEmptyContentWhenConnectionClosed(string $transporterClass): void
+    {
+        $this->requireSwoole();
+
+        $socket = $this->createMock(\Swoole\Coroutine\Socket::class);
+        $socket->method('send')->willReturn(4);
+        $socket->method('recv')->willReturn(false);
+
+        $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', 12345));
+        $response = $transporter->sendDirect($socket, new TcpTransportRequest('ping'));
+
+        $this->assertSame('', $response->getContent());
+    }
+
+    /**
+     * socket 层抛出的异常必须原样透传（transporter 不吞错误）.
+     *
+     * @param class-string<TransporterInterface> $transporterClass
+     */
+    #[DataProvider('transporterClassProvider')]
+    public function testSendDirectPropagatesSocketFailure(string $transporterClass): void
+    {
+        $this->requireSwoole();
+
+        $socket = $this->createMock(\Swoole\Coroutine\Socket::class);
+        $socket->method('send')->willThrowException(new \RuntimeException('send failed'));
+
+        $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', 12345));
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('send failed');
+
+        $transporter->sendDirect($socket, new TcpTransportRequest('ping'));
+    }
+
+    /**
+     * 未建立连接时 close() 必须是安全的 no-op.
+     *
+     * @param class-string<TransporterInterface> $transporterClass
+     */
+    #[DataProvider('transporterClassProvider')]
+    public function testCloseWithoutConnectionIsSafe(string $transporterClass): void
+    {
+        $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', 12345));
+
+        $transporter->close();
+
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * 真实 TCP 回环测试：随机端口 + 用完立即关闭 + 断言端口已释放.
+     *
+     * 前置条件：需要 Swoole 扩展（协程 socket 只能在协程内使用）与本地回环网络。
+     * 回环服务端放在独立的短生命周期子进程里（Swoole 6.2.3 在同进程内同时持有
+     * 服务端与客户端协程 socket 时会在进程退出阶段 core dump）。
+     *
+     * @param class-string<TransporterInterface> $transporterClass
+     */
+    #[DataProvider('transporterClassProvider')]
+    public function testSendDirectRoundTripsOverLoopbackSocket(string $transporterClass): void
+    {
+        if (!extension_loaded('swoole')) {
+            $this->markTestSkipped('Swoole extension is not loaded');
+        }
+
+        $server = $this->startEchoServer();
+        try {
+            $port = $server['port'];
+            $roundTrip = null;
+            $emptyContent = null;
+
+            \Swoole\Coroutine\run(function () use ($port, $transporterClass, &$roundTrip, &$emptyContent): void {
+                $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', $port));
+
+                $client = $this->createClientSocket($port);
+                try {
+                    $response = $transporter->sendDirect($client, new TcpTransportRequest('ping'));
+                    $roundTrip = $response->getContent();
+                } finally {
+                    $client->close();
+                }
+
+                // 第二次连接：服务端不回写直接关闭 -> recv() 返回 false -> 空内容
+                $client = $this->createClientSocket($port);
+                try {
+                    $response = $transporter->sendDirect($client, new TcpTransportRequest('ping'));
+                    $emptyContent = $response->getContent();
+                } finally {
+                    $client->close();
+                }
+            });
+
+            $this->assertSame('echo:ping', $roundTrip);
+            $this->assertSame('', $emptyContent);
+        } finally {
+            $server['stop']();
+        }
+
+        // 用完立即关闭后，端口必须已释放（可重新监听）
+        $rebound = @stream_socket_server('tcp://127.0.0.1:'.$server['port'], $errno, $errstr);
+        if (false !== $rebound) {
+            fclose($rebound);
+        }
+        $this->assertNotFalse(
+            $rebound,
+            sprintf('port %d should be released after use (errno: %s)', $server['port'], (string) $errno)
+        );
+    }
+
+    /**
+     * 启动一个短生命周期的回环回显服务端（独立子进程），返回端口与停止回调.
+     *
+     * 服务端：第一条连接回写 "echo:" + 请求体，第二条连接直接关闭（模拟对端断开）。
+     *
+     * @return array{port: int, stop: callable(): void}
+     */
+    private function startEchoServer(): array
+    {
+        $serverCode = <<<'PHP'
+            $server = stream_socket_server("tcp://127.0.0.1:0", $errno, $errstr);
+            if (!$server) { fwrite(STDERR, "bind failed: $errstr\n"); exit(1); }
+            $name = stream_socket_get_name($server, false);
+            fwrite(STDOUT, (int) substr($name, strrpos($name, ':') + 1) . "\n");
+            fflush(STDOUT);
+            for ($i = 0; $i < 2; $i++) {
+                $conn = @stream_socket_accept($server, 10);
+                if (!$conn) { break; }
+                $data = fread($conn, 4096);
+                if (0 === $i) { fwrite($conn, "echo:" . $data); }
+                fclose($conn);
+            }
+            fclose($server);
+            PHP;
+
+        $descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        $process = proc_open([PHP_BINARY, '-r', $serverCode], $descriptors, $pipes);
+        if (!is_resource($process)) {
+            self::fail('cannot start the loopback echo server');
+        }
+
+        $port = (int) trim((string) fgets($pipes[1]));
+        if ($port <= 0) {
+            proc_terminate($process);
+            proc_close($process);
+            self::fail('the loopback echo server did not report a port');
+        }
+
+        return [
+            'port' => $port,
+            'stop' => static function () use ($process, $pipes): void {
+                foreach ($pipes as $pipe) {
+                    if (is_resource($pipe)) {
+                        fclose($pipe);
+                    }
+                }
+                proc_close($process);
+            },
+        ];
+    }
+
+    /**
+     * 兼容 Swoole 5（构造函数为 host/port/timeout）与 Swoole 6（domain/type/protocol + connect）两种 API.
+     */
+    private function createClientSocket(int $port): \Swoole\Coroutine\Socket
+    {
+        $constructor = new \ReflectionMethod(\Swoole\Coroutine\Socket::class, '__construct');
+        if ('int' === (string) $constructor->getParameters()[0]->getType()) {
+            // Swoole >= 6.0：new Socket(domain, type) + connect()
+            $client = new \Swoole\Coroutine\Socket(AF_INET, SOCK_STREAM);
+        } else {
+            // Swoole <= 5.x：new Socket(host, port, timeout) 自带连接
+            $client = new \Swoole\Coroutine\Socket('127.0.0.1', $port, 2.0);
+        }
+
+        $this->assertTrue($client->connect('127.0.0.1', $port, 2.0), 'connect the client socket');
+
+        return $client;
+    }
+
+    /**
+     * \Swoole\Coroutine\Socket 只在 Swoole 扩展存在时可用（没有扩展时无法 mock）.
+     */
+    private function requireSwoole(): void
+    {
+        if (!extension_loaded('swoole')) {
+            $this->markTestSkipped('Swoole extension is not loaded');
+        }
+    }
+}
