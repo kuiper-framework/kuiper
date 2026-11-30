@@ -1,0 +1,255 @@
+<?php
+
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+declare(strict_types=1);
+
+namespace kuiper\runtime;
+
+use kuiper\helper\ComposerJson;
+
+/**
+ * 运行时自动装配清单（Spring Boot autoconfigure 式）.
+ *
+ * 从安装清单里聚合各包声明的组件配置类，应用无需手工维护 container.php 的
+ * configuration 列表。声明方式（库包或应用自身的 composer.json）：
+ *
+ * ```json
+ * {
+ *     "extra": {
+ *         "kuiper": {
+ *             "configuration": ["Acme\\GreetingConfiguration"],
+ *             "component-scan": ["Acme\\"]
+ *         }
+ *     }
+ * }
+ * ```
+ *
+ * 数据来源（只读，不改写任何文件）：
+ *  - 根 composer.json 的 `extra.kuiper`；
+ *  - `vendor/composer/installed.json` 中各已安装包的 `extra.kuiper`。
+ *
+ * 聚合规则：
+ *  - `kuiper\` 前缀的配置类排在最前（框架默认装配优先于第三方与应用）；
+ *  - 同一配置类只出现一次；
+ *  - 应用的 container.php 显式清单总是排在自动清单之后（应用可覆盖框架默认值），
+ *    显式列出的类不会再从自动清单重复加载。
+ *
+ * 配置类是否真正生效仍由 `#[ConditionalOnClass]` 等运行时条件决定：
+ * 依赖的可选包未安装时，对应配置类整体跳过，不会报"类不存在"。
+ *
+ * 聚合结果缓存到系统临时目录，`installed.json` / 根 `composer.json` 变化时
+ * 自动失效；设环境变量 `AUTO_CONFIGURATION_ENABLED=false` 可整体关闭。
+ */
+final class AutoConfigurationLoader
+{
+    private const CACHE_FILE_FORMAT = 'kuiper-auto-configuration-%s.php';
+
+    /**
+     * 聚合自动装配清单.
+     *
+     * @return array{configuration: list<string>, component_scan: list<string>}
+     */
+    public function load(string $projectDir): array
+    {
+        $enabled = getenv('AUTO_CONFIGURATION_ENABLED');
+        if (false !== $enabled && !filter_var($enabled, FILTER_VALIDATE_BOOLEAN)) {
+            return ['configuration' => [], 'component_scan' => []];
+        }
+
+        $composerJsonFile = $projectDir.'/composer.json';
+        $installedJsonFile = $projectDir.'/vendor/composer/installed.json';
+        if (!is_file($composerJsonFile)) {
+            return ['configuration' => [], 'component_scan' => []];
+        }
+
+        $cacheFile = $this->cacheFile($projectDir);
+        if (null !== $cacheFile
+            && is_file($cacheFile)
+            && filemtime($cacheFile) >= max((int) filemtime($composerJsonFile), is_file($installedJsonFile) ? (int) filemtime($installedJsonFile) : 0)
+        ) {
+            /** @var mixed $cached */
+            $cached = include $cacheFile;
+            if (is_array($cached) && isset($cached['configuration'], $cached['component_scan'])) {
+                return $cached;
+            }
+        }
+
+        $rootExtra = ComposerJson::read($composerJsonFile)->get('extra.kuiper', []);
+        $rootExtra = is_array($rootExtra) ? $rootExtra : [];
+
+        $packages = [];
+        if (is_file($installedJsonFile)) {
+            $installed = json_decode((string) file_get_contents($installedJsonFile), true);
+            if (is_array($installed)) {
+                // Composer 2 的 installed.json 是 {packages: [...]}；兼容裸数组格式
+                $rawPackages = $installed['packages'] ?? $installed;
+                if (is_array($rawPackages)) {
+                    $packages = $rawPackages;
+                }
+            }
+        }
+
+        $aggregate = self::aggregate($rootExtra, $packages);
+
+        if (null !== $cacheFile) {
+            $this->writeCache($cacheFile, $aggregate);
+        }
+
+        return $aggregate;
+    }
+
+    /**
+     * 纯函数：聚合根包与已安装包的 extra.kuiper 声明.
+     *
+     * @param array<mixed> $rootExtra 根 composer.json 的 extra.kuiper
+     * @param array<mixed> $packages  installed.json 的包列表（每项含 name / extra）
+     *
+     * @return array{configuration: list<string>, component_scan: list<string>}
+     */
+    public static function aggregate(array $rootExtra, array $packages): array
+    {
+        /** @var array<string, true> $configurations */
+        $configurations = [];
+        /** @var list<string> $frameworkConfigurations kuiper\ 前缀，框架默认装配 */
+        $frameworkConfigurations = [];
+        /** @var array<string, true> $componentScan */
+        $componentScan = [];
+
+        $collect = static function (array $extra) use (&$configurations, &$frameworkConfigurations, &$componentScan): void {
+            $declared = $extra['configuration'] ?? [];
+            foreach (is_array($declared) ? $declared : [] as $configurationClass) {
+                if (!is_string($configurationClass) || '' === $configurationClass) {
+                    continue;
+                }
+                $configurationClass = ltrim($configurationClass, '\\');
+                if (str_starts_with($configurationClass, 'kuiper\\')) {
+                    if (!isset($configurations[$configurationClass])) {
+                        $configurations[$configurationClass] = true;
+                        $frameworkConfigurations[] = $configurationClass;
+                    }
+                } elseif (!isset($configurations[$configurationClass])) {
+                    $configurations[$configurationClass] = true;
+                }
+            }
+
+            $declaredScan = $extra['component-scan'] ?? [];
+            foreach (is_array($declaredScan) ? $declaredScan : [] as $namespace) {
+                if (is_string($namespace) && '' !== $namespace) {
+                    $componentScan[rtrim($namespace, '\\').'\\'] = true;
+                }
+            }
+        };
+
+        // 已安装包按包名排序，保证聚合结果稳定（不依赖 installed.json 的安装顺序）
+        /** @var array<string, array<mixed>> $names */
+        $names = [];
+        foreach ($packages as $package) {
+            if (is_array($package) && is_string($package['name'] ?? null)) {
+                $names[$package['name']] = $package;
+            }
+        }
+        ksort($names);
+        foreach ($names as $package) {
+            $extra = $package['extra'] ?? [];
+            if (!is_array($extra)) {
+                continue;
+            }
+            $kuiperExtra = $extra['kuiper'] ?? [];
+            if (is_array($kuiperExtra)) {
+                $collect($kuiperExtra);
+            }
+        }
+
+        // 根包（应用自身）的声明视为应用配置，排在第三方之后
+        $rootConfigurations = [];
+        $rootScan = [];
+        $collectRoot = static function (array $extra) use (&$rootConfigurations, &$rootScan): void {
+            $declared = $extra['configuration'] ?? [];
+            foreach (is_array($declared) ? $declared : [] as $configurationClass) {
+                if (is_string($configurationClass) && '' !== $configurationClass) {
+                    $rootConfigurations[ltrim($configurationClass, '\\')] = true;
+                }
+            }
+            $declaredScan = $extra['component-scan'] ?? [];
+            foreach (is_array($declaredScan) ? $declaredScan : [] as $namespace) {
+                if (is_string($namespace) && '' !== $namespace) {
+                    $rootScan[rtrim($namespace, '\\').'\\'] = true;
+                }
+            }
+        };
+        $collectRoot($rootExtra);
+
+        $nonFramework = array_diff(array_keys($configurations), $frameworkConfigurations);
+        sort($nonFramework);
+
+        $mergedScan = array_merge(array_keys($componentScan), array_keys($rootScan));
+        $mergedScan = array_values(array_unique($mergedScan));
+        sort($mergedScan);
+
+        return [
+            'configuration' => array_values(array_merge(
+                $frameworkConfigurations,
+                $nonFramework,
+                array_keys($rootConfigurations)
+            )),
+            'component_scan' => $mergedScan,
+        ];
+    }
+
+    /**
+     * 应用显式清单与自动清单合并：显式的在后（可覆盖），且自动清单中
+     * 已被显式声明的类不再重复加载.
+     *
+     * @param list<string> $auto     自动清单
+     * @param list<string> $explicit 应用 container.php 显式清单
+     *
+     * @return list<string>
+     */
+    public static function mergeExplicit(array $auto, array $explicit): array
+    {
+        $explicitClasses = [];
+        foreach ($explicit as $class) {
+            if (is_string($class) && '' !== $class) {
+                $explicitClasses[ltrim($class, '\\')] = true;
+            }
+        }
+
+        $merged = [];
+        foreach ($auto as $class) {
+            // 显式清单里写带前导反斜杠的类名（'\App\MyConfig'）也应视为同一类
+            if (!isset($explicitClasses[ltrim($class, '\\')])) {
+                $merged[] = $class;
+            }
+        }
+
+        return array_merge($merged, array_keys($explicitClasses));
+    }
+
+    private function cacheFile(string $projectDir): ?string
+    {
+        $dir = sys_get_temp_dir();
+        if (!is_dir($dir) && !@mkdir($dir, 0777, true) && !is_dir($dir)) {
+            return null;
+        }
+
+        return $dir.'/'.sprintf(self::CACHE_FILE_FORMAT, md5($projectDir));
+    }
+
+    /**
+     * @param array{configuration: list<string>, component_scan: list<string>} $aggregate
+     */
+    private function writeCache(string $cacheFile, array $aggregate): void
+    {
+        $export = var_export($aggregate, true);
+        // 缓存文件只是聚合清单的镜像（不含任何用户数据），失败时降级为不缓存
+        @file_put_contents($cacheFile, "<?php\n\nreturn ".$export.";\n");
+    }
+}

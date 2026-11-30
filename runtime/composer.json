@@ -1,0 +1,30 @@
+{
+    "name": "kuiper/runtime",
+    "type": "library",
+    "description": "Application runtime runners (php -S, Swoole, FrankenPHP)",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Ye Wenbin",
+            "email": "wenbinye@gmail.com"
+        }
+    ],
+    "require": {
+        "php": "^8.1",
+        "kuiper/cache": "^0.9",
+        "kuiper/di": "^0.9",
+        "kuiper/helper": "^0.9",
+        "kuiper/logger": "^0.9",
+        "kuiper/otel": "^0.9"
+    },
+    "autoload": {
+        "psr-4": {
+            "kuiper\\runtime\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "kuiper\\runtime\\": "tests/"
+        }
+    }
+}

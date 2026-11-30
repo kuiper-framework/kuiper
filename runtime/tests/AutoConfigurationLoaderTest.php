@@ -1,0 +1,173 @@
+<?php
+
+declare(strict_types=1);
+
+namespace kuiper\tests\runtime;
+
+use kuiper\runtime\AutoConfigurationLoader;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * 自动装配清单聚合.
+ *
+ * 库包在 composer.json 的 extra.kuiper 里声明配置类，运行时从
+ * installed.json 聚合，应用 container.php 可以不再手工维护清单.
+ */
+class AutoConfigurationLoaderTest extends TestCase
+{
+    public function testAggregateOrdersFrameworkFirstAndRootLast(): void
+    {
+        $aggregate = AutoConfigurationLoader::aggregate(
+            ['configuration' => ['App\\Config\\MyConfiguration']],
+            [
+                ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\GreetingConfiguration']]]],
+                ['name' => 'kuiper/kuiper', 'extra' => ['kuiper' => ['configuration' => ['kuiper\\web\\WebConfiguration', 'kuiper\\cache\\CacheConfiguration']]]],
+                ['name' => 'acme/another', 'extra' => ['kuiper' => ['configuration' => ['Acme\\AnotherConfiguration']]]],
+            ]
+        );
+
+        // kuiper\ 前缀排最前（按声明序），第三方按包名字母序，根包声明排最后
+        $this->assertSame([
+            'kuiper\\web\\WebConfiguration',
+            'kuiper\\cache\\CacheConfiguration',
+            'Acme\\AnotherConfiguration',
+            'Acme\\GreetingConfiguration',
+            'App\\Config\\MyConfiguration',
+        ], $aggregate['configuration']);
+    }
+
+    public function testAggregateDeduplicatesAndNormalizesComponentScan(): void
+    {
+        $aggregate = AutoConfigurationLoader::aggregate(
+            ['component-scan' => ['App\\Attributes']],
+            [
+                ['name' => 'a/one', 'extra' => ['kuiper' => ['configuration' => ['Acme\\One', 'Acme\\One']]]],
+                ['name' => 'b/two', 'extra' => ['kuiper' => ['component-scan' => ['Acme\\Components\\']]]],
+            ]
+        );
+
+        $this->assertSame(['Acme\\One'], $aggregate['configuration']);
+        // 扫描命名空间统一补尾部反斜杠，按字母序去重
+        $this->assertSame(['Acme\\Components\\', 'App\\Attributes\\'], $aggregate['component_scan']);
+    }
+
+    public function testAggregateIgnoresMalformedDeclarations(): void
+    {
+        $aggregate = AutoConfigurationLoader::aggregate(
+            ['configuration' => ['', null, 42]],
+            [
+                ['name' => 'a/one', 'extra' => 'not-an-array'],
+                ['name' => 'b/two', 'extra' => ['kuiper' => ['configuration' => 'Acme\\NotAList']]],
+                ['name' => null],
+                'not-a-package',
+            ]
+        );
+
+        $this->assertSame(['configuration' => [], 'component_scan' => []], $aggregate);
+    }
+
+    public function testMergeExplicitRemovesDuplicatesAndAppendsExplicitLast(): void
+    {
+        $merged = AutoConfigurationLoader::mergeExplicit(
+            ['kuiper\\cache\\CacheConfiguration', 'Acme\\Greeting', '\\App\\MyConfig'],
+            ['App\\MyConfig', 'App\\Another']
+        );
+
+        // 显式声明的 App\MyConfig 从自动清单去除（避免重复注册），并排在最后
+        $this->assertSame([
+            'kuiper\\cache\\CacheConfiguration',
+            'Acme\\Greeting',
+            'App\\MyConfig',
+            'App\\Another',
+        ], $merged);
+    }
+
+    public function testLoadReadsComposerJsonAndInstalledJson(): void
+    {
+        $projectDir = $this->makeProjectDir(
+            ['kuiper' => ['configuration' => ['App\\RootConfig']]],
+            [
+                ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting']]]],
+            ]
+        );
+
+        $aggregate = (new AutoConfigurationLoader())->load($projectDir);
+
+        $this->assertSame(['Acme\\Greeting', 'App\\RootConfig'], $aggregate['configuration']);
+    }
+
+    public function testLoadResultIsCachedUntilInstalledJsonChanges(): void
+    {
+        $projectDir = $this->makeProjectDir([], [
+            ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting']]]],
+        ]);
+        $loader = new AutoConfigurationLoader();
+
+        $this->assertSame(['Acme\\Greeting'], $loader->load($projectDir)['configuration']);
+
+        // installed.json 未变化时走缓存
+        $this->assertSame(['Acme\\Greeting'], $loader->load($projectDir)['configuration']);
+
+        // installed.json 更新后缓存失效，读到新声明
+        clearstatcache(true, $projectDir.'/vendor/composer/installed.json');
+        file_put_contents(
+            $projectDir.'/vendor/composer/installed.json',
+            json_encode(['packages' => [
+                ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting', 'Acme\\New']]]],
+            ]])
+        );
+        // 同一秒内 filemtime 分不出先后，把修改时间拨到未来以模拟"晚于缓存"的更新
+        touch($projectDir.'/vendor/composer/installed.json', time() + 10);
+        clearstatcache(true, $projectDir.'/vendor/composer/installed.json');
+
+        $this->assertSame(['Acme\\Greeting', 'Acme\\New'], $loader->load($projectDir)['configuration']);
+    }
+
+    public function testLoadCanBeDisabledByEnvironmentVariable(): void
+    {
+        $projectDir = $this->makeProjectDir([], [
+            ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting']]]],
+        ]);
+
+        putenv('AUTO_CONFIGURATION_ENABLED=false');
+        try {
+            $aggregate = (new AutoConfigurationLoader())->load($projectDir);
+
+            $this->assertSame(['configuration' => [], 'component_scan' => []], $aggregate);
+        } finally {
+            putenv('AUTO_CONFIGURATION_ENABLED');
+        }
+    }
+
+    public function testLoadReturnsEmptyWithoutComposerJson(): void
+    {
+        $dir = sys_get_temp_dir().'/kuiper-auto-config-test-'.getmypid().'-'.mt_rand();
+        mkdir($dir, 0777, true);
+
+        try {
+            $aggregate = (new AutoConfigurationLoader())->load($dir);
+
+            $this->assertSame(['configuration' => [], 'component_scan' => []], $aggregate);
+        } finally {
+            @unlink($dir.'/composer.json');
+            @unlink($dir.'/vendor/composer/installed.json');
+            @rmdir($dir.'/vendor/composer');
+            @rmdir($dir.'/vendor');
+            @rmdir($dir);
+        }
+    }
+
+    private function makeProjectDir(array $composerExtra, array $packages): string
+    {
+        $dir = sys_get_temp_dir().'/kuiper-auto-config-test-'.getmypid().'-'.mt_rand();
+        mkdir($dir.'/vendor/composer', 0777, true);
+
+        file_put_contents($dir.'/composer.json', json_encode([
+            'name' => 'app/test',
+            'extra' => $composerExtra,
+        ]));
+        file_put_contents($dir.'/vendor/composer/installed.json', json_encode(['packages' => $packages]));
+
+        return $dir;
+    }
+}
