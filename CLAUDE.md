@@ -73,24 +73,28 @@ Kuiper 是一个现代化的 PHP 微服务框架，类似 Spring Boot 的开发�
 
 ```
 L0 helper（无依赖）
+L1 event（事件总线 + TelemetryFlushable 冲刷标记）
 L1 reflection（psr/cache、php-parser、phpstan/phpdoc-parser）
-L1 event / logger（logger 不再依赖 swoole）
+L1 logger（monolog、psr/log）
 L2 di（→ helper、reflection）
 L2 swoole（→ di、helper、reflection、psr/log）
 L2 serializer（→ di、helper、reflection）
 L3 cache（→ di、helper、swoole、psr/*）
 L3 db（→ di、event、helper、logger、reflection、serializer、swoole）
-L3 rpc（→ di、event、helper、reflection、serializer、swoole、web、runtime）
-L4 resilience / http-client（→ rpc 等）
-L4 otel（→ db、di、event、helper、rpc、runtime）
-L5 runtime（→ cache、di、helper、logger）
-L6 web（→ di、helper、logger、reflection、serializer、swoole）
+L3 rpc（→ di、event、helper、reflection、runtime、serializer、swoole、web）
+L4 otel（→ di、event、helper）——纯 OpenTelemetry 封装，不依赖被观测包
+L4 runtime（→ cache、di、event、helper、logger）
+L4 web / http-client / resilience / console
 ```
 
 规则与已知例外：
 
-- **下层不得反向依赖上层**；可选集成（如 cache 的 Redis 埋点、runtime 的 telemetry
-  冲刷）通过「上层注册 / 运行时探测」实现，不用 composer 依赖表达
+- **下层不得反向依赖上层**
+- **埋点跟随被观测方**：`TraceDbQuery` 在 db 包、`TraceRpcClient/TraceRpcServer` 在 rpc 包，
+  它们用 `suggest` 声明 kuiper/otel（不硬依赖），靠 `#[ConditionalOnClass]` + 环境变量
+  开关按需装配；otel 包本身只保留 Telemetry/exporter 等零 kuiper 依赖的实现
+- **可选集成不写进 composer 依赖**：如 cache 的 Redis 埋点、runtime 的 telemetry 冲刷，
+  通过「上层注册 / 运行时探测」实现
 - `di ↔ reflection` 是唯一保留的双向依赖：di 的组件扫描需要 reflection 的类型解析，
   reflection 的 `ReflectionConfiguration` 要实现 di 的 `DefinitionConfiguration`；
   两者都是底层包，闭包各 3，不再扩散

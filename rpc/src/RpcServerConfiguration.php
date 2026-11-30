@@ -16,6 +16,8 @@ namespace kuiper\rpc;
 use function DI\autowire;
 use function DI\factory;
 
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\ConditionalOnClass;
 use kuiper\di\attribute\Configuration;
 use kuiper\di\ComponentCollection;
 use kuiper\di\DefinitionConfiguration;
@@ -24,6 +26,8 @@ use kuiper\helper\ConfigAwareTrait;
 
 use function kuiper\helper\env;
 
+use kuiper\otel\Telemetry;
+use kuiper\otel\TelemetryMetrics;
 use kuiper\reflection\ReflectionDocBlockFactoryInterface;
 use kuiper\rpc\attribute\RpcService;
 use kuiper\rpc\codec\CodecRegistry;
@@ -31,6 +35,7 @@ use kuiper\rpc\codec\HttpJsonRpcCodec;
 use kuiper\rpc\codec\TarsHttpJsonRpcCodec;
 use kuiper\rpc\codec\TcpJsonRpcCodec;
 use kuiper\rpc\message\ServiceLocatorImpl;
+use kuiper\rpc\otel\TraceRpcServer;
 use kuiper\rpc\server\DefaultRpcServerResponseFactory;
 use kuiper\rpc\server\InMemoryServiceRegistry;
 use kuiper\rpc\server\JsonRpcHttpApplication;
@@ -55,6 +60,8 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
 
     public function getDefinitions(): array
     {
+        $this->registerOtelMiddleware();
+
         $this->config->mergeWhenAbsent([
             'application' => [
                 'rpc' => [
@@ -263,5 +270,45 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
     private static function configString(mixed $value, string $default = ''): string
     {
         return is_scalar($value) ? (string) $value : $default;
+    }
+
+    /**
+     * OpenTelemetry 的服务端埋点中间件（可选集成）.
+     *
+     * 埋点类与 rpc 包同属被观测方：未安装 kuiper/otel 时整个 Bean 与中间件都不注册，
+     * 因此 rpc 包不需要硬依赖 otel（只在 suggest 中声明）。
+     */
+    #[Bean]
+    #[ConditionalOnClass(Telemetry::class)]
+    public function traceRpcServer(Telemetry $telemetry, TelemetryMetrics $metrics): TraceRpcServer
+    {
+        return new TraceRpcServer($telemetry, $metrics);
+    }
+
+    /**
+     * 开启 RPC 埋点时把中间件挂到服务端中间件链（插到最前面）.
+     */
+    private function registerOtelMiddleware(): void
+    {
+        if (!class_exists(Telemetry::class)) {
+            return;
+        }
+        if ('true' !== env('OTEL_ENABLED', 'false') || 'true' !== env('OTEL_INSTRUMENTATION_RPC_ENABLED', 'true')) {
+            return;
+        }
+        /** @var array<mixed> $rpcConfig */
+        $rpcConfig = $this->config->get('application.rpc', []);
+        $rpcConfig = is_array($rpcConfig) ? $rpcConfig : [];
+        $server = $rpcConfig['server'] ?? [];
+        $server = is_array($server) ? $server : [];
+        /** @var array<mixed> $middlewares */
+        $middlewares = $server['middleware'] ?? [];
+        $middlewares = is_array($middlewares) ? $middlewares : [];
+        if (!in_array(TraceRpcServer::class, $middlewares, true)) {
+            array_unshift($middlewares, TraceRpcServer::class);
+            $server['middleware'] = $middlewares;
+            $rpcConfig['server'] = $server;
+            $this->config->set('application.rpc', $rpcConfig);
+        }
     }
 }

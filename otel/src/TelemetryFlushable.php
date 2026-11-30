@@ -14,9 +14,9 @@ declare(strict_types=1);
 namespace kuiper\otel;
 
 /**
- * @deprecated 已迁移到 kuiper\runtime\event\TelemetryFlushable，
+ * @deprecated 已迁移到 kuiper\event\TelemetryFlushable，
  *             本接口仅为兼容保留（extends 新接口，instanceof 行为不变）
  */
-interface TelemetryFlushable extends \kuiper\runtime\event\TelemetryFlushable
+interface TelemetryFlushable extends \kuiper\event\TelemetryFlushable
 {
 }

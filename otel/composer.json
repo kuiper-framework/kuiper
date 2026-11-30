@@ -11,12 +11,9 @@
     ],
     "require": {
         "php": "^8.1",
-        "kuiper/db": "^0.9",
         "kuiper/di": "^0.9",
         "kuiper/event": "^0.9",
         "kuiper/helper": "^0.9",
-        "kuiper/rpc": "^0.9",
-        "kuiper/runtime": "^0.9",
         "open-telemetry/exporter-otlp": "^1.6",
         "open-telemetry/sdk": "^1.18",
         "open-telemetry/sem-conv": "^1.45",

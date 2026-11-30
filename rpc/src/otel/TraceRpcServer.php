@@ -11,7 +11,7 @@
 
 declare(strict_types=1);
 
-namespace kuiper\otel\middleware;
+namespace kuiper\rpc\otel;
 
 use kuiper\otel\Telemetry;
 use kuiper\otel\TelemetryMetrics;
@@ -24,27 +24,25 @@ use OpenTelemetry\API\Trace\SpanKind;
 use OpenTelemetry\API\Trace\StatusCode;
 use OpenTelemetry\SemConv\Attributes\ErrorAttributes;
 use OpenTelemetry\SemConv\Attributes\RpcAttributes;
-use OpenTelemetry\SemConv\Attributes\ServerAttributes;
 use OpenTelemetry\SemConv\Incubating\Attributes\RpcIncubatingAttributes;
 
 /**
- * RPC 客户端埋点：生成 CLIENT span 并记录指标.
+ * RPC 服务端埋点：生成 SERVER span 并记录指标.
  *
- * span 名与属性遵循 OpenTelemetry RPC 语义约定（`rpc.service`、
- * `rpc.method`、`server.address` 等）。traceparent 会写入 RpcRequest
- * 的 attributes（键 `traceparent`），服务端中间件可从中提取并接续 trace。
+ * 从 RpcRequest attribute 提取 W3C traceparent（由 HttpJsonRpcCodec
+ * 从 HTTP header 桥接而来），与客户端 TraceRpcClient 注入的 CLIENT span
+ * 归属同一条 trace。span 名与属性遵循 OpenTelemetry RPC 语义约定。
  *
- * 配置方式（`application.rpc.default.middlewares` 或按服务的
- * `services.<name>.middlewares`）：
+ * 配置方式（`application.rpc.server.middleware`，OtelConfiguration 启用时自动挂载）：
  *
  * ```yaml
  * application:
  *   rpc:
- *     default:
- *       middlewares: [kuiper\otel\middleware\TraceRpcClient]
+ *     server:
+ *       middleware: [kuiper\otel\middleware\TraceRpcServer]
  * ```
  */
-final class TraceRpcClient implements MiddlewareInterface
+final class TraceRpcServer implements MiddlewareInterface
 {
     public function __construct(
         private readonly Telemetry $telemetry,
@@ -67,25 +65,23 @@ final class TraceRpcClient implements MiddlewareInterface
         $startEpochNanos = SystemClock::create()->now();
         $spanBuilder = $this->telemetry->tracer('kuiper.rpc')
             ->spanBuilder(sprintf('%s/%s', self::shortClassName($rpcService), $rpcName))
-            ->setSpanKind(SpanKind::KIND_CLIENT)
+            ->setSpanKind(SpanKind::KIND_SERVER)
             ->setAttribute(RpcAttributes::RPC_SYSTEM_NAME, 'jsonrpc')
             ->setAttribute(RpcIncubatingAttributes::RPC_SERVICE, $rpcService)
             ->setAttribute(RpcAttributes::RPC_METHOD, $rpcName)
             ->setStartTimestamp($startEpochNanos);
 
-        $endpoint = $request->getEndpoint();
-        if (null !== $endpoint) {
-            $spanBuilder = $spanBuilder
-                ->setAttribute(ServerAttributes::SERVER_ADDRESS, $endpoint->getHost())
-                ->setAttribute(ServerAttributes::SERVER_PORT, $endpoint->getPort());
+        // 提取客户端传播的 trace context，接续同一条 trace
+        $traceparent = $request->getAttribute('traceparent');
+        $parentContext = null;
+        if (is_string($traceparent) && '' !== $traceparent) {
+            $parentContext = $this->telemetry->propagator()->extract(['traceparent' => $traceparent]);
+            $spanBuilder = $spanBuilder->setParent($parentContext);
         }
+
         $span = $spanBuilder->startSpan();
         $scope = $span->activate();
         try {
-            // traceparent 放进请求属性；服务端中间件可提取后接续 trace
-            foreach ($this->telemetry->injectIntoCarrier() as $name => $value) {
-                $request = $request->withAttribute($name, $value);
-            }
             $response = $handler->handle($request);
 
             $error = $response->getError();
@@ -120,15 +116,23 @@ final class TraceRpcClient implements MiddlewareInterface
         if (null !== $errorType) {
             $attributes[ErrorAttributes::ERROR_TYPE] = $errorType;
         }
-        $this->metrics->recordHttpClientRequest(
+        $this->metrics->recordHttpServerRequest(
             (hrtime(true) - $startMonotonicNanos) / 1_000_000_000,
             $attributes
         );
     }
 
+    /**
+     * 客户端 targetClass 是 PHP 接口名（\ 分隔），服务端是服务定位器名
+     * （. 分隔）；统一取末段，保证两端 span 名一致.
+     */
     private static function shortClassName(string $className): string
     {
         $pos = strrpos($className, '\\');
+        if (false !== $pos) {
+            $className = substr($className, $pos + 1);
+        }
+        $pos = strrpos($className, '.');
 
         return false === $pos ? $className : substr($className, $pos + 1);
     }

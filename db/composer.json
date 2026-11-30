@@ -29,6 +29,9 @@
         "psr/log": "^3.0",
         "webmozart/assert": "^1.12 || ^2.0"
     },
+    "suggest": {
+        "kuiper/otel": "启用 OpenTelemetry 的数据库查询埋点（需配合 OTEL_ENABLED=true）"
+    },
     "autoload": {
         "psr-4": {
             "kuiper\\db\\": "src/"

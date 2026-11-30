@@ -27,6 +27,7 @@ use kuiper\db\metadata\MetaModelFactory;
 use kuiper\db\metadata\MetaModelFactoryInterface;
 use kuiper\db\metadata\NamingStrategy;
 use kuiper\db\metadata\NamingStrategyInterface;
+use kuiper\db\otel\TraceDbQuery;
 use kuiper\di\attribute\Bean;
 use kuiper\di\attribute\ConditionalOnClass;
 use kuiper\di\attribute\ConditionalOnMissingClass;
@@ -40,6 +41,8 @@ use kuiper\helper\ConfigAwareTrait;
 use function kuiper\helper\env;
 
 use kuiper\logger\LoggerFactoryInterface;
+use kuiper\otel\Telemetry;
+use kuiper\otel\TelemetryMetrics;
 use kuiper\swoole\Application;
 use kuiper\swoole\pool\PoolFactoryInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
@@ -54,6 +57,8 @@ class DbConfiguration implements DefinitionConfiguration, ConfigAwareInterface
 
     public function getDefinitions(): array
     {
+        $this->registerOtelListener();
+
         // v0.9 没有 Swoole Application 生命周期，默认值直接合并进配置
         $this->config->mergeWhenAbsent([
             'application' => [
@@ -187,5 +192,38 @@ class DbConfiguration implements DefinitionConfiguration, ConfigAwareInterface
         }
 
         return $dsn;
+    }
+
+    /**
+     * OpenTelemetry 的 DB 查询埋点（可选集成）.
+     *
+     * 埋点类与 otel 包同属被观测方：未安装 kuiper/otel 时整个 Bean 与监听器都不注册，
+     * 因此 db 包不需要硬依赖 otel（只在 suggest 中声明）。
+     */
+    #[Bean]
+    #[ConditionalOnClass(Telemetry::class)]
+    public function traceDbQuery(Telemetry $telemetry, TelemetryMetrics $metrics): TraceDbQuery
+    {
+        return new TraceDbQuery($telemetry, $metrics);
+    }
+
+    /**
+     * 开启 DB 埋点时把监听器挂到事件总线（application.listeners）.
+     */
+    private function registerOtelListener(): void
+    {
+        if (!class_exists(Telemetry::class)) {
+            return;
+        }
+        if ('true' !== env('OTEL_ENABLED', 'false') || 'true' !== env('OTEL_INSTRUMENTATION_DB_ENABLED', 'true')) {
+            return;
+        }
+        /** @var array<mixed> $listeners */
+        $listeners = $this->config->get('application.listeners', []);
+        $listeners = is_array($listeners) ? $listeners : [];
+        if (!in_array(TraceDbQuery::class, $listeners, true)) {
+            $listeners[] = TraceDbQuery::class;
+            $this->config->set('application.listeners', $listeners);
+        }
     }
 }

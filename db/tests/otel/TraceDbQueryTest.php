@@ -11,11 +11,11 @@
 
 declare(strict_types=1);
 
-namespace kuiper\otel\test;
+namespace kuiper\db\otel\test;
 
 use kuiper\otel\Telemetry;
 use kuiper\otel\TelemetryMetrics;
-use kuiper\otel\event\TraceDbQuery;
+use kuiper\db\otel\TraceDbQuery;
 use kuiper\db\event\StatementQueriedEvent;
 use kuiper\db\Statement;
 use OpenTelemetry\API\Trace\Propagation\TraceContextPropagator;

@@ -6,7 +6,7 @@ namespace kuiper\otel\tests;
 
 use kuiper\otel\event\FlushTelemetryOnRequest;
 use kuiper\otel\Telemetry;
-use kuiper\runtime\event\TelemetryFlushable;
+use kuiper\event\TelemetryFlushable;
 use kuiper\runtime\event\RequestFinished;
 use kuiper\runtime\event\RequestStarted;
 use Nyholm\Psr7\Factory\Psr17Factory;

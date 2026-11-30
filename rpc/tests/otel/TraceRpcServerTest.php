@@ -11,11 +11,11 @@
 
 declare(strict_types=1);
 
-namespace kuiper\otel\test;
+namespace kuiper\rpc\otel\test;
 
 use kuiper\otel\Telemetry;
 use kuiper\otel\TelemetryMetrics;
-use kuiper\otel\middleware\TraceRpcServer;
+use kuiper\rpc\otel\TraceRpcServer;
 use kuiper\rpc\message\RpcMethod;
 use kuiper\rpc\message\RpcRequest;
 use kuiper\rpc\message\RpcResponse;

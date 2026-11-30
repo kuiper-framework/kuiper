@@ -11,7 +11,7 @@
 
 declare(strict_types=1);
 
-namespace kuiper\otel\event;
+namespace kuiper\db\otel;
 
 use kuiper\db\event\StatementQueriedEvent;
 use kuiper\db\Statement;
