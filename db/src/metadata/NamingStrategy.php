@@ -35,6 +35,6 @@ class NamingStrategy implements NamingStrategyInterface
      */
     public function toColumnName(NamingContext $context): string
     {
-        return $context->getAnnotationValue() ?? Text::snakeCase($context->getPropertyName());
+        return $context->getAnnotationValue() ?? Text::snakeCase($context->getPropertyName() ?? '');
     }
 }

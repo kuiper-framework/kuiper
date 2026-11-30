@@ -1,168 +1,182 @@
 <?php
 
-/*
- * This file is part of the Kuiper package.
- *
- * (c) Ye Wenbin <wenbinye@gmail.com>
- *
- * For the full copyright and license information, please view the LICENSE
- * file that was distributed with this source code.
- */
-
 declare(strict_types=1);
 
-namespace kuiper\web\middleware;
+namespace kuiper\web\test\middleware;
 
-use Carbon\Carbon;
-use GuzzleHttp\Psr7\BufferStream;
-use kuiper\helper\Arrays;
-use kuiper\swoole\logger\RequestLogTextFormatter;
-use Laminas\Diactoros\ResponseFactory;
-use Laminas\Diactoros\ServerRequestFactory;
+use kuiper\web\logging\LogContext;
+use kuiper\web\logging\LogFormatterInterface;
+use kuiper\web\middleware\AccessLog;
 use PHPUnit\Framework\TestCase;
+use Prophecy\PhpUnit\ProphecyTrait;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
-use Psr\Log\AbstractLogger;
-use Psr\Log\Test\TestLogger;
-use Stringable;
+use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 
 class AccessLogTest extends TestCase
 {
-    /**
-     * @var AccessLog
-     */
-    private $accessLog;
-    /**
-     * @var TestLogger
-     */
-    private $logger;
+    use ProphecyTrait;
 
-    /**
-     * @return array
-     */
-    protected function setUp(): void
+    public function testProcessWithDefaultSampleRate()
     {
-        $accessLog = new AccessLog(new RequestLogTextFormatter());
-        $logger = new class() extends AbstractLogger {
-            public $records = [];
+        $formatter = $this->prophesize(LogFormatterInterface::class);
+        $formatter->format(\Prophecy\Argument::type(LogContext::class))
+            ->willReturn(['message'])
+            ->shouldBeCalledOnce();
 
-            public function log($level, string|Stringable $message, array $context = []): void
-            {
-                $this->records[] = [
-                    'level' => $level,
-                    'message' => $message,
-                    'context' => $context,
-                ];
-            }
-        };
-        $accessLog->setLogger($logger);
-        $this->accessLog = $accessLog;
-        $this->logger = $logger;
-    }
+        $logger = $this->prophesize(LoggerInterface::class);
+        $logger->info('message')->shouldBeCalledOnce();
 
-    public function testProcess()
-    {
-        $this->accessLog->process($this->createRequest(), $this->createHandler());
-        // var_export($this->logger->records);
-//        $this->assertEquals($this->logger->records, [array(
-//            'level' => 'info',
-//            'message' => '127.0.0.1 -  [23/Jan/2021:11:37:04 +0800] "GET / HTTP/1.1" 200 0 "" "curl/7.64.1" "127.0.0.1" rt=1.90',
-//            'context' =>
-//                array(
-//                    'query' => 'foo=1',
-//                ),
-//        )]);
-        $this->assertCount(1, $this->logger->records);
-    }
-
-    public function testFilter()
-    {
-        $accessLog = new AccessLog(new RequestLogTextFormatter(),
-            function (ServerRequestInterface $request, $response) {
-                return '/status.html' !== $request->getUri()->getPath();
-            });
-        $accessLog->setLogger($this->logger);
-        $accessLog->process($this->createRequest(), $this->createHandler());
-        // var_export($this->logger->records);
-        $this->assertCount(0, $this->logger->records);
-    }
-
-    public function testBinaryBody()
-    {
-        Carbon::setTestNow('2020-01-01 00:01:00.30323');
-        $accessLog = new AccessLog(
-            new RequestLogTextFormatter(RequestLogTextFormatter::MAIN, ['body'], 1),
-            function () { return Carbon::now()->format('Y-m-d H:i:s.v'); }
+        $middleware = new AccessLog(
+            $formatter->reveal(),
+            null,
+            1.0 // 100% 采样率
         );
-        $accessLog->setLogger($this->logger);
-        $request = $this->createRequest();
-        $body = new BufferStream();
-        $body->write("\x01\x02");
+        $middleware->setLogger($logger->reveal());
 
-        $accessLog->process($request->withBody($body), $this->createHandler());
-        // var_export($this->logger->records);
-        $this->assertEquals('body with 2 bytes', $this->logger->records[0]['context']['body']);
-        $this->assertCount(1, $this->logger->records);
-        Carbon::setTestNow();
+        $request = $this->createMock(ServerRequestInterface::class);
+        $response = $this->createMock(ResponseInterface::class);
+        $handler = $this->createMock(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturn($response);
+
+        $result = $middleware->process($request, $handler);
+        $this->assertSame($response, $result);
     }
 
-    public function testDateFormatter()
+    public function testProcessWithZeroSampleRate()
     {
-        Carbon::setTestNow('2020-01-01 00:01:00.30323');
-        $accessLog = new AccessLog(
-            new RequestLogTextFormatter(),
-            function () { return Carbon::now()->format('Y-m-d H:i:s.v'); }
+        $formatter = $this->prophesize(LogFormatterInterface::class);
+        $formatter->format(\Prophecy\Argument::type(LogContext::class))
+            ->willReturn(['message'])
+            ->shouldNotBeCalled();
+
+        $logger = $this->prophesize(LoggerInterface::class);
+        $logger->info(\Prophecy\Argument::any())->shouldNotBeCalled();
+
+        $middleware = new AccessLog(
+            $formatter->reveal(),
+            null,
+            0.0 // 0% 采样率
         );
-        $accessLog->setLogger($this->logger);
-        $accessLog->process($this->createRequest(), $this->createHandler());
-        // var_export($this->logger->records);
-        $this->assertCount(1, $this->logger->records);
-        Carbon::setTestNow();
+
+        $request = $this->createMock(ServerRequestInterface::class);
+        $response = $this->createMock(ResponseInterface::class);
+        $handler = $this->createMock(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturn($response);
+
+        $result = $middleware->process($request, $handler);
+        $this->assertSame($response, $result);
     }
 
-    public function testFormat()
+    public function testProcessWithRequestFilter()
     {
-        $accessLog = new AccessLog(new RequestLogTextFormatter(), function ($message) {
-            return json_encode(Arrays::select($message, [
-                'time_local', 'request_method', 'request_uri', 'status', 'body_bytes_sent', 'http_referer', 'http_user_agent', 'http_x_forwarded_for', 'request_time',
-            ]), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        });
-        $accessLog->setLogger($this->logger);
-        $accessLog->process($this->createRequest(), $this->createHandler());
-        // var_export($this->logger->records);
-        $this->assertCount(1, $this->logger->records);
-    }
+        $formatter = $this->prophesize(LogFormatterInterface::class);
+        $formatter->format(\Prophecy\Argument::type(LogContext::class))
+            ->willReturn(['message'])
+            ->shouldNotBeCalled();
 
-    protected function createRequest(): \Laminas\Diactoros\ServerRequest
-    {
-        $request = ServerRequestFactory::fromGlobals([
-            'REMOTE_ADDR' => '127.0.0.1',
-            'REMOTE_PORT' => '52526',
-            'SERVER_PROTOCOL' => 'HTTP/1.1',
-            'SERVER_NAME' => 'localhost',
-            'SERVER_PORT' => '8099',
-            'REQUEST_URI' => '/status.html',
-            'QUERY_STRING' => 'foo=1',
-            'REQUEST_METHOD' => 'GET',
-            'HTTP_HOST' => 'localhost:8099',
-            'HTTP_USER_AGENT' => 'curl/7.64.1',
-        ], ['foo' => 1]);
+        $logger = $this->prophesize(LoggerInterface::class);
 
-        return $request;
-    }
-
-    protected function createHandler(): RequestHandlerInterface
-    {
-        $handler = new class() implements RequestHandlerInterface {
-            public function handle(ServerRequestInterface $request): ResponseInterface
-            {
-                $responseFactory = new ResponseFactory();
-
-                return $responseFactory->createResponse();
-            }
+        $filterCalled = false;
+        $filter = function ($request, $response) use (&$filterCalled) {
+            $filterCalled = true;
+            return false; // 不记录日志
         };
 
-        return $handler;
+        $middleware = new AccessLog(
+            $formatter->reveal(),
+            $filter,
+            1.0
+        );
+
+        $request = $this->createMock(ServerRequestInterface::class);
+        $response = $this->createMock(ResponseInterface::class);
+        $handler = $this->createMock(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturn($response);
+
+        $result = $middleware->process($request, $handler);
+        $this->assertSame($response, $result);
+        $this->assertTrue($filterCalled, 'Filter should be called');
+    }
+
+    public function testProcessWithValidSampleRate()
+    {
+        $formatter = $this->prophesize(LogFormatterInterface::class);
+        $formatter->format(\Prophecy\Argument::type(LogContext::class))
+            ->willReturn(['message']);
+
+        $logger = $this->prophesize(LoggerInterface::class);
+        $logger->info('message');
+
+        $middleware = new AccessLog(
+            $formatter->reveal(),
+            null,
+            0.5 // 50% 采样率
+        );
+        $middleware->setLogger($logger->reveal());
+
+        $request = $this->createMock(ServerRequestInterface::class);
+        $response = $this->createMock(ResponseInterface::class);
+        $handler = $this->createMock(RequestHandlerInterface::class);
+        $handler->method('handle')->willReturn($response);
+
+        $result = $middleware->process($request, $handler);
+        $this->assertSame($response, $result);
+    }
+
+    public function testConstructWithInvalidSampleRate()
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('sampleRate must be between 0.0 and 1.0');
+
+        $formatter = $this->prophesize(LogFormatterInterface::class);
+        new AccessLog($formatter->reveal(), null, 1.5);
+    }
+
+    public function testConstructWithNegativeSampleRate()
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('sampleRate must be between 0.0 and 1.0');
+
+        $formatter = $this->prophesize(LogFormatterInterface::class);
+        new AccessLog($formatter->reveal(), null, -0.1);
+    }
+
+    public function testShouldSampleBoundaryConditions()
+    {
+        $formatter = $this->prophesize(LogFormatterInterface::class);
+        $formatter->format(\Prophecy\Argument::any())->willReturn(['test']);
+
+        $logger = $this->prophesize(LoggerInterface::class);
+
+        // 测试采样率边界
+        $testCases = [
+            [0.0, false], // 0% 采样率
+            [1.0, true],  // 100% 采样率
+        ];
+
+        foreach ($testCases as [$sampleRate, $shouldLog]) {
+            $middleware = new AccessLog(
+                $formatter->reveal(),
+                null,
+                $sampleRate
+            );
+
+            $request = $this->createMock(ServerRequestInterface::class);
+            $response = $this->createMock(ResponseInterface::class);
+            $handler = $this->createMock(RequestHandlerInterface::class);
+            $handler->method('handle')->willReturn($response);
+
+            if ($shouldLog) {
+                $logger->info('test')->shouldBeCalled();
+            } else {
+                $logger->info('test')->shouldNotBeCalled();
+            }
+
+            $middleware->setLogger($logger->reveal());
+            $middleware->process($request, $handler);
+        }
     }
 }

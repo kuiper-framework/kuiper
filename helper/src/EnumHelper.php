@@ -13,12 +13,25 @@ declare(strict_types=1);
 
 namespace kuiper\helper;
 
-use InvalidArgumentException;
-use ReflectionEnum;
-use ReflectionException;
-
 class EnumHelper
 {
+    /**
+     * @var array<mixed>
+     */
+    /** @var array<class-string, \ReflectionEnum<\UnitEnum>> */
+    private static array $reflectionCache = [];
+
+    /**
+     * @param class-string $enumClass
+     *
+     * @return \ReflectionEnum<\UnitEnum>
+     */
+    private static function getReflectionEnum(string $enumClass): \ReflectionEnum
+    {
+        /** @var class-string<\UnitEnum> $enumClass */
+        return self::$reflectionCache[$enumClass] ??= new \ReflectionEnum($enumClass);
+    }
+
     /**
      * @template T
      *
@@ -28,13 +41,13 @@ class EnumHelper
      *
      * @return T|null
      *
-     * @throws ReflectionException
+     * @throws \ReflectionException
      */
     public static function tryFrom(string $enumClass, string|int $value, $default = null)
     {
-        $reflectionEnum = new ReflectionEnum($enumClass);
+        $reflectionEnum = self::getReflectionEnum($enumClass);
         if (!$reflectionEnum->isBacked()) {
-            throw new InvalidArgumentException("Enum $enumClass is not backed");
+            throw new \InvalidArgumentException("Enum $enumClass is not backed");
         }
         $backingType = (string) $reflectionEnum->getBackingType();
         if (is_string($value) && 'string' === $backingType) {
@@ -55,32 +68,40 @@ class EnumHelper
      *
      * @return T
      *
-     * @throws ReflectionException
+     * @throws \ReflectionException
+     */
+    /**
+     * @template T of \UnitEnum
+     *
+     * @param class-string<T> $enumClass
+     *
+     * @return T
      */
     public static function fromName(string $enumClass, string $name)
     {
         $result = self::tryFromName($enumClass, $name);
         if (null === $result) {
-            throw new InvalidArgumentException("Enum $enumClass has no case $name");
+            throw new \InvalidArgumentException("Enum $enumClass has no case $name");
         }
 
         return $result;
     }
 
     /**
-     * @template T
+     * @template T of \UnitEnum
      *
-     * @param class-string $enumClass
-     * @param string       $name
-     * @param T|null       $default
+     * @param class-string<T> $enumClass
+     * @param string          $name
+     * @param T|null          $default
      *
      * @return T|null
      *
-     * @throws ReflectionException
+     * @throws \ReflectionException
      */
     public static function tryFromName(string $enumClass, string $name, $default = null)
     {
-        $reflectionEnum = new ReflectionEnum($enumClass);
+        /** @var \ReflectionEnum<T> $reflectionEnum */
+        $reflectionEnum = self::getReflectionEnum($enumClass);
         if ($reflectionEnum->hasCase($name)) {
             return $reflectionEnum->getCase($name)->getValue();
         }
@@ -88,8 +109,11 @@ class EnumHelper
         return $default;
     }
 
+    /**
+     * @param class-string $enumClass
+     */
     public static function hasName(string $enumClass, string $name): bool
     {
-        return (new ReflectionEnum($enumClass))->hasCase($name);
+        return self::getReflectionEnum($enumClass)->hasCase($name);
     }
 }

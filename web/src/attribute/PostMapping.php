@@ -13,15 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\web\attribute;
 
-use Attribute;
-
-#[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
+#[\Attribute(\Attribute::TARGET_CLASS | \Attribute::TARGET_METHOD)]
 final class PostMapping extends RequestMapping
 {
     public function __construct(
         string|array $mapping,
-        string $name = '')
-    {
+        string $name = '',
+    ) {
         parent::__construct($mapping, $name, ['POST']);
     }
 }

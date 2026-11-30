@@ -20,5 +20,5 @@ interface LoggerFactoryInterface
     /**
      * Creates logger for the class.
      */
-    public function create(string $className = null): LoggerInterface;
+    public function create(?string $className = null): LoggerInterface;
 }

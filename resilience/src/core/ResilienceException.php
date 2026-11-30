@@ -13,6 +13,11 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
+/**
+ * 弹性组件异常标记接口.
+ *
+ * 实现该接口的异常会被熔断器 / 重试视为"可识别"的组件异常。
+ */
 interface ResilienceException
 {
 }

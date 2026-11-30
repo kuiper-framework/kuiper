@@ -24,6 +24,13 @@ class StringTypeFilter implements TypeFilterInterface
 
     public function sanitize(mixed $value): string
     {
-        return (string) $value;
+        if (is_scalar($value)) {
+            return (string) $value;
+        }
+        if ($value instanceof \Stringable) {
+            return (string) $value;
+        }
+
+        return '';
     }
 }

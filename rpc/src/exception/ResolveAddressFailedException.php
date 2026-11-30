@@ -13,6 +13,21 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\exception;
 
-class ResolveAddressFailedException extends InvalidRequestException
+use kuiper\rpc\message\RpcRequestInterface;
+
+class ResolveAddressFailedException extends \RuntimeException
 {
+    public function __construct(
+        private readonly RpcRequestInterface $request,
+        string $message = '',
+        int $code = 0,
+        ?\Throwable $previous = null,
+    ) {
+        parent::__construct($message, $code, $previous);
+    }
+
+    public function getRequest(): RpcRequestInterface
+    {
+        return $this->request;
+    }
 }

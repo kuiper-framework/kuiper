@@ -13,12 +13,10 @@ declare(strict_types=1);
 
 namespace kuiper\logger;
 
-use InvalidArgumentException;
 use Psr\Log\AbstractLogger;
 use Psr\Log\LoggerInterface;
 use Psr\Log\LogLevel;
 use Psr\Log\NullLogger;
-use Stringable;
 
 class Logger extends AbstractLogger
 {
@@ -41,12 +39,12 @@ class Logger extends AbstractLogger
      */
     private int $logLevel;
 
-    private static ?NullLogger $NULL_LOGGER = null;
+    private static NullLogger $NULL_LOGGER;
 
     public function __construct(private readonly LoggerInterface $logger, string $logLevel)
     {
         if (!isset(self::$LEVELS[$logLevel])) {
-            throw new InvalidArgumentException("Unknown log level '$logLevel'");
+            throw new \InvalidArgumentException("Unknown log level '$logLevel'");
         }
         $this->logLevel = self::$LEVELS[$logLevel];
     }
@@ -54,9 +52,11 @@ class Logger extends AbstractLogger
     /**
      * {@inheritdoc}
      */
-    public function log($level, string|Stringable $message, array $context = []): void
+    public function log($level, string|\Stringable $message, array $context = []): void
     {
-        if (self::$LEVELS[$level] <= $this->logLevel) {
+        // LEVELS 只按字符串键存放，未知或非法级别按 0（最高优先级）处理，始终记录
+        $levelValue = is_string($level) && isset(self::$LEVELS[$level]) ? self::$LEVELS[$level] : 0;
+        if ($levelValue <= $this->logLevel) {
             $this->logger->log($level, $message, $context);
         }
     }
@@ -68,10 +68,6 @@ class Logger extends AbstractLogger
 
     public static function nullLogger(): LoggerInterface
     {
-        if (!isset(self::$NULL_LOGGER)) {
-            self::$NULL_LOGGER = new NullLogger();
-        }
-
-        return self::$NULL_LOGGER;
+        return self::$NULL_LOGGER ??= new NullLogger();
     }
 }

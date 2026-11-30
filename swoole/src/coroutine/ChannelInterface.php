@@ -16,24 +16,17 @@ namespace kuiper\swoole\coroutine;
 interface ChannelInterface
 {
     /**
-     * @param mixed      $data
-     * @param float|null $timeout
-     *
-     * @return bool
+     * @param mixed $data
+     * @param float $timeout
      */
-    public function push(mixed $data, float $timeout = null): bool;
+    public function push($data, ?float $timeout = null): bool;
 
     /**
-     * @param float|null $timeout
+     * @param float $timeout
      *
-     * @return mixed return false if not available
+     * @return mixed|false return false if not available
      */
-    public function pop(float $timeout = null): mixed;
+    public function pop(?float $timeout = null);
 
-    /**
-     * Gets the number of elements in the channel.
-     *
-     * @return int
-     */
     public function size(): int;
 }

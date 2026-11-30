@@ -13,23 +13,47 @@ declare(strict_types=1);
 
 namespace kuiper\http\client\attribute;
 
-use Attribute;
-use kuiper\rpc\attribute\RpcClient;
+use kuiper\di\attribute\Component;
+use kuiper\di\MetadataComponentInterface;
 
-#[Attribute(Attribute::TARGET_CLASS)]
-class HttpClient extends RpcClient
+#[\Attribute(\Attribute::TARGET_CLASS)]
+class HttpClient extends Component implements MetadataComponentInterface
 {
     public function __construct(
-        string $service = '',
-        string $version = '',
-        string $namespace = '',
-        string $protocol = '',
-        string $endpoint = '',
+        private readonly string $service = '',
+        private readonly string $version = '',
+        private readonly string $namespace = '',
+        private readonly string $protocol = '',
+        private readonly string $endpoint = '',
         private readonly string $url = '',
         private readonly string $path = '',
-        private readonly string $responseParser = '')
+        private readonly string $responseParser = '',
+    ) {
+    }
+
+    public function getService(): string
     {
-        parent::__construct($service, $version, $namespace, $protocol, $endpoint);
+        return $this->service;
+    }
+
+    public function getVersion(): string
+    {
+        return $this->version;
+    }
+
+    public function getNamespace(): string
+    {
+        return $this->namespace;
+    }
+
+    public function getProtocol(): string
+    {
+        return $this->protocol;
+    }
+
+    public function getEndpoint(): string
+    {
+        return $this->endpoint;
     }
 
     /**

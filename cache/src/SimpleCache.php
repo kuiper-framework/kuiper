@@ -13,10 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\cache;
 
-use InvalidArgumentException;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\SimpleCache\CacheInterface;
-use Traversable;
 
 /**
  * PSR-6 cache to PSR-16 Adapter.
@@ -72,12 +70,7 @@ class SimpleCache implements CacheInterface
      */
     public function getMultiple($keys, $default = null): iterable
     {
-        if ($keys instanceof Traversable) {
-            $keys = iterator_to_array($keys, false);
-        } elseif (!\is_array($keys)) {
-            throw new InvalidArgumentException(sprintf('Cache keys must be array or Traversable, "%s" given.', get_debug_type($keys)));
-        }
-
+        $keys = $this->normalizeKeys($keys);
         $items = $this->pool->getItems($keys);
 
         $values = [];
@@ -91,15 +84,19 @@ class SimpleCache implements CacheInterface
 
     /**
      * {@inheritDoc}
+     *
+     * @param iterable<mixed> $values
      */
     public function setMultiple($values, $ttl = null): bool
     {
-        $valuesIsArray = \is_array($values);
-        if (!$valuesIsArray && !$values instanceof Traversable) {
-            throw new InvalidArgumentException(sprintf('Cache values must be array or Traversable, "%s" given.', get_debug_type($values)));
+        if (!\is_array($values) && !$values instanceof \Traversable) {
+            throw new \InvalidArgumentException(sprintf('Cache values must be array or Traversable, "%s" given.', get_debug_type($values)));
         }
         $ok = true;
         foreach ($values as $key => $value) {
+            if (!is_string($key) && !is_int($key)) {
+                throw new \InvalidArgumentException('Cache key must be string or int, got '.get_debug_type($key));
+            }
             $item = $this->pool->getItem((string) $key);
             $item->set($value);
             if (null !== $ttl) {
@@ -116,11 +113,7 @@ class SimpleCache implements CacheInterface
      */
     public function deleteMultiple($keys): bool
     {
-        if ($keys instanceof Traversable) {
-            $keys = iterator_to_array($keys, false);
-        } elseif (!\is_array($keys)) {
-            throw new InvalidArgumentException(sprintf('Cache keys must be array or Traversable, "%s" given.', get_debug_type($keys)));
-        }
+        $keys = $this->normalizeKeys($keys);
 
         return $this->pool->deleteItems($keys);
     }
@@ -131,5 +124,27 @@ class SimpleCache implements CacheInterface
     public function has($key): bool
     {
         return $this->pool->hasItem($key);
+    }
+
+    /**
+     * Normalize keys to array format.
+     *
+     * @param iterable<mixed> $keys
+     *
+     * @return array<string>
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function normalizeKeys(iterable $keys): array
+    {
+        $normalized = [];
+        foreach ($keys as $key) {
+            if (!is_string($key) && !is_int($key)) {
+                throw new \InvalidArgumentException(sprintf('Cache keys must be strings, "%s" given.', get_debug_type($key)));
+            }
+            $normalized[] = (string) $key;
+        }
+
+        return $normalized;
     }
 }

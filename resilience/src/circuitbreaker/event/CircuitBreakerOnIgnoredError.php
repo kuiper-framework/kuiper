@@ -13,6 +13,9 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker\event;
 
+/**
+ * 熔断器记录一次被忽略的异常，该异常不计入成功也不计入失败.
+ */
 class CircuitBreakerOnIgnoredError extends CircuitBreakerOnError
 {
 }

@@ -13,12 +13,10 @@ declare(strict_types=1);
 
 namespace kuiper\db\sharding\rule;
 
-use InvalidArgumentException;
-
 class StringHashRule extends HashRule
 {
     /**
-     * @var callable
+     * @var callable|string
      */
     protected $hashFunction;
 
@@ -31,9 +29,14 @@ class StringHashRule extends HashRule
     protected function getPartitionFor(mixed $value): int|string
     {
         if (!is_string($value)) {
-            throw new InvalidArgumentException("Value of column '{$this->getField()}' must be a string, Got $value");
+            throw new \InvalidArgumentException("Value of column '{$this->getField()}' must be a string, Got ".get_debug_type($value));
         }
 
-        return parent::getPartitionFor(call_user_func($this->hashFunction, $value));
+        $hashFunction = $this->hashFunction;
+        if (!is_callable($hashFunction)) {
+            throw new \InvalidArgumentException('hashFunction is not callable');
+        }
+
+        return parent::getPartitionFor(\call_user_func($hashFunction, $value));
     }
 }

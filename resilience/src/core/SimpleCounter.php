@@ -13,10 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
+/**
+ * 进程内内存计数器.
+ */
 class SimpleCounter implements Counter
 {
     /**
-     * @var int
+     * 当前计数.
      */
     private int $count = 0;
 

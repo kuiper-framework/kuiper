@@ -23,7 +23,7 @@ interface AttributeConverterInterface
      *
      * @param mixed $attribute the entity attribute value to be converted
      *
-     * @return string|float|int|null the converted data to be stored in the database column
+     * @return mixed the converted data to be stored in the database column
      */
     public function convertToDatabaseColumn(mixed $attribute, ColumnInterface $column): mixed;
 
@@ -35,7 +35,7 @@ interface AttributeConverterInterface
      * column for use by the JDBC driver: i.e., persistence providers are
      * not expected to do such type conversion.
      *
-     * @param string|int|null $dbData the data from the database column to be converted
+     * @param mixed $dbData the data from the database column to be converted
      *
      * @return mixed the converted value to be stored in the entity attribute
      */

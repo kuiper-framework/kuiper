@@ -13,22 +13,56 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\transporter;
 
-use Swoole\Coroutine\Client;
+use kuiper\rpc\transporter\message\TcpTransportResponse;
+use kuiper\rpc\transporter\message\TransportRequestInterface;
+use kuiper\rpc\transporter\message\TransportResponseInterface;
 
-class SwooleCoroutineTcpTransporter extends SwooleTcpTransporter
+class SwooleCoroutineTcpTransporter implements TransporterInterface
 {
-    protected const TAG = '['.__CLASS__.'] ';
+    private ?\Swoole\Coroutine\Socket $socket = null;
 
-    /**
-     * {@inheritdoc}
-     */
-    protected function createSwooleClient(): object
-    {
-        return new Client(SWOOLE_TCP);
+    public function __construct(
+        private readonly Endpoint $endpoint,
+    ) {
     }
 
-    protected function doRecv(float $timeout)
+    public function close(): void
     {
-        return $this->getResource()->recv($timeout);
+        $this->socket?->close();
+    }
+
+    public function send(TransportRequestInterface $request): TransportResponseInterface
+    {
+        if (!extension_loaded('swoole')) {
+            throw new \RuntimeException('Swoole extension is not loaded');
+        }
+
+        if (null === $this->socket) {
+            $timeout = $this->endpoint->getReceiveTimeout() ?? -1;
+            $this->socket = new \Swoole\Coroutine\Socket(
+                $this->endpoint->getHost(),
+                $this->endpoint->getPort(),
+                $timeout
+            );
+        }
+
+        $this->socket->send($request->getContent());
+        $response = $this->socket->recv();
+
+        return new TcpTransportResponse(is_string($response) ? $response : '');
+    }
+
+    /**
+     * Send request using an already-established socket connection.
+     */
+    public function sendDirect(mixed $connection, TransportRequestInterface $request): TransportResponseInterface
+    {
+        if (!$connection instanceof \Swoole\Coroutine\Socket) {
+            throw new \InvalidArgumentException('Expected Swoole\\Coroutine\\Socket');
+        }
+        $connection->send($request->getContent());
+        $response = $connection->recv();
+
+        return new TcpTransportResponse(is_string($response) ? $response : '');
     }
 }

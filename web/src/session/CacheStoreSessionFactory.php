@@ -14,7 +14,6 @@ declare(strict_types=1);
 namespace kuiper\web\session;
 
 use Psr\Http\Message\ServerRequestInterface;
-use SessionHandlerInterface;
 
 class CacheStoreSessionFactory implements SessionFactoryInterface
 {
@@ -29,38 +28,57 @@ class CacheStoreSessionFactory implements SessionFactoryInterface
     private $cookieName = 'PHPSESSIONID';
 
     /**
-     * @var SessionHandlerInterface
+     * @var \SessionHandlerInterface
      */
     private $sessionHandler;
 
     /**
      * @var bool
      */
-    private $compatibleMode;
-    /**
-     * @var bool
-     */
     private $autoStart;
+    /**
+     * @var string|null
+     */
+    private $signingKey;
+    /**
+     * @var string|null
+     */
+    private $encryptionKey;
 
-    public function __construct(SessionHandlerInterface $handler, array $options = [])
+    /**
+     * @param array<mixed> $options
+     */
+    public function __construct(\SessionHandlerInterface $handler, array $options = [])
     {
-        if (isset($options['cookie_lifetime'])) {
+        if (isset($options['cookie_lifetime']) && is_numeric($options['cookie_lifetime'])) {
             $this->cookieLifetime = (int) $options['cookie_lifetime'];
         }
-        if (isset($options['cookie_name'])) {
+        if (isset($options['cookie_name']) && is_string($options['cookie_name'])) {
             $this->cookieName = $options['cookie_name'];
         }
-        $this->compatibleMode = !empty($options['compatible_mode']);
-        if ($this->compatibleMode) {
-            session_start(); // for session_encode/session_decode
-        }
         $this->autoStart = !empty($options['auto_start']);
+
+        // 从配置中读取密钥
+        if (isset($options['signing_key']) && is_string($options['signing_key'])) {
+            $this->signingKey = $options['signing_key'];
+        }
+        if (isset($options['encryption_key']) && is_string($options['encryption_key'])) {
+            $this->encryptionKey = $options['encryption_key'];
+        }
+
         $this->sessionHandler = $handler;
     }
 
     public function create(ServerRequestInterface $request): SessionInterface
     {
-        return new CacheStoreSession($this->sessionHandler, $request, $this->cookieName,
-            $this->cookieLifetime, $this->compatibleMode, $this->autoStart);
+        return new CacheStoreSession(
+            $this->sessionHandler,
+            $request,
+            $this->cookieName,
+            $this->cookieLifetime,
+            $this->autoStart,
+            $this->signingKey,
+            $this->encryptionKey
+        );
     }
 }

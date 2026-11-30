@@ -18,10 +18,13 @@ interface StatementInterface extends \kuiper\db\StatementInterface
     /**
      * Sets the sharding field values.
      *
-     * @param array $fields shard by the values
+     * @param array<mixed> $fields shard by the values
      */
     public function shardBy(array $fields): void;
 
+    /**
+     * @return array<mixed>
+     */
     public function getShardBy(): array;
 
     /**

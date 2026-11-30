@@ -13,19 +13,14 @@ declare(strict_types=1);
 
 namespace kuiper\cache\stash;
 
-use DateInterval;
-use DateTimeImmutable;
-use DateTimeInterface;
 use Psr\Cache\CacheItemInterface;
 
-class CacheItem implements CacheItemInterface
+class CacheItem implements CacheItemInterface, CacheConstants
 {
-    public const DEFAULT_TTL = 300;
-
     private string $key;
 
     private mixed $value;
-    private ?DateTimeInterface $expiration;
+    private ?\DateTimeInterface $expiration;
 
     private DriverInterface $driver;
 
@@ -48,9 +43,10 @@ class CacheItem implements CacheItemInterface
             return $this->value;
         }
         $data = $this->driver->getData($this->key);
+        /** @var array{data?: array<string, mixed>, expiration?: int} $data */
         $now = time();
         if (isset($data['expiration']) && $data['expiration'] > $now) {
-            $this->value = $data['data']['return'];
+            $this->value = ($data['data'] ?? [])['return'] ?? null;
             $this->hit = true;
         } else {
             $this->value = null;
@@ -64,7 +60,7 @@ class CacheItem implements CacheItemInterface
     {
         $this->get();
 
-        return $this->hit;
+        return $this->hit ?? false;
     }
 
     public function save(): bool
@@ -89,27 +85,27 @@ class CacheItem implements CacheItemInterface
         return $this;
     }
 
-    public function expiresAt(?DateTimeInterface $expiration): static
+    public function expiresAt(?\DateTimeInterface $expiration): static
     {
         $this->expiration = $expiration;
 
         return $this;
     }
 
-    public function expiresAfter(DateInterval|int|null $time): static
+    public function expiresAfter(\DateInterval|int|null $time): static
     {
         if (null === $time) {
             $this->expiration = null;
 
             return $this;
         }
-        if ($time instanceof DateInterval) {
-            $dateInterval = $time;
-        } else {
-            $dateInterval = new DateInterval('PT'.abs($time).'S');
-            $dateInterval->invert = ($time > 0 ? 0 : 1);
+        if ($time instanceof \DateInterval) {
+            return $this->expiresAt((new \DateTimeImmutable())->add($time));
+        }
+        if ($time < 0) {
+            throw new \InvalidArgumentException('TTL cannot be negative');
         }
 
-        return $this->expiresAt((new DateTimeImmutable())->add($dateInterval));
+        return $this->expiresAt((new \DateTimeImmutable())->add(new \DateInterval('PT'.$time.'S')));
     }
 }

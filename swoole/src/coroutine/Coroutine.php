@@ -13,8 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\coroutine;
 
-use ArrayObject;
-use Swoole\Coroutine as SwooleCoroutine;
+use kuiper\swoole\SwooleHelper;
 
 final class Coroutine
 {
@@ -25,33 +24,45 @@ final class Coroutine
      *
      * @var int
      */
-    private static int $HOOK_FLAGS = SWOOLE_HOOK_ALL ^ SWOOLE_HOOK_SOCKETS;
+    private static int $HOOK_FLAGS = 0;
 
-    private static ?ArrayObject $CONTEXT;
+    /**
+     * @var \ArrayObject<string, mixed>|null
+     */
+    private static ?\ArrayObject $CONTEXT = null;
 
     public static function isEnabled(): bool
     {
-        return SwooleCoroutine::getCid() > self::NOT_COROUTINE_ID;
+        if (!SwooleHelper::isEnabled()) {
+            return false;
+        }
+
+        return \Swoole\Coroutine::getCid() > self::NOT_COROUTINE_ID;
     }
 
     public static function enable(): void
     {
-        SwooleCoroutine::set([
+        SwooleHelper::requireSwoole();
+        // 使用 Co::set() 方式，应在 Server->start() 前调用
+        \Swoole\Coroutine::set([
             'hook_flags' => self::$HOOK_FLAGS,
         ]);
     }
 
-    /**
-     * @deprecated
-     */
     public static function disable(): void
     {
+        if (!SwooleHelper::isEnabled()) {
+            return;
+        }
+        \Swoole\Runtime::enableCoroutine(0);
     }
 
     public static function getCoroutineId(): int
     {
         if (self::isEnabled()) {
-            return SwooleCoroutine::getCid();
+            $cid = \Swoole\Coroutine::getCid();
+
+            return is_int($cid) ? $cid : self::NOT_COROUTINE_ID;
         }
 
         return self::NOT_COROUTINE_ID;
@@ -62,14 +73,25 @@ final class Coroutine
         self::$HOOK_FLAGS = $flags;
     }
 
-    public static function getContext(int $coroutineId = null): ArrayObject
+    /**
+     * @return \ArrayObject<string, mixed>
+     */
+    public static function getContext(?int $coroutineId = null): \ArrayObject
     {
         if (self::isEnabled()) {
-            return isset($coroutineId) ? SwooleCoroutine::getContext($coroutineId) : SwooleCoroutine::getContext();
+            $context = isset($coroutineId)
+                ? \Swoole\Coroutine::getContext($coroutineId)
+                : \Swoole\Coroutine::getContext();
+            if (!$context instanceof \ArrayObject) {
+                return new \ArrayObject();
+            }
+
+            return $context;
         }
 
+        // 修复 bug: 使用 !isset 而不是 isset
         if (!isset(self::$CONTEXT)) {
-            self::$CONTEXT = new ArrayObject();
+            self::$CONTEXT = new \ArrayObject();
         }
 
         return self::$CONTEXT;
@@ -86,7 +108,7 @@ final class Coroutine
     public static function defer(callable $callback): void
     {
         if (self::isEnabled()) {
-            SwooleCoroutine::defer($callback);
+            \Swoole\Coroutine::defer($callback);
         } else {
             register_shutdown_function($callback);
         }

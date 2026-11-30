@@ -19,6 +19,9 @@ use kuiper\reflection\TypeFilterInterface;
 
 class ArrayTypeFilter implements TypeFilterInterface
 {
+    private const MAX_RECURSION_DEPTH = 100;
+    private const SINGLE_DIMENSION = 1;
+
     public function __construct(private readonly ArrayType $type)
     {
     }
@@ -28,14 +31,29 @@ class ArrayTypeFilter implements TypeFilterInterface
      */
     public function isValid(mixed $value): bool
     {
-        return $this->validateArray($value, $this->type->getValueType(), $this->type->getDimension());
+        $dimension = $this->type->getDimension();
+        if ($dimension > self::MAX_RECURSION_DEPTH) {
+            throw new \InvalidArgumentException(sprintf('Array dimension %d exceeds maximum allowed depth %d', $dimension, self::MAX_RECURSION_DEPTH));
+        }
+
+        return $this->validateArray($value, $this->type->getValueType(), $dimension);
     }
 
     /**
      * {@inheritDoc}
+     *
+     * @return array<mixed>
      */
     public function sanitize(mixed $value): array
     {
+        if (null === $value) {
+            return [];
+        }
+
+        if (!is_array($value)) {
+            throw new \InvalidArgumentException(sprintf('Expected array, got %s', get_debug_type($value)));
+        }
+
         return $this->sanitizeArray($value, $this->type->getValueType(), $this->type->getDimension());
     }
 
@@ -44,7 +62,7 @@ class ArrayTypeFilter implements TypeFilterInterface
         if (!is_array($value)) {
             return false;
         }
-        if (1 === $dimension) {
+        if (self::SINGLE_DIMENSION === $dimension) {
             foreach ($value as $item) {
                 if (!$valueType->isValid($item)) {
                     return false;
@@ -61,11 +79,17 @@ class ArrayTypeFilter implements TypeFilterInterface
         return true;
     }
 
+    /**
+     * @return array<mixed>
+     */
     private function sanitizeArray(mixed $value, ReflectionTypeInterface $valueType, int $dimension): array
     {
+        if (!is_array($value)) {
+            throw new \InvalidArgumentException(sprintf('Expected array, got %s', get_debug_type($value)));
+        }
+
         $result = [];
-        $value = (array) $value;
-        if (1 === $dimension) {
+        if (self::SINGLE_DIMENSION === $dimension) {
             foreach ($value as $key => $item) {
                 $result[$key] = $valueType->sanitize($item);
             }

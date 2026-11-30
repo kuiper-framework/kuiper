@@ -13,10 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\web\security;
 
-use BadMethodCallException;
-use GuzzleHttp\Psr7\ServerRequest;
-use InvalidArgumentException;
-use kuiper\swoole\http\ServerRequestHolder;
+use kuiper\web\http\ServerRequestHolder;
 use kuiper\web\session\EphemeralSession;
 use kuiper\web\session\FlashInterface;
 use kuiper\web\session\SessionFlash;
@@ -66,16 +63,16 @@ class SecurityContext
         if (null === $request) {
             $request = ServerRequestHolder::getRequest();
             if (null === $request) {
-                if (!class_exists(ServerRequest::class)) {
-                    throw new InvalidArgumentException('guzzlehttp/psr7 is required');
+                if (!class_exists(\GuzzleHttp\Psr7\ServerRequest::class)) {
+                    throw new \InvalidArgumentException('guzzlehttp/psr7 is required');
                 }
-                $request = new ServerRequest('GET', '/');
+                $request = new \GuzzleHttp\Psr7\ServerRequest('GET', '/');
                 ServerRequestHolder::setRequest($request);
             }
         }
 
         $session = $request->getAttribute(static::SESSION);
-        if (null === $session) {
+        if (!$session instanceof SessionInterface) {
             $session = new EphemeralSession();
             $request = $request->withAttribute(static::SESSION, $session);
             ServerRequestHolder::setRequest($request);
@@ -96,10 +93,9 @@ class SecurityContext
             }
         }
         $session = $request->getAttribute(static::SESSION);
-        if (null === $session) {
+        if (!$session instanceof SessionInterface) {
             return null;
         }
-        /** @var AuthInterface $auth */
         $auth = self::createComponent(AuthInterface::class, $session);
 
         return $auth->isAuthorized() ? $auth->getIdentity() : null;
@@ -108,16 +104,24 @@ class SecurityContext
     public static function fromRequest(ServerRequestInterface $request): self
     {
         $session = $request->getAttribute(static::SESSION);
-        if (null === $session) {
-            throw new BadMethodCallException('SessionMiddleware not enabled');
+        if (!$session instanceof SessionInterface) {
+            throw new \BadMethodCallException('SessionMiddleware not enabled');
         }
 
-        return self::createComponent(__CLASS__, $session);
+        return self::createComponent(self::class, $session);
     }
 
-    private static function createComponent(string $component, SessionInterface $session): mixed
+    /**
+     * @template T of object
+     *
+     * @param class-string<T> $component
+     *
+     * @return T
+     */
+    private static function createComponent(string $component, SessionInterface $session): object
     {
-        $class = self::$COMPONENTS[$component];
+        /** @var class-string<T> $class */
+        $class = self::$COMPONENTS[$component] ?? $component;
 
         return new $class($session);
     }

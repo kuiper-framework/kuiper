@@ -13,9 +13,11 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker\exception;
 
-use Exception;
 use kuiper\resilience\core\ResilienceException;
 
-class CallNotPermittedException extends Exception implements ResilienceException
+/**
+ * 熔断器拒绝调用时抛出的异常.
+ */
+class CallNotPermittedException extends \Exception implements ResilienceException
 {
 }

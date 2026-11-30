@@ -15,7 +15,6 @@ declare(strict_types=1);
 
 namespace kuiper\db;
 
-use BadMethodCallException;
 use kuiper\db\constants\ErrorCode;
 use kuiper\db\event\ConnectedEvent;
 use kuiper\db\event\DisconnectedEvent;
@@ -27,11 +26,8 @@ use kuiper\event\EventDispatcherAwareInterface;
 use kuiper\event\EventDispatcherAwareTrait;
 use kuiper\event\NullEventDispatcher;
 use PDO;
-use PDOException;
-use PDOStatement;
-use Stringable;
 
-class Connection extends PDO implements ConnectionInterface, EventDispatcherAwareInterface, Stringable
+class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwareInterface, \Stringable
 {
     use EventDispatcherAwareTrait;
 
@@ -43,16 +39,16 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
     /**
      * The attributes for a lazy connection.
      *
-     * @var array
+     * @var array<mixed>
      */
     protected array $attributes = [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
     ];
 
     /**
      * The PDO connection itself.
      */
-    protected ?PDO $pdo = null;
+    protected ?\PDO $pdo = null;
 
     protected bool $longRunning = true;
 
@@ -69,11 +65,11 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
     /**
      * Constructor connection.
      *
-     * @param string      $dsn        The data source name for a lazy PDO connection,
-     * @param string|null $username   the username for a lazy connection
-     * @param string|null $password   the password for a lazy connection
-     * @param array       $options    driver-specific options for a lazy connection
-     * @param array       $attributes attributes to set after a lazy connection
+     * @param string       $dsn        The data source name for a lazy PDO connection,
+     * @param string|null  $username   the username for a lazy connection
+     * @param string|null  $password   the password for a lazy connection
+     * @param array<mixed> $options    driver-specific options for a lazy connection
+     * @param array<mixed> $attributes attributes to set after a lazy connection
      *
      * @see http://php.net/manual/en/pdo.construct.php
      *
@@ -85,8 +81,8 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
         private readonly ?string $username = null,
         private readonly ?string $password = null,
         private readonly array $options = [],
-        array $attributes = [])
-    {
+        array $attributes = [],
+    ) {
         $this->attributes = array_replace($this->attributes, $attributes);
         $this->setEventDispatcher(new NullEventDispatcher());
     }
@@ -94,7 +90,16 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
     /**
      * {@inheritdoc}
      */
-    public function connect(): void
+    private function requirePdo(): \PDO
+    {
+        if (null === $this->pdo) {
+            throw new \RuntimeException('Database connection is not established');
+        }
+
+        return $this->pdo;
+    }
+
+    public function connectToDatabase(): void
     {
         // don't connect twice
         if (null !== $this->pdo) {
@@ -105,7 +110,7 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
             $this->disconnect();
         }
 
-        $this->pdo = new PDO($this->dsn, $this->username, $this->password, $this->options);
+        $this->pdo = new \PDO($this->dsn, $this->username, $this->password, $this->options);
         $this->uniqueId = self::$GID++;
 
         // set attributes
@@ -148,7 +153,7 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
     public function reconnect(): void
     {
         $this->disconnect();
-        $this->connect();
+        $this->connectToDatabase();
     }
 
     /**
@@ -157,7 +162,7 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
     public function setAttribute($attribute, $value): bool
     {
         if (null !== $this->pdo) {
-            return $this->pdo->setAttribute($attribute, $value);
+            return $this->requirePdo()->setAttribute($attribute, $value);
         }
 
         $this->attributes[$attribute] = $value;
@@ -170,19 +175,19 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
      */
     public function getAttribute(int $attribute): mixed
     {
-        $this->connect();
+        $this->connectToDatabase();
 
-        return $this->pdo->getAttribute($attribute);
+        return $this->requirePdo()->getAttribute($attribute);
     }
 
     /**
      * {@inheritdoc}
      */
-    public function getPdo(): PDO
+    public function getPdo(): \PDO
     {
-        $this->connect();
+        $this->connectToDatabase();
 
-        return $this->pdo;
+        return $this->requirePdo();
     }
 
     /**
@@ -190,36 +195,38 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
      */
     public function errorCode(): string
     {
-        $this->connect();
+        $this->connectToDatabase();
 
-        return $this->pdo->errorCode();
+        return $this->requirePdo()->errorCode() ?? '';
     }
 
     /**
      * {@inheritdoc}
+     *
+     * @return array<mixed>
      */
     public function errorInfo(): array
     {
-        $this->connect();
+        $this->connectToDatabase();
 
-        return $this->pdo->errorInfo();
+        return $this->requirePdo()->errorInfo();
     }
 
     /**
      * {@inheritdoc}
      */
-    public function quote($value, $parameter_type = PDO::PARAM_STR): string
+    public function quote($value, $parameter_type = \PDO::PARAM_STR): string
     {
-        $this->connect();
+        $this->connectToDatabase();
 
         // non-array quoting
         if (!is_array($value)) {
-            return $this->pdo->quote((string) $value, $parameter_type);
+            return $this->requirePdo()->quote((string) $value, $parameter_type);
         }
 
         // quote array values, not keys, then combine with commas
         foreach ($value as $k => $v) {
-            $value[$k] = $this->pdo->quote((string) $v, $parameter_type);
+            $value[$k] = $this->requirePdo()->quote((string) $v, $parameter_type);
         }
 
         return implode(', ', $value);
@@ -230,14 +237,14 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
      */
     public function exec($statement): int
     {
-        $this->connect();
+        $this->connectToDatabase();
         $this->beforeQuery();
         try {
-            $affectedRows = @$this->pdo->exec($statement);
-        } catch (PDOException $e) {
+            $affectedRows = @$this->requirePdo()->exec($statement);
+        } catch (\PDOException $e) {
             if (ErrorCode::isRetryable($e)) {
                 $this->reconnect();
-                $affectedRows = $this->pdo->exec($statement);
+                $affectedRows = $this->requirePdo()->exec($statement);
             } else {
                 throw $e;
             }
@@ -249,10 +256,13 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
 
     /**
      * {@inheritdoc}
+     *
+     * @param string $statement
+     * @param int    $mode
      */
-    public function query($statement, $mode = PDO::ATTR_DEFAULT_FETCH_MODE, ...$fetch_mode_args): PDOStatement|false
+    public function query($statement, $mode = \PDO::ATTR_DEFAULT_FETCH_MODE, ...$fetch_mode_args): \PDOStatement|false
     {
-        $this->connect();
+        $this->connectToDatabase();
 
         // remove empty constructor params list if it exists
         $args = func_get_args();
@@ -260,30 +270,38 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
             unset($args[3]);
         }
 
+        $queryArgs = array_values($args);
+        $query = array_shift($queryArgs);
+        if (!is_string($query)) {
+            $query = '';
+        }
+
         $this->beforeQuery();
         try {
-            $sth = @call_user_func_array([$this->pdo, 'query'], $args);
-        } catch (PDOException $e) {
+            $sth = @$this->requirePdo()->query($query, ...$queryArgs);
+        } catch (\PDOException $e) {
             if (ErrorCode::isRetryable($e)) {
                 $this->reconnect();
-                $sth = call_user_func_array([$this->pdo, 'query'], $args);
+                $sth = $this->requirePdo()->query($query, ...$queryArgs);
             } else {
                 throw $e;
             }
         }
         $this->dispatch(new SqlQueriedEvent($this, $statement, $args));
 
-        return $sth;
+        return $sth instanceof \PDOStatement ? $sth : false;
     }
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $options
      */
-    public function prepare(string $query, array $options = []): PDOStatement|false
+    public function prepare(string $query, array $options = []): \PDOStatement|false
     {
-        $this->connect();
+        $this->connectToDatabase();
         $this->beforeQuery();
-        $sth = $this->pdo->prepare($query, $options);
+        $sth = $this->requirePdo()->prepare($query, $options);
         $this->dispatch(new SqlPreparedEvent($this, $query));
 
         return $sth;
@@ -295,10 +313,10 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
     public function lastInsertId(?string $name = null): string|false
     {
         if (null === $this->pdo) {
-            throw new BadMethodCallException('Cannot call lastInsertId without insert');
+            throw new \BadMethodCallException('Cannot call lastInsertId without insert');
         }
 
-        return $this->pdo->lastInsertId($name);
+        return $this->requirePdo()->lastInsertId($name);
     }
 
     /**
@@ -306,8 +324,8 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
      */
     public function beginTransaction(): bool
     {
-        $this->connect();
-        $result = $this->pdo->beginTransaction();
+        $this->connectToDatabase();
+        $result = $this->requirePdo()->beginTransaction();
         $this->inTransaction = true;
 
         return $result;
@@ -318,9 +336,9 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
      */
     public function inTransaction(): bool
     {
-        $this->connect();
+        $this->connectToDatabase();
 
-        return $this->pdo->inTransaction();
+        return $this->requirePdo()->inTransaction();
     }
 
     /**
@@ -328,9 +346,9 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
      */
     public function commit(): bool
     {
-        $this->connect();
+        $this->connectToDatabase();
         try {
-            return $this->pdo->commit();
+            return $this->requirePdo()->commit();
         } finally {
             $this->inTransaction = false;
         }
@@ -341,9 +359,9 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
      */
     public function rollBack(): bool
     {
-        $this->connect();
+        $this->connectToDatabase();
         try {
-            return $this->pdo->rollBack();
+            return $this->requirePdo()->rollBack();
         } finally {
             $this->inTransaction = false;
         }
@@ -402,18 +420,20 @@ class Connection extends PDO implements ConnectionInterface, EventDispatcherAwar
 
     protected function dispatch(object $event): void
     {
-        $this->eventDispatcher->dispatch($event);
+        $this->eventDispatcher?->dispatch($event);
     }
 
     /**
      * {@inheritdoc}
+     *
+     * @return array<mixed>
      */
     public static function getAvailableDrivers(): array
     {
-        return PDO::getAvailableDrivers();
+        return \PDO::getAvailableDrivers();
     }
 
-    public static function isRetryableError(PDOException $e): bool
+    public static function isRetryableError(\PDOException $e): bool
     {
         return isset($e->errorInfo[1])
             && in_array($e->errorInfo[1], [ErrorCode::CR_SERVER_LOST, ErrorCode::CR_SERVER_GONE_ERROR], true);

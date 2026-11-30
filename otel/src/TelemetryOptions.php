@@ -1,0 +1,294 @@
+<?php
+
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+declare(strict_types=1);
+
+namespace kuiper\otel;
+
+/**
+ * OTel 配置值对象.
+ *
+ * 从 `application.otel` 配置节解析，构造时完成全部校验，
+ * 之后是不可变数据（所有属性 readonly）。非法配置直接抛出可读异常。
+ */
+final class TelemetryOptions
+{
+    /** 目前仅支持 OTLP over HTTP/protobuf（不依赖 ext-grpc） */
+    public const PROTOCOL_HTTP_PROTOBUF = 'http/protobuf';
+
+    /**
+     * @param array<string, string> $headers OTLP 导出附带的 HTTP 头
+     */
+    private function __construct(
+        private readonly bool $enabled,
+        private readonly string $serviceName,
+        private readonly ?string $serviceVersion,
+        private readonly string $endpoint,
+        private readonly string $protocol,
+        private readonly array $headers,
+        private readonly int $timeoutMs,
+        private readonly bool $tracesEnabled,
+        private readonly bool $metricsEnabled,
+        private readonly float $samplerArg,
+        private readonly int $metricExportIntervalMs,
+        private readonly bool $dbEnabled,
+        private readonly bool $redisEnabled,
+        private readonly bool $httpServerEnabled,
+        private readonly bool $httpClientEnabled,
+        private readonly bool $rpcEnabled,
+    ) {
+    }
+
+    /**
+     * @param array<mixed> $config `application.otel` 配置节
+     */
+    public static function fromConfig(array $config): self
+    {
+        $enabled = self::boolValue($config['enabled'] ?? null, false);
+        $serviceName = self::stringValue($config['service_name'] ?? null);
+
+        if ($enabled && null === $serviceName) {
+            throw new OtelException('启用 OTel 必须配置 service_name（环境变量 OTEL_SERVICE_NAME）');
+        }
+
+        $exporter = self::section($config, 'exporter');
+        $endpoint = self::stringValue($exporter['endpoint'] ?? null) ?? 'http://127.0.0.1:4318';
+        if (false === filter_var($endpoint, FILTER_VALIDATE_URL)) {
+            throw new OtelException(sprintf('OTLP endpoint 非法: "%s"（环境变量 OTEL_EXPORTER_OTLP_ENDPOINT）', $endpoint));
+        }
+
+        $protocol = self::stringValue($exporter['protocol'] ?? null) ?? self::PROTOCOL_HTTP_PROTOBUF;
+        if (self::PROTOCOL_HTTP_PROTOBUF !== $protocol) {
+            throw new OtelException(sprintf('OTLP 协议仅支持 "%s"，当前值: "%s"（环境变量 OTEL_EXPORTER_OTLP_PROTOCOL）', self::PROTOCOL_HTTP_PROTOBUF, $protocol));
+        }
+
+        $traces = self::section($config, 'traces');
+        $samplerArg = self::floatValue($traces['sampler_arg'] ?? null, 1.0);
+        if ($samplerArg < 0.0 || $samplerArg > 1.0) {
+            throw new OtelException(sprintf('采样率 sampler_arg 必须在 0.0 到 1.0 之间，当前值: %f（环境变量 OTEL_SAMPLER_ARG）', $samplerArg));
+        }
+
+        $metrics = self::section($config, 'metrics');
+        $exportIntervalMs = self::intValue($metrics['export_interval_ms'] ?? null, 60000);
+        if ($exportIntervalMs <= 0) {
+            throw new OtelException(sprintf('指标导出间隔 export_interval_ms 必须大于 0，当前值: %d（环境变量 OTEL_METRIC_EXPORT_INTERVAL_MS）', $exportIntervalMs));
+        }
+        $instrumentation = self::section($config, 'instrumentation');
+
+        return new self(
+            enabled: $enabled,
+            serviceName: $serviceName ?? 'unknown_service',
+            serviceVersion: self::stringValue($config['service_version'] ?? null),
+            endpoint: $endpoint,
+            protocol: $protocol,
+            headers: self::parseHeaders($exporter['headers'] ?? null),
+            timeoutMs: self::intValue($exporter['timeout'] ?? null, 10000),
+            tracesEnabled: self::boolValue($traces['enabled'] ?? null, true),
+            metricsEnabled: self::boolValue($metrics['enabled'] ?? null, true),
+            samplerArg: $samplerArg,
+            metricExportIntervalMs: $exportIntervalMs,
+            dbEnabled: self::boolValue($instrumentation['db'] ?? null, true),
+            redisEnabled: self::boolValue($instrumentation['redis'] ?? null, true),
+            httpServerEnabled: self::boolValue($instrumentation['http_server'] ?? null, true),
+            httpClientEnabled: self::boolValue($instrumentation['http_client'] ?? null, true),
+            rpcEnabled: self::boolValue($instrumentation['rpc'] ?? null, true),
+        );
+    }
+
+    /**
+     * 未启用 OTel 时使用的空配置.
+     */
+    public static function disabled(): self
+    {
+        return self::fromConfig(['enabled' => false]);
+    }
+
+    public function isEnabled(): bool
+    {
+        return $this->enabled;
+    }
+
+    public function getServiceName(): string
+    {
+        return $this->serviceName;
+    }
+
+    public function getServiceVersion(): ?string
+    {
+        return $this->serviceVersion;
+    }
+
+    public function getEndpoint(): string
+    {
+        return $this->endpoint;
+    }
+
+    public function getProtocol(): string
+    {
+        return $this->protocol;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function getHeaders(): array
+    {
+        return $this->headers;
+    }
+
+    public function getTimeoutMs(): int
+    {
+        return $this->timeoutMs;
+    }
+
+    public function isTracesEnabled(): bool
+    {
+        return $this->tracesEnabled;
+    }
+
+    public function isMetricsEnabled(): bool
+    {
+        return $this->metricsEnabled;
+    }
+
+    public function getSamplerArg(): float
+    {
+        return $this->samplerArg;
+    }
+
+    public function getMetricExportIntervalMs(): int
+    {
+        return $this->metricExportIntervalMs;
+    }
+
+    public function isDbEnabled(): bool
+    {
+        return $this->dbEnabled;
+    }
+
+    public function isRedisEnabled(): bool
+    {
+        return $this->redisEnabled;
+    }
+
+    public function isHttpServerEnabled(): bool
+    {
+        return $this->httpServerEnabled;
+    }
+
+    public function isHttpClientEnabled(): bool
+    {
+        return $this->httpClientEnabled;
+    }
+
+    public function isRpcEnabled(): bool
+    {
+        return $this->rpcEnabled;
+    }
+
+    /**
+     * @param array<mixed> $config
+     *
+     * @return array<mixed> 配置节；不是数组时返回空数组
+     */
+    private static function section(array $config, string $name): array
+    {
+        $section = $config[$name] ?? null;
+
+        return is_array($section) ? $section : [];
+    }
+
+    private static function boolValue(mixed $value, bool $default): bool
+    {
+        if (null === $value) {
+            return $default;
+        }
+        if (is_bool($value)) {
+            return $value;
+        }
+        if (is_int($value)) {
+            return 0 !== $value;
+        }
+        if (is_string($value)) {
+            return 'true' === strtolower($value) || '1' === $value;
+        }
+
+        return $default;
+    }
+
+    private static function stringValue(mixed $value): ?string
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+        $trimmed = trim($value);
+
+        return '' === $trimmed ? null : $trimmed;
+    }
+
+    private static function intValue(mixed $value, int $default): int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+        if (is_string($value) && preg_match('/^\d+$/', trim($value))) {
+            return (int) trim($value);
+        }
+        if (is_float($value)) {
+            return (int) $value;
+        }
+
+        return $default;
+    }
+
+    private static function floatValue(mixed $value, float $default): float
+    {
+        if (is_int($value) || is_float($value)) {
+            return (float) $value;
+        }
+        if (is_string($value) && is_numeric(trim($value))) {
+            return (float) trim($value);
+        }
+
+        return $default;
+    }
+
+    /**
+     * 解析 `key1=value1,key2=value2` 格式的 OTLP 头（与 OTel 规范的
+     * OTEL_EXPORTER_OTLP_HEADERS 一致）.
+     *
+     * @return array<string, string>
+     */
+    private static function parseHeaders(mixed $value): array
+    {
+        $headers = [];
+        if (is_array($value)) {
+            foreach ($value as $key => $item) {
+                if (is_string($key) && is_string($item) && '' !== $key) {
+                    $headers[$key] = $item;
+                }
+            }
+
+            return $headers;
+        }
+        if (!is_string($value) || '' === trim($value)) {
+            return $headers;
+        }
+        foreach (explode(',', $value) as $pair) {
+            $parts = explode('=', $pair, 2);
+            if (2 === count($parts) && '' !== trim($parts[0])) {
+                $headers[trim($parts[0])] = trim($parts[1]);
+            }
+        }
+
+        return $headers;
+    }
+}

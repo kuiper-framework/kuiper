@@ -13,9 +13,9 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker;
 
-use Exception;
 use kuiper\event\EventDispatcherAwareInterface;
 use kuiper\event\EventDispatcherAwareTrait;
+use kuiper\event\NullEventDispatcher;
 use kuiper\resilience\circuitbreaker\event\CircuitBreakerOnError;
 use kuiper\resilience\circuitbreaker\event\CircuitBreakerOnIgnoredError;
 use kuiper\resilience\circuitbreaker\event\CircuitBreakerOnStateTransition;
@@ -28,6 +28,9 @@ use kuiper\resilience\core\CounterFactory;
 use kuiper\resilience\core\MetricsFactory;
 use Psr\EventDispatcher\EventDispatcherInterface;
 
+/**
+ * 熔断器实现.
+ */
 class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterface
 {
     use EventDispatcherAwareTrait;
@@ -49,8 +52,8 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
         private readonly Clock $clock,
         private readonly StateStore $stateStore,
         private readonly CounterFactory $counterFactory,
-        MetricsFactory $metricsFactory)
-    {
+        MetricsFactory $metricsFactory,
+    ) {
         $metrics = $metricsFactory->create($name, $config->getSlidingWindowType(), $config->getSlidingWindowSize());
         $this->metrics = new CircuitBreakerMetricsImpl(
             $counterFactory->create($name.self::NOT_PERMITTED_CALLS),
@@ -59,7 +62,7 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
         );
         $halfStateMetrics = $metricsFactory->create($name.'.half_state', SlideWindowType::COUNT_BASED, $config->getPermittedNumberOfCallsInHalfOpenState());
         $this->halfStateMetrics = new CircuitBreakerMetricsImpl(
-            $this->counterFactory->create($this->name.self::NOT_PERMITTED_CALLS),
+            $counterFactory->create($name.self::NOT_PERMITTED_CALLS),
             $halfStateMetrics,
             $config
         );
@@ -73,17 +76,17 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
      */
     public function decorate(callable $call): callable
     {
-        return function () use ($call) {
+        return function (mixed ...$args) use ($call) {
             $this->reset();
             $this->state->acquirePermission();
             $start = $this->getCurrentTimestamp();
             try {
-                $result = call_user_func_array($call, func_get_args());
+                $result = $call(...$args);
                 $duration = $this->getCurrentTimestamp() - $start;
                 $this->onResult($duration, $result);
 
                 return $result;
-            } catch (Exception $exception) {
+            } catch (\Exception $exception) {
                 $duration = $this->getCurrentTimestamp() - $start;
                 $this->onError($duration, $exception);
                 throw $exception;
@@ -91,22 +94,35 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
         };
     }
 
-    public function onError(int $duration, Exception $exception, bool $shouldNotIgnore = false): void
+    /**
+     * 记录一次异常.
+     *
+     * @param int        $duration        本次调用耗时（毫秒）
+     * @param \Exception $exception       捕获到的异常
+     * @param bool       $shouldNotIgnore 是否忽略配置中的忽略规则
+     */
+    public function onError(int $duration, \Exception $exception, bool $shouldNotIgnore = false): void
     {
         if ($shouldNotIgnore) {
-            $this->eventDispatcher->dispatch(new CircuitBreakerOnError($this, $duration, $exception));
+            $this->dispatch(new CircuitBreakerOnError($this, $duration, $exception));
             $this->state->onError($duration, $exception);
         } elseif ($this->config->shouldIgnoreException($exception)) {
             $this->state->releasePermission();
-            $this->eventDispatcher->dispatch(new CircuitBreakerOnIgnoredError($this, $duration, $exception));
+            $this->dispatch(new CircuitBreakerOnIgnoredError($this, $duration, $exception));
         } elseif ($this->config->isFailureException($exception)) {
-            $this->eventDispatcher->dispatch(new CircuitBreakerOnError($this, $duration, $exception));
+            $this->dispatch(new CircuitBreakerOnError($this, $duration, $exception));
             $this->state->onError($duration, $exception);
         } else {
             $this->onSuccess($duration);
         }
     }
 
+    /**
+     * 记录一次正常返回的调用.
+     *
+     * @param int   $duration 本次调用耗时（毫秒）
+     * @param mixed $result   调用返回值
+     */
     public function onResult(int $duration, mixed $result): void
     {
         if ($this->config->isFailureResult($result)) {
@@ -116,6 +132,9 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
         }
     }
 
+    /**
+     * 从状态存储中恢复熔断器状态.
+     */
     public function reset(): void
     {
         $state = $this->stateStore->getState($this->name);
@@ -148,17 +167,26 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
         }
     }
 
+    /**
+     * 记录一次成功调用.
+     */
     public function onSuccess(int $duration): void
     {
-        $this->eventDispatcher->dispatch(new CircuitBreakerOnSuccess($this, $duration));
+        $this->dispatch(new CircuitBreakerOnSuccess($this, $duration));
         $this->state->onSuccess($duration);
     }
 
+    /**
+     * 尝试获取调用许可.
+     */
     public function tryAcquirePermission(): bool
     {
         return $this->state->tryAcquirePermission();
     }
 
+    /**
+     * 当前时间戳（毫秒）.
+     */
     public function getCurrentTimestamp(): int
     {
         return $this->clock->getTimeInMillis();
@@ -167,7 +195,7 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
     /**
      * {@inheritDoc}
      */
-    public function call(callable $call, ...$args): mixed
+    public function call(callable $call, mixed ...$args): mixed
     {
         return $this->decorate($call)(...$args);
     }
@@ -180,8 +208,15 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
         return $this->metrics;
     }
 
+    /**
+     * 事件分发器，未设置时使用空实现.
+     */
     public function getEventDispatcher(): EventDispatcherInterface
     {
+        if (null === $this->eventDispatcher) {
+            $this->eventDispatcher = new NullEventDispatcher();
+        }
+
         return $this->eventDispatcher;
     }
 
@@ -205,7 +240,21 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
         return $this->name;
     }
 
-    private function stateTransition(State $newState, callable $newStateGenerator): void
+    /**
+     * 触发事件.
+     */
+    private function dispatch(object $event): void
+    {
+        $this->getEventDispatcher()->dispatch($event);
+    }
+
+    /**
+     * 执行状态转换.
+     *
+     * @param State                                              $newState          目标状态
+     * @param \Closure(CircuitBreakerState): CircuitBreakerState $newStateGenerator 目标状态的构造闭包
+     */
+    private function stateTransition(State $newState, \Closure $newStateGenerator): void
     {
         $currentState = $this->state->getState();
         if (!$currentState->canTransitionTo($newState)) {
@@ -213,22 +262,27 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
         }
         $this->state = $newStateGenerator($this->state);
         $this->stateStore->setState($this->name, $this->state->getState());
-        $this->eventDispatcher->dispatch(new CircuitBreakerOnStateTransition($this, $currentState, $newState));
+        $this->dispatch(new CircuitBreakerOnStateTransition($this, $currentState, $newState));
     }
 
+    /**
+     * 转入 OPEN 状态.
+     */
     public function transitionToOpenState(): void
     {
-        $this->stateTransition(State::OPEN, function (CircuitBreakerState $currentState): OpenState {
+        $this->stateTransition(State::OPEN, function (CircuitBreakerState $currentState): CircuitBreakerState {
             $currentTimestamp = $this->getCurrentTimestamp();
-            $this->counterFactory->create($this->name.'.open_at')->set($currentTimestamp);
 
             return new OpenState($this, $currentState->attempts() + 1, $currentTimestamp);
         });
     }
 
+    /**
+     * 转入 HALF_OPEN 状态.
+     */
     public function transitionToHalfOpen(): void
     {
-        $this->stateTransition(State::HALF_OPEN, function (CircuitBreakerState $currentState): HalfOpenState {
+        $this->stateTransition(State::HALF_OPEN, function (CircuitBreakerState $currentState): CircuitBreakerState {
             $this->halfStateMetrics->reset();
             $this->resetPermittedNumberOfCallsInHalfOpenState();
 
@@ -236,25 +290,34 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
         });
     }
 
+    /**
+     * 转入 CLOSED 状态.
+     */
     public function transitionToCloseState(): void
     {
-        $this->stateTransition(State::CLOSED, function (CircuitBreakerState $currentState): ClosedState {
+        $this->stateTransition(State::CLOSED, function (CircuitBreakerState $currentState): CircuitBreakerState {
             $this->metrics->reset();
 
             return new ClosedState($this);
         });
     }
 
+    /**
+     * 转入 FORCED_OPEN 状态.
+     */
     public function transitionToForcedOpenState(): void
     {
-        $this->stateTransition(State::FORCED_OPEN, function (CircuitBreakerState $currentState): ForcedOpenState {
+        $this->stateTransition(State::FORCED_OPEN, function (CircuitBreakerState $currentState): CircuitBreakerState {
             return new ForcedOpenState($this, $currentState->attempts() + 1);
         });
     }
 
+    /**
+     * 转入 DISABLED 状态.
+     */
     public function transitionToDisabledState(): void
     {
-        $this->stateTransition(State::DISABLED, function (CircuitBreakerState $currentState): DisabledState {
+        $this->stateTransition(State::DISABLED, function (CircuitBreakerState $currentState): CircuitBreakerState {
             return new DisabledState();
         });
     }

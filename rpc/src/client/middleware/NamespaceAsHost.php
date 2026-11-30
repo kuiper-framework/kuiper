@@ -13,31 +13,16 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\client\middleware;
 
-use kuiper\rpc\MiddlewareInterface;
+use kuiper\rpc\message\RpcRequestInterface;
+use kuiper\rpc\message\RpcResponseInterface;
 use kuiper\rpc\RpcRequestHandlerInterface;
-use kuiper\rpc\RpcRequestInterface;
-use kuiper\rpc\RpcResponseInterface;
 
 class NamespaceAsHost implements MiddlewareInterface
 {
-    public function __construct(
-        private readonly ?int $port = null,
-        private readonly ?string $subDomain = null
-    ) {
-    }
-
     public function process(RpcRequestInterface $request, RpcRequestHandlerInterface $handler): RpcResponseInterface
     {
-        $uri = $request->getUri();
-        if ('' === $uri->getHost()) {
-            $host = $request->getRpcMethod()->getServiceLocator()->getNamespace();
-            $newUri = $uri->withHost($host.$this->subDomain);
-            if (isset($this->port)) {
-                $newUri = $newUri->withPort($this->port);
-            }
-
-            return $handler->handle($request->withUri($newUri));
-        }
+        $namespace = $request->getRpcMethod()->getServiceLocator()->getNamespace();
+        $request = $request->withAttribute('rpc.host', $namespace);
 
         return $handler->handle($request);
     }

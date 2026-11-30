@@ -1,7 +1,5 @@
 <?php
 
-/** @noinspection PhpComposerExtensionStubsInspection */
-
 /*
  * This file is part of the Kuiper package.
  *
@@ -16,97 +14,115 @@ declare(strict_types=1);
 namespace kuiper\rpc\transporter;
 
 use kuiper\rpc\exception\ConnectionException;
-use kuiper\rpc\exception\ErrorCode;
-use Psr\Http\Message\ResponseInterface;
-
-use function socket_close;
-use function socket_connect;
-use function socket_create;
-use function socket_read;
-use function socket_write;
+use kuiper\rpc\transporter\message\TcpTransportRequest;
+use kuiper\rpc\transporter\message\TcpTransportResponse;
+use kuiper\rpc\transporter\message\TransportRequestInterface;
+use kuiper\rpc\transporter\message\TransportResponseInterface;
 
 /**
- * Class SocketTcpTransporter.
+ * TCP transporter using native socket functions with 4-byte big-endian length prefix protocol.
+ *
+ * When used with PooledTransporter, connection pooling is handled entirely by the wrapper.
+ * This transporter focuses on wire protocol and delegates connection lifecycle to the pool.
  */
-class SocketTcpTransporter extends AbstractTcpTransporter
+class SocketTcpTransporter implements TransporterInterface
 {
-    protected const TAG = '['.__CLASS__.'] ';
+    public function __construct(
+        private readonly Endpoint $endpoint,
+    ) {
+    }
 
-    /**
-     * {@inheritdoc}
-     */
-    protected function createResource()
+    public function close(): void
     {
-        $socket = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+        // No persistent socket to close — connection lifecycle managed by pool or caller
+    }
 
-        if (false === $socket) {
-            $this->onConnectionError(ErrorCode::SOCKET_CREATE_FAILED);
+    public function send(TransportRequestInterface $request): TransportResponseInterface
+    {
+        if (!$request instanceof TcpTransportRequest) {
+            throw new \InvalidArgumentException('SocketTcpTransporter requires TcpTransportRequest');
         }
-        if (!socket_connect($socket, $this->getEndpoint()->getHost(), $this->getEndpoint()->getPort())) {
+
+        $socket = $this->connect();
+
+        try {
+            return $this->sendDirect($socket, $request);
+        } finally {
             socket_close($socket);
-            $this->onConnectionError(ErrorCode::SOCKET_CONNECT_FAILED);
-        }
-
-        return $socket;
-    }
-
-    /**
-     * {@inheritdoc}
-     */
-    protected function destroyResource(): void
-    {
-        socket_close($this->getResource());
-    }
-
-    /**
-     * {@inheritdoc}
-     */
-    protected function doSend(string $data): void
-    {
-        $socket = $this->getResource();
-        if (!socket_write($socket, $data, strlen($data))) {
-            $this->onConnectionError(ErrorCode::SOCKET_SEND_FAILED);
         }
     }
 
     /**
-     * @throws ConnectionException
+     * Send request using an already-established socket connection.
      */
-    public function recv(): ResponseInterface
+    public function sendDirect(mixed $socket, TransportRequestInterface $request): TransportResponseInterface
     {
-        $socket = $this->getResource();
-        $time = microtime(true);
-        $timeout = ($this->getEndpoint()->getReceiveTimeout() ?? 5.0) * 10000;
-        $responseLength = 0;
-        $response = null;
-        while (true) {
-            if (1000 * (microtime(true) - $time) > $timeout) {
-                $this->onConnectionError(ErrorCode::SOCKET_SELECT_TIMEOUT);
-            }
-            // 读取最多32M的数据
-            $data = socket_read($socket, 65536, PHP_BINARY_READ);
+        if (!$socket instanceof \Socket) {
+            throw new \InvalidArgumentException('Expected Socket connection');
+        }
+        $content = $request->getContent();
+        $packed = pack('N', strlen($content)).$content;
 
-            if (empty($data)) {
-                // 已经断开连接
-                $this->onConnectionError(ErrorCode::SOCKET_CLOSED);
-            }
-
-            // 第一个包
-            if (null === $response) {
-                $response = $data;
-                // 在这里从第一个包中获取总包长
-                $list = unpack('Nlen', substr($data, 0, 4));
-                $responseLength = $list['len'];
-            } else {
-                $response .= $data;
-            }
-
-            // check if all package is received
-            if (strlen($response) >= $responseLength) {
-                break;
-            }
+        if (!socket_write($socket, $packed, strlen($packed))) {
+            throw new ConnectionException($this, 'Failed to write to socket');
         }
 
-        return $this->createResponse($response);
+        $responseBody = $this->recvResponse($socket);
+
+        return new TcpTransportResponse($responseBody);
+    }
+
+    private function connect(): \Socket
+    {
+        $socket = @socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+        if (false === $socket) {
+            throw new ConnectionException($this, 'Failed to create socket');
+        }
+
+        try {
+            $timeout = $this->endpoint->getConnectTimeout() ?? 5.0;
+            socket_set_option($socket, SOL_SOCKET, SO_SNDTIMEO, ['sec' => (int) $timeout, 'usec' => (int) (($timeout - (int) $timeout) * 1000000)]);
+            socket_set_option($socket, SOL_SOCKET, SO_RCVTIMEO, ['sec' => (int) $timeout, 'usec' => (int) (($timeout - (int) $timeout) * 1000000)]);
+
+            if (!@socket_connect($socket, $this->endpoint->getHost(), $this->endpoint->getPort())) {
+                $error = socket_last_error($socket);
+                throw new ConnectionException($this, "Failed to connect to {$this->endpoint->getHost()}:{$this->endpoint->getPort()}, error code: {$error}");
+            }
+
+            return $socket;
+        } catch (\Throwable $e) {
+            socket_close($socket);
+            throw $e;
+        }
+    }
+
+    /**
+     * Receive response from socket: read 4-byte big-endian length, then body.
+     */
+    private function recvResponse(\Socket $socket): string
+    {
+        $header = @socket_read($socket, 4, PHP_BINARY_READ);
+        if (false === $header || strlen($header) < 4) {
+            throw new ConnectionException($this, 'Failed to read response length header');
+        }
+
+        $lengthData = unpack('Nlen', $header);
+        if (!is_array($lengthData) || !isset($lengthData['len'])) {
+            throw new ConnectionException($this, 'Failed to parse response length header');
+        }
+        $length = is_numeric($lengthData['len']) ? (int) $lengthData['len'] : 0;
+
+        $response = '';
+        $remaining = $length;
+        while ($remaining > 0) {
+            $chunk = @socket_read($socket, min($remaining, 65536), PHP_BINARY_READ);
+            if (false === $chunk || '' === $chunk) {
+                throw new ConnectionException($this, 'Connection closed while reading response body');
+            }
+            $response .= $chunk;
+            $remaining -= strlen($chunk);
+        }
+
+        return $response;
     }
 }

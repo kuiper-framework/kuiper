@@ -13,70 +13,102 @@ declare(strict_types=1);
 
 namespace kuiper\di;
 
-use kuiper\di\attribute\ComponentScan;
-use kuiper\reflection\ReflectionNamespaceFactoryInterface;
-use ReflectionClass;
+use Composer\Autoload\ClassLoader;
+use kuiper\reflection\ReflectionClassInterface;
+use kuiper\reflection\ReflectionNamespace;
+use Psr\Cache\CacheItemPoolInterface;
+use Psr\Log\LoggerAwareInterface;
+use Psr\Log\LoggerAwareTrait;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+use Symfony\Component\Console\Attribute\AsCommand;
 
-class ComponentScanner implements ComponentScannerInterface
+class ComponentScanner implements LoggerAwareInterface
 {
-    /**
-     * @var array
-     */
-    private array $scannedNamespaces;
+    use LoggerAwareTrait;
 
     /**
-     * @var string[]
+     * @var array<mixed>
      */
-    private array $excludeNamespaces = [];
+    private static array $COMPONENT_ATTRIBUTES = [
+        attribute\Component::class,
+        AsCommand::class,
+    ];
 
+    /**
+     * @param string[] $namespacesToScan
+     * @param string[] $excludedNamespaces
+     */
     public function __construct(
-        private readonly ContainerBuilderInterface $containerBuilder,
-        private readonly ReflectionNamespaceFactoryInterface $reflectionNamespaceFactory)
-    {
+        private readonly ClassLoader $classLoader,
+        private readonly ComponentCollection $componentCollection,
+        private readonly ?CacheItemPoolInterface $cache = null,
+        ?LoggerInterface $logger = null,
+        private array $namespacesToScan = [],
+        private array $excludedNamespaces = [],
+    ) {
+        $this->logger = $logger ?? new NullLogger();
     }
 
-    public function exclude(string $namespace): void
+    public static function register(string $componentClass): void
     {
-        $this->excludeNamespaces[] = $namespace;
-    }
-
-    public function scan(array $namespaces): void
-    {
-        $namespaces = array_reverse($namespaces);
-        while (!empty($namespaces)) {
-            $namespace = array_pop($namespaces);
-            if (isset($this->scannedNamespaces[$namespace])) {
-                continue;
-            }
-            foreach ($this->reflectionNamespaceFactory->create($namespace)->getClasses() as $className) {
-                if ($this->isExcluded($className)) {
-                    continue;
-                }
-                $reflectionClass = new ReflectionClass($className);
-                foreach ($reflectionClass->getAttributes() as $reflectionAttribute) {
-                    if (is_a($reflectionAttribute->getName(), Component::class, true)) {
-                        $attribute = $reflectionAttribute->newInstance();
-                        $attribute->setTarget($reflectionClass);
-                        if ($attribute instanceof ContainerBuilderAwareInterface) {
-                            $attribute->setContainerBuilder($this->containerBuilder);
-                        }
-                        $attribute->handle();
-                    } elseif (ComponentScan::class === $reflectionAttribute->getName()) {
-                        $attribute = $reflectionAttribute->newInstance();
-                        foreach ($attribute->getBasePackages() ?? [$reflectionClass->getNamespaceName()] as $ns) {
-                            $namespaces[] = $ns;
-                        }
-                    }
-                }
-            }
-            $this->scannedNamespaces[$namespace] = true;
+        if (!in_array($componentClass, self::$COMPONENT_ATTRIBUTES, true)) {
+            self::$COMPONENT_ATTRIBUTES[] = $componentClass;
         }
     }
 
-    private function isExcluded(string $className): bool
+    public function scan(): void
     {
-        foreach ($this->excludeNamespaces as $excludeNamespace) {
-            if (str_starts_with($className, $excludeNamespace)) {
+        if (empty($this->namespacesToScan)) {
+            return;
+        }
+        $namespaces = array_reverse($this->namespacesToScan);
+        $this->logger?->debug('Scanning components in namespaces', ['namespaces' => $namespaces]);
+        $ns = new ReflectionNamespace($this->classLoader, $this->cache, logger: $this->logger);
+        $scannedCount = 0;
+        $registeredCount = 0;
+        foreach ($ns->getClasses($namespaces) as $className => $reflectionClass) {
+            ++$scannedCount;
+            if ($this->shouldIgnore($className)) {
+                $this->logger?->debug('Ignoring component', ['class' => $className]);
+                continue;
+            }
+            /** @var ReflectionClassInterface $reflectionClass */
+            $this->registerComponent($className, $reflectionClass);
+            ++$registeredCount;
+        }
+        $this->logger?->debug('Component scan completed', [
+            'scanned' => $scannedCount,
+            'registered' => $registeredCount,
+            'namespaces' => $namespaces,
+        ]);
+    }
+
+    /**
+     * @throws \RuntimeException if component registration fails
+     */
+    private function registerComponent(string $className, ReflectionClassInterface $reflectionClass): void
+    {
+        foreach (self::$COMPONENT_ATTRIBUTES as $attributeClass) {
+            if (!is_string($attributeClass) || !class_exists($attributeClass)) {
+                continue;
+            }
+
+            try {
+                foreach ($reflectionClass->getAttributes($attributeClass, \ReflectionAttribute::IS_INSTANCEOF) as $attribute) {
+                    $component = new Component($attribute->newInstance(), $reflectionClass);
+                    $this->componentCollection->addComponent($component);
+                }
+            } catch (\Throwable $e) {
+                throw new \RuntimeException(sprintf('Failed to register component %s with attribute %s: %s', $className, $attributeClass, $e->getMessage()), 0, $e);
+            }
+        }
+    }
+
+    private function shouldIgnore(string $className): bool
+    {
+        foreach ($this->excludedNamespaces as $excludedNamespace) {
+            if (str_starts_with($className, $excludedNamespace)) {
                 return true;
             }
         }

@@ -13,14 +13,10 @@ declare(strict_types=1);
 
 namespace kuiper\db\metadata;
 
-use InvalidArgumentException;
 use kuiper\db\attribute\Attribute;
 use kuiper\db\converter\AttributeConverterInterface;
 use kuiper\db\exception\MetaModelException;
 use kuiper\reflection\ReflectionTypeInterface;
-use ReflectionClass;
-use ReflectionException;
-use ReflectionProperty;
 
 class MetaModelProperty
 {
@@ -33,7 +29,10 @@ class MetaModelProperty
      */
     private array $children = [];
 
-    private ?ReflectionClass $modelClass = null;
+    /**
+     * @var \ReflectionClass<object>|null
+     */
+    private ?\ReflectionClass $modelClass = null;
 
     private readonly string $path;
 
@@ -43,18 +42,18 @@ class MetaModelProperty
     private readonly array $ancestors;
 
     /**
-     * @param ReflectionProperty      $property
+     * @param \ReflectionProperty     $property
      * @param ReflectionTypeInterface $type
      * @param MetaModelProperty|null  $parent
      * @param Attribute[]             $attributes
      *
-     * @throws MetaModelException|ReflectionException
+     * @throws MetaModelException|\ReflectionException
      */
     public function __construct(
-        private readonly ReflectionProperty $property,
+        private readonly \ReflectionProperty $property,
         private readonly ReflectionTypeInterface $type,
         private readonly ?MetaModelProperty $parent,
-        private readonly array $attributes
+        private readonly array $attributes,
     ) {
         $this->path = (null !== $parent ? $parent->getPath().self::PATH_SEPARATOR : '').$property->getName();
 
@@ -65,7 +64,9 @@ class MetaModelProperty
                 if (!$metaProperty->type->isClass()) {
                     throw new MetaModelException($metaProperty->type.' not class');
                 }
-                $metaProperty->modelClass = new ReflectionClass($metaProperty->type->getName());
+                /** @var class-string $modelClass */
+                $modelClass = $metaProperty->type->getName();
+                $metaProperty->modelClass = new \ReflectionClass($modelClass);
             }
             $ancestors[] = $metaProperty;
             $metaProperty = $metaProperty->parent;
@@ -108,6 +109,8 @@ class MetaModelProperty
 
     /**
      * @param mixed $propertyValue
+     *
+     * @return array<mixed>
      */
     public function getColumnValues(mixed $propertyValue): array
     {
@@ -119,10 +122,10 @@ class MetaModelProperty
             ];
         }
         if (!is_object($propertyValue)) {
-            throw new InvalidArgumentException("Expected {$this->getFullName()} type of {$this->type}, got ".gettype($propertyValue));
+            throw new \InvalidArgumentException("Expected {$this->getFullName()} type of {$this->type}, got ".gettype($propertyValue));
         }
         if ($this->type->isClass() && !is_a($propertyValue, $this->type->getName())) {
-            throw new InvalidArgumentException("Expected {$this->getFullName()} type of {$this->type}, got ".get_class($propertyValue));
+            throw new \InvalidArgumentException("Expected {$this->getFullName()} type of {$this->type}, got ".get_class($propertyValue));
         }
 
         return array_merge(...array_map(static function (MetaModelProperty $child) use ($propertyValue): array {
@@ -134,7 +137,7 @@ class MetaModelProperty
     {
         if (null !== $this->parent) {
             $value = $this->parent->getValue($entity);
-            if (!isset($value)) {
+            if (!is_object($value)) {
                 return null;
             }
             $entity = $value;
@@ -148,7 +151,10 @@ class MetaModelProperty
         $model = $entity;
         foreach ($this->ancestors as $path) {
             $propertyValue = $path->property->getValue($model);
-            if (!isset($propertyValue)) {
+            if (!is_object($propertyValue)) {
+                if (null === $path->modelClass) {
+                    throw new \RuntimeException('Model class is not resolved');
+                }
                 $propertyValue = $path->modelClass->newInstanceWithoutConstructor();
                 $path->property->setValue($model, $propertyValue);
             }
@@ -178,10 +184,15 @@ class MetaModelProperty
 
     public function hasAttribute(string $attributeName): bool
     {
+        /** @var class-string $attributeName */
+
         return null !== $this->getAttribute($attributeName);
     }
 
-    public function getEntityClass(): ReflectionClass
+    /**
+     * @return \ReflectionClass<object>
+     */
+    public function getEntityClass(): \ReflectionClass
     {
         return null !== $this->parent
             ? $this->parent->getEntityClass()
@@ -211,7 +222,7 @@ class MetaModelProperty
         return $this->children[$parts[0]]->getSubProperty($parts[1]);
     }
 
-    public function createColumn(string $columnName, ?AttributeConverterInterface $attributeConverter): void
+    public function createColumn(string $columnName, AttributeConverterInterface $attributeConverter): void
     {
         $this->column = new Column($columnName, $this, $attributeConverter);
     }

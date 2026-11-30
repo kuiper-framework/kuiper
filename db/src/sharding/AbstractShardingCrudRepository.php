@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\db\sharding;
 
-use InvalidArgumentException;
 use kuiper\db\AbstractCrudRepository;
 use kuiper\db\attribute\ShardKey;
 use kuiper\db\Criteria;
@@ -21,24 +20,24 @@ use kuiper\db\DateTimeFactoryInterface;
 use kuiper\db\exception\MetaModelException;
 use kuiper\db\metadata\MetaModelFactoryInterface;
 use kuiper\helper\Arrays;
-use PDO;
-use Psr\EventDispatcher\EventDispatcherInterface;
 use Webmozart\Assert\Assert;
 
 abstract class AbstractShardingCrudRepository extends AbstractCrudRepository
 {
     protected ClusterInterface $cluster;
 
+    /**
+     * @var array<int, string>
+     */
     protected array $shardKeys;
 
     public function __construct(
         ClusterInterface $cluster,
         MetaModelFactoryInterface $metaModelFactory,
         DateTimeFactoryInterface $dateTimeFactory,
-        EventDispatcherInterface $eventDispatcher)
-    {
+    ) {
         $this->cluster = $cluster;
-        parent::__construct($cluster, $metaModelFactory, $dateTimeFactory, $eventDispatcher);
+        parent::__construct($cluster, $metaModelFactory, $dateTimeFactory);
         foreach ($this->metaModel->getColumns() as $column) {
             if ($column->getProperty()->hasAttribute(ShardKey::class)) {
                 $this->shardKeys[] = $column->getName();
@@ -51,6 +50,10 @@ abstract class AbstractShardingCrudRepository extends AbstractCrudRepository
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<int, object> $entities
+     *
+     * @return array<mixed>
      */
     public function batchInsert(array $entities): array
     {
@@ -58,17 +61,21 @@ abstract class AbstractShardingCrudRepository extends AbstractCrudRepository
             return [];
         }
         $result = [];
-        foreach (Arrays::groupBy($entities, function ($entity): string {
+        foreach (Arrays::groupBy($entities, function (object $entity): string {
             return $this->getShardingId($entity);
         }) as $partEntities) {
             $result[] = parent::batchInsert($partEntities);
         }
 
-        return Arrays::flatten($result);
+        return $this->flattenGroups($result);
     }
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<int, object> $entities
+     *
+     * @return array<object>
      */
     public function batchUpdate(array $entities): array
     {
@@ -76,7 +83,7 @@ abstract class AbstractShardingCrudRepository extends AbstractCrudRepository
             return [];
         }
         $result = [];
-        foreach (Arrays::groupBy($entities, function ($entity): string {
+        foreach (Arrays::groupBy($entities, function (object $entity): string {
             return $this->getShardingId($entity);
         }) as $partEntities) {
             if (1 === count($partEntities)) {
@@ -90,7 +97,7 @@ abstract class AbstractShardingCrudRepository extends AbstractCrudRepository
             $result[] = $partEntities;
         }
 
-        return Arrays::flatten($result);
+        return $this->flattenGroups($result);
     }
 
     /**
@@ -102,14 +109,14 @@ abstract class AbstractShardingCrudRepository extends AbstractCrudRepository
 
         $criteria = $this->metaModel->getNaturalIdValues($example);
         if (!isset($criteria)) {
-            throw new InvalidArgumentException('Cannot extract unique constraint from input');
+            throw new \InvalidArgumentException('Cannot extract unique constraint from input');
         }
         /** @var StatementInterface $stmt */
         $stmt = $this->buildQueryStatement($criteria)->limit(1)
             ->offset(0);
         $stmt->shardBy($this->getShardFields($example));
-        $row = $this->doQuery($stmt)->fetch(PDO::FETCH_ASSOC);
-        if (!empty($row)) {
+        $row = $this->doQuery($stmt)->fetch(\PDO::FETCH_ASSOC);
+        if (is_array($row)) {
             return $this->metaModel->thaw($row);
         }
 
@@ -118,6 +125,10 @@ abstract class AbstractShardingCrudRepository extends AbstractCrudRepository
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<int, object> $examples
+     *
+     * @return array<object>
      */
     public function findAllByNaturalId(array $examples): array
     {
@@ -125,7 +136,7 @@ abstract class AbstractShardingCrudRepository extends AbstractCrudRepository
             return [];
         }
         $result = [];
-        foreach (Arrays::groupBy($examples, function ($entity): string {
+        foreach (Arrays::groupBy($examples, function (object $entity): string {
             return $this->getShardingId($entity);
         }) as $partEntities) {
             if (1 === count($partEntities)) {
@@ -136,10 +147,11 @@ abstract class AbstractShardingCrudRepository extends AbstractCrudRepository
             } else {
                 $values = [];
                 foreach ($partEntities as $example) {
-                    $criteria = $values[] = $this->metaModel->getNaturalIdValues($example);
-                    if (!isset($criteria)) {
-                        throw new InvalidArgumentException('Cannot extract unique constraint from input');
+                    $naturalIdValues = $this->metaModel->getNaturalIdValues($example);
+                    if (null === $naturalIdValues) {
+                        throw new \InvalidArgumentException('Cannot extract unique constraint from input');
                     }
+                    $values[] = $naturalIdValues;
                 }
                 $shardFields = $this->getShardFields($partEntities[0]);
                 // 不能直接使用 Criteria 对象，因为  criteria 对象会被 filterCriteria 进行值转换
@@ -157,7 +169,7 @@ abstract class AbstractShardingCrudRepository extends AbstractCrudRepository
             }
         }
 
-        return Arrays::flatten($result);
+        return $this->flattenGroups($result);
     }
 
     public function getShardingId(object $entity): string
@@ -201,10 +213,13 @@ abstract class AbstractShardingCrudRepository extends AbstractCrudRepository
 
         $missing = array_diff($this->shardKeys, array_keys($fields));
         if (!empty($missing)) {
-            throw new InvalidArgumentException(sprintf('Shard fields %s are required for table %s', json_encode($missing), $this->getTableName()));
+            throw new \InvalidArgumentException(sprintf('Shard fields %s are required for table %s', json_encode($missing), $this->getTableName()));
         }
     }
 
+    /**
+     * @return array<mixed>
+     */
     protected function getShardFields(object $entity): array
     {
         $this->checkEntityClassMatch($entity);
@@ -212,11 +227,35 @@ abstract class AbstractShardingCrudRepository extends AbstractCrudRepository
         foreach ($this->shardKeys as $field) {
             $value = $this->metaModel->getValue($entity, $field);
             if (!isset($value)) {
-                throw new InvalidArgumentException("sharding column $field cannot be null");
+                throw new \InvalidArgumentException("sharding column $field cannot be null");
             }
             $shard[$field] = $value;
         }
 
         return $shard;
+    }
+
+    /**
+     * 将按分片分组后的实体展开为一维数组.
+     *
+     * @param array<int, array<int, mixed>> $groups
+     *
+     * @return array<int, object>
+     */
+    private function flattenGroups(array $groups): array
+    {
+        $entities = [];
+        foreach ($groups as $group) {
+            if (!is_array($group)) {
+                continue;
+            }
+            foreach ($group as $entity) {
+                if (is_object($entity)) {
+                    $entities[] = $entity;
+                }
+            }
+        }
+
+        return $entities;
     }
 }

@@ -13,53 +13,41 @@ declare(strict_types=1);
 
 namespace kuiper\di;
 
+use DI\Definition\AutowireDefinition;
 use DI\Definition\Definition;
+use DI\Definition\ExtendsPreviousDefinition;
+use DI\Definition\ObjectDefinition;
 
-class ComponentDefinition implements Definition
+/**
+ * 组件类的定义.
+ *
+ * ComponentDefinitionSource 会为每个组件类注册一个空定义。为了支持构造器注入、
+ * #[Inject] 属性注入以及 LoggerAwareInterface 等 BeanAware 注入，这里让定义
+ * 继续向后查找 autowiring source 提供的完整定义并合并进来。
+ */
+class ComponentDefinition extends AutowireDefinition implements ExtendsPreviousDefinition
 {
-    public function __construct(private readonly Definition $definition, private readonly Component $component)
+    public function setExtendedDefinition(Definition $definition): void
     {
-    }
+        if (!$definition instanceof ObjectDefinition) {
+            return;
+        }
 
-    public function getComponent(): Component
-    {
-        return $this->component;
-    }
+        $constructorInjection = $definition->getConstructorInjection();
+        if (null !== $constructorInjection) {
+            $this->setConstructorInjection($constructorInjection);
+        }
 
-    public function getDefinition(): Definition
-    {
-        return $this->definition;
-    }
+        foreach ($definition->getPropertyInjections() as $propertyInjection) {
+            $this->addPropertyInjection($propertyInjection);
+        }
 
-    /**
-     * {@inheritdoc}
-     */
-    public function getName(): string
-    {
-        return $this->definition->getName();
-    }
+        foreach ($definition->getMethodInjections() as $methodInjection) {
+            $this->addMethodInjection($methodInjection);
+        }
 
-    /**
-     * {@inheritdoc}
-     */
-    public function setName(string $name): void
-    {
-        $this->definition->setName($name);
-    }
-
-    /**
-     * {@inheritdoc}
-     */
-    public function replaceNestedDefinitions(callable $replacer): void
-    {
-        $this->definition->replaceNestedDefinitions($replacer);
-    }
-
-    /**
-     * {@inheritdoc}
-     */
-    public function __toString(): string
-    {
-        return (string) $this->definition;
+        if ($definition->isLazy()) {
+            $this->setLazy(true);
+        }
     }
 }

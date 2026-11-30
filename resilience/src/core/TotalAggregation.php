@@ -13,8 +13,16 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
+/**
+ * 全窗口累计聚合.
+ */
 class TotalAggregation extends AbstractAggregation
 {
+    /**
+     * 把一个时间桶的统计量累加进来.
+     *
+     * @param EphemeralMeasure $bucket 时间桶
+     */
     public function aggregate(EphemeralMeasure $bucket): void
     {
         $this->totalDuration->increment($bucket->getTotalDuration());

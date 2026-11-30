@@ -14,16 +14,14 @@ declare(strict_types=1);
 namespace kuiper\db\sharding;
 
 use Aura\SqlQuery\QueryInterface;
-use InvalidArgumentException;
 use kuiper\db\constants\SqlState;
 use kuiper\db\event\ShardTableNotExistEvent;
-use PDOException;
 use Psr\EventDispatcher\EventDispatcherInterface;
 
 class Statement extends \kuiper\db\Statement implements StatementInterface
 {
     /**
-     * @var array
+     * @var array<mixed>
      */
     private array $shardBy = [];
 
@@ -37,8 +35,8 @@ class Statement extends \kuiper\db\Statement implements StatementInterface
         QueryInterface $query,
         private readonly string $baseTable,
         private readonly StrategyInterface $strategy,
-        EventDispatcherInterface $eventDispatcher)
-    {
+        EventDispatcherInterface $eventDispatcher,
+    ) {
         parent::__construct($cluster, $query, $eventDispatcher);
         $this->cluster = $cluster;
     }
@@ -65,11 +63,11 @@ class Statement extends \kuiper\db\Statement implements StatementInterface
     protected function setTable(): void
     {
         if (empty($this->shardBy)) {
-            throw new InvalidArgumentException('Sharding fields are empty');
+            throw new \InvalidArgumentException('Sharding fields are empty');
         }
         $connectionId = $this->strategy->getDb($this->shardBy);
         if ($this->cluster->hasConnection() && $connectionId !== $this->cluster->getConnectionId()) {
-            throw new InvalidArgumentException('connection not consist with previous');
+            throw new \InvalidArgumentException('connection not consist with previous');
         }
         $this->cluster->setConnectionId($connectionId);
         if (method_exists($this->getQuery(), 'resetTables')) {
@@ -81,7 +79,7 @@ class Statement extends \kuiper\db\Statement implements StatementInterface
     public function tableAlias(string $alias): static
     {
         if ($this->cluster->hasConnection()) {
-            throw new InvalidArgumentException('table alias must be set before shardBy');
+            throw new \InvalidArgumentException('table alias must be set before shardBy');
         }
         $this->setTableAlias($alias);
 
@@ -95,6 +93,8 @@ class Statement extends \kuiper\db\Statement implements StatementInterface
 
     /**
      * {@inheritDoc}
+     *
+     * @param array<mixed> $values
      */
     public function cols(array $values): static
     {
@@ -105,6 +105,8 @@ class Statement extends \kuiper\db\Statement implements StatementInterface
 
     /**
      * {@inheritDoc}
+     *
+     * @param array<mixed> $values
      */
     public function addRow(array $values = []): static
     {
@@ -117,6 +119,9 @@ class Statement extends \kuiper\db\Statement implements StatementInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param mixed $condition
+     * @param mixed ...$args
      */
     public function where($condition, ...$args): static
     {
@@ -134,7 +139,7 @@ class Statement extends \kuiper\db\Statement implements StatementInterface
     protected function getTableName(): string
     {
         if (empty($this->shardBy)) {
-            throw new InvalidArgumentException('Sharding fields are empty');
+            throw new \InvalidArgumentException('Sharding fields are empty');
         }
 
         return $this->strategy->getTable($this->shardBy, $this->baseTable);
@@ -147,7 +152,7 @@ class Statement extends \kuiper\db\Statement implements StatementInterface
         }
         try {
             return parent::doQuery();
-        } catch (PDOException $e) {
+        } catch (\PDOException $e) {
             if (SqlState::BAD_TABLE === $e->getCode()) {
                 /** @var ShardTableNotExistEvent $event */
                 $event = $this->getEventDispatcher()->dispatch(new ShardTableNotExistEvent($this, $this->getTableName()));

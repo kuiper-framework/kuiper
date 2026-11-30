@@ -13,15 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\di;
 
-interface DefinitionConfiguration extends ContainerBuilderAwareInterface
+interface DefinitionConfiguration
 {
-    public const HIGH_PRIORITY = 128;
-    public const LOW_PRIORITY = 1024;
-
     /**
      * Creates php-di definitions.
      *
-     * @return array
+     * @return array<mixed>
+     * @return array<mixed>
      */
     public function getDefinitions(): array;
 }

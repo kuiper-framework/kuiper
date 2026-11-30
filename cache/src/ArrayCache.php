@@ -23,25 +23,34 @@ class ArrayCache implements CacheInterface
     public const KEY_DATA = 0;
     public const KEY_EXPIRE = 1;
 
+    /**
+     * @var array<string, array{0: mixed, 1: int}>
+     */
     private array $values = [];
 
     /**
-     * @var callable
+     * @var callable|string
      */
-    private $timeFactory;
+    private readonly mixed $timeFactory;
 
     public function __construct(
         private readonly int $ttl = 60,
         private readonly int $capacity = 256,
         private readonly float $fillRate = 0.6,
-        callable|string $timeFactory = 'time')
-    {
+        callable|string $timeFactory = 'time',
+    ) {
         $this->timeFactory = $timeFactory;
     }
 
     private function currentTime(): int
     {
-        return call_user_func($this->timeFactory);
+        $factory = $this->timeFactory;
+        if (!is_callable($factory)) {
+            return time();
+        }
+        $now = $factory();
+
+        return is_int($now) ? $now : time();
     }
 
     protected function purge(): void
@@ -65,8 +74,11 @@ class ArrayCache implements CacheInterface
      */
     public function get($key, $default = null): mixed
     {
-        $result = $this->values[$key] ?? null;
-        if (isset($result) && $this->currentTime() < $result[self::KEY_EXPIRE]) {
+        if (!array_key_exists($key, $this->values)) {
+            return $default;
+        }
+        $result = $this->values[$key];
+        if ($this->currentTime() < $result[self::KEY_EXPIRE]) {
             return $result[self::KEY_DATA];
         }
 
@@ -80,7 +92,7 @@ class ArrayCache implements CacheInterface
     {
         $this->values[$key] = [
             self::KEY_DATA => $value,
-            self::KEY_EXPIRE => $this->currentTime() + ($ttl ?? $this->ttl),
+            self::KEY_EXPIRE => $this->currentTime() + $this->ttlSeconds($ttl),
         ];
         if (count($this->values) > $this->capacity) {
             $this->purge();
@@ -114,9 +126,27 @@ class ArrayCache implements CacheInterface
      */
     public function getMultiple($keys, $default = null): iterable
     {
+        // 批量获取优化：一次性检查所有键的过期时间，减少函数调用开销
+        $now = $this->currentTime();
         $values = [];
+
+        // 预先清理过期键（仅在需要时触发）
+        if (count($this->values) > $this->capacity) {
+            $this->purge();
+        }
+
         foreach ($keys as $key) {
-            $values[] = $this->get($key, $default);
+            if (!array_key_exists($key, $this->values)) {
+                $values[$key] = $default;
+                continue;
+            }
+
+            $result = $this->values[$key];
+            if ($now < $result[self::KEY_EXPIRE]) {
+                $values[$key] = $result[self::KEY_DATA];
+            } else {
+                $values[$key] = $default;
+            }
         }
 
         return $values;
@@ -124,11 +154,25 @@ class ArrayCache implements CacheInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param iterable<string, mixed> $values 键必须为字符串（与 PSR-16 键规范一致）
      */
     public function setMultiple($values, $ttl = null): bool
     {
+        // 批量设置优化：计算一次过期时间，批量写入后统一清理
+        $expire = $this->currentTime() + $this->ttlSeconds($ttl);
+        $count = count($this->values);
+
         foreach ($values as $key => $value) {
-            $this->set($key, $value, $ttl);
+            $this->values[$key] = [
+                self::KEY_DATA => $value,
+                self::KEY_EXPIRE => $expire,
+            ];
+        }
+
+        // 批量写入后仅清理一次
+        if (count($this->values) > $this->capacity) {
+            $this->purge();
         }
 
         return true;
@@ -139,8 +183,9 @@ class ArrayCache implements CacheInterface
      */
     public function deleteMultiple($keys): bool
     {
+        // 批量删除优化：一次性删除多个键，减少函数调用开销
         foreach ($keys as $key) {
-            $this->delete($key);
+            unset($this->values[$key]);
         }
 
         return true;
@@ -151,8 +196,20 @@ class ArrayCache implements CacheInterface
      */
     public function has($key): bool
     {
-        $result = $this->values[$key] ?? null;
+        if (!array_key_exists($key, $this->values)) {
+            return false;
+        }
+        $result = $this->values[$key];
 
-        return isset($result) && $this->currentTime() < $result[self::KEY_EXPIRE];
+        return $this->currentTime() < $result[self::KEY_EXPIRE];
+    }
+
+    private function ttlSeconds(\DateInterval|int|null $ttl): int
+    {
+        if ($ttl instanceof \DateInterval) {
+            return (new \DateTimeImmutable())->add($ttl)->getTimestamp() - time();
+        }
+
+        return $ttl ?? $this->ttl;
     }
 }

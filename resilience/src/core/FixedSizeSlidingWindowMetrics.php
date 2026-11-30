@@ -15,25 +15,38 @@ namespace kuiper\resilience\core;
 
 use kuiper\resilience\circuitbreaker\SlideWindowType;
 
+/**
+ * 计数型滑动窗口指标：只保留最近 N 次调用.
+ */
 class FixedSizeSlidingWindowMetrics implements Metrics
 {
+    /**
+     * 当前写入的分片下标.
+     */
     private int $headIndex = 0;
 
+    /**
+     * 全窗口累计聚合.
+     */
     private readonly TotalAggregation $totalAggregation;
 
     /**
-     * @var Measurement[]
+     * 各个分片的聚合.
+     *
+     * @var array<int, Measurement>
      */
     private array $measurements = [];
 
     /**
-     * FixedSizeSlidingWindowMetrics constructor.
+     * @param string         $name           指标名称
+     * @param int            $windowSize     窗口大小（调用次数）
+     * @param CounterFactory $counterFactory 计数器工厂
      */
     public function __construct(
         string $name,
         private readonly int $windowSize,
-        CounterFactory $counterFactory)
-    {
+        CounterFactory $counterFactory,
+    ) {
         foreach (range(0, $this->windowSize - 1) as $i) {
             $prefix = $name.'_'.$i;
             $this->measurements[] = new Measurement(

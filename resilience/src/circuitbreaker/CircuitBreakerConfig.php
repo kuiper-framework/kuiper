@@ -13,27 +13,35 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker;
 
-use Exception;
-
+/**
+ * 熔断器配置.
+ */
 class CircuitBreakerConfig
 {
     /**
-     * @var callable
+     * OPEN 状态下等待多久之后进入 HALF_OPEN 的回调.
      */
-    private $waitIntervalFunctionInOpenState;
-    /**
-     * @var callable|null
-     */
-    private $resultPredicate;
-    /**
-     * @var callable|null
-     */
-    private $ignoreExceptionPredicate;
-    /**
-     * @var callable|null
-     */
-    private $recordExceptionPredicate;
+    private readonly \Closure $waitIntervalFunctionInOpenState;
 
+    /**
+     * 判断返回结果是否视为失败的回调.
+     */
+    private readonly ?\Closure $resultPredicate;
+
+    /**
+     * 判断异常是否被忽略的回调.
+     */
+    private readonly ?\Closure $ignoreExceptionPredicate;
+
+    /**
+     * 判断异常是否记为失败的回调.
+     */
+    private readonly ?\Closure $recordExceptionPredicate;
+
+    /**
+     * @param string[] $ignoreExceptions 被忽略的异常类名列表
+     * @param string[] $recordExceptions 记为失败的异常类名列表
+     */
     public function __construct(
         private readonly float $failureRateThreshold,
         private readonly float $slowCallRateThreshold,
@@ -48,20 +56,18 @@ class CircuitBreakerConfig
         private readonly array $ignoreExceptions,
         ?callable $ignoreExceptionPredicate,
         private readonly array $recordExceptions,
-        ?callable $recordExceptionPredicate)
-    {
-        $this->waitIntervalFunctionInOpenState = $waitIntervalFunctionInOpenState;
-        $this->resultPredicate = $resultPredicate;
-        $this->ignoreExceptionPredicate = $ignoreExceptionPredicate;
-        $this->recordExceptionPredicate = $recordExceptionPredicate;
+        ?callable $recordExceptionPredicate,
+    ) {
+        $this->waitIntervalFunctionInOpenState = \Closure::fromCallable($waitIntervalFunctionInOpenState);
+        $this->resultPredicate = null === $resultPredicate ? null : \Closure::fromCallable($resultPredicate);
+        $this->ignoreExceptionPredicate = null === $ignoreExceptionPredicate ? null : \Closure::fromCallable($ignoreExceptionPredicate);
+        $this->recordExceptionPredicate = null === $recordExceptionPredicate ? null : \Closure::fromCallable($recordExceptionPredicate);
     }
 
     /**
-     * return true if the result should count as a failure.
+     * 返回 true 表示该结果应当计为失败.
      *
-     * @param mixed $result
-     *
-     * @return bool
+     * @param mixed $result 被保护调用的返回值
      */
     public function isFailureResult(mixed $result): bool
     {
@@ -69,40 +75,49 @@ class CircuitBreakerConfig
             return false;
         }
 
-        return call_user_func($this->resultPredicate, $result);
+        return (bool) ($this->resultPredicate)($result);
     }
 
-    public function shouldIgnoreException(Exception $exception): bool
+    /**
+     * 该异常是否被忽略，既不计入成功也不计入失败.
+     */
+    public function shouldIgnoreException(\Exception $exception): bool
     {
         foreach ($this->ignoreExceptions as $type) {
-            if ($exception instanceof $type) {
+            if (is_a($exception, $type)) {
                 return true;
             }
         }
         if (null !== $this->ignoreExceptionPredicate) {
-            return call_user_func($this->ignoreExceptionPredicate, $exception);
+            return (bool) ($this->ignoreExceptionPredicate)($exception);
         }
 
         return false;
     }
 
-    public function isFailureException(Exception $exception): bool
+    /**
+     * 该异常是否计为失败.
+     */
+    public function isFailureException(\Exception $exception): bool
     {
         foreach ($this->recordExceptions as $type) {
-            if ($exception instanceof $type) {
+            if (is_a($exception, $type)) {
                 return true;
             }
         }
         if (null !== $this->recordExceptionPredicate) {
-            return call_user_func($this->recordExceptionPredicate, $exception);
+            return (bool) ($this->recordExceptionPredicate)($exception);
         }
 
         return true;
     }
 
+    /**
+     * OPEN 状态下第 $attempts 次尝试需要等待的时长（毫秒）.
+     */
     public function getWaitIntervalInOpenState(int $attempts): int
     {
-        return call_user_func($this->waitIntervalFunctionInOpenState, $attempts);
+        return (int) ($this->waitIntervalFunctionInOpenState)($attempts);
     }
 
     public function getFailureRateThreshold(): float
@@ -145,12 +160,12 @@ class CircuitBreakerConfig
         return $this->minimumNumberOfCalls;
     }
 
-    public function getWaitIntervalFunctionInOpenState(): callable
+    public function getWaitIntervalFunctionInOpenState(): \Closure
     {
         return $this->waitIntervalFunctionInOpenState;
     }
 
-    public function getResultPredicate(): ?callable
+    public function getResultPredicate(): ?\Closure
     {
         return $this->resultPredicate;
     }
@@ -163,7 +178,7 @@ class CircuitBreakerConfig
         return $this->ignoreExceptions;
     }
 
-    public function getIgnoreExceptionPredicate(): ?callable
+    public function getIgnoreExceptionPredicate(): ?\Closure
     {
         return $this->ignoreExceptionPredicate;
     }
@@ -176,16 +191,22 @@ class CircuitBreakerConfig
         return $this->recordExceptions;
     }
 
-    public function getRecordExceptionPredicate(): ?callable
+    public function getRecordExceptionPredicate(): ?\Closure
     {
         return $this->recordExceptionPredicate;
     }
 
+    /**
+     * 创建一个配置构建器.
+     */
     public static function builder(?CircuitBreakerConfig $config = null): CircuitBreakerConfigBuilder
     {
         return new CircuitBreakerConfigBuilder($config);
     }
 
+    /**
+     * 默认配置.
+     */
     public static function ofDefaults(): CircuitBreakerConfig
     {
         static $default;

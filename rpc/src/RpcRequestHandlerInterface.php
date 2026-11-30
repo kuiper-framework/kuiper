@@ -13,6 +13,12 @@ declare(strict_types=1);
 
 namespace kuiper\rpc;
 
+use kuiper\rpc\message\RpcRequestInterface;
+use kuiper\rpc\message\RpcResponseInterface;
+
+/**
+ * 客户端和服务端共享的 RPC 请求处理器契约.
+ */
 interface RpcRequestHandlerInterface
 {
     public function handle(RpcRequestInterface $request): RpcResponseInterface;

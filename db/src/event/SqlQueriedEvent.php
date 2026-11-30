@@ -17,10 +17,14 @@ use kuiper\db\ConnectionInterface;
 
 class SqlQueriedEvent extends AbstractEvent
 {
-    public function __construct(ConnectionInterface $connection,
-                                private readonly string $sql,
-                                private readonly array $params)
-    {
+    /**
+     * @param array<mixed> $params
+     */
+    public function __construct(
+        ConnectionInterface $connection,
+        private readonly string $sql,
+        private readonly array $params,
+    ) {
         parent::__construct($connection);
     }
 
@@ -29,6 +33,9 @@ class SqlQueriedEvent extends AbstractEvent
         return $this->sql;
     }
 
+    /**
+     * @return array<mixed>
+     */
     public function getParams(): array
     {
         return $this->params;

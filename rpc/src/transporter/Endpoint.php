@@ -13,24 +13,33 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\transporter;
 
-use InvalidArgumentException;
-use kuiper\helper\Text;
-use kuiper\swoole\constants\ClientSettings;
-use Psr\Http\Message\UriInterface;
-
 final class Endpoint
 {
     /**
-     * Endpoint constructor.
+     * @param array<mixed> $options
      */
     public function __construct(
         private readonly string $protocol,
         private readonly string $host,
         private readonly int $port,
-        private readonly ?float $connectTimeout,
-        private readonly ?float $receiveTimeout,
-        private readonly array $options = [])
+        private readonly ?float $connectTimeout = null,
+        private readonly ?float $receiveTimeout = null,
+        private readonly array $options = [],
+        private readonly ?string $path = null,
+    ) {
+    }
+
+    /**
+     * HTTP 路径（如 `/rpc`）；TCP endpoint 没有路径.
+     */
+    public function getPath(): ?string
     {
+        return $this->path;
+    }
+
+    public function withPath(string $path): self
+    {
+        return new self($this->protocol, $this->host, $this->port, $this->connectTimeout, $this->receiveTimeout, $this->options, $path);
     }
 
     public function getProtocol(): string
@@ -48,36 +57,25 @@ final class Endpoint
         return $this->port;
     }
 
-    /**
-     * @return float|null
-     */
     public function getConnectTimeout(): ?float
     {
         return $this->connectTimeout;
     }
 
-    /**
-     * @return float|null
-     */
     public function getReceiveTimeout(): ?float
     {
         return $this->receiveTimeout;
     }
 
     /**
-     * @return array
+     * @return array<mixed>
      */
     public function getOptions(): array
     {
         return $this->options;
     }
 
-    /**
-     * @param string $name
-     *
-     * @return mixed
-     */
-    public function getOption(string $name)
+    public function getOption(string $name): mixed
     {
         return $this->options[$name] ?? null;
     }
@@ -87,40 +85,48 @@ final class Endpoint
         return $this->host.':'.$this->port;
     }
 
-    public function equals(Endpoint $other): bool
+    public function equals(self $other): bool
     {
         return $this->protocol === $other->protocol
             && $this->host === $other->host
             && $this->port === $other->port
             && $this->connectTimeout === $other->connectTimeout
             && $this->receiveTimeout === $other->receiveTimeout
-            && $this->options === $other->options;
+            && $this->options === $other->options
+            && $this->path === $other->path;
     }
 
     public function __toString(): string
     {
-        return sprintf('%s://%s:%d?%s',
+        $query = http_build_query($this->options);
+
+        return sprintf(
+            '%s://%s:%d%s%s',
             $this->protocol,
             $this->host,
             $this->port,
-            http_build_query(array_merge($this->options, array_filter([
-                ClientSettings::CONNECT_TIMEOUT => $this->connectTimeout,
-                ClientSettings::RECV_TIMEOUT => $this->receiveTimeout,
-            ])))
+            $this->path ?? '',
+            $query ? '?'.$query : ''
         );
     }
 
+    /**
+     * Parse a simple host:port address (always uses TCP protocol).
+     * Use this for raw TCP addresses like "127.0.0.1:8080".
+     *
+     * For full URIs with scheme and query parameters, use fromString().
+     */
     public static function fromAddress(string $address): self
     {
         if (!str_contains($address, ':')) {
-            throw new InvalidArgumentException("invalid server address '$address'");
+            throw new \InvalidArgumentException("invalid server address '$address'");
         }
         [$host, $port] = explode(':', $address);
 
-        return new self('tcp', $host, (int) $port, null, null);
+        return new self('tcp', $host, (int) $port);
     }
 
-    public static function fromString(string $uri): Endpoint
+    public static function fromString(string $uri): self
     {
         $parts = parse_url($uri);
         $options = [];
@@ -128,56 +134,19 @@ final class Endpoint
             parse_str($parts['query'], $options);
         }
 
-        return self::create($parts['scheme'] ?? '', $parts['host'] ?? '', $parts['port'] ?? 0, $options);
-    }
+        $scheme = $parts['scheme'] ?? '';
+        $host = $parts['host'] ?? '';
+        $port = $parts['port'] ?? 0;
 
-    /**
-     * @param UriInterface $uri
-     *
-     * @return Endpoint
-     */
-    public static function fromUri(UriInterface $uri): Endpoint
-    {
-        parse_str($uri->getQuery(), $options);
+        // Apply default ports for well-known protocols when port is not specified
+        if (0 === $port) {
+            $port = match ($scheme) {
+                'http' => 80,
+                'https' => 443,
+                default => 0,
+            };
+        }
 
-        return self::create($uri->getScheme(), $uri->getHost(), $uri->getPort() ?? 0, $options);
-    }
-
-    public static function removeTcpScheme(string $uri): string
-    {
-        return preg_replace('#^tcp://#', '//', $uri);
-    }
-
-    private static function create(string $schema, string $host, int $port, array $options): self
-    {
-        $connectTimeout = self::filterTimeout($options[ClientSettings::CONNECT_TIMEOUT] ?? $options['timeout'] ?? null);
-        $receiveTimeout = self::filterTimeout($options[ClientSettings::RECV_TIMEOUT] ?? $options['timeout'] ?? null);
-        unset($options[ClientSettings::CONNECT_TIMEOUT], $options[ClientSettings::RECV_TIMEOUT], $options['timeout']);
-
-        return new self(
-            $schema,
-            $host,
-            $port,
-            $connectTimeout,
-            $receiveTimeout,
-            $options
-        );
-    }
-
-    private static function filterTimeout(?string $timeout): ?float
-    {
-        return Text::isNotEmpty($timeout) ? (float) $timeout : null;
-    }
-
-    public function merge(Endpoint $endpoint): Endpoint
-    {
-        return new self(
-            '' !== $this->protocol ? $this->protocol : $endpoint->protocol,
-            '' !== $this->host ? $this->host : $endpoint->host,
-            $this->port > 0 ? $this->port : $endpoint->port,
-            $this->connectTimeout ?? $endpoint->connectTimeout,
-            $this->receiveTimeout ?? $endpoint->receiveTimeout,
-            array_merge($endpoint->options, $this->options)
-        );
+        return new self($scheme, $host, $port, null, null, $options, $parts['path'] ?? null);
     }
 }

@@ -1,20 +1,30 @@
-includes:
-  - phpstan-baseline.neon
-
 parameters:
-  level: 6
-  paths:
-    - .
-  excludePaths:
-    - vendor/*
-    - */vendor/*
-    - */tests/*
-    - cache/*
-    - scratch.php
-    - swoole/demo/*
-    - swoole/src/server/SwooleServer.php
-  checkMissingIterableValueType: false
-  checkGenericClassInNonGenericObjectType: false
-  treatPhpDocTypesAsCertain: false
-  ignoreErrors:
-    - '#Construct empty\(\) is not allowed#'
+    level: 9
+    paths:
+        - cache/src
+        - console/src
+        - db/src
+        - di/src
+        - event/src
+        - helper/src
+        - http-client/src
+        - logger/src
+        - otel/src
+        - reflection/src
+        - resilience/src
+        - rpc/src
+        - runtime/src
+        - serializer/src
+        - swoole/src
+        - web/src
+    excludePaths:
+        - vendor/*
+        - */vendor/*
+        - jsonrpc/*
+        - metrics/*
+        - tars/*
+        - tracing-client/*
+        - rpc-registry/*
+        - swoole/demo/*
+    treatPhpDocTypesAsCertain: false
+    reportUnmatchedIgnoredErrors: false

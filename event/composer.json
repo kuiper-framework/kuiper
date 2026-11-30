@@ -2,7 +2,6 @@
     "name": "kuiper/event",
     "type": "library",
     "description": "event helper",
-    "keywords": [],
     "license": "MIT",
     "authors": [
         {
@@ -11,8 +10,10 @@
         }
     ],
     "require": {
-        "php": ">=8.1",
-        "symfony/event-dispatcher": "^6.0"
+        "php": "^8.1",
+        "kuiper/di": "^0.9",
+        "kuiper/helper": "^0.9",
+        "kuiper/logger": "^0.9"
     },
     "autoload": {
         "psr-4": {
@@ -30,5 +31,6 @@
                 "kuiper\\event\\EventConfiguration"
             ]
         }
-    }
+    },
+    "keywords": []
 }

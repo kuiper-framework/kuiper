@@ -1,7 +1,5 @@
 <?php
 
-/** @noinspection PhpComposerExtensionStubsInspection */
-
 /*
  * This file is part of the Kuiper package.
  *
@@ -15,120 +13,56 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\transporter;
 
-use kuiper\reflection\ReflectionType;
-use kuiper\rpc\exception\ErrorCode;
-use kuiper\swoole\constants\ClientSettings;
-use Psr\Http\Message\ResponseInterface;
-use Swoole\Client;
+use kuiper\rpc\transporter\message\TcpTransportResponse;
+use kuiper\rpc\transporter\message\TransportRequestInterface;
+use kuiper\rpc\transporter\message\TransportResponseInterface;
 
-class SwooleTcpTransporter extends AbstractTcpTransporter
+class SwooleTcpTransporter implements TransporterInterface
 {
-    protected const TAG = '['.__CLASS__.'] ';
+    private ?\Swoole\Coroutine\Socket $socket = null;
 
-    /**
-     * @var array
-     */
-    protected array $options = [
-        ClientSettings::OPEN_LENGTH_CHECK => true,
-        ClientSettings::PACKAGE_LENGTH_TYPE => 'N',
-        ClientSettings::PACKAGE_LENGTH_OFFSET => 0,
-        ClientSettings::PACKAGE_BODY_OFFSET => 0,
-        ClientSettings::CONNECT_TIMEOUT => 5.0,
-        ClientSettings::RECV_TIMEOUT => 5.0,
-        ClientSettings::PACKAGE_MAX_LENGTH => 10485760,
-    ];
-
-    /**
-     * @var array
-     */
-    protected array $clientOptions = [];
-
-    public function setOptions(array $options): void
-    {
-        parent::setOptions($options);
-        foreach ($this->options as $name => $value) {
-            if (ClientSettings::has($name)) {
-                $this->clientOptions[$name] = ReflectionType::parse(ClientSettings::type($name))->sanitize($value);
-            }
-        }
+    public function __construct(
+        private readonly Endpoint $endpoint,
+    ) {
     }
 
-    protected function createSwooleClient(): object
+    public function close(): void
     {
-        return new Client(SWOOLE_SOCK_TCP);
+        $this->socket?->close();
     }
 
-    /**
-     * {@inheritdoc}
-     */
-    protected function createResource()
+    public function send(TransportRequestInterface $request): TransportResponseInterface
     {
-        $client = $this->createSwooleClient();
-        $client->set($this->clientOptions);
-
-        $isConnected = @$client->connect(
-            $this->getEndpoint()->getHost(),
-            $this->getEndpoint()->getPort(),
-            $this->getEndpoint()->getConnectTimeout() ?? $this->clientOptions[ClientSettings::CONNECT_TIMEOUT]
-        );
-        if (!$isConnected) {
-            if ($client->isConnected()) {
-                $client->close();
-            }
-            $this->onConnectionError(ErrorCode::SOCKET_CONNECT_FAILED);
+        if (!extension_loaded('swoole')) {
+            throw new \RuntimeException('Swoole extension is not loaded');
         }
 
-        return $client;
-    }
-
-    protected function destroyResource(): void
-    {
-        /** @var Client|null $client */
-        $client = $this->getResource();
-        if (null !== $client && $client->isConnected()) {
-            $client->close();
+        if (null === $this->socket) {
+            $timeout = $this->endpoint->getReceiveTimeout() ?? -1;
+            $this->socket = new \Swoole\Coroutine\Socket(
+                $this->endpoint->getHost(),
+                $this->endpoint->getPort(),
+                $timeout
+            );
         }
+
+        $this->socket->send($request->getContent());
+        $response = $this->socket->recv();
+
+        return new TcpTransportResponse(is_string($response) ? $response : '');
     }
 
     /**
-     * {@inheritDoc}
+     * Send request using an already-established socket connection.
      */
-    protected function doSend(string $data): void
+    public function sendDirect(mixed $connection, TransportRequestInterface $request): TransportResponseInterface
     {
-        /** @var Client $client */
-        $client = $this->getResource();
-        if (false === $client->send($data)) {
-            $this->onConnectionError(ErrorCode::SOCKET_CONNECT_FAILED);
+        if (!$connection instanceof \Swoole\Coroutine\Socket) {
+            throw new \InvalidArgumentException('Expected Swoole\\Coroutine\\Socket');
         }
-    }
+        $connection->send($request->getContent());
+        $response = $connection->recv();
 
-    /**
-     * @return string|false
-     */
-    protected function doRecv(float $timeout)
-    {
-        return $this->getResource()->recv();
-    }
-
-    public function recv(): ResponseInterface
-    {
-        $client = $this->getResource();
-        if (null === $client) {
-            $this->onConnectionError(ErrorCode::SOCKET_CLOSED);
-        }
-        $response = $this->doRecv($this->getEndpoint()->getReceiveTimeout() ?? $this->clientOptions[ClientSettings::RECV_TIMEOUT]);
-        if (is_string($response) && '' !== $response) {
-            return $this->createResponse($response);
-        }
-        if ('' === $response) {
-            $this->onConnectionError(ErrorCode::SOCKET_CLOSED);
-        } elseif (SOCKET_ETIMEDOUT === $client->errCode) {
-            $this->onConnectionError(ErrorCode::SOCKET_TIMEOUT);
-        } else {
-            $this->onConnectionError(ErrorCode::SOCKET_RECEIVE_FAILED,
-                isset($client->errCode) ? socket_strerror($client->errCode) : null);
-        }
-        /** @noinspection PhpUnreachableStatementInspection */
-        return $this->createResponse($response);
+        return new TcpTransportResponse(is_string($response) ? $response : '');
     }
 }

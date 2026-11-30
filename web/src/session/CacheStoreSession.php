@@ -16,7 +16,6 @@ namespace kuiper\web\session;
 use kuiper\web\http\ResponseHelper;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use SessionHandlerInterface;
 
 class CacheStoreSession implements SessionInterface
 {
@@ -24,18 +23,31 @@ class CacheStoreSession implements SessionInterface
 
     private ?string $sessionId = null;
 
-    private string|false|null $sessionDataRead = null;
+    /**
+     * @var array<mixed>
+     */
     private array $sessionData = [];
+    private ?string $originalDataHash = null;
 
     public function __construct(
-        private readonly SessionHandlerInterface $sessionHandler,
+        private readonly \SessionHandlerInterface $sessionHandler,
         private readonly ServerRequestInterface $request,
         private readonly string $cookieName,
         private readonly int $cookieLifetime,
-        private readonly bool $compatibleMode,
-        bool $autoStart)
-    {
+        bool $autoStart,
+        private readonly ?string $signingKey = null,
+        private readonly ?string $encryptionKey = null,
+    ) {
+        $this->validateKeys();
         $this->autoStart = $autoStart;
+
+        // 输出不安全模式警告
+        if (null === $this->signingKey && null === $this->encryptionKey) {
+            @trigger_error(
+                '会话数据未加密或签名，存在安全风险。建议在配置中提供 session_signing_key 或 session_encryption_key。',
+                E_USER_WARNING
+            );
+        }
     }
 
     /**
@@ -49,11 +61,13 @@ class CacheStoreSession implements SessionInterface
         $cookies = $this->request->getCookieParams();
         if (isset($cookies[$this->cookieName]) && $this->validateSessionId($cookies[$this->cookieName])) {
             $this->sessionId = $cookies[$this->cookieName];
-            $this->sessionDataRead = $this->sessionHandler->read($this->sessionId);
-            $this->sessionData = $this->decode($this->sessionDataRead);
+            $sessionDataRead = $this->sessionHandler->read($this->sessionId);
+            $this->sessionData = $this->decode(is_string($sessionDataRead) ? $sessionDataRead : '');
+            $this->originalDataHash = $this->calculateDataHash($this->sessionData);
         } else {
             $this->sessionId = null;
             $this->sessionData = [];
+            $this->originalDataHash = $this->calculateDataHash([]);
         }
 
         $this->started = true;
@@ -118,6 +132,9 @@ class CacheStoreSession implements SessionInterface
     {
         $this->checkStart();
         if (null === $this->sessionId) {
+            if (!$this->sessionHandler instanceof \SessionIdInterface) {
+                throw new \RuntimeException('Session handler must implement SessionIdInterface');
+            }
             $this->sessionId = $this->sessionHandler->create_sid();
         }
 
@@ -205,25 +222,92 @@ class CacheStoreSession implements SessionInterface
 
     protected function validateSessionId(string $sid): bool
     {
-        return (bool) preg_match('/^[0-9a-zA-Z]+$/', $sid);
+        // 验证长度和字符集 (PHP 默认 session.sid_length=40, hash_function=sha256)
+        $len = strlen($sid);
+        if ($len < 32 || $len > 128) {
+            return false;
+        }
+
+        // 允许字母、数字、连字符、下划线和逗号
+        return (bool) preg_match('/^[0-9a-zA-Z\-_,]+$/', $sid);
+    }
+
+    /**
+     * 验证密钥格式和长度.
+     */
+    private function validateKeys(): void
+    {
+        if (null !== $this->signingKey) {
+            // HMAC-SHA256 需要至少 32 字节密钥
+            if (strlen($this->signingKey) < 32) {
+                throw new \InvalidArgumentException('signingKey 必须至少 32 字节长度用于 HMAC-SHA256');
+            }
+        }
+
+        if (null !== $this->encryptionKey) {
+            // AES-256-GCM 需要正好 32 字节密钥
+            if (32 !== strlen($this->encryptionKey)) {
+                throw new \InvalidArgumentException('encryptionKey 必须正好 32 字节长度用于 AES-256-GCM');
+            }
+        }
     }
 
     /**
      * @param string $data
      *
-     * @return array
+     * @return array<mixed>
      */
     protected function decode($data): array
     {
-        if ($this->compatibleMode) {
-            $_SESSION = [];
-            session_decode($data);
+        if (empty($data)) {
+            return [];
+        }
 
-            return $_SESSION;
-        } else {
-            $sessionData = @unserialize($data, ['allowed_classes' => true]);
+        // 不安全模式：使用 unserialize（向后兼容）
+        if (null === $this->signingKey && null === $this->encryptionKey) {
+            $sessionData = @unserialize($data, [
+                'allowed_classes' => true,
+            ]);
 
             return !is_array($sessionData) ? [] : $sessionData;
+        }
+
+        // 安全模式：验证签名和/或解密
+        try {
+            $jsonData = $data;
+
+            // 提取签名并验证
+            if (null !== $this->signingKey) {
+                $separator = strpos($jsonData, ':');
+                if (false === $separator) {
+                    throw new \RuntimeException('无效的会话数据格式：缺少签名分隔符');
+                }
+
+                $signature = substr($jsonData, 0, $separator);
+                $jsonData = substr($jsonData, $separator + 1);
+
+                if (!$this->verifySignature($jsonData, $signature)) {
+                    throw new \RuntimeException('会话数据签名验证失败，数据可能被篡改');
+                }
+            }
+
+            // 解密数据
+            if (null !== $this->encryptionKey) {
+                $jsonData = $this->decryptData($jsonData);
+            }
+
+            // 解析 JSON
+            $sessionData = json_decode($jsonData, true, 512, JSON_THROW_ON_ERROR);
+
+            return !is_array($sessionData) ? [] : $sessionData;
+        } catch (\JsonException $e) {
+            error_log('会话数据解析失败: '.$e->getMessage());
+
+            return [];
+        } catch (\RuntimeException $e) {
+            error_log('会话数据验证失败: '.$e->getMessage());
+
+            return [];
         }
     }
 
@@ -232,13 +316,138 @@ class CacheStoreSession implements SessionInterface
      */
     protected function encode($session): string
     {
-        if ($this->compatibleMode) {
-            $_SESSION = $session;
+        // 有密钥时使用 JSON 序列化（更安全，支持子类）
+        if (null !== $this->signingKey || null !== $this->encryptionKey) {
+            $jsonData = json_encode($session, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
-            return session_encode();
-        } else {
-            return serialize($session);
+            if (null !== $this->encryptionKey) {
+                if (false === $jsonData) {
+                    throw new \RuntimeException('Failed to encode session data');
+                }
+                $jsonData = $this->encryptData($jsonData);
+            }
+
+            if (false === $jsonData) {
+                throw new \RuntimeException('Failed to encode session data');
+            }
+            if (null !== $this->signingKey) {
+                $signature = $this->generateSignature($jsonData);
+
+                // 格式: {signature}:{data}
+                return $signature.':'.$jsonData;
+            }
+
+            return $jsonData;
         }
+
+        // 无密钥时使用 serialize（向后兼容）
+        return serialize($session);
+    }
+
+    /**
+     * 生成 HMAC-SHA256 签名.
+     */
+    private function generateSignature(string $data): string
+    {
+        if (null === $this->signingKey) {
+            throw new \RuntimeException('signing key is not configured');
+        }
+
+        return hash_hmac('sha256', $data, $this->signingKey);
+    }
+
+    /**
+     * 验证 HMAC-SHA256 签名.
+     */
+    private function verifySignature(string $data, string $signature): bool
+    {
+        $expected = $this->generateSignature($data);
+
+        return hash_equals($expected, $signature);
+    }
+
+    /**
+     * 使用 AES-256-GCM 加密数据.
+     */
+    private function encryptData(string $data): string
+    {
+        $iv = random_bytes(12); // GCM 推荐的 IV 长度
+        $tag = '';
+
+        if (null === $this->encryptionKey) {
+            throw new \RuntimeException('会话加密密钥未配置');
+        }
+        $ciphertext = openssl_encrypt(
+            $data,
+            'aes-256-gcm',
+            $this->encryptionKey,
+            OPENSSL_RAW_DATA,
+            $iv,
+            $tag
+        );
+
+        if (false === $ciphertext) {
+            throw new \RuntimeException('会话数据加密失败');
+        }
+
+        // 格式: {base64(iv)}:{base64(tag)}:{base64(ciphertext)}
+        return base64_encode($iv).':'.base64_encode($tag).':'.base64_encode($ciphertext);
+    }
+
+    /**
+     * 使用 AES-256-GCM 解密数据.
+     */
+    private function decryptData(string $encryptedData): string
+    {
+        $iv = null;
+        $tag = null;
+        $ciphertext = null;
+        if (str_contains($encryptedData, ':')) {
+            $parts = explode(':', $encryptedData, 3);
+            if (3 !== count($parts)) {
+                throw new \RuntimeException('无效的加密数据格式');
+            }
+
+            [$ivBase64, $tagBase64, $ciphertextBase64] = $parts;
+            $iv = base64_decode($ivBase64, true);
+            $tag = base64_decode($tagBase64, true);
+            $ciphertext = base64_decode($ciphertextBase64, true);
+            if (false === $iv || false === $tag || false === $ciphertext) {
+                throw new \RuntimeException('会话数据 Base64 解码失败');
+            }
+        } else {
+            throw new \RuntimeException('无效的加密数据格式');
+        }
+
+        if (null === $this->encryptionKey) {
+            throw new \RuntimeException('会话加密密钥未配置');
+        }
+        $plaintext = openssl_decrypt(
+            $ciphertext,
+            'aes-256-gcm',
+            $this->encryptionKey,
+            OPENSSL_RAW_DATA,
+            $iv,
+            $tag
+        );
+
+        if (false === $plaintext) {
+            throw new \RuntimeException('会话数据解密失败');
+        }
+
+        return $plaintext;
+    }
+
+    /**
+     * 计算会话数据的哈希值，用于检测数据变化.
+     *
+     * 使用 serialize 确保相同数据结构总是产生相同哈希，不受数组键顺序影响
+     *
+     * @param array<mixed> $data
+     */
+    private function calculateDataHash(array $data): string
+    {
+        return hash('sha256', serialize($data));
     }
 
     /**
@@ -249,11 +458,11 @@ class CacheStoreSession implements SessionInterface
         $cookies = ResponseHelper::parseSetCookieHeader($response->getHeader('set-cookie'));
         if ($this->isStarted()) {
             $sid = $this->getId();
-            if (!empty($this->sessionData)) {
+            $currentHash = $this->calculateDataHash($this->sessionData);
+            if ($this->originalDataHash !== $currentHash) {
                 $sessionDataWrite = $this->encode($this->sessionData);
-                if ($this->sessionDataRead !== $sessionDataWrite) {
-                    $this->sessionHandler->write($sid, $sessionDataWrite);
-                }
+                $this->sessionHandler->write($sid, $sessionDataWrite);
+                $this->originalDataHash = $currentHash;
             }
             $attributes = ['Path' => ini_get('session.cookie_path')];
             $domain = ini_get('session.cookie_domain');
@@ -271,6 +480,15 @@ class CacheStoreSession implements SessionInterface
             if ($secure) {
                 $attributes['Secure'] = (bool) $secure;
             }
+            // 添加 SameSite 属性以防止 CSRF 攻击
+            $sameSite = ini_get('session.cookie_samesite');
+            if (!empty($sameSite) && 'none' !== strtolower($sameSite)) {
+                $attributes['SameSite'] = $sameSite;
+            } elseif (empty($sameSite)) {
+                // 默认使用 Lax 策略以平衡安全性和功能性
+                $attributes['SameSite'] = 'Lax';
+            }
+
             $cookies[$this->cookieName] = ResponseHelper::buildSetCookie($this->cookieName, $sid, $attributes);
 
             return ResponseHelper::setCookie($response, $cookies);

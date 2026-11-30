@@ -13,129 +13,90 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker;
 
+/**
+ * 熔断器配置构建器.
+ */
 class CircuitBreakerConfigBuilder
 {
     private const DEFAULT_WAIT_INTERVAL_IN_OPEN_STATE = 60000;
 
     /**
-     * Configures the failure rate threshold in percentage.
-     * When the failure rate is equal or greater than the threshold, the CircuitBreaker transitions
-     * to open and starts short-circuiting calls.
-     *
-     * @var float
+     * 失败率阈值（百分比）.
+     * 失败率大于等于该阈值时熔断器转入 OPEN 状态并开始短路请求.
      */
     private float $failureRateThreshold = 50.0;
+
     /**
-     * Configures a threshold in percentage.
-     * The CircuitBreaker considers a call as slow when the call duration is greater than slowCallDurationThreshold.
-     * When the percentage of slow calls is equal or greater the threshold, the CircuitBreaker transitions
-     * to open and starts short-circuiting calls.
-     *
-     * @var float
+     * 慢调用率阈值（百分比）.
+     * 慢调用率大于等于该阈值时熔断器转入 OPEN 状态并开始短路请求.
      */
     private float $slowCallRateThreshold = 100.0;
+
     /**
-     * Configures the duration threshold above which calls are considered as slow and increase the rate of slow calls.
-     *
-     * @var int
+     * 慢调用耗时阈值（毫秒）.
+     * 超过该耗时的调用被视为慢调用.
      */
     private int $slowCallDurationThreshold = 10000;
+
     /**
-     * Configures the number of permitted calls when the CircuitBreaker is half open.
-     *
-     * @var int
+     * HALF_OPEN 状态下允许通过的请求数量.
      */
     private int $permittedNumberOfCallsInHalfOpenState = 10;
+
     /**
-     * Configures a maximum wait duration which controls the longest amount of time a CircuitBreaker
-     * could stay in Half Open state, before it switches to open.
-     * Value 0 means Circuit Breaker would wait infinitely in HalfOpen State until all permitted calls have been completed.
-     *
-     * @var int
+     * HALF_OPEN 状态下最长停留时间（毫秒）.
+     * 0 表示无限等待，直到所有允许的调用完成.
      */
     private int $maxWaitDurationInHalfOpenState = 0;
 
     /**
-     * Configures the type of the sliding window which is used to record the outcome of calls when the CircuitBreaker is closed.
-     * If the sliding window is COUNT_BASED, the last slidingWindowSize calls are recorded and aggregated.
-     * If the sliding window is TIME_BASED, the calls of the last slidingWindowSize seconds recorded and aggregated.
-     *
-     * @var SlideWindowType|null
+     * CLOSED 状态下记录调用结果的滑动窗口类型.
      */
-    private ?SlideWindowType $slidingWindowType = null;
+    private SlideWindowType $slidingWindowType = SlideWindowType::COUNT_BASED;
 
     /**
-     * Configures the size of the sliding window which is used to record the outcome of calls when the CircuitBreaker is closed.
-     *
-     * @var int
+     * CLOSED 状态下记录调用结果的滑动窗口大小.
      */
     private int $slidingWindowSize = 100;
+
     /**
-     * Configures the minimum number of calls which are required (per sliding window period) before the CircuitBreaker
-     * can calculate the error rate or slow call rate.
-     * For example, if minimumNumberOfCalls is 10, then at least 10 calls must be recorded, before the failure rate
-     * can be calculated. If only 9 calls have been recorded the CircuitBreaker will not transition to open even if
-     * all 9 calls have failed.
-     *
-     * @var int
+     * 计算失败率与慢调用率之前所需的最小调用次数.
      */
     private int $minimumNumberOfCalls = 100;
 
     /**
-     * Configures an interval function which controls how long the CircuitBreaker should stay
-     * open, before it switches to half open. The default interval function returns a fixed wait
-     * duration of 60 seconds.
-     *
-     * @var callable
+     * OPEN 状态持续多久之后进入 HALF_OPEN 的回调.
      */
-    private $waitIntervalFunctionInOpenState;
+    private \Closure $waitIntervalFunctionInOpenState;
 
     /**
-     * Configures a Predicate which evaluates if the result of the protected function call
-     * should be recorded as a failure and thus increase the failure rate.
-     * The Predicate must return true if the result should count as a failure.
-     * The Predicate must return false, if the result should count
-     * as a success.
-     *
-     * @var callable|null
+     * 判断返回结果是否视为失败的回调.
      */
-    private $resultPredicate;
+    private ?\Closure $resultPredicate = null;
 
     /**
-     * Configures a list of error classes that are ignored and thus neither count as a failure
-     * nor success. Any exception matching or inheriting from one of the list will not count as
-     * a failure nor success, even if marked via {@link #recordExceptions(Class[])} or {@link * #recordException(Predicate)}.
+     * 被忽略的异常类名列表，这些异常既不计入成功也不计入失败.
      *
      * @var string[]
      */
     private array $ignoreExceptions = [];
 
     /**
-     * Configures a Predicate which evaluates if an exception should be ignored and neither
-     * count as a failure nor success. The Predicate must return true if the exception should be
-     * ignored. The Predicate must return false, if the exception should count as a failure.
-     *
-     * @var callable|null
+     * 判断异常是否被忽略的回调.
      */
-    private $ignoreExceptionPredicate;
+    private ?\Closure $ignoreExceptionPredicate = null;
 
     /**
-     * Configures a list of error classes that are recorded as a failure and thus increase the
-     * failure rate. Any exception matching or inheriting from one of the list should count as a
-     * failure, unless ignored via {@link ignoreExceptions()} or {@link ignoreException()}.
+     * 记为失败的异常类名列表.
      *
      * @var string[]
      */
     private array $recordExceptions = [];
 
     /**
-     * Configures a list of error classes that are recorded as a failure and thus increase the
-     * failure rate. Any exception matching or inheriting from one of the list should count as a
-     * failure, unless ignored via {@link ignoreExceptions()} or {@link ignoreException()}.
-     *
-     * @var callable|null
+     * 判断异常是否记为失败的回调.
      */
-    private $recordExceptionPredicate;
+    private ?\Closure $recordExceptionPredicate = null;
 
     /**
      * CircuitBreakerConfigBuilder constructor.
@@ -158,22 +119,15 @@ class CircuitBreakerConfigBuilder
             $this->recordExceptions = $config->getRecordExceptions();
             $this->recordExceptionPredicate = $config->getRecordExceptionPredicate();
         } else {
-            $this->slidingWindowType = SlideWindowType::COUNT_BASED;
             $this->setWaitIntervalInOpenState(self::DEFAULT_WAIT_INTERVAL_IN_OPEN_STATE);
         }
     }
 
-    /**
-     * @return float
-     */
     public function getFailureRateThreshold(): float
     {
         return $this->failureRateThreshold;
     }
 
-    /**
-     * @return CircuitBreakerConfigBuilder
-     */
     public function setFailureRateThreshold(float $failureRateThreshold): self
     {
         $this->failureRateThreshold = $failureRateThreshold;
@@ -181,19 +135,11 @@ class CircuitBreakerConfigBuilder
         return $this;
     }
 
-    /**
-     * @return float
-     */
     public function getSlowCallRateThreshold(): float
     {
         return $this->slowCallRateThreshold;
     }
 
-    /**
-     * @param float $slowCallRateThreshold
-     *
-     * @return CircuitBreakerConfigBuilder
-     */
     public function setSlowCallRateThreshold(float $slowCallRateThreshold): self
     {
         $this->slowCallRateThreshold = $slowCallRateThreshold;
@@ -206,7 +152,7 @@ class CircuitBreakerConfigBuilder
         return $this->slowCallDurationThreshold;
     }
 
-    public function setSlowCallDurationThreshold(int $slowCallDurationThreshold): CircuitBreakerConfigBuilder
+    public function setSlowCallDurationThreshold(int $slowCallDurationThreshold): self
     {
         $this->slowCallDurationThreshold = $slowCallDurationThreshold;
 
@@ -218,7 +164,7 @@ class CircuitBreakerConfigBuilder
         return $this->permittedNumberOfCallsInHalfOpenState;
     }
 
-    public function setPermittedNumberOfCallsInHalfOpenState(int $permittedNumberOfCallsInHalfOpenState): CircuitBreakerConfigBuilder
+    public function setPermittedNumberOfCallsInHalfOpenState(int $permittedNumberOfCallsInHalfOpenState): self
     {
         $this->permittedNumberOfCallsInHalfOpenState = $permittedNumberOfCallsInHalfOpenState;
 
@@ -230,7 +176,7 @@ class CircuitBreakerConfigBuilder
         return $this->maxWaitDurationInHalfOpenState;
     }
 
-    public function setMaxWaitDurationInHalfOpenState(int $maxWaitDurationInHalfOpenState): CircuitBreakerConfigBuilder
+    public function setMaxWaitDurationInHalfOpenState(int $maxWaitDurationInHalfOpenState): self
     {
         $this->maxWaitDurationInHalfOpenState = $maxWaitDurationInHalfOpenState;
 
@@ -242,7 +188,7 @@ class CircuitBreakerConfigBuilder
         return $this->slidingWindowType;
     }
 
-    public function setSlidingWindowType(SlideWindowType $slidingWindowType): CircuitBreakerConfigBuilder
+    public function setSlidingWindowType(SlideWindowType $slidingWindowType): self
     {
         $this->slidingWindowType = $slidingWindowType;
 
@@ -254,7 +200,7 @@ class CircuitBreakerConfigBuilder
         return $this->slidingWindowSize;
     }
 
-    public function setSlidingWindowSize(int $slidingWindowSize): CircuitBreakerConfigBuilder
+    public function setSlidingWindowSize(int $slidingWindowSize): self
     {
         $this->slidingWindowSize = $slidingWindowSize;
 
@@ -266,42 +212,49 @@ class CircuitBreakerConfigBuilder
         return $this->minimumNumberOfCalls;
     }
 
-    public function setMinimumNumberOfCalls(int $minimumNumberOfCalls): CircuitBreakerConfigBuilder
+    public function setMinimumNumberOfCalls(int $minimumNumberOfCalls): self
     {
         $this->minimumNumberOfCalls = $minimumNumberOfCalls;
 
         return $this;
     }
 
-    public function getWaitIntervalFunctionInOpenState(): callable
+    public function getWaitIntervalFunctionInOpenState(): \Closure
     {
         return $this->waitIntervalFunctionInOpenState;
     }
 
+    /**
+     * 设置 OPEN 状态的固定等待时长（毫秒）.
+     */
     public function setWaitIntervalInOpenState(int $interval): self
     {
-        $this->waitIntervalFunctionInOpenState = static function () use ($interval): int {
-            return $interval;
-        };
+        $this->waitIntervalFunctionInOpenState = static fn (int $attempts = 0): int => $interval;
 
         return $this;
     }
 
-    public function setWaitIntervalFunctionInOpenState(callable $waitIntervalFunctionInOpenState): CircuitBreakerConfigBuilder
+    /**
+     * 设置 OPEN 状态的等待时长回调，参数为已经尝试的次数.
+     */
+    public function setWaitIntervalFunctionInOpenState(callable $waitIntervalFunctionInOpenState): self
     {
-        $this->waitIntervalFunctionInOpenState = $waitIntervalFunctionInOpenState;
+        $this->waitIntervalFunctionInOpenState = \Closure::fromCallable($waitIntervalFunctionInOpenState);
 
         return $this;
     }
 
-    public function getResultPredicate(): ?callable
+    public function getResultPredicate(): ?\Closure
     {
         return $this->resultPredicate;
     }
 
-    public function setResultPredicate(callable $resultPredicate): CircuitBreakerConfigBuilder
+    /**
+     * 设置判断返回结果是否视为失败的回调.
+     */
+    public function setResultPredicate(callable $resultPredicate): self
     {
-        $this->resultPredicate = $resultPredicate;
+        $this->resultPredicate = \Closure::fromCallable($resultPredicate);
 
         return $this;
     }
@@ -317,21 +270,24 @@ class CircuitBreakerConfigBuilder
     /**
      * @param string[] $ignoreExceptions
      */
-    public function setIgnoreExceptions(array $ignoreExceptions): CircuitBreakerConfigBuilder
+    public function setIgnoreExceptions(array $ignoreExceptions): self
     {
-        $this->ignoreExceptions = $ignoreExceptions;
+        $this->ignoreExceptions = array_values(array_map(strval(...), $ignoreExceptions));
 
         return $this;
     }
 
-    public function getIgnoreExceptionPredicate(): ?callable
+    public function getIgnoreExceptionPredicate(): ?\Closure
     {
         return $this->ignoreExceptionPredicate;
     }
 
-    public function setIgnoreExceptionPredicate(callable $ignoreExceptionPredicate): CircuitBreakerConfigBuilder
+    /**
+     * 设置判断异常是否被忽略的回调.
+     */
+    public function setIgnoreExceptionPredicate(callable $ignoreExceptionPredicate): self
     {
-        $this->ignoreExceptionPredicate = $ignoreExceptionPredicate;
+        $this->ignoreExceptionPredicate = \Closure::fromCallable($ignoreExceptionPredicate);
 
         return $this;
     }
@@ -347,25 +303,31 @@ class CircuitBreakerConfigBuilder
     /**
      * @param string[] $recordExceptions
      */
-    public function setRecordExceptions(array $recordExceptions): CircuitBreakerConfigBuilder
+    public function setRecordExceptions(array $recordExceptions): self
     {
-        $this->recordExceptions = $recordExceptions;
+        $this->recordExceptions = array_values(array_map(strval(...), $recordExceptions));
 
         return $this;
     }
 
-    public function getRecordExceptionPredicate(): ?callable
+    public function getRecordExceptionPredicate(): ?\Closure
     {
         return $this->recordExceptionPredicate;
     }
 
-    public function setRecordExceptionPredicate(callable $recordExceptionPredicate): CircuitBreakerConfigBuilder
+    /**
+     * 设置判断异常是否记为失败的回调.
+     */
+    public function setRecordExceptionPredicate(callable $recordExceptionPredicate): self
     {
-        $this->recordExceptionPredicate = $recordExceptionPredicate;
+        $this->recordExceptionPredicate = \Closure::fromCallable($recordExceptionPredicate);
 
         return $this;
     }
 
+    /**
+     * 构建熔断器配置.
+     */
     public function build(): CircuitBreakerConfig
     {
         return new CircuitBreakerConfig(

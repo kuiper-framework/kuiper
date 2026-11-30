@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\serializer;
 
-use InvalidArgumentException;
 use kuiper\reflection\ReflectionTypeInterface;
 
 interface NormalizerInterface
@@ -21,7 +20,7 @@ interface NormalizerInterface
     /**
      * Normalizes the object into an array of scalars|arrays.
      *
-     * @param object|array $object
+     * @param mixed $object
      *
      * @return mixed
      *
@@ -33,13 +32,13 @@ interface NormalizerInterface
      * Turn data back into an object of the given class.
      *
      * @param mixed                          $data
-     * @param string|ReflectionTypeInterface $className
+     * @param string|ReflectionTypeInterface $dataType
      *
      * @return mixed
      *
-     * @throws InvalidArgumentException
+     * @throws \InvalidArgumentException
      * @throws exception\SerializeException
      * @throws exception\UnexpectedValueException
      */
-    public function denormalize(mixed $data, string|ReflectionTypeInterface $className): mixed;
+    public function denormalize(mixed $data, string|ReflectionTypeInterface $dataType): mixed;
 }

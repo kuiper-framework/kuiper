@@ -14,14 +14,13 @@ declare(strict_types=1);
 namespace kuiper\db;
 
 use Carbon\CarbonImmutable;
-use DateTimeInterface;
 
 class CarbonDateTimeFactory extends DateTimeFactory
 {
     /**
      * {@inheritdoc}
      */
-    public function stringToTime(string $timeString): ?DateTimeInterface
+    public function stringToTime(string $timeString): ?\DateTimeInterface
     {
         return CarbonImmutable::parse($timeString);
     }

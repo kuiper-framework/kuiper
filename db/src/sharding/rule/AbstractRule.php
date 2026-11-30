@@ -31,6 +31,8 @@ abstract class AbstractRule implements RuleInterface
 
     /**
      * {@inheritDoc}
+     *
+     * @param array<mixed> $fields
      */
     public function getPartition(array $fields): int|string
     {

@@ -13,28 +13,43 @@ declare(strict_types=1);
 
 namespace kuiper\db\metadata;
 
-use ReflectionClass;
-
 class NamingContext
 {
-    private ?ReflectionClass $entityClass = null;
+    /**
+     * @var \ReflectionClass<object>|null
+     */
+    private ?\ReflectionClass $entityClass = null;
 
     private ?string $annotationValue = null;
 
     private ?string $propertyName = null;
 
-    public function getEntityClass(): ReflectionClass
+    /**
+     * @return \ReflectionClass<object>
+     */
+    public function getEntityClass(): \ReflectionClass
     {
+        if (null === $this->entityClass) {
+            throw new \LogicException('entity class is not set');
+        }
+
         return $this->entityClass;
     }
 
-    public function setEntityClass(ReflectionClass $entityClass): void
+    /**
+     * @param \ReflectionClass<object> $entityClass
+     */
+    public function setEntityClass(\ReflectionClass $entityClass): void
     {
         $this->entityClass = $entityClass;
     }
 
     public function getEntityClassShortName(): string
     {
+        if (null === $this->entityClass) {
+            throw new \RuntimeException('Entity class is not set');
+        }
+
         return $this->entityClass->getShortName();
     }
 

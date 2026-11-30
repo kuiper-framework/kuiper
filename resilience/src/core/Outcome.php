@@ -13,10 +13,28 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
+/**
+ * 调用结果.
+ */
 enum Outcome
 {
+    /**
+     * 成功.
+     */
     case SUCCESS;
+
+    /**
+     * 失败.
+     */
     case ERROR;
+
+    /**
+     * 慢调用但成功.
+     */
     case SLOW_SUCCESS;
+
+    /**
+     * 慢调用且失败.
+     */
     case SLOW_ERROR;
 }

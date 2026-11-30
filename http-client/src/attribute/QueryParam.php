@@ -13,9 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\http\client\attribute;
 
-use Attribute;
-
-#[Attribute(Attribute::TARGET_PARAMETER)]
+#[\Attribute(\Attribute::TARGET_PARAMETER)]
 class QueryParam
 {
     public function __construct(private readonly ?string $name = null)

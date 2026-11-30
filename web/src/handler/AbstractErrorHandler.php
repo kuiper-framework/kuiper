@@ -18,14 +18,13 @@ use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Slim\Interfaces\ErrorHandlerInterface;
-use Throwable;
 
 abstract class AbstractErrorHandler implements ErrorHandlerInterface
 {
     public function __construct(
         private readonly ErrorHandlerInterface $defaultErrorHandler,
-        private readonly ResponseFactoryInterface $responseFactory)
-    {
+        private readonly ResponseFactoryInterface $responseFactory,
+    ) {
     }
 
     public function getDefaultErrorHandler(): ErrorHandlerInterface
@@ -40,16 +39,16 @@ abstract class AbstractErrorHandler implements ErrorHandlerInterface
 
     public function __invoke(
         ServerRequestInterface $request,
-        Throwable $exception,
+        \Throwable $exception,
         bool $displayErrorDetails,
         bool $logErrors,
-        bool $logErrorDetails): ResponseInterface
-    {
+        bool $logErrorDetails,
+    ): ResponseInterface {
         $contentType = ErrorHandler::determineContentType($request, [
-                MediaType::TEXT_HTML,
-                MediaType::APPLICATION_XML,
-                MediaType::APPLICATION_JSON,
-            ]) ?? MediaType::TEXT_HTML;
+            MediaType::TEXT_HTML,
+            MediaType::APPLICATION_XML,
+            MediaType::APPLICATION_JSON,
+        ]) ?? MediaType::TEXT_HTML;
 
         if (MediaType::TEXT_HTML === $contentType) {
             return $this->respondHtml($request, $exception, $displayErrorDetails);
@@ -58,11 +57,16 @@ abstract class AbstractErrorHandler implements ErrorHandlerInterface
         return $this->respondApi($request, $exception, $logErrors);
     }
 
-    protected function respondApi(ServerRequestInterface $request, Throwable $exception, bool $logErrors): ResponseInterface
+    protected function respondApi(ServerRequestInterface $request, \Throwable $exception, bool $logErrors): ResponseInterface
     {
         return $this->defaultErrorHandler->__invoke(
-            $request, $exception, false, $logErrors, true);
+            $request,
+            $exception,
+            false,
+            $logErrors,
+            true
+        );
     }
 
-    abstract protected function respondHtml(ServerRequestInterface $request, Throwable $exception, bool $displayErrorDetails): ResponseInterface;
+    abstract protected function respondHtml(ServerRequestInterface $request, \Throwable $exception, bool $displayErrorDetails): ResponseInterface;
 }

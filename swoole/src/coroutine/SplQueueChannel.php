@@ -13,18 +13,25 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\coroutine;
 
-use SplQueue;
-
 class SplQueueChannel implements ChannelInterface
 {
-    public function __construct(private readonly SplQueue $queue = new SplQueue())
+    /**
+     * @var \SplQueue<mixed>
+     */
+    private $queue;
+
+    /**
+     * SplQueueChannel constructor.
+     */
+    public function __construct()
     {
+        $this->queue = new \SplQueue();
     }
 
     /**
      * {@inheritdoc}
      */
-    public function push(mixed $data, float $timeout = null): bool
+    public function push($data, ?float $timeout = null): bool
     {
         $this->queue->push($data);
 
@@ -34,7 +41,7 @@ class SplQueueChannel implements ChannelInterface
     /**
      * {@inheritdoc}
      */
-    public function pop(float $timeout = null): mixed
+    public function pop(?float $timeout = null)
     {
         if (0 === $this->queue->count()) {
             return false;

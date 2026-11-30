@@ -13,30 +13,28 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker;
 
+/**
+ * 熔断器状态存储接口.
+ */
 interface StateStore
 {
     /**
-     * @param string $name
-     *
-     * @return State
+     * 读取指定熔断器的状态.
      */
     public function getState(string $name): State;
 
     /**
-     * @param string $name
-     * @param State  $state
+     * 写入指定熔断器的状态.
      */
     public function setState(string $name, State $state): void;
 
     /**
-     * @param string $name
-     *
-     * @return int
+     * 读取指定熔断器进入 OPEN 状态的时间戳（毫秒），未处于 OPEN 状态时返回 0.
      */
     public function getOpenAt(string $name): int;
 
     /**
-     * @param string $name
+     * 清除指定熔断器的状态.
      */
     public function clear(string $name): void;
 }

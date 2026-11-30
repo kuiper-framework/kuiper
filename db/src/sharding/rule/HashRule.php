@@ -13,10 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\db\sharding\rule;
 
-use InvalidArgumentException;
-
-use function is_numeric;
-
 class HashRule extends AbstractRule
 {
     public function __construct(string $field, private readonly int $bucket)
@@ -31,8 +27,8 @@ class HashRule extends AbstractRule
 
     protected function getPartitionFor(mixed $value): string|int
     {
-        if (!is_numeric($value) || $value != (int) $value) {
-            throw new InvalidArgumentException("Value of column '{$this->getField()}' must be an integer, Got $value");
+        if (!\is_numeric($value) || $value != (int) $value) {
+            throw new \InvalidArgumentException("Value of column '{$this->getField()}' must be an integer, Got ".get_debug_type($value));
         }
 
         return $value % $this->bucket;

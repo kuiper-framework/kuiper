@@ -1,73 +1,178 @@
 <?php
 
-/*
- * This file is part of the Kuiper package.
- *
- * (c) Ye Wenbin <wenbinye@gmail.com>
- *
- * For the full copyright and license information, please view the LICENSE
- * file that was distributed with this source code.
- */
-
 declare(strict_types=1);
 
-namespace kuiper\resilience\retry;
+namespace kuiper\resilience\tests\retry;
 
-use kuiper\event\InMemoryEventDispatcher;
 use kuiper\resilience\core\MockClock;
 use kuiper\resilience\core\SimpleCounterFactory;
-use kuiper\resilience\core\TryCall;
-use kuiper\resilience\retry\event\RetryOnError;
-use kuiper\resilience\retry\event\RetryOnRetry;
+use kuiper\resilience\retry\exception\MaxRetriesExceededException;
+use kuiper\resilience\retry\RetryConfig;
+use kuiper\resilience\retry\RetryImpl;
 use PHPUnit\Framework\TestCase;
 
 class RetryImplTest extends TestCase
 {
-    private InMemoryEventDispatcher $eventDispatcher;
-
-    private Retry $retry;
-
-    private RetryConfig $config;
-
-    private MockClock $clock;
-
-    protected function setUp(): void
+    public function testFirstSuccessWithoutRetry(): void
     {
-        $this->eventDispatcher = new InMemoryEventDispatcher();
-        $this->clock = new MockClock();
-        $this->config = RetryConfig::ofDefaults();
-        $this->retry = new RetryImpl('test', $this->config, $this->clock, new SimpleCounterFactory());
-        $this->retry->setEventDispatcher($this->eventDispatcher);
-    }
-
-    public function testNotRetry(): void
-    {
-        $call = static function () {
-        };
-        $this->retry->call($call);
-        $this->assertEquals(1, $this->retry->getMetrics()->getNumberOfSuccessfulCallsWithoutRetryAttempt());
-    }
-
-    public function testShouldReturnAfterThreeAttempts(): void
-    {
-        $time = $this->clock->getTimeInMillis();
+        $retry = $this->createRetry();
         $calls = 0;
-        $call = static function () use (&$calls) {
+
+        $result = $retry->call(static function () use (&$calls): string {
             ++$calls;
-            throw new \RuntimeException('error');
-        };
-        $result = TryCall::call([$this->retry, 'call'], $call);
-        $this->assertTrue($result->isFailure());
-        $this->assertInstanceOf(\RuntimeException::class, $result->getException());
-        $events = $this->eventDispatcher->getEvents();
-        $this->assertEquals([
-            RetryOnRetry::class,
-            RetryOnRetry::class,
-            RetryOnError::class,
-        ], array_map('get_class', $events));
-        $this->assertEquals(1, $this->retry->getMetrics()->getNumberOfFailedCallsWithRetryAttempt());
-        $this->assertEquals(3, $calls);
-        $duration = $this->clock->getTimeInMillis() - $time;
-        $this->assertEquals($duration, $this->config->getWaitDuration() * ($calls - 1));
+
+            return 'ok';
+        });
+
+        $this->assertSame('ok', $result);
+        $this->assertSame(1, $calls);
+        $metrics = $retry->getMetrics();
+        $this->assertSame(1, $metrics->getNumberOfSuccessfulCallsWithoutRetryAttempt());
+        $this->assertSame(0, $metrics->getNumberOfFailedCallsWithRetryAttempt());
+    }
+
+    public function testSucceedsAfterRetry(): void
+    {
+        $retry = $this->createRetry(maxAttempts: 3);
+        $calls = 0;
+
+        $result = $retry->call(static function () use (&$calls): string {
+            ++$calls;
+            if ($calls < 3) {
+                throw new \RuntimeException('transient');
+            }
+
+            return 'ok';
+        });
+
+        $this->assertSame('ok', $result);
+        $this->assertSame(3, $calls);
+        $this->assertSame(1, $retry->getMetrics()->getNumberOfSuccessfulCallsWithRetryAttempt());
+    }
+
+    public function testThrowsLastExceptionWhenExhausted(): void
+    {
+        $retry = $this->createRetry(maxAttempts: 2);
+
+        try {
+            $retry->call(static fn (): string => throw new \RuntimeException('always fails'));
+            $this->fail('should throw the last exception');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('always fails', $e->getMessage());
+        }
+        $this->assertSame(1, $retry->getMetrics()->getNumberOfFailedCallsWithRetryAttempt());
+    }
+
+    public function testFailAfterMaxAttemptsWrapsException(): void
+    {
+        $retry = $this->createRetry(maxAttempts: 2, failAfterMaxAttempts: true);
+
+        try {
+            $retry->call(static fn (): string => throw new \RuntimeException('always fails'));
+            $this->fail('should throw MaxRetriesExceededException');
+        } catch (MaxRetriesExceededException $e) {
+            $this->assertSame('always fails', $e->getPrevious()?->getMessage());
+        }
+    }
+
+    public function testResultRetryExhaustedReturnsLastResult(): void
+    {
+        $retry = new RetryImpl(
+            'retry.result',
+            RetryConfig::builder()
+                ->setMaxAttempts(2)
+                ->setRetryOnResult(static fn (object $r, mixed $result): bool => 'bad' === $result)
+                ->setJitter(0)
+                ->build(),
+            new MockClock(),
+            new SimpleCounterFactory()
+        );
+
+        $this->assertSame('bad', $retry->call(static fn (): string => 'bad'));
+        $this->assertSame(1, $retry->getMetrics()->getNumberOfFailedCallsWithRetryAttempt());
+    }
+
+    public function testResultRetryExhaustedThrowsWhenFailAfterMaxAttempts(): void
+    {
+        $retry = new RetryImpl(
+            'retry.result2',
+            RetryConfig::builder()
+                ->setMaxAttempts(2)
+                ->setRetryOnResult(static fn (object $r, mixed $result): bool => 'bad' === $result)
+                ->setFailAfterMaxAttempts(true)
+                ->setJitter(0)
+                ->build(),
+            new MockClock(),
+            new SimpleCounterFactory()
+        );
+
+        $this->expectException(MaxRetriesExceededException::class);
+        $retry->call(static fn (): string => 'bad');
+    }
+
+    public function testErrorsAreNotRetried(): void
+    {
+        $retry = $this->createRetry(maxAttempts: 3);
+        $calls = 0;
+
+        try {
+            $retry->call(static function () use (&$calls): never {
+                ++$calls;
+
+                throw new \TypeError('programming error');
+            });
+            $this->fail('TypeError should be rethrown');
+        } catch (\TypeError) {
+            // expected
+        }
+
+        // \Error 默认不重试：只调用一次
+        $this->assertSame(1, $calls);
+        $this->assertSame(1, $retry->getMetrics()->getNumberOfFailedCallsWithoutRetryAttempt());
+    }
+
+    public function testConsecutiveCallsHaveIndependentRetryState(): void
+    {
+        $retry = $this->createRetry(maxAttempts: 3);
+
+        // 第一次调用：2 次失败后成功，消耗重试配额
+        $calls = 0;
+        $retry->call(static function () use (&$calls): string {
+            ++$calls;
+            if ($calls < 3) {
+                throw new \RuntimeException('transient');
+            }
+
+            return 'first';
+        });
+
+        // 第二次调用必须从 0 开始计数，而不是沿用第一次的 2 次
+        $calls = 0;
+        $result = $retry->call(static function () use (&$calls): string {
+            ++$calls;
+            if ($calls < 3) {
+                throw new \RuntimeException('transient');
+            }
+
+            return 'second';
+        });
+
+        $this->assertSame('second', $result);
+        $this->assertSame(3, $calls);
+        $this->assertSame(2, $retry->getMetrics()->getNumberOfSuccessfulCallsWithRetryAttempt());
+    }
+
+    private function createRetry(int $maxAttempts = 3, bool $failAfterMaxAttempts = false): RetryImpl
+    {
+        return new RetryImpl(
+            'retry.test',
+            RetryConfig::builder()
+                ->setMaxAttempts($maxAttempts)
+                ->setFailAfterMaxAttempts($failAfterMaxAttempts)
+                ->setJitter(0)
+                ->build(),
+            new MockClock(),
+            new SimpleCounterFactory()
+        );
     }
 }

@@ -13,6 +13,9 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
+/**
+ * 基于系统时间的时钟实现.
+ */
 class SimpleClock implements Clock
 {
     public function getEpochSecond(): int

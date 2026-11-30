@@ -13,25 +13,37 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker;
 
+/**
+ * 熔断器接口.
+ */
 interface CircuitBreaker
 {
     /**
-     * @param callable $call
+     * 装饰一个待保护的调用.
      *
-     * @return callable
+     * @param callable $call 待保护的调用
+     *
+     * @return callable 装饰之后的调用
      */
     public function decorate(callable $call): callable;
 
     /**
-     * @param callable $call
-     * @param mixed    ...$args
+     * 通过熔断器执行一次调用.
      *
-     * @return mixed
+     * @param callable $call    待保护的调用
+     * @param mixed    ...$args 调用参数
+     *
+     * @return mixed 调用结果
      */
-    public function call(callable $call, ...$args): mixed;
+    public function call(callable $call, mixed ...$args): mixed;
 
     /**
-     * @return CircuitBreakerMetrics
+     * 熔断器的名称.
+     */
+    public function getName(): string;
+
+    /**
+     * 获取熔断器的度量指标.
      */
     public function getMetrics(): CircuitBreakerMetrics;
 }

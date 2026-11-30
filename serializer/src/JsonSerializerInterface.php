@@ -13,15 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\serializer;
 
-use JsonException;
-
 interface JsonSerializerInterface
 {
     /**
      * Serializes data into json.
      *
-     * @param array|object $data
-     * @param int          $options option for json_encode
+     * @param mixed $data    the data to serialize
+     * @param int   $options option for json_encode
      *
      * @throws exception\SerializeException
      */
@@ -36,7 +34,7 @@ interface JsonSerializerInterface
      * @return mixed
      *
      * @throws exception\SerializeException
-     * @throws JsonException
+     * @throws \JsonException
      */
     public function fromJson(string $jsonString, string|object $type): mixed;
 }

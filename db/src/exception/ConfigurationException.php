@@ -13,8 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\db\exception;
 
-use RuntimeException;
-
-class ConfigurationException extends RuntimeException implements Exception
+class ConfigurationException extends \RuntimeException implements Exception
 {
 }

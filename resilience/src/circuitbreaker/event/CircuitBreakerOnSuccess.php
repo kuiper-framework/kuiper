@@ -16,15 +16,20 @@ namespace kuiper\resilience\circuitbreaker\event;
 use kuiper\resilience\circuitbreaker\CircuitBreaker;
 
 /**
- * 重试结果为成功
- * Class RetryOnSuccess.
+ * 熔断器记录一次成功调用.
  */
 class CircuitBreakerOnSuccess
 {
+    /**
+     * CircuitBreakerOnSuccess constructor.
+     *
+     * @param CircuitBreaker $circuitBreaker 所属熔断器
+     * @param int            $duration       调用耗时（毫秒）
+     */
     public function __construct(
         private readonly CircuitBreaker $circuitBreaker,
-        private readonly int $duration)
-    {
+        private readonly int $duration,
+    ) {
     }
 
     public function getCircuitBreaker(): CircuitBreaker

@@ -13,9 +13,11 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker\exception;
 
-use Exception;
 use kuiper\resilience\core\ResilienceException;
 
-class IllegalStateTransitionException extends Exception implements ResilienceException
+/**
+ * 熔断器状态非法转换时抛出的异常.
+ */
+class IllegalStateTransitionException extends \Exception implements ResilienceException
 {
 }

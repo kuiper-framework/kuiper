@@ -14,189 +14,257 @@ declare(strict_types=1);
 namespace kuiper\cache;
 
 use DI\Attribute\Inject;
-
-use function DI\get;
-
 use kuiper\cache\stash\CacheItemPool;
 use kuiper\cache\stash\driver\Composite;
 use kuiper\cache\stash\driver\Ephemeral;
+use kuiper\cache\stash\driver\FileDriver;
 use kuiper\cache\stash\driver\RedisDriver;
-use kuiper\di\attribute\AllConditions;
 use kuiper\di\attribute\Bean;
-use kuiper\di\attribute\ConditionalOnClass;
-use kuiper\di\attribute\ConditionalOnProperty;
 use kuiper\di\ContainerBuilderAwareTrait;
 use kuiper\di\DefinitionConfiguration;
 use kuiper\helper\Arrays;
+use kuiper\helper\ConfigAwareInterface;
+use kuiper\helper\ConfigAwareTrait;
 
 use function kuiper\helper\env;
 
 use kuiper\helper\Text;
-use kuiper\logger\LoggerFactoryInterface;
-use kuiper\swoole\Application;
-use kuiper\swoole\attribute\BootstrapConfiguration;
+use kuiper\otel\redis\RedisTracer;
+use kuiper\otel\redis\TracingRedis;
+use kuiper\swoole\coroutine\Coroutine;
 use kuiper\swoole\pool\ConnectionProxyGenerator;
 use kuiper\swoole\pool\PoolFactoryInterface;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\Container\ContainerInterface;
 use Psr\SimpleCache\CacheInterface;
-use Redis;
-use Symfony\Component\Cache\Adapter\ArrayAdapter;
-use Symfony\Component\Cache\Adapter\ChainAdapter;
-use Symfony\Component\Cache\Adapter\RedisAdapter;
-use Symfony\Component\Cache\Adapter\RedisTagAwareAdapter;
 
-#[BootstrapConfiguration]
-class CacheConfiguration implements DefinitionConfiguration
+class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterface
 {
     use ContainerBuilderAwareTrait;
+    use ConfigAwareTrait;
 
     public function getDefinitions(): array
     {
-        if (class_exists(Application::class) && Application::hasInstance()) {
-            Application::getInstance()->getConfig()->mergeIfNotExists([
-                'application' => [
-                    'cache' => [
-                        'implementation' => env('CACHE_IMPLEMENTATION'),
-                        'namespace' => env('CACHE_NAMESPACE'),
-                        'lifetime' => (int) env('CACHE_LIFETIME', '0'),
-                        'memory' => [
-                            'enabled' => 'true' === env('CACHE_MEMORY_ENABLED'),
-                            'lifetime' => (int) env('CACHE_MEMORY_LIFETIME', '1'),
-                            'max_items' => (int) env('CACHE_MEMORY_MAX_ITEMS', '1000'),
-                            'serialize' => 'true' === env('CACHE_MEMORY_SERIALIZE'),
-                        ],
+        $this->config->mergeWhenAbsent([
+            'application' => [
+                'cache' => [
+                    'implementation' => env('CACHE_IMPLEMENTATION'),
+                    'namespace' => env('CACHE_NAMESPACE'),
+                    'lifetime' => (int) env('CACHE_LIFETIME', '0'),
+                    'memory' => [
+                        'enabled' => 'true' === env('CACHE_MEMORY_ENABLED'),
+                        'lifetime' => (int) env('CACHE_MEMORY_LIFETIME', '1'),
+                        'max_items' => (int) env('CACHE_MEMORY_MAX_ITEMS', '1000'),
+                        'serialize' => 'true' === env('CACHE_MEMORY_SERIALIZE'),
                     ],
-                    'redis' => [
-                        'host' => env('REDIS_HOST', 'localhost'),
-                        'port' => (int) env('REDIS_PORT', '6379'),
-                        'password' => env('REDIS_PASSWORD', env('REDIS_PASS')),
-                        'database' => (int) env('REDIS_DATABASE', '0'),
+                    'file' => [
+                        'enabled' => 'true' === env('CACHE_FILE_ENABLED', 'false'),
+                        'dir' => env('CACHE_FILE_DIR', sys_get_temp_dir().'/kuiper-cache'),
+                        'ttl' => (int) env('CACHE_FILE_TTL', '3600'),
                     ],
+                    'metadata' => [
+                        'enabled' => 'true' === env('CACHE_METADATA_ENABLED', 'true'),
+                        'dir' => env('CACHE_METADATA_FILE_DIR', sys_get_temp_dir().'/kuiper-metadata-cache'),
+                        'ttl' => (int) env('CACHE_METADATA_FILE_TTL', '3600'),
+                    ],
+                    // Redis 缓存驱动（L3）：与 memory/file 一样可以通过环境变量启用；
+                    // null 表示不挂载 Redis 驱动（连接信息见 application.redis）
+                    'redis' => 'true' === env('CACHE_REDIS_ENABLED', 'false') ? [] : null,
                 ],
-            ]);
-        }
+                'redis' => [
+                    'host' => env('REDIS_HOST', 'localhost'),
+                    'port' => (int) env('REDIS_PORT', '6379'),
+                    'password' => env('REDIS_PASSWORD', env('REDIS_PASS')),
+                    'database' => (int) env('REDIS_DATABASE', '0'),
+                ],
+            ],
+        ]);
 
-        return [
-            \Symfony\Contracts\Cache\CacheInterface::class => get('symfonyCache'),
-        ];
+        // implementation 既可以来自环境变量默认值，也可以由应用配置显式指定
+        $this->applyImplementation($this->config->getString('application.cache.implementation', ''));
+
+        return [];
     }
 
-    public static function buildDsn(array $options): string
+    /**
+     * CACHE_IMPLEMENTATION 简写：逗号分隔的驱动列表（memory,file,redis），
+     * 等价于开启对应驱动的 CACHE_*_ENABLED；未列出的驱动保持各自环境变量/配置不变。
+     */
+    private function applyImplementation(?string $implementation): void
     {
-        $dsn = sprintf(
-            'redis://%s%s:%d',
-            isset($options['password']) ? $options['password'].'@' : '',
-            $options['host'] ?? 'localhost',
-            $options['port'] ?? 6379
-        );
-        $database = (int) ($options['database'] ?? 0);
-        if (0 !== $database) {
-            $dsn .= '/'.$database;
+        if (null === $implementation || '' === trim($implementation)) {
+            return;
         }
-
-        return $dsn;
+        foreach (explode(',', $implementation) as $driver) {
+            $driver = trim($driver);
+            if ('redis' === $driver) {
+                $this->config->set('application.cache.redis', []);
+            } elseif ('file' === $driver || 'memory' === $driver) {
+                $this->config->set('application.cache.'.$driver.'.enabled', true);
+            }
+        }
     }
 
+    /**
+     * @param array<mixed> $redisConfig
+     */
     #[Bean]
-    public function redis(PoolFactoryInterface $poolFactory, #[Inject('application.redis')] ?array $redisConfig): Redis
+    public function redis(ContainerInterface $container, #[Inject('application.redis')] ?array $redisConfig): \Redis
     {
         if (!isset($redisConfig)) {
             $redisConfig = [];
         }
+        // OTel Redis 埋点启用时，OtelConfiguration 会把 application.redis.class 写成
+        // TracingRedis::class，并把埋点器类名写进 application.redis.tracer；
+        // 这里只按配置装配——不做运行时探测（探测 RedisTracer Bean 会在 OTel
+        // 未启用时抛 InvalidDefinition：PHP-DI 的 has() 对可自动装配的类也返回 true）
+        $tracerClass = $redisConfig['tracer'] ?? null;
+        unset($redisConfig['tracer']);
+        $redisTracer = null;
+        if (is_string($tracerClass) && '' !== $tracerClass) {
+            $tracer = $container->get($tracerClass);
+            if (!$tracer instanceof RedisTracer) {
+                throw new \RuntimeException(sprintf('Redis 埋点器 "%s" 不是 %s 的实例', $tracerClass, RedisTracer::class));
+            }
+            $redisTracer = $tracer;
+        }
+        $connect = static function () use ($redisConfig, $redisTracer): \Redis {
+            $connection = RedisFactory::createConnection(RedisFactory::buildDsn($redisConfig), $redisConfig);
+            if (!$connection instanceof \Redis) {
+                throw new \RuntimeException('Redis cluster connection is not supported by the redis bean');
+            }
+            if ($connection instanceof TracingRedis && null !== $redisTracer) {
+                $connection->setTracer($redisTracer);
+            }
 
-        return ConnectionProxyGenerator::create($poolFactory, Redis::class, static function () use ($redisConfig) {
-            return RedisAdapter::createConnection(self::buildDsn($redisConfig), $redisConfig);
-        });
+            return $connection;
+        };
+        if (Coroutine::isEnabled()) {
+            $poolFactory = $container->get(PoolFactoryInterface::class);
+            if (!$poolFactory instanceof PoolFactoryInterface) {
+                throw new \RuntimeException('PoolFactoryInterface is not available');
+            }
+
+            return ConnectionProxyGenerator::create($poolFactory, \Redis::class, $connect);
+        }
+
+        return $connect();
     }
 
-    #[Bean]
-    public function arrayCache(#[Inject('application.cache.memory')] ?array $config): ArrayAdapter
+    #[Bean('memoryCache')]
+    public function memoryCache(Ephemeral $driver): CacheItemPoolInterface
     {
-        $defaultLifetime = $config['lifetime'] ?? 1;
-
-        return new ArrayAdapter(
-            $defaultLifetime,
-            $config['serialize'] ?? true,
-            (int) ($config['max_lifetime'] ?? 2 * $defaultLifetime),
-            (int) ($config['max_items'] ?? 618)
-        );
+        return new CacheItemPool($driver);
     }
 
+    #[Bean('metadataCache')]
+    public function metadataCache(ContainerInterface $container): CacheItemPoolInterface
+    {
+        /** @var array<string, mixed> $options */
+        $options = $container->get('application.cache.metadata');
+
+        // 如果元数据缓存未启用，则返回内存缓存
+        if (!isset($options['enabled']) || !$options['enabled']) {
+            $memoryCache = $container->get('memoryCache');
+            if (!$memoryCache instanceof CacheItemPoolInterface) {
+                throw new \RuntimeException('memoryCache bean is not available');
+            }
+
+            return $memoryCache;
+        }
+
+        return new CacheItemPool(new FileDriver($options));
+    }
+
+    /**
+     * @param array<mixed> $config
+     */
     #[Bean]
     public function stashEphemeralDriver(#[Inject('application.cache.memory')] ?array $config): Ephemeral
     {
-        $config = Arrays::mapKeys($config, static function ($key) {
+        $config = Arrays::mapKeys($config ?? [], static function ($key) {
             return lcfirst(Text::camelCase($key));
         });
         $defaultLifetime = $config['lifetime'] ?? 1;
-        if (!isset($config['maxLifetime'])) {
-            $config['maxLifetime'] = $defaultLifetime * 2;
+        if (!is_numeric($defaultLifetime)) {
+            $defaultLifetime = 1;
         }
+        if (!isset($config['maxLifetime'])) {
+            $config['maxLifetime'] = (int) $defaultLifetime * 2;
+        }
+        // mapKeys 会把 allowed_classes 转成 allowedClasses，这里统一回驱动读取的下划线键
+        $allowedClasses = $config['allowed_classes'] ?? $config['allowedClasses'] ?? true;
+        unset($config['allowedClasses']);
+        $config['allowed_classes'] = $allowedClasses;
 
         return new Ephemeral($config);
     }
 
-    #[Bean('symfonyRedisCache')]
-    public function symfonyRedisCache(ContainerInterface $container): \Symfony\Contracts\Cache\CacheInterface
+    /**
+     * @param array<mixed> $config
+     */
+    #[Bean]
+    public function stashFileDriver(#[Inject('application.cache.file')] ?array $config): FileDriver
     {
-        $config = $container->get('application.cache');
-        $namespace = $config['namespace'] ?? '';
-        $defaultLifeTime = (int) ($config['lifetime'] ?? 0);
+        $config = $config ?? [];
+        $config['dir'] = $config['dir'] ?? sys_get_temp_dir().'/kuiper-cache';
+        $config['ttl'] = $config['ttl'] ?? 3600;
 
-        $redisAdapter = new RedisAdapter($container->get(Redis::class), $namespace, $defaultLifeTime);
-        $redisAdapter->setLogger($container->get(LoggerFactoryInterface::class)->create(RedisAdapter::class));
-
-        return $redisAdapter;
-    }
-
-    #[Bean('symfonyCache')]
-    public function symfonyCache(ContainerInterface $container): \Symfony\Contracts\Cache\CacheInterface
-    {
-        $config = $container->get('application.cache');
-        $namespace = $config['namespace'] ?? '';
-        $defaultLifeTime = (int) ($config['lifetime'] ?? 0);
-
-        $redisAdapter = new RedisTagAwareAdapter($container->get(Redis::class), $namespace, $defaultLifeTime);
-        $redisAdapter->setLogger($container->get(LoggerFactoryInterface::class)->create(RedisTagAwareAdapter::class));
-
-        return $redisAdapter;
+        return new FileDriver($config);
     }
 
     #[Bean]
-    #[AllConditions(
-        new ConditionalOnClass(ChainAdapter::class),
-        new ConditionalOnProperty('application.cache.implementation', 'symfony')
-    )]
-    public function symfonyCacheItemPool(ContainerInterface $container): CacheItemPoolInterface
+    public function cacheItemPool(ContainerInterface $container): CacheItemPoolInterface
     {
+        /** @var array<string, mixed> $options */
         $options = $container->get('application.cache');
-        if (isset($options['memory']['enabled']) && $options['memory']['enabled']) {
-            return new ChainAdapter([
-                $container->get(ArrayAdapter::class),
-                $container->get('symfonyRedisCache'),
-            ]);
-        } else {
-            return $container->get('symfonyRedisCache');
-        }
-    }
+        $drivers = [];
 
-    #[Bean]
-    #[ConditionalOnProperty('application.cache.implementation', 'kuiper', matchIfMissing: true)]
-    public function kuiperCacheItemPool(ContainerInterface $container): CacheItemPoolInterface
-    {
-        $options = $container->get('application.cache');
-        $redisDriver = new RedisDriver(array_merge([
-            'redis' => $container->get(Redis::class),
-            'prefix' => $options['namespace'] ?? '',
-        ]));
-        if (isset($options['memory']['enabled']) && $options['memory']['enabled']) {
-            $drivers = [$container->get(Ephemeral::class), $redisDriver];
-        } else {
-            $drivers = [$redisDriver];
+        // 1. 进程内内存缓存 (L1)
+        $memoryOptions = $options['memory'] ?? null;
+        if (is_array($memoryOptions) && ($memoryOptions['enabled'] ?? false)) {
+            $memoryDriver = $container->get(Ephemeral::class);
+            if ($memoryDriver instanceof Ephemeral) {
+                $drivers[] = $memoryDriver;
+            }
         }
+
+        // 2. 文件缓存 (L2)
+        $fileOptions = $options['file'] ?? null;
+        if (is_array($fileOptions) && ($fileOptions['enabled'] ?? false)) {
+            $fileDriver = $container->get(FileDriver::class);
+            if ($fileDriver instanceof FileDriver) {
+                $drivers[] = $fileDriver;
+            }
+        }
+
+        // 3. Redis 缓存 (L3)
+        if (isset($options['redis'])) {
+            $redis = $container->get(\Redis::class);
+            $redisOptions = $options['redis'];
+            $allowedClasses = is_array($redisOptions) ? ($redisOptions['allowed_classes'] ?? true) : true;
+            $prefix = $options['namespace'] ?? '';
+            if ($redis instanceof \Redis) {
+                $redisDriver = new RedisDriver([
+                    'redis' => $redis,
+                    'prefix' => is_string($prefix) ? $prefix : '',
+                    'allowed_classes' => $allowedClasses,
+                ]);
+                $drivers[] = $redisDriver;
+            }
+        }
+
+        // 如果没有启用任何缓存，使用默认的 Ephemeral
+        if (empty($drivers)) {
+            $defaultDriver = $container->get(Ephemeral::class);
+            if ($defaultDriver instanceof Ephemeral) {
+                $drivers[] = $defaultDriver;
+            }
+        }
+
         $cacheItemPool = new CacheItemPool(new Composite(['drivers' => $drivers]));
-        $lifetime = (int) ($cacheConfig['lifetime'] ?? 0);
+        $rawLifetime = $options['lifetime'] ?? 0;
+        $lifetime = is_numeric($rawLifetime) ? (int) $rawLifetime : 0;
         if ($lifetime > 0) {
             $cacheItemPool->setDefaultTtl($lifetime);
         }

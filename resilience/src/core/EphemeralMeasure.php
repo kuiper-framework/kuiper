@@ -13,18 +13,42 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
+/**
+ * 临时统计量：用于计算"新增统计量 - 被淘汰分片统计量"的增量.
+ */
 class EphemeralMeasure
 {
+    /**
+     * 总耗时（毫秒）.
+     */
     protected int $totalDuration = 0;
 
+    /**
+     * 慢调用次数.
+     */
     protected int $totalNumberOfSlowCalls = 0;
 
+    /**
+     * 慢调用且失败的次数.
+     */
     protected int $totalNumberOfSlowFailedCalls = 0;
 
+    /**
+     * 失败次数.
+     */
     protected int $totalNumberOfFailedCalls = 0;
 
+    /**
+     * 总调用次数.
+     */
     protected int $totalNumberOfCalls = 0;
 
+    /**
+     * 记录一次调用.
+     *
+     * @param int     $duration 调用耗时（毫秒）
+     * @param Outcome $outcome  调用结果
+     */
     public function record(int $duration, Outcome $outcome): void
     {
         ++$this->totalNumberOfCalls;
@@ -48,6 +72,9 @@ class EphemeralMeasure
         }
     }
 
+    /**
+     * 清空统计量.
+     */
     public function reset(): void
     {
         $this->totalDuration = 0;
@@ -57,6 +84,11 @@ class EphemeralMeasure
         $this->totalNumberOfCalls = 0;
     }
 
+    /**
+     * 减去一个分片的统计量.
+     *
+     * @param AbstractAggregation $bucket 被淘汰的分片
+     */
     public function remove(AbstractAggregation $bucket): void
     {
         $this->totalDuration -= $bucket->getTotalDuration();

@@ -1,56 +1,45 @@
 <?php
 
-/*
- * This file is part of the Kuiper package.
- *
- * (c) Ye Wenbin <wenbinye@gmail.com>
- *
- * For the full copyright and license information, please view the LICENSE
- * file that was distributed with this source code.
- */
-
 declare(strict_types=1);
 
 namespace kuiper\di;
 
-use Closure;
 use Composer\Autoload\ClassLoader;
-use DI\Definition\Definition;
-use DI\Definition\ExtendsPreviousDefinition;
-use DI\Definition\FactoryDefinition;
-use DI\Definition\Helper\DefinitionHelper;
-use DI\Definition\Helper\FactoryDefinitionHelper;
+use DI\Container;
 use DI\Definition\Source\AttributeBasedAutowiring;
-use DI\Definition\Source\Autowiring;
 use DI\Definition\Source\DefinitionArray;
 use DI\Definition\Source\DefinitionFile;
 use DI\Definition\Source\DefinitionSource;
-use DI\Definition\Source\MutableDefinitionSource;
-use DI\Definition\Source\NoAutowiring;
 use DI\Definition\Source\ReflectionBasedAutowiring;
-use DI\Definition\Source\SourceCache;
 use DI\Definition\Source\SourceChain;
-use DI\Definition\ValueDefinition;
+use DI\Proxy\NativeProxyFactory;
 use DI\Proxy\ProxyFactory;
-use InvalidArgumentException;
-use JsonException;
 use kuiper\di\attribute\Configuration;
-use kuiper\reflection\ReflectionNamespaceFactory;
-use kuiper\reflection\ReflectionNamespaceFactoryInterface;
-use LogicException;
+use kuiper\helper\ConfigAwareInterface;
+use kuiper\helper\ConfigInterface;
+use Psr\Cache\CacheItemPoolInterface;
 use Psr\Container\ContainerInterface;
-use ReflectionClass;
-use RuntimeException;
+use Psr\Log\LoggerInterface;
 
+/**
+ * @psalm-template ContainerClass of Container
+ */
 class ContainerBuilder implements ContainerBuilderInterface
 {
+    /**
+     * Name of the container class, used to create the container.
+     *
+     * @var class-string<Container>
+     *
+     * @psalm-var class-string<ContainerClass>
+     */
+    private string $containerClass;
+
     private bool $useAutowiring = true;
 
-    private bool $useAttribute = true;
+    private bool $useAttributes = true;
 
-    private bool $sourceCache = false;
-
-    protected ?string $sourceCacheNamespace = null;
+    private BeanAwareAutowiring $autowiring;
 
     /**
      * If PHP-DI is wrapped in another container, this references the wrapper.
@@ -58,24 +47,9 @@ class ContainerBuilder implements ContainerBuilderInterface
     private ?ContainerInterface $wrapperContainer = null;
 
     /**
-     * Directory where to write the proxies (if $writeProxiesToFile is enabled).
-     */
-    private ?string $proxyDirectory = null;
-
-    /**
-     * @var array
-     */
-    private array $definitions = [];
-
-    /**
-     * @var DefinitionSource[]|string[]|array[]
+     * @var array<DefinitionSource|string|array<mixed>>
      */
     private array $definitionSources = [];
-
-    /**
-     * @var AwareAutowiring|null
-     */
-    private ?AwareAutowiring $awareAutowiring;
 
     /**
      * Whether the container has already been built.
@@ -83,170 +57,41 @@ class ContainerBuilder implements ContainerBuilderInterface
     private bool $locked = false;
 
     /**
-     * @var ComponentScannerInterface|null
+     * If set, write the proxies to disk in this directory to improve performances.
      */
-    private ?ComponentScannerInterface $componentScanner = null;
+    private ?string $proxyDirectory = null;
 
     /**
-     * @var ClassLoader|null
-     */
-    private ?ClassLoader $classLoader = null;
-
-    /**
-     * @var ReflectionNamespaceFactoryInterface|null
-     */
-    private ?ReflectionNamespaceFactoryInterface $reflectionNamespaceFactory = null;
-
-    /**
-     * @var ConfigurationDefinitionLoader|null
-     */
-    private ?ConfigurationDefinitionLoader $configurationDefinitionLoader = null;
-
-    /**
-     * @var ConditionDefinitionSource|null
-     */
-    private ?ConditionDefinitionSource $conditionalDefinitionSource = null;
-
-    /**
+     * Configuration objects.
+     *
      * @var object[]
      */
     private array $configurations = [];
 
     /**
-     * @var int[]
+     * Stack to track currently configuring classes for circular dependency detection.
+     *
+     * @var array<string, true>
      */
-    private array $configurationPriorities = [];
+    private array $configuringClasses = [];
 
     /**
-     * @var array
+     * Builder for creating ComponentScanner instances.
      */
-    private array $scanNamespaces = [];
+    private ?ComponentScannerBuilder $scannerBuilder = null;
 
     /**
-     * @var callable[][]
+     * @param class-string<Container> $containerClass name of the container class, used to create the container
+     *
+     * @psalm-param class-string<ContainerClass> $containerClass
      */
-    private array $deferCallbacks = [];
-
-    /**
-     * @var ConditionDefinition[][]
-     */
-    private array $conditionDefinitions = [];
-
-    /**
-     * @var DefinitionArray|null
-     */
-    private ?DefinitionArray $mutableDefinitionSource = null;
-
-    /**
-     * Build a container configured for the dev environment.
-     */
-    public static function buildDevContainer(): ContainerInterface
-    {
-        return new Container();
-    }
-
-    /**
-     * @throws JsonException
-     */
-    public static function create(string $projectPath): self
-    {
-        if (!file_exists($projectPath.'/vendor/autoload.php')
-            || !file_exists($projectPath.'/composer.json')) {
-            throw new InvalidArgumentException("Cannot detect project path, expected composer.json in $projectPath");
-        }
-        $builder = new self();
-        $builder->setClassLoader(require $projectPath.'/vendor/autoload.php');
-
-        $composerJson = json_decode(file_get_contents($projectPath.'/composer.json'), true, 512, JSON_THROW_ON_ERROR);
-        $configFile = $projectPath.'/'.($composerJson['extra']['kuiper']['config-file'] ?? 'config/container.php');
-        if (file_exists($configFile)) {
-            $config = require $configFile;
-
-            if (!empty($config['configuration'])) {
-                foreach ($config['configuration'] as $configurationBean) {
-                    if (is_string($configurationBean)) {
-                        $configurationBean = new $configurationBean();
-                    }
-                    $builder->addConfiguration($configurationBean);
-                }
-            }
-            if (!empty($config['component_scan'])) {
-                $builder->componentScan($config['component_scan']);
-            }
-        }
-
-        return $builder;
-    }
-
-    public function __construct(private readonly string $containerClass = Container::class)
-    {
-    }
-
-    /**
-     * Build and return a container.
-     */
-    public function build(): ContainerInterface
-    {
-        $this->registerConfigurations();
-        $source = $this->createDefinitionSource();
-        $proxyFactory = new ProxyFactory($this->proxyDirectory);
-        $this->locked = true;
-        $containerClass = $this->containerClass;
-        $container = new $containerClass($source, $proxyFactory, $this->wrapperContainer);
-        if (isset($this->classLoader) && !$container->has(ClassLoader::class)) {
-            $container->set(ClassLoader::class, $this->classLoader);
-        }
-        if (null !== $this->conditionalDefinitionSource) {
-            $this->conditionalDefinitionSource->setContainer($container);
-        }
-        if (!empty($this->deferCallbacks)) {
-            ksort($this->deferCallbacks);
-            foreach ($this->deferCallbacks as $callbacks) {
-                foreach ($callbacks as $callback) {
-                    $callback($container);
-                }
-            }
-        }
-        foreach ($this->configurations as $configuration) {
-            if ($configuration instanceof Bootstrap) {
-                $condition = AllCondition::create(new ReflectionClass($configuration));
-                if (null !== $condition && !$condition->matches($container)) {
-                    continue;
-                }
-                $configuration->boot($container);
-            }
-        }
-
-        return $container;
-    }
-
-    /**
-     * {@inheritDoc}
-     */
-    public function defer(callable $callback, int $priority = null): ContainerBuilderInterface
-    {
-        $this->deferCallbacks[$priority ?? DefinitionConfiguration::LOW_PRIORITY][] = $callback;
-
-        return $this;
-    }
-
-    public function getAwareAutowiring(): AwareAutowiring
-    {
-        if (!isset($this->awareAutowiring)) {
-            $this->awareAutowiring = new AwareAutowiring();
-        }
-
-        return $this->awareAutowiring;
-    }
-
-    /**
-     * {@inheritDoc}
-     */
-    public function addAwareInjection(AwareInjection $awareInjection): ContainerBuilderInterface
-    {
-        $this->getAwareAutowiring()->add($awareInjection);
-
-        return $this;
+    public function __construct(
+        private readonly ClassLoader $classLoader,
+        private readonly ConfigInterface $config,
+        string $containerClass = Container::class,
+    ) {
+        $this->containerClass = $containerClass;
+        $this->autowiring = new BeanAwareAutowiring();
     }
 
     /**
@@ -254,7 +99,7 @@ class ContainerBuilder implements ContainerBuilderInterface
      *
      * Enabled by default.
      *
-     * @return static
+     * @return $this
      */
     public function useAutowiring(bool $bool): self
     {
@@ -266,17 +111,17 @@ class ContainerBuilder implements ContainerBuilderInterface
     }
 
     /**
-     * Enable or disable the use of attribute to guess injections.
+     * Enable or disable the use of PHP 8 attributes to configure injections.
      *
-     * Enabled by default
+     * Disabled by default.
      *
-     * @return static
+     * @return $this
      */
-    public function useAttribute(bool $useAttribute): self
+    public function useAttributes(bool $bool): self
     {
         $this->ensureNotLocked();
 
-        $this->useAttribute = $useAttribute;
+        $this->useAttributes = $bool;
 
         return $this;
     }
@@ -287,23 +132,23 @@ class ContainerBuilder implements ContainerBuilderInterface
      * For dev environment, use `writeProxiesToFile(false)` (default configuration)
      * For production environment, use `writeProxiesToFile(true, 'tmp/proxies')`
      *
-     * @see http://php-di.org/doc/lazy-injection.html
+     * @see https://php-di.org/doc/lazy-injection.html
      *
      * @param bool        $writeToFile    If true, write the proxies to disk to improve performances
      * @param string|null $proxyDirectory Directory where to write the proxies
      *
      * @return $this
      *
-     * @throws InvalidArgumentException when writeToFile is set to true and the proxy directory is null
+     * @throws \InvalidArgumentException when writeToFile is set to true and the proxy directory is null
      */
-    public function writeProxiesToFile(bool $writeToFile, string $proxyDirectory = null): self
+    public function writeProxiesToFile(bool $writeToFile, ?string $proxyDirectory = null): self
     {
         $this->ensureNotLocked();
 
         if ($writeToFile && null === $proxyDirectory) {
-            throw new InvalidArgumentException('The proxy directory must be specified if you want to write proxies on disk');
+            throw new \InvalidArgumentException('The proxy directory must be specified if you want to write proxies on disk');
         }
-        $this->proxyDirectory = $proxyDirectory;
+        $this->proxyDirectory = $writeToFile ? $proxyDirectory : null;
 
         return $this;
     }
@@ -312,7 +157,7 @@ class ContainerBuilder implements ContainerBuilderInterface
      * If PHP-DI's container is wrapped by another container, we can
      * set this so that PHP-DI will use the wrapper rather than itself for building objects.
      *
-     * @return static
+     * @return $this
      */
     public function wrapContainer(ContainerInterface $otherContainer): self
     {
@@ -326,327 +171,331 @@ class ContainerBuilder implements ContainerBuilderInterface
     /**
      * Add definitions to the container.
      *
-     * @param string|array|DefinitionSource|mixed ...$definitions Can be an array of definitions, the
-     *                                                            name of a file containing definitions
-     *                                                            or a DefinitionSource object.
+     * @param string|array|DefinitionSource ...$definitions Can be an array of definitions, the
+     *                                                      name of a file containing definitions
+     *                                                      or a DefinitionSource object.
+     * @param array<mixed>                  $definitions
      *
-     * @return static
+     * @return $this
      */
-    public function addDefinitions(...$definitions): ContainerBuilderInterface
+    public function addDefinitions(string|array|DefinitionSource ...$definitions): self
     {
-        if ($this->locked) {
-            foreach ($definitions as $definition) {
-                if (!is_array($definition)) {
-                    throw new InvalidArgumentException('Definitions must be an array, got '.gettype($definition));
-                }
-                foreach ($definition as $name => $value) {
-                    $this->addDefinition($name, $value);
-                }
-            }
-
-            return $this;
-        }
+        $this->ensureNotLocked();
 
         foreach ($definitions as $definition) {
-            if (!is_string($definition) && !is_array($definition) && !($definition instanceof DefinitionSource)) {
-                throw new InvalidArgumentException(sprintf('%s parameter must be a string, an array or a DefinitionSource object, %s given', 'ContainerBuilder::addDefinitions()', get_debug_type($definition)));
+            $this->definitionSources[] = $definition;
+        }
+
+        return $this;
+    }
+
+    public function hasDefinition(string $name): bool
+    {
+        foreach (array_reverse($this->definitionSources) as $source) {
+            if (is_array($source) && array_key_exists($name, $source)) {
+                return true;
             }
-            if (is_array($definition)) {
-                $simpleDefinition = [];
-                foreach ($definition as $key => $def) {
-                    if ($def instanceof ComponentDefinition) {
-                        $condition = AllCondition::create($def->getComponent()->getTarget());
-                        if (null !== $condition) {
-                            $def = new ConditionDefinition($condition, $def->getDefinition());
-                        } else {
-                            $def = $def->getDefinition();
-                        }
-                    } elseif ($def instanceof FactoryDefinitionHelper) {
-                        $def = $def->getDefinition($key);
-                    }
-                    if ($def instanceof ConditionDefinition) {
-                        $this->conditionDefinitions[$def->getName()][] = $def;
-                    } elseif (!($def instanceof ExtendsPreviousDefinition)) {
-                        $this->definitions[$key] = $def;
-                    } else {
-                        $simpleDefinition[$key] = $def;
-                    }
-                }
-                if (!empty($simpleDefinition)) {
-                    $this->definitionSources[] = $simpleDefinition;
-                }
-            } else {
-                $this->definitionSources[] = $definition;
+            if ($source instanceof DefinitionSource && null !== $source->getDefinition($name)) {
+                return true;
             }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return ContainerBuilder<ContainerClass>
+     */
+    public function addBeanAwareInjection(BeanAwareInjection $injection): self
+    {
+        $this->autowiring->add($injection);
+
+        return $this;
+    }
+
+    /**
+     * Add a configuration object to the container.
+     *
+     * @throws \RuntimeException         if circular dependency is detected
+     * @throws \InvalidArgumentException if a dependent configuration class is invalid
+     */
+    /**
+     * @return ContainerBuilder<ContainerClass>
+     */
+    public function addConfiguration(object $configuration): self
+    {
+        $configClass = get_class($configuration);
+
+        // Detect circular dependency
+        if (isset($this->configuringClasses[$configClass])) {
+            $chain = implode(' -> ', array_keys($this->configuringClasses));
+            throw new \RuntimeException(sprintf('Circular dependency detected in configuration classes: %s -> %s', $chain, $configClass));
+        }
+
+        // Mark current class as being configured
+        $this->configuringClasses[$configClass] = true;
+
+        try {
+            $this->attachConfigurationInterfaces($configuration);
+            $this->processConfigurationAttributes($configuration);
+            $this->registerConfiguration($configuration);
+        } finally {
+            // Always clear the mark
+            unset($this->configuringClasses[$configClass]);
         }
 
         return $this;
     }
 
     /**
-     * Enables the use of APCu to cache definitions.
+     * Attach container builder and config to configuration if it implements aware interfaces.
+     */
+    private function attachConfigurationInterfaces(object $configuration): void
+    {
+        if ($configuration instanceof ContainerBuilderAwareInterface) {
+            $configuration->setContainerBuilder($this);
+        }
+        if ($configuration instanceof ConfigAwareInterface) {
+            $configuration->setConfig($this->config);
+        }
+    }
+
+    /**
+     * Process Configuration attributes and handle dependencies.
      *
-     * You must have APCu enabled to use it.
+     * @throws \RuntimeException         if circular dependency is detected
+     * @throws \InvalidArgumentException if a dependent configuration class is invalid
+     */
+    private function processConfigurationAttributes(object $configuration): void
+    {
+        $configurationClass = new \ReflectionClass($configuration);
+        $configurationAttributes = $configurationClass->getAttributes(Configuration::class);
+
+        if (empty($configurationAttributes)) {
+            return;
+        }
+
+        foreach ($configurationAttributes as $reflectionAttribute) {
+            /** @var Configuration $attribute */
+            $attribute = $reflectionAttribute->newInstance();
+            $this->processDependentConfigurations($attribute);
+        }
+    }
+
+    /**
+     * Process dependent configuration classes specified in Configuration attribute.
      *
-     * Before using this feature, you should try these steps first:
-     * - enable compilation if not already done (see `enableCompilation()`)
-     * - if you use autowiring or annotations, add all the classes you are using into your configuration so that
-     *   PHP-DI knows about them and compiles them
-     * Once this is done, you can try to optimize performances further with APCu. It can also be useful if you use
-     * `Container::make()` instead of `get()` (`make()` calls cannot be compiled so they are not optimized).
+     * @throws \RuntimeException         if circular dependency is detected
+     * @throws \InvalidArgumentException if a dependent configuration class is invalid
+     */
+    private function processDependentConfigurations(Configuration $attribute): void
+    {
+        if (empty($attribute->getDependsOn())) {
+            return;
+        }
+
+        foreach ($attribute->getDependsOn() as $dependConfigurationClass) {
+            $this->validateAndAddConfiguration($dependConfigurationClass);
+        }
+    }
+
+    /**
+     * Validate and add a configuration class.
      *
-     * Remember to clear APCu on each deploy else your application will have a stale cache. Do not enable the cache
-     * in development environment: any change you will make to the code will be ignored because of the cache.
+     * @throws \InvalidArgumentException if the class is invalid
+     * @throws \RuntimeException         if circular dependency is detected
+     */
+    private function validateAndAddConfiguration(string $className): void
+    {
+        // Validate class exists
+        if (!class_exists($className)) {
+            throw new \InvalidArgumentException(sprintf('Configuration class %s does not exist', $className));
+        }
+
+        // Validate class implements necessary interface
+        if (!is_subclass_of($className, DefinitionConfiguration::class)) {
+            throw new \InvalidArgumentException(sprintf('Configuration class %s must implement %s', $className, DefinitionConfiguration::class));
+        }
+
+        // Recursively add the configuration (circular dependency detection happens inside addConfiguration)
+        $this->addConfiguration(new $className());
+    }
+
+    /**
+     * Register the configuration in the configurations array.
+     */
+    private function registerConfiguration(object $configuration): void
+    {
+        $this->configurations[get_class($configuration)] = $configuration;
+    }
+
+    /**
+     * Get or create the ComponentScannerBuilder.
+     */
+    private function getScannerBuilder(): ComponentScannerBuilder
+    {
+        if (null === $this->scannerBuilder) {
+            $this->scannerBuilder = new ComponentScannerBuilder($this->classLoader);
+        }
+
+        return $this->scannerBuilder;
+    }
+
+    /**
+     * @param array<mixed> $namespaces
+     */
+    /**
+     * @param array<int, string> $namespaces
      *
-     * @see http://php-di.org/doc/performances.html
+     * @return ContainerBuilder<ContainerClass>
+     */
+    public function componentScan(array $namespaces): self
+    {
+        $this->ensureNotLocked();
+        $this->getScannerBuilder()->addNamespaces($namespaces);
+
+        return $this;
+    }
+
+    /**
+     * @return ContainerBuilder<ContainerClass>
+     */
+    public function componentScanExclude(string $namespace): self
+    {
+        $this->ensureNotLocked();
+        $this->getScannerBuilder()->excludeNamespace($namespace);
+
+        return $this;
+    }
+
+    /**
+     * Set the PSR-6 cache for component scan file metadata caching.
      *
-     * @param string $cacheNamespace use unique namespace per container when sharing a single APC memory pool to prevent cache collisions
+     * This cache is used to store file metadata (class names, attributes, etc.)
+     * to improve component scan performance. The cache is validated against
+     * file modification times to ensure freshness.
+     *
+     * @param CacheItemPoolInterface|null $cache PSR-6 cache instance, or null to disable caching
      *
      * @return $this
      */
-    public function enableDefinitionCache(string $cacheNamespace = ''): self
+    public function setComponentScanCache(?CacheItemPoolInterface $cache): self
     {
         $this->ensureNotLocked();
-
-        $this->sourceCache = true;
-        $this->sourceCacheNamespace = $cacheNamespace;
+        $this->getScannerBuilder()->withFileCache($cache);
 
         return $this;
+    }
+
+    /**
+     * Set the logger for component scan debugging.
+     *
+     * This logger is passed to the ComponentScanner to enable logging
+     * of the component scan process for debugging purposes.
+     *
+     * @param LoggerInterface|null $logger Logger instance, or null to disable logging
+     *
+     * @return $this
+     */
+    public function setComponentScanLogger(?LoggerInterface $logger): self
+    {
+        $this->ensureNotLocked();
+        $this->getScannerBuilder()->withLogger($logger);
+
+        return $this;
+    }
+
+    private function scanComponents(): void
+    {
+        if (null !== $this->scannerBuilder) {
+            $scanner = $this->scannerBuilder->build();
+            $scanner->scan();
+        }
     }
 
     private function ensureNotLocked(): void
     {
         if ($this->locked) {
-            throw new LogicException('The ContainerBuilder cannot be modified after the container has been built');
+            throw new \LogicException('The ContainerBuilder cannot be modified after the container has been built');
         }
     }
 
-    /**
-     * {@inheritDoc}
-     */
-    public function addConfiguration(object $configuration): ContainerBuilderInterface
+    private function registerConfigurations(ComponentCollection $componentCollection): void
     {
-        if ($configuration instanceof ContainerBuilderAwareInterface) {
-            $configuration->setContainerBuilder($this);
-        }
-        $configurationClass = new ReflectionClass($configuration);
-        $configurationAttributes = $configurationClass->getAttributes(Configuration::class);
-        if (!empty($configurationAttributes)) {
-            foreach ($configurationAttributes as $reflectionAttribute) {
-                /** @var Configuration $attribute */
-                $attribute = $reflectionAttribute->newInstance();
-                if (count($attribute->getDependOn()) > 0) {
-                    foreach ($attribute->getDependOn() as $dependConfigurationClass) {
-                        $this->addConfiguration(new $dependConfigurationClass());
-                    }
-                }
-            }
-        }
-        $this->configurations[get_class($configuration)] = $configuration;
-
-        return $this;
-    }
-
-    /**
-     * {@inheritDoc}
-     */
-    public function removeConfiguration(string|object $configuration): ContainerBuilderInterface
-    {
-        unset($this->configurations[is_string($configuration) ? $configuration : get_class($configuration)]);
-
-        return $this;
-    }
-
-    /**
-     * {@inheritDoc}
-     */
-    public function setConfigurationPriorities(array $priorities): ContainerBuilderInterface
-    {
-        $this->configurationPriorities = array_merge($this->configurationPriorities, $priorities);
-
-        return $this;
-    }
-
-    public function getConfigurationDefinitionLoader(): ConfigurationDefinitionLoader
-    {
-        if (!isset($this->configurationDefinitionLoader)) {
-            $this->configurationDefinitionLoader = new ConfigurationDefinitionLoader($this);
-        }
-
-        return $this->configurationDefinitionLoader;
-    }
-
-    public function setConfigurationDefinitionLoader(ConfigurationDefinitionLoader $configurationDefinitionLoader): self
-    {
-        $this->configurationDefinitionLoader = $configurationDefinitionLoader;
-
-        return $this;
-    }
-
-    public function getClassLoader(): ClassLoader
-    {
-        if (!isset($this->classLoader)) {
-            throw new InvalidArgumentException('class loader is not set yet');
-        }
-
-        return $this->classLoader;
-    }
-
-    public function setClassLoader(ClassLoader $classLoader): self
-    {
-        $this->classLoader = $classLoader;
-
-        return $this;
-    }
-
-    public function getReflectionNamespaceFactory(): ReflectionNamespaceFactoryInterface
-    {
-        if (!isset($this->reflectionNamespaceFactory)) {
-            $reflectionNamespaceFactory = ReflectionNamespaceFactory::getInstance();
-            $reflectionNamespaceFactory->registerLoader($this->getClassLoader());
-            $this->reflectionNamespaceFactory = $reflectionNamespaceFactory;
-        }
-
-        return $this->reflectionNamespaceFactory;
-    }
-
-    public function setReflectionNamespaceFactory(ReflectionNamespaceFactoryInterface $reflectionNamespaceFactory): self
-    {
-        $this->reflectionNamespaceFactory = $reflectionNamespaceFactory;
-
-        return $this;
-    }
-
-    public function getComponentScanner(): ComponentScannerInterface
-    {
-        if (!isset($this->componentScanner)) {
-            $this->componentScanner = new ComponentScanner($this, $this->getReflectionNamespaceFactory());
-        }
-
-        return $this->componentScanner;
-    }
-
-    public function setComponentScanner(ComponentScannerInterface $componentScanner): self
-    {
-        $this->componentScanner = $componentScanner;
-
-        return $this;
-    }
-
-    public function componentScan(array $namespaces): ContainerBuilderInterface
-    {
-        foreach ($namespaces as $namespace) {
-            $this->scanNamespaces[$namespace] = true;
-        }
-
-        return $this;
-    }
-
-    public function componentScanExclude(string $namespace): ContainerBuilderInterface
-    {
-        $this->getComponentScanner()->exclude($namespace);
-
-        return $this;
-    }
-
-    private function createAutowiring(): Autowiring
-    {
-        if ($this->useAttribute) {
-            $autowiring = new AttributeBasedAutowiring();
-        } elseif ($this->useAutowiring) {
-            $autowiring = new ReflectionBasedAutowiring();
-        } else {
-            $autowiring = new NoAutowiring();
-        }
-        if ($autowiring instanceof DefinitionSource && $this->getAwareAutowiring()->hasInjections()) {
-            $this->getAwareAutowiring()->setAutowiring($autowiring);
-
-            return $this->getAwareAutowiring();
-        }
-
-        return $autowiring;
-    }
-
-    private function registerConfigurations(): void
-    {
-        if (!empty($this->scanNamespaces)) {
-            $this->getComponentScanner()->scan(array_keys($this->scanNamespaces));
+        foreach ($componentCollection->get(Configuration::class) as $configuration) {
+            $this->addConfiguration($configuration->getComponentClass()->toReflectionClass()->newInstance());
         }
         if (!empty($this->configurations)) {
-            $configurations = array_values($this->configurations);
-            $priorities = $this->configurationPriorities;
-            foreach ($configurations as $i => $configuration) {
-                if (!isset($priorities[get_class($configuration)])) {
-                    $priorities[get_class($configuration)] = $i;
-                }
-            }
-            usort($configurations, static function (object $conf1, object $conf2) use ($priorities): int {
-                return $priorities[get_class($conf1)] - $priorities[get_class($conf2)];
-            });
-            $this->configurations = $configurations;
+            $definitionLoader = new ConfigurationDefinitionLoader($this->config, $this);
             foreach ($this->configurations as $configuration) {
-                $this->addDefinitions($this->getConfigurationDefinitionLoader()->getDefinitions($configuration));
+                $this->addDefinitions($definitionLoader->getDefinitions($configuration));
             }
         }
     }
 
-    private function createDefinitionSource(): MutableDefinitionSource
+    public function build(): ContainerInterface
     {
+        $this->scanComponents();
+
+        // Get ComponentCollection from scanner builder if available
+        $componentCollection = null !== $this->scannerBuilder
+            ? $this->scannerBuilder->getComponentCollection()
+            : new ComponentCollection();
+        ComponentCollection::setInstance($componentCollection);
+
+        $this->registerConfigurations($componentCollection);
+
+        // Add ComponentDefinitionSource if there are scanned components
+        if ($componentCollection->hasComponents()) {
+            $this->addDefinitions(new ComponentDefinitionSource($componentCollection));
+        }
+        $this->addDefinitions(new ConfigDefinitionSource($this->config));
+
+        // Register ComponentCollection in the container
+        $this->addDefinitions([
+            ConfigInterface::class => \DI\value($this->config),
+            ComponentCollection::class => \DI\value($componentCollection),
+        ]);
+
         $sources = array_reverse($this->definitionSources);
-        if (!empty($this->definitions)) {
-            $sources[] = $this->definitions;
+
+        if ($this->useAttributes) {
+            $this->autowiring->setAutowiring(new AttributeBasedAutowiring());
+            $sources[] = $this->autowiring;
+        } elseif ($this->useAutowiring) {
+            $this->autowiring->setAutowiring(new ReflectionBasedAutowiring());
+            $sources[] = $this->autowiring;
         }
 
-        $autowiring = $this->createAutowiring();
-        if (!empty($this->conditionDefinitions)) {
-            $this->conditionalDefinitionSource = new ConditionDefinitionSource($this->conditionDefinitions, $autowiring);
-            $sources[] = $this->conditionalDefinitionSource;
-        }
-        $sources = array_map(static function ($definitions) use ($autowiring): DefinitionSource {
-            if (is_array($definitions)) {
-                return new DefinitionArray($definitions, $autowiring);
-            }
+        $sources = array_map(function ($definitions) {
             if (is_string($definitions)) {
                 // File
-                return new DefinitionFile($definitions, $autowiring);
+                return new DefinitionFile($definitions, $this->autowiring);
             }
-
-            if ($definitions instanceof AutowiringAwareInterface) {
-                $definitions->setAutowiring($autowiring);
+            if (is_array($definitions)) {
+                return new DefinitionArray($definitions, $this->autowiring);
             }
 
             return $definitions;
         }, $sources);
-        if ($autowiring instanceof DefinitionSource) {
-            $sources[] = $autowiring;
-        }
+        /** @var list<DefinitionSource> $sources */
         $source = new SourceChain($sources);
 
         // Mutable definition source
-        $source->setMutableDefinitionSource($this->mutableDefinitionSource = new DefinitionArray([], $autowiring));
+        $source->setMutableDefinitionSource(new DefinitionArray([], $this->autowiring));
 
-        if ($this->sourceCache) {
-            if (!SourceCache::isSupported()) {
-                throw new RuntimeException('APCu is not enabled, PHP-DI cannot use it as a cache');
-            }
-            // Wrap the source with the cache decorator
-            $source = new SourceCache($source, $this->sourceCacheNamespace);
-        }
+        $proxyFactory = (\PHP_VERSION_ID >= 80400)
+            ? new NativeProxyFactory()
+            : new ProxyFactory($this->proxyDirectory);
 
-        return $source;
-    }
+        $this->locked = true;
 
-    private function addDefinition(string $name, mixed $value): void
-    {
-        if ($value instanceof DefinitionHelper) {
-            $value = $value->getDefinition($name);
-        } elseif ($value instanceof Closure) {
-            $value = new FactoryDefinition($name, $value);
-        }
-        if (!$value instanceof Definition) {
-            $value = new ValueDefinition($value);
-        }
-        $value->setName($name);
-        $this->mutableDefinitionSource->addDefinition($value);
+        $containerClass = $this->containerClass;
+
+        $container = new $containerClass($source, $proxyFactory, $this->wrapperContainer);
+        // 保存最近构建的容器，供无法注入容器的静态 API（如 Pinyin::getInstance()）懒解析服务
+        ContainerRegistry::set($container);
+
+        return $container;
     }
 }

@@ -13,31 +13,38 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\server\middleware;
 
-use Exception;
-use kuiper\rpc\ErrorHandlerInterface;
-use kuiper\rpc\MiddlewareInterface;
+use kuiper\rpc\message\RpcRequestInterface;
+use kuiper\rpc\message\RpcResponseInterface;
+use kuiper\rpc\middleware\MiddlewareInterface;
 use kuiper\rpc\RpcRequestHandlerInterface;
-use kuiper\rpc\RpcRequestInterface;
-use kuiper\rpc\RpcResponseInterface;
-use Throwable;
+use kuiper\rpc\server\RpcServerResponseFactoryInterface;
 
+/**
+ * 异常转换中间件.
+ *
+ * 把下游抛出的异常转换为 JSON-RPC 错误响应。
+ *
+ * 实现说明：旧版本（swoole 分支）依赖 kuiper\rpc\ErrorHandlerInterface，
+ * v0.9 没有该接口，但已经有等价能力——RpcServerResponseFactoryInterface::createErrorResponse()
+ * （默认实现 DefaultRpcServerResponseFactory）。因此这里直接复用它，
+ * 不再为框架新增一个只有单一实现的接口。
+ */
 class Error implements MiddlewareInterface
 {
-    public function __construct(private readonly ErrorHandlerInterface $errorHandler)
-    {
+    public function __construct(
+        private readonly RpcServerResponseFactoryInterface $responseFactory,
+    ) {
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function process(RpcRequestInterface $request, RpcRequestHandlerInterface $handler): RpcResponseInterface
     {
         try {
             return $handler->handle($request);
-        } catch (Throwable $e) {
-            return $this->handleException($request, $e);
+        } catch (\Throwable $e) {
+            return $this->responseFactory->createErrorResponse($request, $e);
         }
-    }
-
-    private function handleException(RpcRequestInterface $request, Throwable|Exception $e): RpcResponseInterface
-    {
-        return $this->errorHandler->handle($request, $e);
     }
 }

@@ -24,6 +24,20 @@ class IntegerTypeFilter implements TypeFilterInterface
 
     public function sanitize(mixed $value): int
     {
-        return (int) $value;
+        // 与 PHP 的 (int) 强制转换语义保持一致
+        if (is_int($value)) {
+            return $value;
+        }
+        if (is_bool($value)) {
+            return $value ? 1 : 0;
+        }
+        if (is_float($value) || is_string($value)) {
+            return (int) $value;
+        }
+        if (is_array($value)) {
+            return [] === $value ? 0 : 1;
+        }
+
+        return 0;
     }
 }

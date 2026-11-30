@@ -14,35 +14,39 @@ declare(strict_types=1);
 namespace kuiper\resilience\retry\event;
 
 use kuiper\resilience\retry\Retry;
-use Throwable;
 
 /**
- * 重试达到最大重试次数，重试失败
- * Class RetryOnError.
+ * 重试达到最大次数，重试失败.
  */
 class RetryOnError
 {
-    /**
-     * RetryOnError constructor.
-     */
     public function __construct(
         private readonly Retry $retry,
         private readonly int $numOfAttempts,
-        private readonly Throwable $lastException)
-    {
+        private readonly ?\Throwable $lastException,
+    ) {
     }
 
+    /**
+     * 触发事件的重试器.
+     */
     public function getRetry(): Retry
     {
         return $this->retry;
     }
 
+    /**
+     * 已经尝试的次数.
+     */
     public function getNumOfAttempts(): int
     {
         return $this->numOfAttempts;
     }
 
-    public function getLastException(): Throwable
+    /**
+     * 最后一次异常，如果是因为返回值不满足重试条件而终止，则为 null.
+     */
+    public function getLastException(): ?\Throwable
     {
         return $this->lastException;
     }

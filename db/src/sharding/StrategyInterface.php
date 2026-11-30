@@ -18,8 +18,8 @@ interface StrategyInterface
     /**
      * Gets the partition table name.
      *
-     * @param array  $fields the sharding values
-     * @param string $table  the original table name
+     * @param array<mixed> $fields the sharding values
+     * @param string       $table  the original table name
      *
      * @return string the table name
      */
@@ -28,7 +28,7 @@ interface StrategyInterface
     /**
      * Gets the connection id.
      *
-     * @param array $fields the sharding values
+     * @param array<mixed> $fields the sharding values
      *
      * @return int the connection id
      */

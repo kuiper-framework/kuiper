@@ -15,24 +15,49 @@ namespace kuiper\resilience\core;
 
 use Swoole\Table;
 
+/**
+ * 基于 Swoole Table 的计数器.
+ *
+ * 计数器本身依赖外部传入的 {@see Table}，因此由 {@see SwooleTableCounterFactory}
+ * 负责创建与共享。
+ */
 class SwooleTableCounter implements Counter
 {
+    /**
+     * 存放计数的列名.
+     */
     public const COLUMN = 'value';
 
-    public function __construct(private readonly Table $table, private readonly string $key)
+    /**
+     * 共享的 Swoole Table.
+     */
+    private readonly Table $table;
+
+    /**
+     * @param Table  $table Swoole Table 实例
+     * @param string $key   计数器在 Table 中的键
+     */
+    public function __construct(object $table, private readonly string $key)
     {
+        if (!class_exists(Table::class)) {
+            throw new \RuntimeException('Swoole extension is required to use '.self::class);
+        }
+        if (!$table instanceof Table) {
+            throw new \InvalidArgumentException('table must be an instance of '.Table::class);
+        }
+        $this->table = $table;
     }
 
     public function increment(int $value = 1): int
     {
-        return $this->table->incr($this->key, self::COLUMN, $value);
+        return (int) $this->table->incr($this->key, self::COLUMN, $value);
     }
 
     public function get(): int
     {
         $value = $this->table->get($this->key, self::COLUMN);
 
-        return false === $value ? 0 : $value;
+        return \is_int($value) ? $value : 0;
     }
 
     public function set(int $value): void
@@ -42,6 +67,6 @@ class SwooleTableCounter implements Counter
 
     public function decrement(int $value = 1): int
     {
-        return $this->table->decr($this->key, self::COLUMN, $value);
+        return (int) $this->table->decr($this->key, self::COLUMN, $value);
     }
 }

@@ -13,10 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
+/**
+ * 计数器工厂基类：按名称缓存计数器实例，避免重复创建.
+ */
 abstract class AbstractCounterFactory implements CounterFactory
 {
     /**
-     * @var Counter[]
+     * @var array<string, Counter>
      */
     private array $counters = [];
 
@@ -32,5 +35,12 @@ abstract class AbstractCounterFactory implements CounterFactory
         return $this->counters[$name];
     }
 
+    /**
+     * 创建具体的计数器实现.
+     *
+     * @param string $name 计数器名称
+     *
+     * @return Counter 计数器实例
+     */
     abstract protected function createInternal(string $name): Counter;
 }

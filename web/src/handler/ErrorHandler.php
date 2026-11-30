@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\web\handler;
 
-use InvalidArgumentException;
 use kuiper\logger\Logger;
 use kuiper\web\http\MediaType;
 use Psr\Http\Message\ResponseFactoryInterface;
@@ -26,7 +25,6 @@ use Slim\Exception\HttpException;
 use Slim\Exception\HttpMethodNotAllowedException;
 use Slim\Interfaces\ErrorHandlerInterface;
 use Slim\Interfaces\ErrorRendererInterface;
-use Throwable;
 
 class ErrorHandler implements ErrorHandlerInterface, LoggerAwareInterface
 {
@@ -36,17 +34,21 @@ class ErrorHandler implements ErrorHandlerInterface, LoggerAwareInterface
      */
     private readonly ?ErrorRendererInterface $logErrorRenderer;
 
+    /**
+     * @param array<string, ErrorRendererInterface> $errorRenderers
+     */
     public function __construct(
         private readonly ResponseFactoryInterface $responseFactory,
         private readonly array $errorRenderers,
         ?ErrorRendererInterface $logErrorRenderer,
         ?LoggerInterface $logger,
         private readonly string $defaultContentType = MediaType::TEXT_HTML,
-        private readonly string $includeStacktraceStrategy = IncludeStacktrace::NEVER
+        private readonly string $includeStacktraceStrategy = IncludeStacktrace::NEVER,
     ) {
-        $this->logErrorRenderer = $logErrorRenderer ?? $errorRenderers[MediaType::TEXT_PLAIN] ?? null;
+        $fallbackRenderer = $errorRenderers[MediaType::TEXT_PLAIN] ?? null;
+        $this->logErrorRenderer = $logErrorRenderer ?? ($fallbackRenderer instanceof ErrorRendererInterface ? $fallbackRenderer : null);
         if (!isset($errorRenderers[$this->defaultContentType])) {
-            throw new InvalidArgumentException("error renderer for $this->defaultContentType not found");
+            throw new \InvalidArgumentException("error renderer for $this->defaultContentType not found");
         }
         $this->setLogger($logger ?? Logger::nullLogger());
     }
@@ -56,10 +58,10 @@ class ErrorHandler implements ErrorHandlerInterface, LoggerAwareInterface
      */
     public function __invoke(
         ServerRequestInterface $request,
-        Throwable $exception,
+        \Throwable $exception,
         bool $displayErrorDetails,
         bool $logErrors,
-        bool $logErrorDetails
+        bool $logErrorDetails,
     ): ResponseInterface {
         if ($logErrors && null !== $this->logErrorRenderer) {
             $this->writeToErrorLog($request, $exception);
@@ -68,7 +70,7 @@ class ErrorHandler implements ErrorHandlerInterface, LoggerAwareInterface
         return $this->respond($request, $exception, $displayErrorDetails);
     }
 
-    protected function respond(ServerRequestInterface $request, Throwable $exception, bool $displayErrorDetails): ResponseInterface
+    protected function respond(ServerRequestInterface $request, \Throwable $exception, bool $displayErrorDetails): ResponseInterface
     {
         $statusCode = $this->determineStatusCode($request, $exception);
         $contentType = self::determineContentType($request, array_keys($this->errorRenderers))
@@ -91,21 +93,40 @@ class ErrorHandler implements ErrorHandlerInterface, LoggerAwareInterface
     /**
      * Write to the error log if $logErrors has been set to true.
      */
-    protected function writeToErrorLog(ServerRequestInterface $request, Throwable $exception): void
+    protected function writeToErrorLog(ServerRequestInterface $request, \Throwable $exception): void
     {
         if ($exception instanceof HttpException) {
-            $this->logger->info($this->renderError($request, $exception));
+            $this->logger?->info($this->renderError($request, $exception));
         } else {
-            $this->logger->error($this->renderError($request, $exception));
+            $this->logger?->error($this->renderError($request, $exception));
         }
     }
 
-    protected function renderError(ServerRequestInterface $request, Throwable $exception): string
+    protected function renderError(ServerRequestInterface $request, \Throwable $exception): string
     {
-        return call_user_func($this->logErrorRenderer, $exception, $this->getIncludeStacktrace($request, $exception));
+        $renderer = $this->logErrorRenderer;
+        if (null === $renderer) {
+            return $exception->getMessage();
+        }
+        $content = call_user_func($renderer, $exception, $this->getIncludeStacktrace($request, $exception));
+
+        return is_string($content) ? $content : '';
     }
 
-    protected function getIncludeStacktrace(ServerRequestInterface $request, Throwable $exception): bool
+    /**
+     * 确定是否在错误响应中包含堆栈跟踪.
+     *
+     * 策略说明:
+     * - ALWAYS: 始终包含堆栈跟踪（仅用于开发环境）
+     * - NEVER: 从不包含堆栈跟踪（生产环境推荐）
+     * - ON_TRACE_PARAM: 仅当查询参数包含 ?trace 时显示（开发环境）
+     *
+     * @param ServerRequestInterface $request   HTTP 请求
+     * @param \Throwable             $exception 异常对象
+     *
+     * @return bool 是否包含堆栈跟踪
+     */
+    protected function getIncludeStacktrace(ServerRequestInterface $request, \Throwable $exception): bool
     {
         if ($exception instanceof HttpException) {
             return false;
@@ -114,11 +135,12 @@ class ErrorHandler implements ErrorHandlerInterface, LoggerAwareInterface
         return match ($this->includeStacktraceStrategy) {
             IncludeStacktrace::ALWAYS => true,
             IncludeStacktrace::NEVER => false,
-            default => isset($request->getQueryParams()['trace']),
+            IncludeStacktrace::ON_TRACE_PARAM => isset($request->getQueryParams()['trace']),
+            default => false,
         };
     }
 
-    protected function determineStatusCode(ServerRequestInterface $request, Throwable $exception): int
+    protected function determineStatusCode(ServerRequestInterface $request, \Throwable $exception): int
     {
         if ('OPTIONS' === $request->getMethod()) {
             return 200;
@@ -137,6 +159,8 @@ class ErrorHandler implements ErrorHandlerInterface, LoggerAwareInterface
      * Note: This method is a bare-bones implementation designed specifically for
      * Slim's error handling requirements. Consider a fully-feature solution such
      * as willdurand/negotiation for any other situation.
+     *
+     * @param array<array-key, string> $contentTypes
      */
     public static function determineContentType(ServerRequestInterface $request, array $contentTypes): ?string
     {
@@ -158,7 +182,9 @@ class ErrorHandler implements ErrorHandlerInterface, LoggerAwareInterface
              * when multiple content types are provided via Accept header.
              */
             if ('text/plain' === $current && $count > 1) {
-                return next($selectedContentTypes);
+                $next = next($selectedContentTypes);
+
+                return false === $next ? $current : $next;
             }
 
             return $current;

@@ -13,13 +13,23 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\transporter;
 
+use kuiper\rpc\transporter\message\TransportRequestInterface;
+use kuiper\rpc\transporter\message\TransportResponseInterface;
 use kuiper\swoole\pool\PoolInterface;
-use Psr\Http\Message\RequestInterface;
 
+/**
+ * Transporter that uses a connection pool to reuse connections.
+ */
 class PooledTransporter implements TransporterInterface
 {
-    public function __construct(private readonly PoolInterface $pool)
-    {
+    /**
+     * @param callable|null $healthCheck called before releasing connection; return false to discard, true to keep
+     */
+    public function __construct(
+        private readonly PoolInterface $pool,
+        private readonly TransporterInterface $delegate,
+        private mixed $healthCheck = null,
+    ) {
     }
 
     public function close(): void
@@ -27,11 +37,31 @@ class PooledTransporter implements TransporterInterface
         $this->pool->close();
     }
 
-    public function createSession(RequestInterface $request): Session
+    public function sendDirect(mixed $connection, TransportRequestInterface $request): TransportResponseInterface
     {
-        $conn = $this->pool->take();
-        $session = $conn->createSession($request);
+        return $this->delegate->sendDirect($connection, $request);
+    }
 
-        return new PooledSession($this->pool, $conn, $session);
+    public function send(TransportRequestInterface $request): TransportResponseInterface
+    {
+        $connection = $this->pool->take();
+        try {
+            $response = $this->delegate->sendDirect($connection, $request);
+            $this->releaseConnection($connection);
+
+            return $response;
+        } catch (\Throwable $e) {
+            $this->pool->discard($connection);
+            throw $e;
+        }
+    }
+
+    private function releaseConnection(mixed $connection): void
+    {
+        if (null !== $this->healthCheck && !($this->healthCheck)($connection)) {
+            $this->pool->discard($connection);
+        } else {
+            $this->pool->release($connection);
+        }
     }
 }

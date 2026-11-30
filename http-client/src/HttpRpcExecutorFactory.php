@@ -1,0 +1,303 @@
+<?php
+
+declare(strict_types=1);
+
+namespace kuiper\http\client;
+
+use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Psr7;
+use kuiper\http\client\attribute\HttpClient;
+use kuiper\http\client\attribute\HttpHeader;
+use kuiper\http\client\attribute\QueryParam;
+use kuiper\http\client\attribute\RequestMapping;
+use kuiper\http\client\request\File;
+use kuiper\http\client\request\Request;
+use kuiper\reflection\ReflectionDocBlockFactoryInterface;
+use kuiper\reflection\ReflectionType;
+use kuiper\reflection\ReflectionTypeInterface;
+use kuiper\rpc\client\RpcExecutorFactoryInterface;
+use kuiper\rpc\client\RpcExecutorInterface;
+use kuiper\rpc\client\RpcResponseFactoryInterface;
+use kuiper\rpc\message\RpcMethod;
+use kuiper\rpc\message\RpcRequest;
+use kuiper\rpc\message\ServiceLocatorImpl;
+use kuiper\rpc\transporter\message\HttpTransportResponse;
+use kuiper\serializer\NormalizerInterface;
+use Psr\Http\Message\RequestInterface;
+
+/**
+ * 基于 Guzzle 的 HTTP 客户端代理执行器.
+ *
+ * 根据接口/方法上的 #[HttpClient]、#[RequestMapping]、#[HttpHeader]、#[QueryParam]
+ * 注解把代理方法调用转换成 HTTP 请求，并把 JSON 响应反序列化为方法返回类型。
+ */
+final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
+{
+    private const PLACEHOLDER_RE = '/\{(\w+)(:.*)?\}/';
+
+    public function __construct(
+        private readonly ClientInterface $httpClient,
+        private readonly string $interfaceClass,
+        private readonly NormalizerInterface $normalizer,
+        private readonly ?ReflectionDocBlockFactoryInterface $docBlockFactory = null,
+        private readonly ?RpcResponseFactoryInterface $responseFactory = null,
+    ) {
+    }
+
+    /**
+     * @param array<mixed> $args
+     */
+    public function createExecutor(object $proxy, string $method, array $args): RpcExecutorInterface
+    {
+        return new class($this, $method, $args) implements RpcExecutorInterface {
+            /**
+             * @param array<int|string, mixed> $args
+             */
+            public function __construct(
+                private readonly HttpRpcExecutorFactory $factory,
+                private readonly string $method,
+                private readonly array $args,
+            ) {
+            }
+
+            public function execute(): mixed
+            {
+                return $this->factory->invoke($this->method, $this->args);
+            }
+
+            public function executeAll(): array
+            {
+                // HTTP 客户端不走 TARS 多输出参数协议，只返回方法返回值
+                return [$this->factory->invoke($this->method, $this->args)];
+            }
+        };
+    }
+
+    /**
+     * @param array<int|string, mixed> $args
+     */
+    public function invoke(string $method, array $args): mixed
+    {
+        $reflectionMethod = new \ReflectionMethod($this->interfaceClass, $method);
+        [$request, $options] = $this->buildRequest($reflectionMethod, $args);
+        try {
+            $response = $this->httpClient->send($request, $options);
+        } catch (\GuzzleHttp\Exception\ConnectException $e) {
+            throw new HttpClientException('Failed to connect: '.$e->getMessage(), $e);
+        } catch (\GuzzleHttp\Exception\RequestException $e) {
+            throw new HttpClientException('HTTP request failed: '.$e->getMessage(), $e);
+        }
+
+        if (null !== $this->responseFactory) {
+            /** @var class-string $interfaceClass */
+            $interfaceClass = $this->interfaceClass;
+            $httpClient = $this->getAttribute(new \ReflectionClass($interfaceClass), HttpClient::class);
+            $locator = new ServiceLocatorImpl(
+                null !== $httpClient && '' !== $httpClient->getService() ? $httpClient->getService() : $this->interfaceClass,
+                null !== $httpClient ? $httpClient->getNamespace() : '',
+                null !== $httpClient && '' !== $httpClient->getVersion() ? $httpClient->getVersion() : '1.0'
+            );
+            $rpcRequest = new RpcRequest(new RpcMethod($this->interfaceClass, $locator, $method, $args));
+            // 保持旧的响应工厂契约：传入传输层响应而不是 PSR-7 响应
+            $transportResponse = new HttpTransportResponse(
+                $response->getStatusCode(),
+                (string) $response->getBody(),
+                $response->getHeaders(),
+            );
+            $rpcResponse = $this->responseFactory->createResponse($rpcRequest, $transportResponse);
+            $result = $rpcResponse->getResult();
+
+            return $result[0] ?? null;
+        }
+
+        return $this->parseResponse($reflectionMethod, (string) $response->getBody(), $response->getHeaderLine('Content-Type'));
+    }
+
+    /**
+     * @param array<int|string, mixed> $args
+     *
+     * @return array{0: RequestInterface, 1: array<string, mixed>}
+     */
+    private function buildRequest(\ReflectionMethod $method, array $args): array
+    {
+        $headers = [];
+        $parameters = [];
+        $positional = array_is_list($args);
+        foreach ($method->getParameters() as $i => $parameter) {
+            $value = $positional ? ($args[$i] ?? null) : ($args[$parameter->getName()] ?? null);
+            $parameters[$parameter->getName()] = ['value' => $value, 'parameter' => $parameter];
+            $header = $this->getAttribute($parameter, HttpHeader::class);
+            if (null !== $header) {
+                $headers[$header->getName()] = $value;
+            }
+        }
+
+        $replacePlaceholder = function (array $matches) use (&$parameters): string {
+            $name = $matches[1];
+            if (!array_key_exists($name, $parameters)) {
+                throw new \InvalidArgumentException(sprintf('Method %s::%s has no parameter $%s', $this->interfaceClass, '?', $name));
+            }
+            $value = $parameters[$name]['value'];
+            unset($parameters[$name]);
+
+            return urlencode((string) $value);
+        };
+
+        foreach (array_merge(
+            $method->getDeclaringClass()->getAttributes(HttpHeader::class),
+            $method->getAttributes(HttpHeader::class)
+        ) as $attribute) {
+            /** @var HttpHeader $header */
+            $header = $attribute->newInstance();
+            $headers[strtolower($header->getName())] = preg_replace_callback(self::PLACEHOLDER_RE, $replacePlaceholder, $header->getValue());
+        }
+
+        $mapping = $this->getAttribute($method, RequestMapping::class, \ReflectionAttribute::IS_INSTANCEOF);
+        if (null === $mapping) {
+            throw new \InvalidArgumentException(sprintf('Method %s::%s is missing a request mapping attribute', $this->interfaceClass, $method->getName()));
+        }
+        $uri = preg_replace_callback(self::PLACEHOLDER_RE, $replacePlaceholder, $mapping->getPath());
+
+        $httpClient = $this->getAttribute($method->getDeclaringClass(), HttpClient::class);
+        if (null !== $httpClient) {
+            $uri = $httpClient->getUrl().$httpClient->getPath().$uri;
+        }
+
+        $request = new Psr7\Request($mapping->getMethod(), is_string($uri) ? $uri : '', $headers);
+        $options = $this->buildOptions($request, $parameters);
+        if (isset($options['multipart'])) {
+            // Guzzle 只在请求没有 Content-Type 时才补上 boundary，
+            // 否则会发出缺少 boundary 的 multipart 请求，服务端无法解析
+            $request = $request->withoutHeader('Content-Type');
+        }
+
+        return [$request, $options];
+    }
+
+    /**
+     * @param array<string, array{value: mixed, parameter: \ReflectionParameter}> $parameters
+     *
+     * @return array<string, mixed>
+     */
+    private function buildOptions(RequestInterface $request, array $parameters): array
+    {
+        $params = [];
+        $query = [];
+        $hasResource = false;
+        foreach ($parameters as $name => $parameter) {
+            $value = $parameter['value'];
+            if ($value instanceof Request) {
+                return $value->getOptions();
+            }
+            if (is_resource($value) || $value instanceof File) {
+                $hasResource = true;
+                $params[$name] = $value;
+
+                continue;
+            }
+            $queryParam = $this->getAttribute($parameter['parameter'], QueryParam::class);
+            if (null !== $queryParam) {
+                $query[$queryParam->getName()] = is_object($value) ? $this->normalizer->normalize($value) : $value;
+
+                continue;
+            }
+            if (is_object($value)) {
+                $normalized = $this->normalizer->normalize($value);
+                if (is_array($normalized)) {
+                    $params += $normalized;
+                }
+            } else {
+                $params[$name] = $value;
+            }
+        }
+
+        if ('GET' === strtoupper($request->getMethod())) {
+            return ['query' => array_merge($params, $query)];
+        }
+
+        if ($hasResource || str_contains($request->getHeaderLine('content-type'), 'multipart/form-data')) {
+            $multipart = [];
+            foreach ($params as $name => $value) {
+                $content = ['name' => $name];
+                if ($value instanceof File) {
+                    $content['contents'] = fopen($value->getPath(), 'rb');
+                    $content['filename'] = $value->getName();
+                } else {
+                    $content['contents'] = $value;
+                }
+                $multipart[] = $content;
+            }
+
+            return ['multipart' => $multipart, 'query' => $query];
+        }
+
+        if (str_contains($request->getHeaderLine('content-type'), 'application/json')) {
+            return ['json' => $params, 'query' => $query];
+        }
+
+        return ['form_params' => $params, 'query' => $query];
+    }
+
+    private function parseResponse(\ReflectionMethod $method, string $body, string $contentType): mixed
+    {
+        if ('' === $body) {
+            return null;
+        }
+
+        $type = $this->resolveReturnType($method);
+        $expectsStructured = null !== $type && ($type->isClass() || $type->isArray());
+
+        $data = $body;
+        // 目标类型是数组/对象时，即使响应头没写 json 也尝试解析
+        if (str_contains(strtolower($contentType), 'json') || $expectsStructured) {
+            $decoded = json_decode($body, true);
+            if (JSON_ERROR_NONE === json_last_error()) {
+                $data = $decoded;
+            } elseif ($expectsStructured) {
+                throw new \RuntimeException(sprintf('Cannot decode response body as %s: %s', $type->getName(), substr($body, 0, 200)));
+            }
+        }
+
+        if (null === $type || $type->isUnknown() || $type->isNull()) {
+            return $data;
+        }
+        if ($expectsStructured && is_array($data)) {
+            return $this->normalizer->denormalize($data, $type);
+        }
+
+        return $data;
+    }
+
+    private function resolveReturnType(\ReflectionMethod $method): ?ReflectionTypeInterface
+    {
+        if (null !== $this->docBlockFactory) {
+            try {
+                return $this->docBlockFactory->createMethodDocBlock($method)->getReturnType();
+            } catch (\Throwable) {
+                // fall back to reflection below
+            }
+        }
+        $returnType = $method->getReturnType();
+
+        return $returnType instanceof \ReflectionType ? ReflectionType::fromPhpType($returnType) : null;
+    }
+
+    /**
+     * @template T of object
+     *
+     * @param \ReflectionClass<object>|\ReflectionMethod|\ReflectionParameter $reflector
+     * @param class-string<T>                                                 $name
+     *
+     * @return T|null
+     */
+    private function getAttribute(\ReflectionClass|\ReflectionMethod|\ReflectionParameter $reflector, string $name, int $flags = 0): ?object
+    {
+        $attributes = $reflector->getAttributes($name, $flags);
+        if ([] === $attributes) {
+            return null;
+        }
+
+        /** @var T */
+        return $attributes[0]->newInstance();
+    }
+}

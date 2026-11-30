@@ -18,7 +18,7 @@ interface RuleInterface
     /**
      * Gets the sharding partition.
      *
-     * @param array $fields sharding fields
+     * @param array<mixed> $fields sharding fields
      *
      * @return int|string
      */

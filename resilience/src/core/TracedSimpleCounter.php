@@ -13,10 +13,14 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
+/**
+ * 带调用轨迹的内存计数器，仅用于测试断言.
+ */
 class TracedSimpleCounter extends SimpleCounter
 {
     /**
-     * TracedSimpleCounter constructor.
+     * @param TracedSimpleCounterFactory $factory 轨迹记录工厂
+     * @param string                     $name    计数器名称
      */
     public function __construct(private readonly TracedSimpleCounterFactory $factory, private readonly string $name)
     {

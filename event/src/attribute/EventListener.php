@@ -13,17 +13,14 @@ declare(strict_types=1);
 
 namespace kuiper\event\attribute;
 
-use Attribute;
-use kuiper\di\attribute\ComponentTrait;
-use kuiper\di\Component;
+use kuiper\di\attribute\Component;
 
-#[Attribute(Attribute::TARGET_CLASS)]
-final class EventListener implements Component
+#[\Attribute(\Attribute::TARGET_CLASS)]
+final class EventListener extends Component
 {
-    use ComponentTrait;
-
     public function __construct(private ?string $eventName = null)
     {
+        parent::__construct();
     }
 
     public function getEventName(): ?string

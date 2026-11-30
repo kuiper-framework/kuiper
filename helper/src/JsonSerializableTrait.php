@@ -13,15 +13,18 @@ declare(strict_types=1);
 
 namespace kuiper\helper;
 
-use DateTimeInterface;
-
+/**
+ * 供外部项目复用的公共 trait（kuiper 内部不使用）.
+ *
+ * @phpstan-ignore trait.unused
+ */
 trait JsonSerializableTrait
 {
     protected function internalToArray(): array
     {
         $arr = [];
         foreach (get_object_vars($this) as $propertyName => $value) {
-            if ($value instanceof DateTimeInterface) {
+            if ($value instanceof \DateTimeInterface) {
                 $value = $value->format('Y-m-d H:i:s');
             }
             $arr[$this->formatPropertyName($propertyName)] = $value;

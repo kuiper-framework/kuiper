@@ -13,25 +13,23 @@ declare(strict_types=1);
 
 namespace kuiper\web\attribute;
 
-use Attribute;
-use BackedEnum;
 use kuiper\web\middleware\AbstractMiddlewareFactory;
 use kuiper\web\middleware\PreAuthorize as PreAuthorizeMiddleware;
 use kuiper\web\security\AclInterface;
 use Psr\Container\ContainerInterface;
 use Psr\Http\Server\MiddlewareInterface;
 
-#[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
+#[\Attribute(\Attribute::TARGET_CLASS | \Attribute::TARGET_METHOD)]
 class PreAuthorize extends AbstractMiddlewareFactory
 {
     /**
-     * @param string[]|BackedEnum[] $requiredAuthorities
-     * @param string[]|BackedEnum[] $anyAuthorities
+     * @param string[]|\BackedEnum[] $requiredAuthorities
+     * @param string[]|\BackedEnum[] $anyAuthorities
      */
     public function __construct(
         private readonly array $requiredAuthorities,
-        private readonly array $anyAuthorities = [])
-    {
+        private readonly array $anyAuthorities = [],
+    ) {
         parent::__construct();
     }
 
@@ -40,6 +38,11 @@ class PreAuthorize extends AbstractMiddlewareFactory
      */
     public function create(ContainerInterface $container): MiddlewareInterface
     {
-        return new PreAuthorizeMiddleware($container->get(AclInterface::class), $this->requiredAuthorities, $this->anyAuthorities);
+        $acl = $container->get(AclInterface::class);
+        if (!$acl instanceof AclInterface) {
+            throw new \RuntimeException('AclInterface is not available');
+        }
+
+        return new PreAuthorizeMiddleware($acl, $this->requiredAuthorities, $this->anyAuthorities);
     }
 }

@@ -2,57 +2,96 @@
 
 declare(strict_types=1);
 
-/*
- * This file is part of the Kuiper package.
- *
- * (c) Ye Wenbin <wenbinye@gmail.com>
- *
- * For the full copyright and license information, please view the LICENSE
- * file that was distributed with this source code.
- */
-
 namespace kuiper\reflection\filter;
 
-class IntegerTypeFilterTest extends \PHPUnit\Framework\TestCase
+use kuiper\reflection\ReflectionType;
+use PHPUnit\Framework\TestCase;
+
+class IntegerTypeFilterTest extends TestCase
 {
-    /**
-     * @dataProvider valuesForValidate
-     */
-    public function testValidate($value, $valid)
+    public function testValidateInteger(): void
     {
-        $filter = new IntegerTypeFilter();
-        $this->assertEquals($valid, $filter->isValid($value));
+        $type = ReflectionType::parse('int');
+        $this->assertTrue($type->isValid(0));
+        $this->assertTrue($type->isValid(123));
+        $this->assertTrue($type->isValid(-456));
     }
 
-    public static function valuesForValidate()
+    public function testValidateIntegerString(): void
     {
-        foreach (['1', 1, 0] as $value) {
-            yield [$value, true];
-        }
+        $type = ReflectionType::parse('int');
+        $this->assertTrue($type->isValid('123'));
+        $this->assertTrue($type->isValid('-456'));
+        $this->assertTrue($type->isValid('0'));
     }
 
-    /**
-     * @dataProvider valuesForSanitize
-     *
-     * @param $value
-     * @param $expected
-     */
-    public function testSanitize($value, $expected)
+    public function testValidateFloatString(): void
     {
-        $filter = new BooleanTypeFilter();
-        $this->assertEquals($expected, $filter->sanitize($value));
+        $type = ReflectionType::parse('int');
+        $this->assertFalse($type->isValid('12.34'));
     }
 
-    public static function valuesForSanitize()
+    public function testValidateFloat(): void
     {
-        foreach (['1', 'true', 'on', 'yes', true] as $value) {
-            yield [$value, true];
-        }
-        foreach (['0', 'false', 'off', 'no', '', false, null] as $value) {
-            yield [$value, false];
-        }
-        foreach (['xxx', 3] as $value) {
-            yield [$value, false];
-        }
+        $type = ReflectionType::parse('int');
+        $this->assertFalse($type->isValid(12.34));
+    }
+
+    public function testValidateBoolean(): void
+    {
+        $type = ReflectionType::parse('int');
+        $this->assertTrue($type->isValid(true)); // true 转换为 1
+        $this->assertFalse($type->isValid(false)); // false 返回 false，不是有效整数
+    }
+
+    public function testValidateInvalidValues(): void
+    {
+        $type = ReflectionType::parse('int');
+        $this->assertFalse($type->isValid('abc'));
+        $this->assertFalse($type->isValid([]));
+        $this->assertFalse($type->isValid(new \stdClass()));
+    }
+
+    public function testSanitizeToInteger(): void
+    {
+        $type = ReflectionType::parse('int');
+        $this->assertSame(123, $type->sanitize(123));
+        $this->assertSame(123, $type->sanitize('123'));
+        $this->assertSame(-456, $type->sanitize('-456'));
+    }
+
+    public function testSanitizeFloatToInteger(): void
+    {
+        $type = ReflectionType::parse('int');
+        $this->assertSame(12, $type->sanitize(12.34));
+        $this->assertSame(12, $type->sanitize('12.34'));
+    }
+
+    public function testSanitizeBoolean(): void
+    {
+        $type = ReflectionType::parse('int');
+        $this->assertSame(1, $type->sanitize(true));
+        $this->assertSame(0, $type->sanitize(false));
+    }
+
+    public function testSanitizeInvalidValueReturnsZero(): void
+    {
+        $type = ReflectionType::parse('int');
+        // 无效值转换为 0
+        $this->assertSame(0, $type->sanitize('abc'));
+    }
+
+    public function testValidateNullableInteger(): void
+    {
+        $type = ReflectionType::parse('?int');
+        $this->assertTrue($type->isValid(null));
+        $this->assertTrue($type->isValid(123));
+    }
+
+    public function testSanitizeNullableInteger(): void
+    {
+        $type = ReflectionType::parse('?int');
+        $this->assertNull($type->sanitize(null));
+        $this->assertSame(123, $type->sanitize('123'));
     }
 }

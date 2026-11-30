@@ -13,10 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\web\session;
 
-use ArrayAccess;
 use Psr\Http\Message\ResponseInterface;
 
-interface SessionInterface extends ArrayAccess, \Iterator
+/**
+ * @extends \ArrayAccess<string, mixed>
+ * @extends \Iterator<string, mixed>
+ */
+interface SessionInterface extends \ArrayAccess, \Iterator
 {
     /**
      * Starts session, optionally using an adapter.

@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\db\criteria;
 
-use InvalidArgumentException;
 use kuiper\db\Criteria;
 use kuiper\db\metadata\Column;
 use kuiper\db\metadata\MetaModelInterface;
@@ -48,35 +47,47 @@ class MetaModelCriteriaFilter implements CriteriaFilterInterface
         $columns = $property->getColumns();
         if (count($columns) > 1) {
             if ($clause->isEqualClause()) {
-                return Criteria::create($property->getColumnValues($clause->getValue()))
-                    ->getClause();
+                $equalClause = Criteria::create($property->getColumnValues($clause->getValue()))->getClause();
+
+                return $equalClause ?? $clause;
             }
             if ($clause->isInClause()) {
                 $fields = array_map(static function (Column $column): string {
                     return $column->getName();
                 }, $columns);
-                $values = array_map(static function ($item) use ($property): array {
-                    return $property->getColumnValues($item);
-                }, $clause->getValue());
+                $rawValues = $clause->getValue();
+                $values = is_array($rawValues)
+                    ? array_map(static function (mixed $item) use ($property): array {
+                        return $property->getColumnValues($item);
+                    }, $rawValues)
+                    : [];
 
-                return Criteria::create()
+                $inClause = Criteria::create()
                     ->matches($values, $fields)
                     ->getClause();
+
+                return $inClause ?? $clause;
             }
-            throw new InvalidArgumentException('only = or in can apply to '.$property->getEntityClass()->getName().'.'.$property->getPath());
+            throw new \InvalidArgumentException('only = or in can apply to '.$property->getEntityClass()->getName().'.'.$property->getPath());
         }
 
         $column = current($columns);
         $value = $clause->getValue();
         if ($clause->isInClause()) {
-            $value = array_map(static function ($item) use ($property) {
-                $columnValues = $property->getColumnValues($item);
+            $value = is_array($value)
+                ? array_map(static function (mixed $item) use ($property): mixed {
+                    $columnValues = $property->getColumnValues($item);
 
-                return current($columnValues);
-            }, $value);
+                    return current($columnValues);
+                }, $value)
+                : [];
         } elseif (!$clause->isLikeClause()) {
             $columnValues = $property->getColumnValues($value);
             $value = current($columnValues);
+        }
+
+        if (false === $column) {
+            throw new \InvalidArgumentException('Column not found');
         }
 
         return new ExpressionClause($column->getName(), $clause->getOperator(), $value);

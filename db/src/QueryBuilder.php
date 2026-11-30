@@ -17,7 +17,6 @@ use Aura\SqlQuery\QueryFactory;
 use Aura\SqlQuery\QueryInterface;
 use kuiper\event\EventDispatcherAwareInterface;
 use kuiper\event\EventDispatcherAwareTrait;
-use PDO;
 use Psr\EventDispatcher\EventDispatcherInterface;
 
 class QueryBuilder implements QueryBuilderInterface, EventDispatcherAwareInterface
@@ -28,13 +27,14 @@ class QueryBuilder implements QueryBuilderInterface, EventDispatcherAwareInterfa
 
     public function __construct(
         private readonly ConnectionPoolInterface $pool,
-        ?QueryFactory $queryFactory)
-    {
+        ?QueryFactory $queryFactory,
+    ) {
         if (null !== $queryFactory) {
             $this->queryFactory = $queryFactory;
         } else {
             $connection = $this->pool->take();
-            $this->queryFactory = new QueryFactory($connection->getAttribute(PDO::ATTR_DRIVER_NAME));
+            $driverName = $connection->getAttribute(\PDO::ATTR_DRIVER_NAME);
+            $this->queryFactory = new QueryFactory(is_string($driverName) ? $driverName : 'mysql');
             $this->pool->release($connection);
         }
     }
@@ -46,6 +46,10 @@ class QueryBuilder implements QueryBuilderInterface, EventDispatcherAwareInterfa
 
     public function getEventDispatcher(): EventDispatcherInterface
     {
+        if (null === $this->eventDispatcher) {
+            throw new \LogicException('Event dispatcher is not set');
+        }
+
         return $this->eventDispatcher;
     }
 
@@ -88,6 +92,6 @@ class QueryBuilder implements QueryBuilderInterface, EventDispatcherAwareInterfa
 
     protected function createStatement(string $table, QueryInterface $query): StatementInterface
     {
-        return (new Statement($this->pool, $query, $this->eventDispatcher))->table($table);
+        return (new Statement($this->pool, $query, $this->getEventDispatcher()))->table($table);
     }
 }

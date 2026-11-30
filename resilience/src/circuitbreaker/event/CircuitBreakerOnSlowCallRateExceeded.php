@@ -15,12 +15,21 @@ namespace kuiper\resilience\circuitbreaker\event;
 
 use kuiper\resilience\circuitbreaker\CircuitBreaker;
 
+/**
+ * 熔断器慢调用率超过阈值.
+ */
 class CircuitBreakerOnSlowCallRateExceeded
 {
+    /**
+     * CircuitBreakerOnSlowCallRateExceeded constructor.
+     *
+     * @param CircuitBreaker $circuitBreaker 所属熔断器
+     * @param float          $slowCallRate   当前慢调用率（百分比）
+     */
     public function __construct(
         private readonly CircuitBreaker $circuitBreaker,
-        private readonly float $slowCallRate)
-    {
+        private readonly float $slowCallRate,
+    ) {
     }
 
     public function getCircuitBreaker(): CircuitBreaker

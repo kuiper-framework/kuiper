@@ -13,12 +13,30 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
-use Redis;
-
+/**
+ * 基于 Redis 的计数器工厂.
+ *
+ * 需要 redis 扩展，未安装时构造会抛出 {@see \RuntimeException}。
+ */
 class RedisCounterFactory extends AbstractCounterFactory
 {
-    public function __construct(private readonly Redis $redis)
+    /**
+     * Redis 客户端.
+     */
+    private readonly \Redis $redis;
+
+    /**
+     * @param \Redis $redis Redis 客户端实例
+     */
+    public function __construct(object $redis)
     {
+        if (!class_exists(\Redis::class)) {
+            throw new \RuntimeException('Redis extension is required to use '.self::class);
+        }
+        if (!$redis instanceof \Redis) {
+            throw new \InvalidArgumentException('redis must be an instance of '.\Redis::class);
+        }
+        $this->redis = $redis;
     }
 
     protected function createInternal(string $name): Counter

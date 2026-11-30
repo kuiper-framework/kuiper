@@ -16,7 +16,6 @@ namespace kuiper\db\metadata;
 use kuiper\db\annotation\Id;
 use kuiper\db\annotation\NaturalId;
 use kuiper\db\Criteria;
-use ReflectionClass;
 
 interface MetaModelInterface extends EntityMapperInterface
 {
@@ -27,8 +26,10 @@ interface MetaModelInterface extends EntityMapperInterface
 
     /**
      * Gets the class.
+     *
+     * @return \ReflectionClass<object>
      */
-    public function getEntityClass(): ReflectionClass;
+    public function getEntityClass(): \ReflectionClass;
 
     /**
      * Gets the database column names.
@@ -66,11 +67,15 @@ interface MetaModelInterface extends EntityMapperInterface
 
     /**
      * Gets the database column values that annotated with {@see Id} or {@see NaturalId}.
+     *
+     * @return array<mixed>
      */
     public function getIdValues(object $entity): ?array;
 
     /**
      * Gets the database column values that annotated with {@see NaturalId}.
+     *
+     * @return array<mixed>
      */
     public function getNaturalIdValues(object $entity): ?array;
 

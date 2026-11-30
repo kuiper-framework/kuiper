@@ -21,6 +21,9 @@ use Psr\Http\Server\RequestHandlerInterface;
 
 class HealthyStatus implements MiddlewareInterface
 {
+    /**
+     * @var array<mixed>
+     */
     private readonly array $pathList;
 
     /**
@@ -31,8 +34,8 @@ class HealthyStatus implements MiddlewareInterface
     public function __construct(
         private readonly ResponseFactoryInterface $responseFactory,
         string|array $path = '/status.html',
-        private readonly string $body = 'ok')
-    {
+        private readonly string $body = 'ok',
+    ) {
         $this->pathList = (array) $path;
     }
 

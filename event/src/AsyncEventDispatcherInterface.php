@@ -15,6 +15,11 @@ namespace kuiper\event;
 
 use Psr\EventDispatcher\EventDispatcherInterface;
 
+/**
+ * @deprecated v0.9 起异步事件体系已移除（AsyncEventDispatcher / AsyncEventTask 不再提供），
+ *             容器中不再有该接口的绑定，实现类无法被自动装配。
+ *             请改用同步 dispatch()，或自行实现异步任务队列。
+ */
 interface AsyncEventDispatcherInterface extends EventDispatcherInterface
 {
     /**

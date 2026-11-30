@@ -13,20 +13,25 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker\event;
 
-use Exception;
 use kuiper\resilience\circuitbreaker\CircuitBreaker;
 
 /**
- * 重试结果为成功
- * Class RetryOnSuccess.
+ * 熔断器记录一次失败调用.
  */
 class CircuitBreakerOnError
 {
+    /**
+     * CircuitBreakerOnError constructor.
+     *
+     * @param CircuitBreaker $circuitBreaker 所属熔断器
+     * @param int            $duration       调用耗时（毫秒）
+     * @param \Exception     $exception      抛出的异常
+     */
     public function __construct(
         private readonly CircuitBreaker $circuitBreaker,
         private readonly int $duration,
-        private readonly Exception $exception)
-    {
+        private readonly \Exception $exception,
+    ) {
     }
 
     public function getCircuitBreaker(): CircuitBreaker
@@ -39,7 +44,7 @@ class CircuitBreakerOnError
         return $this->duration;
     }
 
-    public function getException(): Exception
+    public function getException(): \Exception
     {
         return $this->exception;
     }

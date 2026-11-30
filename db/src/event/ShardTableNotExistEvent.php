@@ -23,9 +23,10 @@ class ShardTableNotExistEvent implements StoppableEventInterface
 
     private bool $tableCreated = false;
 
-    public function __construct(private readonly StatementInterface $statement,
-                                private readonly string $table)
-    {
+    public function __construct(
+        private readonly StatementInterface $statement,
+        private readonly string $table,
+    ) {
     }
 
     public function getStatement(): StatementInterface

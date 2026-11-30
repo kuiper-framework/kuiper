@@ -13,13 +13,9 @@ declare(strict_types=1);
 
 namespace kuiper\serializer;
 
-use InvalidArgumentException;
 use kuiper\reflection\ReflectionTypeInterface;
-use ReflectionException;
-use ReflectionProperty;
-use Serializable;
 
-final class Field implements Serializable
+final class Field implements \Serializable
 {
     private ?ReflectionTypeInterface $type = null;
 
@@ -48,7 +44,7 @@ final class Field implements Serializable
      */
     public function __construct(
         private readonly string $className,
-        private readonly string $name
+        private readonly string $name,
     ) {
     }
 
@@ -131,16 +127,16 @@ final class Field implements Serializable
         if (null === $this->getFunction) {
             if ($this->public) {
                 $this->getFunction = function ($object) {
-                    /* @phpstan-ignore-next-line */
                     return $object->{$this->name};
                 };
             } elseif (null !== $this->getter) {
                 $this->getFunction = function ($object) {
-                    /* @phpstan-ignore-next-line */
                     return $object->{$this->getter}();
                 };
             } else {
-                $property = new ReflectionProperty($this->className, $this->name);
+                $className = $this->className;
+                /** @var class-string $className */
+                $property = new \ReflectionProperty($className, $this->name);
                 $this->getFunction = static function ($object) use ($property) {
                     return $property->getValue($object);
                 };
@@ -153,25 +149,25 @@ final class Field implements Serializable
     /**
      * @param mixed $value
      *
-     * @throws ReflectionException
+     * @throws \ReflectionException
      */
     public function setValue(object $object, $value): void
     {
         if (null === $this->setFunction) {
             if ($this->public) {
                 $this->setFunction = function ($object, $value): void {
-                    /* @phpstan-ignore-next-line */
                     $object->{$this->name} = $value;
                 };
             } elseif (null !== $this->setter) {
                 $this->setFunction = function ($object, $value): void {
-                    /* @phpstan-ignore-next-line */
                     $object->{$this->setter}($value);
                 };
             } else {
-                $property = new ReflectionProperty($this->className, $this->name);
+                $className = $this->className;
+                /** @var class-string $className */
+                $property = new \ReflectionProperty($className, $this->name);
                 if ($property->isReadOnly()) {
-                    throw new InvalidArgumentException("Cannot set read-only property {$this->className}::{$this->name}");
+                    throw new \InvalidArgumentException("Cannot set read-only property {$this->className}::{$this->name}");
                 }
                 $this->setFunction = static function ($object, $value) use ($property): void {
                     $property->setValue($object, $value);
@@ -198,10 +194,12 @@ final class Field implements Serializable
         return $data;
     }
 
+    /**
+     * @param array<mixed> $data
+     */
     public function __unserialize(array $data): void
     {
         foreach ($data as $key => $value) {
-            /** @phpstan-ignore-next-line */
             $this->$key = $value;
         }
     }

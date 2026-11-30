@@ -13,8 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\web\exception;
 
-use Exception;
-
-class ViewException extends Exception
+class ViewException extends \Exception
 {
 }

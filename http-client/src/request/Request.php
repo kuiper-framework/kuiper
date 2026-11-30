@@ -15,10 +15,16 @@ namespace kuiper\http\client\request;
 
 class Request
 {
+    /**
+     * @param array<mixed> $options
+     */
     public function __construct(private readonly array $options)
     {
     }
 
+    /**
+     * @return array<mixed>
+     */
     public function getOptions(): array
     {
         return $this->options;

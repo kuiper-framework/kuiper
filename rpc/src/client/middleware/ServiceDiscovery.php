@@ -13,115 +13,102 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\client\middleware;
 
-use InvalidArgumentException;
-use kuiper\helper\Arrays;
-use kuiper\helper\Text;
 use kuiper\rpc\exception\ResolveAddressFailedException;
-use kuiper\rpc\MiddlewareInterface;
+use kuiper\rpc\message\RpcRequestInterface;
+use kuiper\rpc\message\RpcResponseInterface;
+use kuiper\rpc\message\ServiceLocatorInterface;
 use kuiper\rpc\RpcRequestHandlerInterface;
-use kuiper\rpc\RpcRequestInterface;
-use kuiper\rpc\RpcResponseInterface;
-use kuiper\rpc\servicediscovery\loadbalance\Equality;
-use kuiper\rpc\servicediscovery\loadbalance\LoadBalanceAlgorithm;
-use kuiper\rpc\servicediscovery\loadbalance\LoadBalanceInterface;
-use kuiper\rpc\servicediscovery\loadbalance\Random;
-use kuiper\rpc\servicediscovery\loadbalance\RoundRobin;
 use kuiper\rpc\servicediscovery\ServiceEndpoint;
 use kuiper\rpc\servicediscovery\ServiceResolverInterface;
-use kuiper\rpc\ServiceLocator;
 use kuiper\rpc\transporter\Endpoint;
 use Psr\SimpleCache\CacheInterface;
-use Webmozart\Assert\Assert;
 
 class ServiceDiscovery implements MiddlewareInterface
 {
     /**
-     * @var LoadBalanceInterface[]
+     * @var array<string, int>
      */
-    private array $lb;
+    private array $roundRobinIndexes = [];
 
     public function __construct(
         private readonly ServiceResolverInterface $serviceResolver,
         private readonly CacheInterface $cache,
-        private readonly LoadBalanceAlgorithm $loadBalance)
-    {
+        private readonly string $loadBalance = 'round_robin',
+    ) {
     }
 
     public function process(RpcRequestInterface $request, RpcRequestHandlerInterface $handler): RpcResponseInterface
     {
-        $host = $request->getUri()->getHost();
         $serviceLocator = $request->getRpcMethod()->getServiceLocator();
-        if (Text::isNotEmpty($host) && $host !== $serviceLocator->getName()) {
-            return $handler->handle($request);
-        }
+
         try {
-            $serviceEndpoint = $this->getServiceEndpoint($serviceLocator);
-            $endpoint = $serviceEndpoint->getEndpoint($this->lb[(string) $serviceLocator]->select());
-            Assert::notNull($endpoint);
-        } catch (InvalidArgumentException $e) {
+            $endpoint = $this->resolve($serviceLocator);
+        } catch (\InvalidArgumentException $e) {
             throw new ResolveAddressFailedException($request, $e->getMessage(), $e->getCode(), $e);
         }
 
-        return $handler->handle($request->withUri(
-            $request->getUri()->withHost($endpoint->getHost())
-                ->withPort($endpoint->getPort())
-        ));
+        return $handler->handle($request->withEndpoint($this->applyConfiguredPath($request, $endpoint)));
     }
 
-    public function removeAddress(ServiceLocator $serviceLocator, string $address): void
+    /**
+     * 服务发现只给出 host:port，请求路径沿用客户端配置的 endpoint.
+     */
+    private function applyConfiguredPath(RpcRequestInterface $request, Endpoint $endpoint): Endpoint
     {
-        $serviceEndpoint = $this->getServiceEndpoint($serviceLocator);
-        $endpoint = $serviceEndpoint->getEndpoint($address);
-        if (null === $endpoint) {
-            return;
-        }
-        $serviceEndpoint = $serviceEndpoint->remove($endpoint);
+        $configuredPath = $request->getEndpoint()?->getPath();
+
+        return null === $endpoint->getPath() && null !== $configuredPath
+            ? $endpoint->withPath($configuredPath)
+            : $endpoint;
+    }
+
+    private function resolve(ServiceLocatorInterface $serviceLocator): Endpoint
+    {
         $key = (string) $serviceLocator;
-        if ($serviceEndpoint->isEmpty()) {
-            $this->cache->delete($key);
+
+        // 尝试从缓存获取
+        $cached = $this->cache->get($key);
+        if ($cached instanceof ServiceEndpoint) {
+            $endpoints = $cached->getEndpoints();
         } else {
-            $this->cache->set($key, $serviceEndpoint);
-            $this->lb[$key] = $this->createLoadBalance($serviceEndpoint);
-        }
-    }
-
-    private function resolve(ServiceLocator $serviceLocator): ServiceEndpoint
-    {
-        $key = (string) $serviceLocator;
-        $serviceEndpoint = $this->serviceResolver->resolve($serviceLocator);
-        if (null === $serviceEndpoint || $serviceEndpoint->isEmpty()) {
-            throw new InvalidArgumentException("Cannot resolve service $key");
-        }
-        $this->cache->set($key, $serviceEndpoint);
-        $this->lb[$key] = $this->createLoadBalance($serviceEndpoint);
-
-        return $serviceEndpoint;
-    }
-
-    private function createLoadBalance(ServiceEndpoint $serviceEndpoint): LoadBalanceInterface
-    {
-        $endpoints = $serviceEndpoint->getEndpoints();
-        $addresses = Arrays::pull($endpoints, 'address');
-        $weights = array_map(static function (Endpoint $endpoint): int {
-            return (int) ($endpoint->getOption('weight') ?? 100);
-        }, $endpoints);
-
-        return match ($this->loadBalance) {
-            LoadBalanceAlgorithm::ROUND_ROBIN => new RoundRobin($addresses, $weights),
-            LoadBalanceAlgorithm::RANDOM => new Random($addresses),
-            default => new Equality($addresses),
-        };
-    }
-
-    private function getServiceEndpoint(ServiceLocator $serviceLocator): ServiceEndpoint
-    {
-        $key = (string) $serviceLocator;
-        $serviceEndpoint = $this->cache->get($key);
-        if (null === $serviceEndpoint) {
-            $serviceEndpoint = $this->resolve($serviceLocator);
+            // 从服务发现解析
+            $serviceEndpoint = $this->serviceResolver->resolve($serviceLocator);
+            if (null === $serviceEndpoint || $serviceEndpoint->isEmpty()) {
+                throw new \InvalidArgumentException("Cannot resolve service $key");
+            }
+            $endpoints = $serviceEndpoint->getEndpoints();
             $this->cache->set($key, $serviceEndpoint);
         }
 
-        return $serviceEndpoint;
+        if (empty($endpoints)) {
+            throw new \InvalidArgumentException("No endpoints available for $key");
+        }
+
+        // 负载均衡选择
+        $validEndpoints = [];
+        foreach ($endpoints as $endpoint) {
+            if ($endpoint instanceof Endpoint) {
+                $validEndpoints[] = $endpoint;
+            }
+        }
+
+        return $this->selectEndpoint($validEndpoints, $key);
+    }
+
+    /**
+     * @param Endpoint[] $endpoints
+     */
+    private function selectEndpoint(array $endpoints, string $locatorKey): Endpoint
+    {
+        if ('random' === $this->loadBalance) {
+            return $endpoints[array_rand($endpoints)];
+        }
+        // round_robin，每个 service locator 维护独立的计数索引
+        if (!isset($this->roundRobinIndexes[$locatorKey])) {
+            $this->roundRobinIndexes[$locatorKey] = 0;
+        }
+        $index = $this->roundRobinIndexes[$locatorKey]++;
+
+        return $endpoints[$index % count($endpoints)];
     }
 }

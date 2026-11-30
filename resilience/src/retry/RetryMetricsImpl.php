@@ -13,14 +13,17 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\retry;
 
+/**
+ * 重试统计指标的默认实现.
+ */
 class RetryMetricsImpl implements RetryMetrics
 {
     public function __construct(
         private readonly int $succeededAfterRetry,
         private readonly int $succeededWithoutRetry,
         private readonly int $failedAfterRetry,
-        private readonly int $failedWithoutRetry)
-    {
+        private readonly int $failedWithoutRetry,
+    ) {
     }
 
     /**

@@ -13,16 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\pool;
 
-use kuiper\event\EventDispatcherAwareInterface;
-use kuiper\event\EventDispatcherAwareTrait;
-use kuiper\event\NullEventDispatcher;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
+use Psr\Log\LoggerInterface;
 
-class PoolFactory implements PoolFactoryInterface, LoggerAwareInterface, EventDispatcherAwareInterface
+class PoolFactory implements PoolFactoryInterface, LoggerAwareInterface
 {
     use LoggerAwareTrait;
-    use EventDispatcherAwareTrait;
 
     /**
      * @var PoolConfig[]
@@ -36,15 +33,17 @@ class PoolFactory implements PoolFactoryInterface, LoggerAwareInterface, EventDi
      */
     public function __construct(
         private readonly bool $coroutineEnabled = true,
-        array $poolConfigMap = [])
-    {
+        array $poolConfigMap = [],
+    ) {
         foreach ($poolConfigMap as $poolName => $config) {
             $this->setPoolConfig($poolName, $config);
         }
-        $this->setEventDispatcher(new NullEventDispatcher());
         $this->setLogger(\kuiper\logger\Logger::nullLogger());
     }
 
+    /**
+     * @param array<mixed> $poolConfig
+     */
     public function setPoolConfig(string $poolName, array|PoolConfig $poolConfig): void
     {
         if (is_array($poolConfig)) {
@@ -57,11 +56,13 @@ class PoolFactory implements PoolFactoryInterface, LoggerAwareInterface, EventDi
     {
         $poolConfig = $this->poolConfigMap[$poolName] ?? new PoolConfig();
         if ($this->coroutineEnabled) {
-            $pool = new SimplePool($poolName, $connectionFactory, $poolConfig, $this->eventDispatcher);
+            $pool = new DefaultConnectionPool($poolName, $connectionFactory, $poolConfig);
         } else {
             $pool = new SingleConnectionPool($poolName, $connectionFactory, $poolConfig);
         }
-        $pool->setLogger($this->logger);
+        if ($this->logger instanceof LoggerInterface) {
+            $pool->setLogger($this->logger);
+        }
 
         return $pool;
     }

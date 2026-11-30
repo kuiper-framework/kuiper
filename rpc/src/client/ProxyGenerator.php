@@ -13,177 +13,148 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\client;
 
-use InvalidArgumentException;
-use kuiper\helper\Text;
-use kuiper\reflection\exception\ClassNotFoundException;
-use kuiper\reflection\ReflectionDocBlockFactory;
-use kuiper\reflection\ReflectionDocBlockFactoryInterface;
-use kuiper\reflection\ReflectionType;
-use kuiper\reflection\type\VoidType;
 use kuiper\swoole\pool\GeneratedClass;
-use Laminas\Code\Generator\AbstractMemberGenerator;
 use Laminas\Code\Generator\ClassGenerator;
-use Laminas\Code\Generator\DocBlockGenerator;
 use Laminas\Code\Generator\MethodGenerator;
 use Laminas\Code\Generator\ParameterGenerator;
-use Laminas\Code\Reflection\DocBlockReflection;
-use Laminas\Code\Reflection\ParameterReflection;
-use ReflectionClass;
-use ReflectionException;
-use ReflectionMethod;
-use ReflectionParameter;
 
 class ProxyGenerator implements ProxyGeneratorInterface
 {
     /**
-     * @var string[]
-     */
-    private static array $PROXY_INTERFACES = [];
-
-    private readonly ReflectionDocBlockFactoryInterface $reflectionDocBlockFactory;
-
-    public function __construct(?ReflectionDocBlockFactoryInterface $reflectionDocBlockFactory = null)
-    {
-        $this->reflectionDocBlockFactory = $reflectionDocBlockFactory ?? ReflectionDocBlockFactory::getInstance();
-    }
-
-    /**
-     * {@inheritdoc}
+     * @param class-string $interfaceName
+     * @param array<mixed> $context
      */
     public function generate(string $interfaceName, array $context = []): GeneratedClass
     {
-        $phpClass = $this->createClassGenerator($interfaceName, $context);
+        $reflection = new \ReflectionClass($interfaceName);
+        if (!$reflection->isInterface()) {
+            throw new \InvalidArgumentException("{$interfaceName} must be an interface");
+        }
 
-        $className = ltrim($phpClass->getNamespaceName().'\\'.$phpClass->getName(), '\\');
-        self::$PROXY_INTERFACES[$className] = $interfaceName;
+        $proxyClassName = $this->generateProxyClassName($interfaceName);
+        $generator = new ClassGenerator();
+        $generator->setName($proxyClassName);
+        $generator->setImplementedInterfaces([$interfaceName]);
 
-        return new GeneratedClass($phpClass->getNamespaceName().'\\'.$phpClass->getName(), $phpClass->generate());
+        $generator->addPropertyFromGenerator(
+            new \Laminas\Code\Generator\PropertyGenerator('rpcExecutorFactory', null, \Laminas\Code\Generator\PropertyGenerator::FLAG_PRIVATE)
+        );
+        $constructor = new MethodGenerator('__construct');
+        $constructor->setParameter(new ParameterGenerator('rpcExecutorFactory', RpcExecutorFactoryInterface::class));
+        $constructor->setBody('$this->rpcExecutorFactory = $rpcExecutorFactory;');
+        $generator->addMethodFromGenerator($constructor);
+
+        foreach ($reflection->getMethods() as $method) {
+            if ($method->isConstructor() || $method->isDestructor()) {
+                continue;
+            }
+
+            $methodGenerator = $this->generateMethod($method);
+            $generator->addMethodFromGenerator($methodGenerator);
+        }
+
+        $code = "<?php\n\ndeclare(strict_types=1);\n\n"
+            .$generator->generate();
+
+        return new GeneratedClass($proxyClassName, $code);
     }
 
-    /**
-     * @throws ReflectionException
-     * @throws ClassNotFoundException
-     */
-    protected function createClassGenerator(string $interfaceName, array $context = []): ClassGenerator
+    private function generateMethod(\ReflectionMethod $method): MethodGenerator
     {
-        $class = new ReflectionClass($interfaceName);
-        if (!$class->isInterface()) {
-            throw new InvalidArgumentException("$interfaceName should be an interface");
+        $methodGenerator = new MethodGenerator($method->getName());
+
+        foreach ($method->getParameters() as $param) {
+            $paramType = $param->getType();
+            $paramGenerator = new ParameterGenerator(
+                name: $param->getName(),
+                // 必须用完整类型串（含 "?"），否则可空参数会被生成成非可空类型，eval 时 Fatal
+                type: $this->renderType($paramType),
+                defaultValue: $param->isDefaultValueAvailable() ? $param->getDefaultValue() : null,
+                passByReference: $param->isPassedByReference(),
+            );
+            $methodGenerator->setParameter($paramGenerator);
         }
-        if (isset($context['className'])) {
-            $className = $context['className'];
+
+        $returnType = $method->getReturnType();
+        // 只有具名返回类型才能声明；联合/交叉类型不声明返回类型，但仍然要返回值
+        $namedReturnType = $returnType instanceof \ReflectionNamedType ? $returnType : null;
+        $isVoid = null !== $namedReturnType && 'void' === $namedReturnType->getName();
+
+        $methodName = $method->getName();
+        $outParamNames = [];
+        foreach ($method->getParameters() as $param) {
+            if ($param->isPassedByReference()) {
+                $outParamNames[] = $param->getName();
+            }
+        }
+        // out 参数不参与请求参数，由服务端回填
+        $callArgs = $this->buildCallArguments($method);
+
+        $call = "\$this->rpcExecutorFactory->createExecutor(\$this, '{$methodName}', [{$callArgs}])";
+
+        if ([] !== $outParamNames) {
+            // TARS 多输出参数：列表解构把 [返回值, ...out] 依次回填到引用参数
+            $returnVariable = 'result';
+            while (in_array($returnVariable, $outParamNames, true)) {
+                $returnVariable .= '_';
+            }
+            $targets = array_merge([$returnVariable], $outParamNames);
+            $body = '[$'.implode(', $', $targets).'] = '.$call.'->executeAll();';
+            if ($isVoid) {
+                $body .= "\n    unset(\$".$returnVariable.');';
+            } else {
+                $body .= "\n    return \$".$returnVariable.';';
+            }
+        } elseif ($isVoid) {
+            $body = $call.'->execute();';
         } else {
-            if (false !== $class->getFileName()) {
-                $hash = md5_file($class->getFileName());
-            } else {
-                $hash = md5(uniqid('', true));
-            }
-            $className = $class->getShortName().$hash;
-        }
-        $phpClass = new ClassGenerator(
-            $className,
-            Text::isNotEmpty($class->getNamespaceName()) ? $class->getNamespaceName() : null
-        );
-
-        $phpClass->setImplementedInterfaces([$class->getName()]);
-        $phpClass->addProperty('rpcExecutorFactory', null, AbstractMemberGenerator::FLAG_PRIVATE);
-        $phpClass->addMethod('__construct',
-            [
-                [
-                    'type' => RpcExecutorFactoryInterface::class,
-                    'name' => 'rpcExecutorFactory',
-                ],
-            ],
-            AbstractMemberGenerator::FLAG_PUBLIC,
-            '$this->rpcExecutorFactory = $rpcExecutorFactory;'
-        );
-
-        foreach ($class->getMethods() as $reflectionMethod) {
-            $methodBody = $this->createBody($reflectionMethod);
-            $methodGenerator = new MethodGenerator(
-                $reflectionMethod->getName(),
-                array_map(function ($parameter) use ($reflectionMethod): ParameterGenerator {
-                    return $this->createParameter($reflectionMethod, $parameter);
-                }, $reflectionMethod->getParameters()),
-                AbstractMemberGenerator::FLAG_PUBLIC,
-                $methodBody,
-                DocBlockGenerator::fromReflection(new DocBlockReflection('/** @inheritdoc */'))
-            );
-            if (null !== $reflectionMethod->getReturnType()) {
-                $methodGenerator->setReturnType(ReflectionType::phpTypeAsString($reflectionMethod->getReturnType()));
-            }
-            $phpClass->addMethodFromGenerator($methodGenerator);
-        }
-        if (!$class->hasMethod('getRpcExecutorFactory')) {
-            $methodGenerator = new MethodGenerator(
-                'getRpcExecutorFactory',
-                [],
-                AbstractMemberGenerator::FLAG_PUBLIC,
-                'return $this->rpcExecutorFactory;'
-            );
-            $methodGenerator->setReturnType(RpcExecutorFactoryInterface::class);
-            $phpClass->addMethodFromGenerator($methodGenerator);
+            $body = '$result = '.$call."->execute();\n    return \$result;";
         }
 
-        return $phpClass;
+        $methodGenerator->setBody($body);
+
+        // 返回类型同样要保留 "?"，否则可空返回值会被声明成非可空
+        $returnTypeString = $this->renderType($returnType);
+        if (null !== $returnTypeString) {
+            $methodGenerator->setReturnType($returnTypeString);
+        }
+
+        return $methodGenerator;
     }
 
     /**
-     * @throws ReflectionException
+     * 把反射类型渲染成类型声明串（保留 "?" 可空标记）；联合/交叉类型不做声明.
      */
-    private function createParameter(ReflectionMethod $method, ReflectionParameter $parameter): ParameterGenerator
+    private function renderType(?\ReflectionType $type): ?string
     {
-        return ParameterGenerator::fromReflection(new ParameterReflection(
-            [$method->getDeclaringClass()->getName(), $method->getName()], $parameter->getName()
-        ));
+        if (!$type instanceof \ReflectionNamedType) {
+            return null;
+        }
+        $name = $type->getName();
+        $isNullable = $type->allowsNull() && !in_array($name, ['mixed', 'null'], true);
+
+        return ($isNullable ? '?' : '').$name;
     }
 
-    /**
-     * @throws ClassNotFoundException
-     */
-    private function createBody(ReflectionMethod $reflectionMethod): string
+    private function buildCallArguments(\ReflectionMethod $method): string
     {
-        $parameters = [];
-        $outParameters = [];
-        $returnType = $this->reflectionDocBlockFactory->createMethodDocBlock($reflectionMethod)->getReturnType();
-        $hasReturnValue = !($returnType instanceof VoidType);
-
-        foreach ($reflectionMethod->getParameters() as $parameter) {
-            if ($parameter->isPassedByReference()) {
-                $outParameters[] = $parameter->name;
-            } else {
-                $parameters[] = $parameter->name;
+        $parts = [];
+        foreach ($method->getParameters() as $param) {
+            // out 参数（引用参数）由服务端回填，不出现在请求参数里
+            if ($param->isPassedByReference()) {
+                continue;
             }
-        }
-        $returnValueName = 'ret';
-        $i = 1;
-        while (in_array($returnValueName, $outParameters, true)) {
-            $returnValueName = 'ret'.$i++;
-        }
-        if ($hasReturnValue || !empty($outParameters)) {
-            array_unshift($outParameters, $returnValueName);
-        }
-        // 参数顺序 $returnValue, ...$out
-        $call = '$this->rpcExecutorFactory->createExecutor($this, __FUNCTION__, ['.
-            (empty($parameters) ? '' : $this->buildParameters($parameters)).'])->execute();';
-        if (empty($outParameters) || !$hasReturnValue) {
-            return $call;
+            $parts[] = "'".$param->getName()."' => \$".$param->getName();
         }
 
-        $body = 'list ('.$this->buildParameters($outParameters).') = '.$call;
-
-        return $body."\nreturn $".$outParameters[0].';';
+        return implode(', ', $parts);
     }
 
-    private function buildParameters(array $parameters): string
+    private function generateProxyClassName(string $interfaceName): string
     {
-        return implode(', ', array_map(static function ($name): string {
-            return '$'.$name;
-        }, $parameters));
-    }
+        $parts = explode('\\', $interfaceName);
+        $shortName = end($parts);
 
-    public static function getInterfaceName(string $proxyClass): ?string
-    {
-        return self::$PROXY_INTERFACES[$proxyClass] ?? null;
+        return '\\kuiper\\rpc\\client\\generated\\'.$shortName.'Proxy';
     }
 }

@@ -16,16 +16,21 @@ namespace kuiper\db;
 /**
  * Interface StatementInterface.
  *
- * @method $this  leftJoin(string $table, string $cond)
- * @method $this  bindValues(array $bindValues)
- * @method $this  set(string $column, string $expression)
- * @method string getStatement()
- * @method array  getBindValues()
- * @method $this  union()
- * @method $this  unionAll()
+ * @method $this        leftJoin(string $table, string $cond)
+ * @method $this        bindValues(array<mixed> $bindValues)
+ * @method $this        set(string $column, string $expression)
+ * @method string       getStatement()
+ * @method array<mixed> getBindValues()
+ * @method $this        union()
+ * @method $this        unionAll()
  */
 interface StatementInterface
 {
+    /**
+     * 获取最后插入记录的自增 ID.
+     */
+    public function getLastInsertId(): ?string;
+
     /**
      * Sets table alias.
      *
@@ -36,12 +41,16 @@ interface StatementInterface
     /**
      * Sets selected columns.
      *
+     * @param mixed ...$columns
+     *
      * @return static
      */
     public function select(...$columns);
 
     /**
      * Sets where statement.
+     *
+     * @param mixed ...$args
      *
      * @return static
      */
@@ -56,7 +65,7 @@ interface StatementInterface
 
     /**
      * @param string|array|mixed $condition
-     * @param array              $args
+     * @param array<mixed>       $args
      *
      * @return static
      */
@@ -72,21 +81,29 @@ interface StatementInterface
     /**
      * Sets in statement.
      *
+     * @param array<mixed> $values
+     *
      * @return static
      */
     public function in(string $column, array $values);
 
     /**
+     * @param array<mixed> $values
+     *
      * @return static
      */
     public function orIn(string $column, array $values);
 
     /**
+     * @param array<mixed> $values
+     *
      * @return static
      */
     public function notIn(string $column, array $values);
 
     /**
+     * @param array<mixed> $values
+     *
      * @return static
      */
     public function orNotIn(string $column, array $values);
@@ -102,21 +119,29 @@ interface StatementInterface
     public function offset(int $offset);
 
     /**
+     * @param array<mixed> $orderSpec
+     *
      * @return static
      */
     public function orderBy(array $orderSpec);
 
     /**
+     * @param array<mixed> $columns
+     *
      * @return static
      */
     public function groupBy(array $columns);
 
     /**
+     * @param array<mixed> $values
+     *
      * @return static
      */
     public function cols(array $values);
 
     /**
+     * @param array<mixed> $values
+     *
      * @return static
      */
     public function addRow(array $values = []);
@@ -149,19 +174,19 @@ interface StatementInterface
     public function withConnection(callable $call): void;
 
     /**
-     * @return string[]|false
+     * @return mixed
      */
-    public function fetch(int $fetchStyle = null): mixed;
+    public function fetch(?int $fetchStyle = null): mixed;
 
     /**
-     * @return string|false
+     * @return int|string|false|null
      */
     public function fetchColumn(int $columnNumber = 0): mixed;
 
     /**
      * @param int|null $fetchStyle
      *
-     * @return array
+     * @return array<mixed>
      */
-    public function fetchAll(int $fetchStyle = null): array;
+    public function fetchAll(?int $fetchStyle = null): array;
 }

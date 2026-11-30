@@ -13,14 +13,9 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\servicediscovery;
 
-use kuiper\rpc\ServiceLocator;
+use kuiper\rpc\message\ServiceLocatorInterface;
 
 interface ServiceResolverInterface
 {
-    /**
-     * @param ServiceLocator $serviceLocator
-     *
-     * @return ServiceEndpoint|null
-     */
-    public function resolve(ServiceLocator $serviceLocator): ?ServiceEndpoint;
+    public function resolve(ServiceLocatorInterface $serviceLocator): ?ServiceEndpoint;
 }

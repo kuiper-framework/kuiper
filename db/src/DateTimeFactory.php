@@ -13,9 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\db;
 
-use DateTimeImmutable;
-use DateTimeInterface;
-
 class DateTimeFactory implements DateTimeFactoryInterface
 {
     public const TIME_FORMAT = 'Y-m-d H:i:s';
@@ -31,15 +28,15 @@ class DateTimeFactory implements DateTimeFactoryInterface
     /**
      * {@inheritdoc}
      */
-    public function stringToTime(string $timeString): ?DateTimeInterface
+    public function stringToTime(string $timeString): ?\DateTimeInterface
     {
-        return new DateTimeImmutable($timeString);
+        return new \DateTimeImmutable($timeString);
     }
 
     /**
      * {@inheritdoc}
      */
-    public function timeToString(DateTimeInterface $time): string
+    public function timeToString(\DateTimeInterface $time): string
     {
         return $time->format(self::TIME_FORMAT);
     }

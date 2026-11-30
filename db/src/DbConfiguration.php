@@ -15,11 +15,9 @@ namespace kuiper\db;
 
 use Aura\SqlQuery\QueryFactory;
 use Carbon\Carbon;
-use DateTimeInterface;
 use DI\Attribute\Inject;
 
 use function DI\autowire;
-use function DI\factory;
 
 use kuiper\db\converter\AttributeConverterRegistry;
 use kuiper\db\converter\DateConverter;
@@ -36,44 +34,45 @@ use kuiper\di\attribute\ConditionalOnProperty;
 use kuiper\di\attribute\Configuration;
 use kuiper\di\ContainerBuilderAwareTrait;
 use kuiper\di\DefinitionConfiguration;
+use kuiper\helper\ConfigAwareInterface;
+use kuiper\helper\ConfigAwareTrait;
 
 use function kuiper\helper\env;
 
 use kuiper\logger\LoggerFactoryInterface;
-use kuiper\reflection\ReflectionFileFactory;
-use kuiper\reflection\ReflectionFileFactoryInterface;
 use kuiper\swoole\Application;
 use kuiper\swoole\pool\PoolFactoryInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Swoole\Coroutine\Channel;
 
 #[Configuration]
-class DbConfiguration implements DefinitionConfiguration
+#[ConditionalOnClass(QueryFactory::class)]
+class DbConfiguration implements DefinitionConfiguration, ConfigAwareInterface
 {
+    use ConfigAwareTrait;
     use ContainerBuilderAwareTrait;
 
     public function getDefinitions(): array
     {
-        if (class_exists(Application::class) && Application::hasInstance()) {
-            Application::getInstance()->getConfig()->mergeIfNotExists([
-                'application' => [
-                    'database' => [
-                        'driver' => env('DB_DRIVER', 'mysql'),
-                        'host' => env('DB_HOST', 'localhost'),
-                        'port' => (int) env('DB_PORT', '3306'),
-                        'user' => env('DB_USER'),
-                        'password' => env('DB_PASSWORD', env('DB_PASS')),
-                        'name' => env('DB_NAME'),
-                        'charset' => env('DB_CHARSET', 'utf8mb4'),
-                        'table_prefix' => env('DB_TABLE_PREFIX'),
-                        'logging' => 'true' === env('DB_LOGGING'),
-                    ],
+        // v0.9 没有 Swoole Application 生命周期，默认值直接合并进配置
+        $this->config->mergeWhenAbsent([
+            'application' => [
+                'database' => [
+                    'driver' => env('DB_DRIVER', 'mysql'),
+                    'host' => env('DB_HOST', 'localhost'),
+                    'port' => (int) env('DB_PORT', '3306'),
+                    'user' => env('DB_USER'),
+                    'password' => env('DB_PASSWORD', env('DB_PASS')),
+                    'name' => env('DB_NAME'),
+                    'charset' => env('DB_CHARSET', 'utf8mb4'),
+                    'table_prefix' => env('DB_TABLE_PREFIX'),
+                    'logging' => 'true' === env('DB_LOGGING'),
                 ],
-            ]);
-        }
+            ],
+        ]);
 
         return [
-            ReflectionFileFactoryInterface::class => factory([ReflectionFileFactory::class, 'getInstance']),
+            // QueryFactory 由下方 #[Bean] queryFactory() 按 application.database.driver 创建
             QueryBuilderInterface::class => autowire(QueryBuilder::class),
             MetaModelFactoryInterface::class => autowire(MetaModelFactory::class),
             TransactionManagerInterface::class => autowire(PooledTransactionManager::class),
@@ -87,17 +86,10 @@ class DbConfiguration implements DefinitionConfiguration
     }
 
     #[Bean]
-    public function connection(EventDispatcherInterface $eventDispatcher,
-                               #[Inject('application.database')] array $config): ConnectionInterface
-    {
-        $connection = new Connection(
-            $this->buildDsn($config),
-            $config['user'] ?? 'root',
-            $config['password'] ?? ''
-        );
-        $connection->setEventDispatcher($eventDispatcher);
-
-        return $connection;
+    public function connection(
+        EventDispatcherInterface $eventDispatcher,
+    ): ConnectionInterface {
+        return $this->createConnection($eventDispatcher);
     }
 
     #[Bean]
@@ -112,18 +104,32 @@ class DbConfiguration implements DefinitionConfiguration
     public function swooleConnectionPool(
         PoolFactoryInterface $poolFactory,
         EventDispatcherInterface $eventDispatcher,
-        #[Inject('application.database')] array $config): ConnectionPoolInterface
-    {
-        return new ConnectionPool($poolFactory->create('db', function () use ($eventDispatcher, $config): ConnectionInterface {
-            return $this->connection($eventDispatcher, $config);
+    ): ConnectionPoolInterface {
+        return new ConnectionPool($poolFactory->create('db', function () use ($eventDispatcher): ConnectionInterface {
+            return $this->createConnection($eventDispatcher);
         }));
+    }
+
+    private function createConnection(EventDispatcherInterface $eventDispatcher): ConnectionInterface
+    {
+        $config = (array) $this->config->get('application.database', []);
+        $user = $config['user'] ?? 'root';
+        $password = $config['password'] ?? '';
+        $connection = new Connection(
+            $this->buildDsn($config),
+            is_string($user) ? $user : 'root',
+            is_string($password) ? $password : ''
+        );
+        $connection->setEventDispatcher($eventDispatcher);
+
+        return $connection;
     }
 
     #[Bean]
     public function attributeConverterRegistry(DateTimeFactoryInterface $dateTimeFactory): AttributeConverterRegistry
     {
         $registry = AttributeConverterRegistry::createDefault();
-        $registry->register(DateTimeInterface::class, new DateTimeConverter($dateTimeFactory));
+        $registry->register(\DateTimeInterface::class, new DateTimeConverter($dateTimeFactory));
         $registry->register(DateConverter::class, new DateConverter($dateTimeFactory));
 
         return $registry;
@@ -159,15 +165,25 @@ class DbConfiguration implements DefinitionConfiguration
         return $listener;
     }
 
+    /**
+     * @param array<mixed> $config
+     */
     protected function buildDsn(array $config): string
     {
-        $dsn = sprintf('%s:dbname=%s;host=%s;port=%d;',
-            $config['driver'] ?? 'mysql',
-            $config['name'] ?? 'test',
-            $config['host'] ?? 'localhost',
-            $config['port'] ?? 3306);
+        $driver = $config['driver'] ?? 'mysql';
+        $name = $config['name'] ?? 'test';
+        $host = $config['host'] ?? 'localhost';
+        $port = $config['port'] ?? 3306;
+        $dsn = sprintf(
+            '%s:dbname=%s;host=%s;port=%d;',
+            is_scalar($driver) ? (string) $driver : 'mysql',
+            is_scalar($name) ? (string) $name : 'test',
+            is_scalar($host) ? (string) $host : 'localhost',
+            is_numeric($port) ? (int) $port : 3306
+        );
         if (isset($config['charset'])) {
-            $dsn .= 'charset='.$config['charset'];
+            $charset = $config['charset'];
+            $dsn .= 'charset='.(is_scalar($charset) ? (string) $charset : '');
         }
 
         return $dsn;

@@ -22,21 +22,15 @@ use Aura\SqlQuery\Common\Update;
 use Aura\SqlQuery\Common\UpdateInterface;
 use Aura\SqlQuery\Common\WhereInterface;
 use Aura\SqlQuery\QueryInterface;
-use BadMethodCallException;
-use DateTimeInterface;
-use InvalidArgumentException;
 use kuiper\db\constants\ErrorCode;
 use kuiper\db\event\StatementQueriedEvent;
-use PDO;
-use PDOException;
-use PDOStatement;
 use Psr\EventDispatcher\EventDispatcherInterface;
 
 /**
  * Interface StatementInterface.
  *
  * @method $this leftJoin(string $table, string $cond)
- * @method $this bindValues(array $bindValues)
+ * @method $this bindValues(array<mixed> $bindValues)
  * @method $this set(string $column, string $expression)
  * @method $this union()
  * @method $this unionAll()
@@ -48,7 +42,7 @@ class Statement implements StatementInterface
 
     private float $startTime;
 
-    private ?PDOStatement $pdoStatement = null;
+    private ?\PDOStatement $pdoStatement = null;
 
     private ?string $table = null;
 
@@ -59,7 +53,7 @@ class Statement implements StatementInterface
     public function __construct(
         private readonly ConnectionPoolInterface $pool,
         private readonly QueryInterface $query,
-        private readonly EventDispatcherInterface $eventDispatcher
+        private readonly EventDispatcherInterface $eventDispatcher,
     ) {
         $this->startTime = microtime(true);
     }
@@ -103,7 +97,7 @@ class Statement implements StatementInterface
     public function close(): void
     {
         if (null !== $this->pdoStatement) {
-            $this->pdoStatement->closeCursor();
+            $this->requirePdoStatement()->closeCursor();
             $this->pdoStatement = null;
         }
         unset($this->lastInsertId);
@@ -129,7 +123,7 @@ class Statement implements StatementInterface
         } elseif ($this->query instanceof InsertInterface) {
             $this->query->into($table);
         } else {
-            throw new InvalidArgumentException('unknown query type '.get_class($this->query));
+            throw new \InvalidArgumentException('unknown query type '.get_class($this->query));
         }
 
         return $this;
@@ -137,6 +131,10 @@ class Statement implements StatementInterface
 
     protected function getTableName(): string
     {
+        if (null === $this->table) {
+            throw new \InvalidArgumentException('table is not set');
+        }
+
         return $this->table;
     }
 
@@ -144,7 +142,7 @@ class Statement implements StatementInterface
     {
         $query = $this->query;
         if (!$query instanceof SelectInterface) {
-            throw new InvalidArgumentException('Cannot not call use index for '.get_class($query));
+            throw new \InvalidArgumentException('Cannot not call use index for '.get_class($query));
         }
         /** @var Select $query */
         $query->resetTables();
@@ -172,6 +170,8 @@ class Statement implements StatementInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param mixed ...$columns
      */
     public function select(...$columns): static
     {
@@ -185,15 +185,24 @@ class Statement implements StatementInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param mixed ...$args
      */
     public function where(mixed $condition, ...$args): static
     {
         if (is_string($condition)) {
-            $this->query->where($condition, ...$args);
+            $query = $this->query;
+            // $args 元素是 bind 数组；兼容单个标量 bind 的旧调用（where($cond, $value)）
+            $bind = [];
+            if ([] !== $args) {
+                $bind = is_array($args[0]) ? $args[0] : [$args[0]];
+            }
+            /** @var WhereInterface $query */
+            $query->where($condition, $bind); // @phpstan-ignore varTag.nativeType
         } elseif (is_array($condition)) {
             $this->addWhere($condition);
         } else {
-            throw new InvalidArgumentException('Expected array or string, got '.gettype($condition));
+            throw new \InvalidArgumentException('Expected array or string, got '.gettype($condition));
         }
 
         return $this;
@@ -211,15 +220,17 @@ class Statement implements StatementInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $args
      */
     public function orWhere(mixed $condition, ...$args): static
     {
         if (is_string($condition)) {
-            call_user_func_array([$this->query, 'orWhere'], func_get_args());
+            call_user_func_array([$this->query, 'orWhere'], func_get_args()); // @phpstan-ignore argument.type
         } elseif (is_array($condition)) {
             $this->addWhere($condition, self::OPERATOR_OR);
         } else {
-            throw new InvalidArgumentException('Expected array or string, got '.gettype($condition));
+            throw new \InvalidArgumentException('Expected array or string, got '.gettype($condition));
         }
 
         return $this;
@@ -230,16 +241,18 @@ class Statement implements StatementInterface
      */
     public function like(string $column, string $value): static
     {
-        return $this->where($column.' LIKE ?', $value);
+        return $this->where($column.' LIKE ?', [$value]);
     }
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $values
      */
     public function in(string $column, array $values): static
     {
         if (empty($values)) {
-            throw new InvalidArgumentException('Cannot bind empty value for in statment');
+            throw new \InvalidArgumentException('Cannot bind empty value for in statment');
         }
 
         return $this->addInWhere($column, $values);
@@ -247,11 +260,13 @@ class Statement implements StatementInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $values
      */
     public function orIn(string $column, array $values): static
     {
         if (empty($values)) {
-            throw new InvalidArgumentException('Cannot bind empty value for in statment');
+            throw new \InvalidArgumentException('Cannot bind empty value for in statment');
         }
 
         return $this->addInWhere($column, $values, self::OPERATOR_OR);
@@ -259,11 +274,13 @@ class Statement implements StatementInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $values
      */
     public function notIn(string $column, array $values): static
     {
         if (empty($values)) {
-            throw new InvalidArgumentException('Cannot bind empty value for in statment');
+            throw new \InvalidArgumentException('Cannot bind empty value for in statment');
         }
 
         return $this->addInWhere($column, $values, self::OPERATOR_AND, 'not IN');
@@ -271,11 +288,13 @@ class Statement implements StatementInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $values
      */
     public function orNotIn(string $column, array $values): static
     {
         if (empty($values)) {
-            throw new InvalidArgumentException('Cannot bind empty value for in statment');
+            throw new \InvalidArgumentException('Cannot bind empty value for in statment');
         }
 
         return $this->addInWhere($column, $values, self::OPERATOR_OR, 'not IN');
@@ -283,6 +302,8 @@ class Statement implements StatementInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $values
      */
     public function cols(array $values): static
     {
@@ -295,6 +316,8 @@ class Statement implements StatementInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $values
      */
     public function addRow(array $values = []): static
     {
@@ -331,6 +354,8 @@ class Statement implements StatementInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $orderSpec
      */
     public function orderBy(array $orderSpec): static
     {
@@ -347,6 +372,8 @@ class Statement implements StatementInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $columns
      */
     public function groupBy(array $columns): static
     {
@@ -380,11 +407,13 @@ class Statement implements StatementInterface
     }
 
     /**
+     * @param array<mixed> $args
+     *
      * @return static
      */
     public function __call(string $method, array $args)
     {
-        call_user_func_array([$this->query, $method], $args);
+        $this->query->$method(...$args);
 
         return $this;
     }
@@ -395,13 +424,16 @@ class Statement implements StatementInterface
     }
 
     /** @noinspection PhpUnused */
-    public function getPdoStatement(): PDOStatement
+    public function getPdoStatement(): \PDOStatement
     {
         $this->checkPdoStatement();
 
-        return $this->pdoStatement;
+        return $this->requirePdoStatement();
     }
 
+    /**
+     * @return array<mixed>
+     */
     public function getBindValues(): array
     {
         return $this->query->getBindValues();
@@ -414,36 +446,39 @@ class Statement implements StatementInterface
     {
         $this->checkPdoStatement();
 
-        return $this->pdoStatement->rowCount();
+        return $this->requirePdoStatement()->rowCount();
     }
 
-    public function fetch(int $fetchStyle = null): mixed
+    public function fetch(?int $fetchStyle = null): mixed
     {
         $this->checkPdoStatement();
 
         if (isset($fetchStyle)) {
-            return $this->pdoStatement->fetch($fetchStyle);
+            return $this->requirePdoStatement()->fetch($fetchStyle);
         }
 
-        return $this->pdoStatement->fetch();
+        return $this->requirePdoStatement()->fetch();
     }
 
     public function fetchColumn(int $columnNumber = 0): mixed
     {
         $this->checkPdoStatement();
 
-        return $this->pdoStatement->fetchColumn($columnNumber);
+        return $this->requirePdoStatement()->fetchColumn($columnNumber);
     }
 
-    public function fetchAll(int $fetchStyle = null): array
+    /**
+     * @return array<mixed>
+     */
+    public function fetchAll(?int $fetchStyle = null): array
     {
         $this->checkPdoStatement();
 
         if (isset($fetchStyle)) {
-            return $this->pdoStatement->fetchAll($fetchStyle);
+            return $this->requirePdoStatement()->fetchAll($fetchStyle);
         }
 
-        return $this->pdoStatement->fetchAll();
+        return $this->requirePdoStatement()->fetchAll();
     }
 
     protected function doQuery(): bool
@@ -454,16 +489,16 @@ class Statement implements StatementInterface
             $this->eventDispatcher->dispatch(new StatementQueriedEvent($this));
 
             return $result;
-        } catch (PDOException $e) {
+        } catch (\PDOException $e) {
             if (ErrorCode::isRetryable($e)) {
                 $conn->disconnect();
-                $conn->connect();
+                $conn->connectToDatabase();
                 try {
                     $result = $this->doQueryOnce($conn);
                     $this->eventDispatcher->dispatch(new StatementQueriedEvent($this));
 
                     return $result;
-                } catch (PDOException $e) {
+                } catch (\PDOException $e) {
                     $this->eventDispatcher->dispatch(new StatementQueriedEvent($this, $e));
                     throw $e;
                 }
@@ -476,24 +511,40 @@ class Statement implements StatementInterface
         }
     }
 
+    private function requirePdoStatement(): \PDOStatement
+    {
+        if (null === $this->pdoStatement) {
+            throw new \RuntimeException('Statement has not been executed');
+        }
+
+        return $this->pdoStatement;
+    }
+
     private function doQueryOnce(ConnectionInterface $conn): bool
     {
-        $this->pdoStatement = $conn->prepare($this->query->getStatement());
+        $statement = $conn->prepare($this->query->getStatement());
+        if (false === $statement) {
+            throw new \RuntimeException('Failed to prepare statement');
+        }
+        $this->pdoStatement = $statement;
         foreach ($this->query->getBindValues() as $key => $value) {
             if (is_int($value)) {
-                $this->pdoStatement->bindValue(':'.$key, $value, PDO::PARAM_INT);
+                $this->requirePdoStatement()->bindValue(':'.$key, $value, \PDO::PARAM_INT);
             } else {
-                if ($value instanceof DateTimeInterface) {
+                if ($value instanceof \DateTimeInterface) {
                     $value = $value->format('Y-m-d H:i:s');
                 }
-                $this->pdoStatement->bindValue(':'.$key, $value);
+                $this->requirePdoStatement()->bindValue(':'.$key, $value);
             }
         }
-        $result = @$this->pdoStatement->execute();
+        $result = @$this->requirePdoStatement()->execute();
         if ($this->query instanceof InsertInterface) {
             try {
-                $this->lastInsertId = $conn->lastInsertId();
-            } catch (PDOException) {
+                $lastInsertId = $conn->lastInsertId();
+                if (false !== $lastInsertId) {
+                    $this->lastInsertId = $lastInsertId;
+                }
+            } catch (\PDOException) {
                 // pass
             }
         }
@@ -501,12 +552,15 @@ class Statement implements StatementInterface
         return $result;
     }
 
+    /**
+     * @param array<mixed> $condition
+     */
     protected function addWhere(array $condition, string $op = self::OPERATOR_AND): void
     {
         foreach ($condition as $key => $value) {
             if (is_array($value)) {
                 if (self::OPERATOR_OR === $op) {
-                    throw new InvalidArgumentException('orWhere does not support in operator yet');
+                    throw new \InvalidArgumentException('orWhere does not support in operator yet');
                 }
                 $this->in($key, $value);
                 unset($condition[$key]);
@@ -516,28 +570,33 @@ class Statement implements StatementInterface
             $cond = '('.implode(' AND ', array_map(static function ($field) {
                 return $field.'=?';
             }, array_keys($condition))).')';
+            // bind 是整个值列表；原先的 ...$args 展开在多条件时会 TypeError
             $args = array_values($condition);
 
             /** @var WhereInterface $query */
-            $query = $this->query;
+            $query = $this->query; // @phpstan-ignore varTag.nativeType
             if (self::OPERATOR_AND === $op) {
-                $query->where($cond, ...$args);
+                $query->where($cond, $args);
             } else {
-                $query->orWhere($cond, ...$args);
+                $query->orWhere($cond, $args);
             }
         }
     }
 
+    /**
+     * @param array<mixed> $values
+     */
     protected function addInWhere(string $field, array $values, string $op = self::OPERATOR_AND, string $in = 'IN'): static
     {
         if (!empty($values)) {
             $condition = sprintf('%s %s (%s)', $field, $in, implode(',', array_fill(0, count($values), '?')));
             /** @var WhereInterface $query */
-            $query = $this->query;
+            $query = $this->query; // @phpstan-ignore varTag.nativeType
+            // bind 是整个值列表；原先的 ...$values 展开在多元素时会 TypeError
             if (self::OPERATOR_AND === $op) {
-                $query->where($condition, ...$values);
+                $query->where($condition, $values);
             } else {
-                $query->orWhere($condition, ...$values);
+                $query->orWhere($condition, $values);
             }
         }
 
@@ -547,7 +606,7 @@ class Statement implements StatementInterface
     protected function checkPdoStatement(): void
     {
         if (null === $this->pdoStatement) {
-            throw new BadMethodCallException('statement is not available');
+            throw new \BadMethodCallException('statement is not available');
         }
     }
 }

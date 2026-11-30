@@ -13,21 +13,28 @@ declare(strict_types=1);
 
 namespace kuiper\web\http;
 
-use InvalidArgumentException;
 use Psr\Http\Message\ResponseInterface;
 
 class ResponseHelper
 {
+    /**
+     * @param array<mixed> $setCookies
+     *
+     * @return array<mixed>
+     */
     public static function parseSetCookieHeader(array $setCookies): array
     {
         $cookies = [];
         foreach ($setCookies as $setCookie) {
+            if (!is_string($setCookie)) {
+                throw new \InvalidArgumentException(sprintf('The provided cookie must be a string, "%s" given', get_debug_type($setCookie)));
+            }
             $rawAttributes = self::splitOnAttributeDelimiter($setCookie);
 
             $rawAttribute = array_shift($rawAttributes);
 
             if (!is_string($rawAttribute)) {
-                throw new InvalidArgumentException(sprintf('The provided cookie string "%s" must have at least one attribute', $setCookie));
+                throw new \InvalidArgumentException(sprintf('The provided cookie string "%s" must have at least one attribute', $setCookie));
             }
 
             [$cookieName] = self::splitCookiePair($rawAttribute);
@@ -56,6 +63,9 @@ class ResponseHelper
         return $pairParts;
     }
 
+    /**
+     * @param array<mixed> $attributes
+     */
     public static function buildSetCookie(string $cookieName, string $value, array $attributes): string
     {
         $cookieStringParts = [
@@ -67,7 +77,7 @@ class ResponseHelper
             }
             if (is_bool($attribute)) {
                 $cookieStringParts[] = $name;
-            } else {
+            } elseif (is_scalar($attribute)) {
                 $cookieStringParts[] = $name.'='.$attribute;
             }
         }
@@ -75,11 +85,17 @@ class ResponseHelper
         return implode('; ', $cookieStringParts);
     }
 
+    /**
+     * @param array<mixed> $cookies
+     */
     public static function setCookie(ResponseInterface $response, array $cookies): ResponseInterface
     {
         $modified = $response->withoutHeader('set-cookie');
         foreach ($cookies as $cookie) {
-            $modified = $modified->withAddedHeader('set-cookie', $cookie);
+            $headerValue = is_array($cookie)
+                ? array_values(array_filter($cookie, 'is_string'))
+                : (is_string($cookie) ? $cookie : (is_scalar($cookie) ? (string) $cookie : ''));
+            $modified = $modified->withAddedHeader('set-cookie', $headerValue);
         }
 
         return $modified;

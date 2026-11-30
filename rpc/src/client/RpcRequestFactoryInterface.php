@@ -13,12 +13,12 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\client;
 
-use kuiper\rpc\RpcRequestInterface;
+use kuiper\rpc\message\RpcRequestInterface;
 
 interface RpcRequestFactoryInterface
 {
     /**
-     * Create a new request.
+     * @param array<mixed> $args
      */
     public function createRequest(object $proxy, string $method, array $args): RpcRequestInterface;
 }

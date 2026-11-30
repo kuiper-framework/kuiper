@@ -13,6 +13,9 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
+/**
+ * 计数型滑动窗口中的单个分片聚合.
+ */
 class Measurement extends AbstractAggregation
 {
 }

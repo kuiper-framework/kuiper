@@ -13,9 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\web\attribute;
 
-use Attribute;
-
-#[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
+#[\Attribute(\Attribute::TARGET_CLASS | \Attribute::TARGET_METHOD)]
 class RequestMapping
 {
     /**
@@ -26,8 +24,8 @@ class RequestMapping
     public function __construct(
         private readonly string|array $mapping,
         private readonly string $name = '',
-        private readonly array $method = [])
-    {
+        private readonly array $method = [],
+    ) {
     }
 
     /**

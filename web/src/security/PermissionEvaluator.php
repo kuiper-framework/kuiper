@@ -54,11 +54,18 @@ class PermissionEvaluator
         self::$SUPER_USER_ROLE = $roleName;
     }
 
+    /**
+     * @param array<mixed> $roles
+     */
     protected function isSuperUser(array $roles): bool
     {
         return in_array(self::$SUPER_USER_ROLE, $roles, true);
     }
 
+    /**
+     * @param array<mixed> $roles
+     * @param array<mixed> $authorities
+     */
     private function isAllowAll(array $roles, array $authorities): bool
     {
         if (empty($authorities) || $this->isSuperUser($roles)) {
@@ -70,9 +77,12 @@ class PermissionEvaluator
         }
 
         foreach ($authorities as $authority) {
+            if (!is_string($authority)) {
+                continue;
+            }
             $allow = false;
             foreach ($roles as $role) {
-                if ($this->acl->isAllowed($role, $authority)) {
+                if (is_string($role) && $this->acl->isAllowed($role, $authority)) {
                     $allow = true;
                     break;
                 }
@@ -85,6 +95,10 @@ class PermissionEvaluator
         return true;
     }
 
+    /**
+     * @param array<mixed> $roles
+     * @param array<mixed> $authorities
+     */
     private function isAllowAny(array $roles, array $authorities): bool
     {
         if (empty($authorities) || $this->isSuperUser($roles)) {
@@ -96,8 +110,11 @@ class PermissionEvaluator
         }
 
         foreach ($authorities as $authority) {
+            if (!is_string($authority)) {
+                continue;
+            }
             foreach ($roles as $role) {
-                if ($this->acl->isAllowed($role, $authority)) {
+                if (is_string($role) && $this->acl->isAllowed($role, $authority)) {
                     return true;
                 }
             }

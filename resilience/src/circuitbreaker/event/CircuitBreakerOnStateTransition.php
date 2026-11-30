@@ -16,13 +16,23 @@ namespace kuiper\resilience\circuitbreaker\event;
 use kuiper\resilience\circuitbreaker\CircuitBreaker;
 use kuiper\resilience\circuitbreaker\State;
 
+/**
+ * 熔断器发生状态转换.
+ */
 class CircuitBreakerOnStateTransition
 {
+    /**
+     * CircuitBreakerOnStateTransition constructor.
+     *
+     * @param CircuitBreaker $circuitBreaker 所属熔断器
+     * @param State          $fromState      转换前的状态
+     * @param State          $toState        转换后的状态
+     */
     public function __construct(
         private readonly CircuitBreaker $circuitBreaker,
         private readonly State $fromState,
-        private readonly State $toState)
-    {
+        private readonly State $toState,
+    ) {
     }
 
     public function getCircuitBreaker(): CircuitBreaker

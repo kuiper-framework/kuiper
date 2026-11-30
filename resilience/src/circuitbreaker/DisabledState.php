@@ -13,40 +13,62 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker;
 
-use Exception;
-
+/**
+ * 禁用状态，熔断器完全不生效.
+ */
 class DisabledState implements CircuitBreakerState
 {
+    /**
+     * {@inheritDoc}
+     */
     public function tryAcquirePermission(): bool
     {
         return true;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function acquirePermission(): void
     {
-        // noOp
+        // 禁用状态无需限流
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function releasePermission(): void
     {
-        // noOp
+        // 禁用状态无需限流
     }
 
-    public function onError(int $duration, Exception $exception): void
+    /**
+     * {@inheritDoc}
+     */
+    public function onError(int $duration, \Exception $exception): void
     {
-        // noOp
+        // 禁用状态不统计调用结果
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function onSuccess(int $duration): void
     {
-        // noOp
+        // 禁用状态不统计调用结果
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function attempts(): int
     {
         return 0;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function getState(): State
     {
         return State::DISABLED;

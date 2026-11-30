@@ -17,11 +17,15 @@ interface EntityMapperInterface
 {
     /**
      * Converts entity object to database column values.
+     *
+     * @return array<mixed>
      */
     public function freeze(object $entity, bool $ignoreNull = true): array;
 
     /**
      * Converts database column values.
+     *
+     * @param array<mixed> $columnValues
      */
     public function thaw(array $columnValues): object;
 
@@ -31,16 +35,16 @@ interface EntityMapperInterface
      * @param object $entity     entity
      * @param string $columnName the database column name
      *
-     * @return string|int|null the database column value
+     * @return mixed the database column value
      */
     public function getValue(object $entity, string $columnName): mixed;
 
     /**
      * Sets the entity property value.
      *
-     * @param object     $entity
-     * @param string     $columnName the database column name
-     * @param string|int $value      the database column name
+     * @param object $entity
+     * @param string $columnName the database column name
+     * @param mixed  $value      the column value
      */
     public function setValue(object $entity, string $columnName, mixed $value): void;
 
@@ -48,6 +52,8 @@ interface EntityMapperInterface
      * Converts id value to database column value.
      *
      * @param mixed $id
+     *
+     * @return array<mixed>
      */
     public function idToPrimaryKey(mixed $id): array;
 }

@@ -13,26 +13,30 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\client\middleware;
 
-use kuiper\rpc\MiddlewareInterface;
+use kuiper\rpc\message\RpcContext;
+use kuiper\rpc\message\RpcRequestInterface;
+use kuiper\rpc\message\RpcResponseInterface;
 use kuiper\rpc\RpcRequestHandlerInterface;
-use kuiper\rpc\RpcRequestInterface;
-use kuiper\rpc\RpcResponseInterface;
-use kuiper\swoole\Application;
 
-/**
- * 在 header 中添加调用方信息.
- */
 class AddRequestReferer implements MiddlewareInterface
 {
-    public const HEADER_NAME = 'referer';
-
     public function process(RpcRequestInterface $request, RpcRequestHandlerInterface $handler): RpcResponseInterface
     {
-        return $handler->handle($request->withHeader(self::HEADER_NAME, Application::getInstance()->getConfig()->get('application.name')));
+        $traceId = $request->getAttribute(RpcContext::TRACE_ID) ?? $this->generateTraceId();
+        $spanId = $request->getAttribute(RpcContext::SPAN_ID) ?? $this->generateSpanId();
+        $request = $request->withAttribute(RpcContext::TRACE_ID, $traceId)
+                           ->withAttribute(RpcContext::SPAN_ID, $spanId);
+
+        return $handler->handle($request);
     }
 
-    public static function getReferer(RpcRequestInterface $request): string
+    private function generateTraceId(): string
     {
-        return $request->getHeaderLine(self::HEADER_NAME);
+        return bin2hex(random_bytes(16));
+    }
+
+    private function generateSpanId(): string
+    {
+        return bin2hex(random_bytes(8));
     }
 }

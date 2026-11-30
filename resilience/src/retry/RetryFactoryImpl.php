@@ -14,50 +14,77 @@ declare(strict_types=1);
 namespace kuiper\resilience\retry;
 
 use kuiper\helper\Arrays;
+use kuiper\helper\ConfigInterface;
 use kuiper\resilience\core\Clock;
 use kuiper\resilience\core\CounterFactory;
 use kuiper\resilience\core\SimpleClock;
-use kuiper\swoole\pool\ConnectionProxyGenerator;
-use kuiper\swoole\pool\PoolFactoryInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 
+/**
+ * 重试器工厂的默认实现.
+ *
+ * 与 v0.8 的差异：不再依赖 swoole 连接池与动态代理（v0.9 已移除
+ * ConnectionProxyGenerator::generate()），改为按名称缓存 Retry 实例；
+ * 配置从 {@see ConfigInterface} 的 `application.resilience.retry` 读取。
+ *
+ * 配置结构示例：
+ *
+ *     'application' => [
+ *         'resilience' => [
+ *             'retry' => [
+ *                 'default' => [
+ *                     'max_attempts' => 3,
+ *                     'wait_duration' => 500,
+ *                     'interval_function' => 'exponential_backoff',
+ *                     'jitter' => 0.1,
+ *                     'max_interval' => 10000,
+ *                     'ignore_exceptions' => [\InvalidArgumentException::class],
+ *                 ],
+ *                 'orderService::createOrder' => [
+ *                     'max_attempts' => 5,
+ *                 ],
+ *             ],
+ *         ],
+ *     ]
+ *
+ * 名称中的 `::` 之后的部分（通常是方法名）不参与配置查找。
+ */
 class RetryFactoryImpl implements RetryFactory
 {
+    /**
+     * 配置路径.
+     */
+    public const CONFIG_KEY = 'application.resilience.retry';
+
     private readonly Clock $clock;
 
-    private array $retryPoolList = [];
-
+    /**
+     * 按名称缓存的重试器实例.
+     *
+     * @var array<string, Retry>
+     */
     private array $retryList = [];
 
-    private ?string $proxyClass = null;
-
-    public function __construct(
-        private readonly PoolFactoryInterface $poolFactory,
-        private readonly CounterFactory $counterFactory,
-        private readonly EventDispatcherInterface $eventDispatcher,
-        private readonly array $options = [])
-    {
-        $this->clock = new SimpleClock();
-    }
-
-    private function getProxyClass(): string
-    {
-        if (null === $this->proxyClass) {
-            $generator = new ConnectionProxyGenerator();
-            $result = $generator->generate(Retry::class);
-            $result->eval();
-            $this->proxyClass = $result->getClassName();
-        }
-
-        return $this->proxyClass;
-    }
+    /**
+     * 预设的配置片段，优先级低于 `application.resilience.retry` 中的配置.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    private readonly array $options;
 
     /**
-     * @return Retry[]
+     * @param Clock|null                          $clock   等待时钟，默认使用 SimpleClock
+     * @param array<string, array<string, mixed>> $options 预设配置，结构同 application.resilience.retry
      */
-    public function getRetryList(): array
-    {
-        return Arrays::flatten(Arrays::pull($this->retryPoolList, 'connections'));
+    public function __construct(
+        private readonly ConfigInterface $config,
+        private readonly CounterFactory $counterFactory,
+        private readonly EventDispatcherInterface $eventDispatcher,
+        ?Clock $clock = null,
+        array $options = [],
+    ) {
+        $this->clock = $clock ?? new SimpleClock();
+        $this->options = $options;
     }
 
     /**
@@ -66,49 +93,103 @@ class RetryFactoryImpl implements RetryFactory
     public function create(string $name): Retry
     {
         if (!isset($this->retryList[$name])) {
-            $this->retryPoolList[$name] = $this->poolFactory->create('retry_'.$name, function () use ($name): Retry {
-                return $this->newInstance($name);
-            });
-            $class = $this->getProxyClass();
-            $this->retryList[$name] = new $class($this->retryPoolList[$name]);
+            $retry = new RetryImpl(
+                $name,
+                $this->createConfig($name),
+                $this->clock,
+                $this->counterFactory
+            );
+            $retry->setEventDispatcher($this->eventDispatcher);
+            $this->retryList[$name] = $retry;
         }
 
         return $this->retryList[$name];
     }
 
-    private function createConfig(string $name): RetryConfig
+    /**
+     * 返回所有已创建的重试器.
+     *
+     * @return array<string, Retry>
+     */
+    public function getRetryList(): array
     {
-        if (!isset($this->options[$name])) {
-            [$name] = explode('::', $name);
-        }
-        $options = Arrays::filter(array_merge($this->options['default'] ?? [], $this->options[$name] ?? []));
+        return $this->retryList;
+    }
+
+    /**
+     * 根据名称读取配置并构建 {@see RetryConfig}.
+     */
+    public function createConfig(string $name): RetryConfig
+    {
+        $configName = explode('::', $name)[0];
+        // 后合并的优先级高：配置文件（default < 服务名 < 完整名）覆盖预设 options
+        $options = Arrays::filter(array_merge(
+            $this->options['default'] ?? [],
+            $this->options[$configName] ?? [],
+            $this->options[$name] ?? [],
+            $this->getDefaultOptions(),
+            $this->getOptions($configName),
+            $this->getOptions($name),
+        ));
         if (empty($options)) {
             return RetryConfig::ofDefaults();
         }
-        $configBuilder = RetryConfig::builder();
-        if (isset($options['interval_function'])
-            && 'exponential_backoff' === $options['interval_function']) {
-            $options['interval_function'] = static function (int $numOfAttempts, int $waitDuration) {
-                $countdown = $waitDuration * (2 ** $numOfAttempts);
-
-                return min(10000, $countdown);
-            };
+        /** @var string|null $intervalFunction */
+        $intervalFunction = $options['interval_function'] ?? null;
+        if (is_string($intervalFunction)) {
+            $options['interval_function'] = RetryConfig::createIntervalFunction($intervalFunction);
         }
+        $configBuilder = RetryConfig::builder();
         Arrays::assign($configBuilder, $options);
 
         return $configBuilder->build();
     }
 
-    private function newInstance(string $name): Retry
+    /**
+     * 读取 `application.resilience.retry.default` 配置片段.
+     *
+     * @return array<string, mixed>
+     */
+    private function getDefaultOptions(): array
     {
-        $retry = new RetryImpl(
-            $name,
-            $this->createConfig($name),
-            $this->clock,
-            $this->counterFactory
-        );
-        $retry->setEventDispatcher($this->eventDispatcher);
+        $options = $this->getNamedOptions('default');
+        if (!is_array($options)) {
+            return [];
+        }
 
-        return $retry;
+        /** @var array<string, mixed> $options */
+        return $options;
+    }
+
+    /**
+     * 读取 `application.resilience.retry.{name}` 配置片段.
+     *
+     * 注意：名称（如服务名 demo.DemoService）本身可能包含点号，
+     * 因此先取整个 retry 段再按键查找，而不是拼接点分路径。
+     *
+     * @return array<string, mixed>
+     */
+    private function getOptions(string $name): array
+    {
+        $options = $this->getNamedOptions($name);
+        if (!is_array($options)) {
+            return [];
+        }
+
+        /** @var array<string, mixed> $options */
+        return $options;
+    }
+
+    /**
+     * @return mixed
+     */
+    private function getNamedOptions(string $name): mixed
+    {
+        $all = $this->config->get(self::CONFIG_KEY);
+        if (!is_array($all)) {
+            return [];
+        }
+
+        return $all[$name] ?? [];
     }
 }

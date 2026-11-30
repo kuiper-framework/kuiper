@@ -1,41 +1,26 @@
 <?php
 
-/*
- * This file is part of the Kuiper package.
- *
- * (c) Ye Wenbin <wenbinye@gmail.com>
- *
- * For the full copyright and license information, please view the LICENSE
- * file that was distributed with this source code.
- */
-
 declare(strict_types=1);
 
 namespace kuiper\di;
 
-use Reflector;
+use kuiper\reflection\ReflectionClassInterface;
 
-interface Component
+class Component
 {
-    /**
-     * Sets the components bean name.
-     */
-    public function setComponentId(string $name): void;
+    public function __construct(
+        private readonly object $componentAttribute,
+        private readonly ReflectionClassInterface $componentClass,
+    ) {
+    }
 
-    /**
-     * @return string
-     */
-    public function getComponentId(): string;
+    public function getComponentAttribute(): object
+    {
+        return $this->componentAttribute;
+    }
 
-    /**
-     * @return Reflector
-     */
-    public function getTarget(): Reflector;
-
-    /**
-     * @param Reflector $target
-     */
-    public function setTarget(Reflector $target): void;
-
-    public function handle(): void;
+    public function getComponentClass(): ReflectionClassInterface
+    {
+        return $this->componentClass;
+    }
 }

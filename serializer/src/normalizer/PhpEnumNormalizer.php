@@ -13,11 +13,9 @@ declare(strict_types=1);
 
 namespace kuiper\serializer\normalizer;
 
-use InvalidArgumentException;
 use kuiper\helper\EnumHelper;
 use kuiper\reflection\ReflectionTypeInterface;
 use kuiper\serializer\NormalizerInterface;
-use UnitEnum;
 
 class PhpEnumNormalizer implements NormalizerInterface
 {
@@ -26,11 +24,11 @@ class PhpEnumNormalizer implements NormalizerInterface
      */
     public function normalize(mixed $object): mixed
     {
-        if ($object instanceof UnitEnum) {
+        if ($object instanceof \UnitEnum) {
             return $object->name;
         }
 
-        throw new InvalidArgumentException('Expected Enum object, got '.gettype($object));
+        throw new \InvalidArgumentException('Expected Enum object, got '.gettype($object));
     }
 
     /**
@@ -38,12 +36,12 @@ class PhpEnumNormalizer implements NormalizerInterface
      */
     public function denormalize(mixed $data, string|ReflectionTypeInterface $className): mixed
     {
-        /** @var class-string<UnitEnum> $class */
+        /** @var class-string<\UnitEnum> $class */
         $class = (string) $className;
         if (is_string($data)) {
             return EnumHelper::tryFromName($class, $data) ?? EnumHelper::tryFrom($class, $data);
         }
 
-        return EnumHelper::tryFrom($class, $data);
+        return is_int($data) ? EnumHelper::tryFrom($class, $data) : null;
     }
 }

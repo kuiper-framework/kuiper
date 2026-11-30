@@ -13,68 +13,73 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\retry;
 
+/**
+ * 重试配置构建器.
+ *
+ * 默认值与 {@see RetryConfig::ofDefaults()} 保持一致：3 次尝试、500 毫秒基础间隔、
+ * 指数退避、10% 随机抖动。
+ */
 class RetryConfigBuilder
 {
     /**
-     * The maximum number of attempts (including the initial call as the first attempt).
-     *
-     * @var int
+     * 最大尝试次数（包含第一次调用）.
      */
     private int $maxAttempts;
 
     /**
-     * A fixed wait duration between retry attempts.
-     *
-     * @var int
+     * 两次重试之间的基础等待时长，单位毫秒.
      */
     private int $waitDuration;
 
     /**
-     * A function to modify the waiting interval after a failure. By default the wait duration remains constant.
+     * 计算等待间隔的回调.
      *
      * @var callable|null
      */
     private $intervalFunction;
 
     /**
-     * Configures a Predicate which evaluates if a result should be retried.
-     * The callable must return true, if the result should be retried, otherwise it must return false.
+     * 判断返回值是否需要重试的回调，返回 true 表示需要重试.
      *
      * @var callable|null
      */
     private $retryOnResult;
 
     /**
-     * Configures a Predicate which evaluates if an exception should be retried.
-     * The callable must return true, if the exception should be retried, otherwise it must return false.
+     * 判断异常是否需要重试的回调，返回 true 表示需要重试.
      *
      * @var callable|null
      */
     private $retryOnException;
 
     /**
-     * Configures a list of Throwable classes that are recorded as a failure and thus are retried.
-     * This parameter supports subtyping.
+     * 需要重试的异常类型列表，支持子类.
      *
      * @var string[]
      */
     private array $retryExceptions = [];
 
     /**
-     * Configures a list of Throwable classes that are ignored and thus are not retried.
-     * This parameter supports subtyping.
+     * 不需要重试的异常类型列表，支持子类.
      *
      * @var string[]
      */
     private array $ignoreExceptions = [];
 
     /**
-     * A boolean to enable or disable throwing of MaxRetriesExceededException when the Retry has reached
-     * the configured maxAttempts, and the result is still not passing the retryOnResultPredicate.
-     *
-     * @var bool
+     * 达到最大次数后是否抛出 MaxRetriesExceededException.
      */
     private bool $failAfterMaxAttempts = false;
+
+    /**
+     * 随机抖动比例，取值范围 [0, 1].
+     */
+    private float $jitter;
+
+    /**
+     * 等待间隔上限，单位毫秒.
+     */
+    private int $maxInterval;
 
     public function __construct(?RetryConfig $config = null)
     {
@@ -87,9 +92,14 @@ class RetryConfigBuilder
             $this->retryExceptions = $config->getRetryExceptions();
             $this->ignoreExceptions = $config->getIgnoreExceptions();
             $this->failAfterMaxAttempts = $config->isFailAfterMaxAttempts();
+            $this->jitter = $config->getJitter();
+            $this->maxInterval = $config->getMaxInterval();
         } else {
             $this->maxAttempts = 3;
             $this->waitDuration = 500;
+            $this->intervalFunction = RetryConfig::createIntervalFunction(RetryConfig::INTERVAL_FUNCTION_EXPONENTIAL_BACKOFF);
+            $this->jitter = RetryConfig::DEFAULT_JITTER;
+            $this->maxInterval = RetryConfig::DEFAULT_MAX_INTERVAL;
         }
     }
 
@@ -122,6 +132,11 @@ class RetryConfigBuilder
         return $this->intervalFunction;
     }
 
+    /**
+     * 设置计算等待间隔的回调.
+     *
+     * 回调签名为 function (int $numOfAttempts, int $waitDuration, ?\Throwable $lastException, mixed $result): int。
+     */
     public function setIntervalFunction(?callable $intervalFunction): RetryConfigBuilder
     {
         $this->intervalFunction = $intervalFunction;
@@ -134,6 +149,9 @@ class RetryConfigBuilder
         return $this->retryOnResult;
     }
 
+    /**
+     * 设置判断返回值是否需要重试的回调.
+     */
     public function setRetryOnResult(?callable $retryOnResult): RetryConfigBuilder
     {
         $this->retryOnResult = $retryOnResult;
@@ -146,6 +164,9 @@ class RetryConfigBuilder
         return $this->retryOnException;
     }
 
+    /**
+     * 设置判断异常是否需要重试的回调.
+     */
     public function setRetryOnException(?callable $retryOnException): RetryConfigBuilder
     {
         $this->retryOnException = $retryOnException;
@@ -154,6 +175,8 @@ class RetryConfigBuilder
     }
 
     /**
+     * 需要重试的异常类型列表.
+     *
      * @return string[]
      */
     public function getRetryExceptions(): array
@@ -162,6 +185,8 @@ class RetryConfigBuilder
     }
 
     /**
+     * 设置需要重试的异常类型列表.
+     *
      * @param string[] $retryExceptions
      */
     public function setRetryExceptions(array $retryExceptions): RetryConfigBuilder
@@ -172,6 +197,8 @@ class RetryConfigBuilder
     }
 
     /**
+     * 不需要重试的异常类型列表.
+     *
      * @return string[]
      */
     public function getIgnoreExceptions(): array
@@ -180,6 +207,8 @@ class RetryConfigBuilder
     }
 
     /**
+     * 设置不需要重试的异常类型列表.
+     *
      * @param string[] $ignoreExceptions
      */
     public function setIgnoreExceptions(array $ignoreExceptions): RetryConfigBuilder
@@ -194,9 +223,42 @@ class RetryConfigBuilder
         return $this->failAfterMaxAttempts;
     }
 
+    /**
+     * 设置达到最大次数后是否抛出 MaxRetriesExceededException.
+     */
     public function setFailAfterMaxAttempts(bool $failAfterMaxAttempts): RetryConfigBuilder
     {
         $this->failAfterMaxAttempts = $failAfterMaxAttempts;
+
+        return $this;
+    }
+
+    public function getJitter(): float
+    {
+        return $this->jitter;
+    }
+
+    /**
+     * 设置随机抖动比例，取值范围 [0, 1]，0 表示不抖动.
+     */
+    public function setJitter(float $jitter): RetryConfigBuilder
+    {
+        $this->jitter = max(0.0, min(1.0, $jitter));
+
+        return $this;
+    }
+
+    public function getMaxInterval(): int
+    {
+        return $this->maxInterval;
+    }
+
+    /**
+     * 设置等待间隔上限，单位毫秒.
+     */
+    public function setMaxInterval(int $maxInterval): RetryConfigBuilder
+    {
+        $this->maxInterval = max(0, $maxInterval);
 
         return $this;
     }
@@ -211,7 +273,9 @@ class RetryConfigBuilder
             $this->retryOnException,
             $this->retryExceptions,
             $this->ignoreExceptions,
-            $this->failAfterMaxAttempts
+            $this->failAfterMaxAttempts,
+            $this->jitter,
+            $this->maxInterval
         );
     }
 }

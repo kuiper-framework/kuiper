@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\web\middleware;
 
-use BackedEnum;
 use kuiper\web\security\AclInterface;
 use kuiper\web\security\PermissionEvaluator;
 use kuiper\web\security\SecurityContext;
@@ -28,29 +27,56 @@ class PreAuthorize implements MiddlewareInterface
 {
     private readonly PermissionEvaluator $permissionEvaluator;
 
+    /**
+     * @var array<mixed>
+     */
     private readonly array $requiredAuthorities;
 
+    /**
+     * @var array<mixed>
+     */
     private readonly array $anyAuthorities;
 
+    /**
+     * @param array<mixed> $anyAuthorities
+     * @param array<mixed> $requiredAuthorities
+     */
     public function __construct(
         AclInterface $acl,
         array $requiredAuthorities,
-        array $anyAuthorities)
-    {
+        array $anyAuthorities,
+    ) {
         $this->permissionEvaluator = new PermissionEvaluator($acl);
         $this->requiredAuthorities = self::fixAuthorities($requiredAuthorities);
         $this->anyAuthorities = self::fixAuthorities($anyAuthorities);
     }
 
+    /**
+     * 规范化权限数组.
+     *
+     * @param array<mixed> $authorities 权限数组
+     *
+     * @return array<int, string> 规范化后的权限字符串数组
+     *
+     * @throws \InvalidArgumentException 如果权限值类型无效
+     */
     private static function fixAuthorities(array $authorities): array
     {
+        if (empty($authorities)) {
+            return [];
+        }
+
         return array_map(static function ($authority): string {
-            if ($authority instanceof BackedEnum) {
+            if ($authority instanceof \BackedEnum) {
                 return (string) $authority->value;
             }
 
-            return (string) $authority;
-        }, $authorities);
+            if (is_scalar($authority)) {
+                return (string) $authority;
+            }
+
+            throw new \InvalidArgumentException(sprintf('Authority must be string or BackedEnum, %s given', get_debug_type($authority)));
+        }, array_filter($authorities, fn ($authority) => null !== $authority));
     }
 
     /**

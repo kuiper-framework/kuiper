@@ -13,14 +13,17 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\servicediscovery;
 
-use kuiper\rpc\ServiceLocator;
+use kuiper\rpc\message\ServiceLocatorInterface;
 
+/**
+ * 链式解析器：按顺序尝试多个解析器，第一个返回结果的即被采用.
+ *
+ * 典型用法：优先查本地静态地址表，查不到再回退到 DNS 解析.
+ */
 class ChainedServiceResolver implements ServiceResolverInterface
 {
     /**
-     * ChainRouteResolver constructor.
-     *
-     * @param ServiceResolverInterface[] $resolvers
+     * @param ServiceResolverInterface[] $resolvers 解析器列表，按优先级排列
      */
     public function __construct(private readonly array $resolvers)
     {
@@ -29,7 +32,7 @@ class ChainedServiceResolver implements ServiceResolverInterface
     /**
      * {@inheritdoc}
      */
-    public function resolve(ServiceLocator $serviceLocator): ?ServiceEndpoint
+    public function resolve(ServiceLocatorInterface $serviceLocator): ?ServiceEndpoint
     {
         $serviceEndpoint = null;
         foreach ($this->resolvers as $resolver) {

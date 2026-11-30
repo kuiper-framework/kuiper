@@ -13,25 +13,23 @@ declare(strict_types=1);
 
 namespace kuiper\serializer;
 
-use JsonException;
-use JsonSerializable;
 use kuiper\reflection\ReflectionDocBlockFactory;
-use kuiper\reflection\ReflectionDocBlockFactoryInterface;
 use kuiper\reflection\ReflectionType;
 use kuiper\reflection\ReflectionTypeInterface;
+use kuiper\reflection\resolution\UseStatementCache;
 use kuiper\reflection\type\ArrayType;
 use kuiper\reflection\type\CompositeType;
 use kuiper\reflection\type\MapType;
-use kuiper\serializer\exception\MalformedJsonException;
+use kuiper\serializer\compiler\CompiledTypeValidator;
 use kuiper\serializer\exception\SerializeException;
+use kuiper\serializer\exception\TypeException;
 use kuiper\serializer\exception\UnexpectedValueException;
 use kuiper\serializer\normalizer\ObjectNormalizer;
-use Psr\Log\LoggerAwareInterface;
-use Psr\Log\LoggerAwareTrait;
 
-class Serializer implements NormalizerInterface, JsonSerializerInterface, LoggerAwareInterface
+class Serializer implements SerializerInterface
 {
-    use LoggerAwareTrait;
+    private const MAX_RECURSION_DEPTH = 256;
+    private const MAX_JSON_SIZE = 10485760; // 10MB
 
     /**
      * @var ObjectNormalizer
@@ -39,18 +37,41 @@ class Serializer implements NormalizerInterface, JsonSerializerInterface, Logger
     private readonly ObjectNormalizer $objectNormalizer;
 
     /**
-     * Note：
-     * 注册的类型必须内处理所有子类的序列化。比如 Enum 的 Normalizer 必须能处理所有 Enum 子类的序列化.
-     *
      * @var NormalizerInterface[]
      */
     private array $normalizers = [];
 
-    public function __construct(?ReflectionDocBlockFactoryInterface $reflectionDocBlockFactory = null, array $normalizers = [])
-    {
-        $classMetadataFactory = new ClassMetadataFactory($reflectionDocBlockFactory ?? ReflectionDocBlockFactory::getInstance());
+    /**
+     * 反序列化类白名单.
+     *
+     * @var array<string, bool>
+     */
+    private array $allowedClasses = [];
+
+    /**
+     * @param array<mixed>  $normalizers
+     * @param array<string> $allowedClasses
+     */
+    public function __construct(
+        ?ClassMetadataFactory $classMetadataFactory = null,
+        array $normalizers = [],
+        private readonly ?CompiledTypeValidator $typeValidator = null,
+        array $allowedClasses = [],
+    ) {
+        $this->allowedClasses = array_fill_keys($allowedClasses, true);
+
+        // 如果没有提供 ClassMetadataFactory，创建一个默认的
+        if (null === $classMetadataFactory) {
+            $classMetadataFactory = new ClassMetadataFactory(
+                new ReflectionDocBlockFactory(1000, new UseStatementCache()),
+            );
+        }
+
         $this->objectNormalizer = new ObjectNormalizer($classMetadataFactory, $this);
         foreach ($normalizers as $className => $normalizer) {
+            if (!is_string($className) || !$normalizer instanceof NormalizerInterface) {
+                continue;
+            }
             $this->addObjectNormalizer($className, $normalizer);
         }
     }
@@ -60,7 +81,9 @@ class Serializer implements NormalizerInterface, JsonSerializerInterface, Logger
      */
     public function toJson($data, int $options = 0): string
     {
-        return json_encode($this->normalize($data), $options);
+        $json = json_encode($this->normalize($data), $options);
+
+        return false === $json ? '' : $json;
     }
 
     /**
@@ -68,7 +91,16 @@ class Serializer implements NormalizerInterface, JsonSerializerInterface, Logger
      */
     public function fromJson(string $jsonString, string|object $type): mixed
     {
-        return $this->denormalize(self::decodeJson($jsonString), $type);
+        // 输入验证
+        if (empty($jsonString)) {
+            throw new \InvalidArgumentException('JSON string cannot be empty');
+        }
+
+        if (strlen($jsonString) > self::MAX_JSON_SIZE) {
+            throw new \InvalidArgumentException('JSON string exceeds maximum size of '.self::MAX_JSON_SIZE.' bytes');
+        }
+
+        return $this->denormalize(self::decodeJson($jsonString), self::normalizeDataType($type));
     }
 
     /**
@@ -76,17 +108,29 @@ class Serializer implements NormalizerInterface, JsonSerializerInterface, Logger
      */
     public function normalize(mixed $object): mixed
     {
+        return $this->normalizeWithDepth($object, 0);
+    }
+
+    /**
+     * @param int<0, max> $depth
+     */
+    private function normalizeWithDepth(mixed $object, int $depth): mixed
+    {
+        if ($depth > self::MAX_RECURSION_DEPTH) {
+            throw new SerializeException('Maximum recursion depth ('.self::MAX_RECURSION_DEPTH.') exceeded');
+        }
+
         if (is_array($object)) {
             $ret = [];
             foreach ($object as $key => $val) {
-                $ret[$key] = $this->normalize($val);
+                $ret[$key] = $this->normalizeWithDepth($val, $depth + 1);
             }
 
             return $ret;
         }
 
         if (is_object($object)) {
-            return $this->normalizeObject($object);
+            return $this->normalizeObjectWithDepth($object, $depth + 1);
         }
 
         return $object;
@@ -95,13 +139,25 @@ class Serializer implements NormalizerInterface, JsonSerializerInterface, Logger
     /**
      * {@inheritdoc}
      */
-    public function denormalize(mixed $data, string|ReflectionTypeInterface $className): mixed
+    public function denormalize(mixed $data, string|ReflectionTypeInterface $dataType): mixed
     {
-        if ($className instanceof ReflectionTypeInterface) {
-            return $this->toType($data, $className);
+        if ($dataType instanceof ReflectionTypeInterface) {
+            return $this->toType($data, $dataType);
         }
 
-        return $this->toType($data, ReflectionType::parse($className));
+        return $this->toType($data, ReflectionType::parse($dataType));
+    }
+
+    /**
+     * 规范化目标类型：类型对象原样使用，普通对象按其类名反序列化.
+     */
+    private static function normalizeDataType(string|object $type): string|ReflectionTypeInterface
+    {
+        if ($type instanceof ReflectionTypeInterface || is_string($type)) {
+            return $type;
+        }
+
+        return ReflectionType::parse(get_class($type));
     }
 
     /**
@@ -110,9 +166,28 @@ class Serializer implements NormalizerInterface, JsonSerializerInterface, Logger
     private function toType(mixed $value, ReflectionTypeInterface $type): mixed
     {
         if (!isset($value)) {
-            // check type nullable?
+            // For composite types, check if null is one of the allowed types
+            if ($type->isComposite()) {
+                /** @var CompositeType $type */
+                $compositeType = $type;
+                foreach ($compositeType->getTypes() as $subtype) {
+                    if ($subtype->isNull()) {
+                        return null;
+                    }
+                }
+            }
+            if (!$type->allowsNull()) {
+                throw new TypeException('Type '.$type->getName().' does not allow null value');
+            }
+
             return null;
         }
+
+        // 使用编译后的验证器进行类型检查（跳过类类型，由反序列化过程验证）
+        if ($this->typeValidator && !$type->isClass() && !$this->typeValidator->validate($type, $value)) {
+            throw new TypeException('Value does not match type '.$type->getName());
+        }
+
         if ($type->isClass()) {
             $className = $type->getName();
             if (!class_exists($className) && !interface_exists($className)) {
@@ -122,8 +197,7 @@ class Serializer implements NormalizerInterface, JsonSerializerInterface, Logger
             return $this->denormalizeObject($value, $className);
         }
 
-        /** @var CompositeType|ArrayType $type */
-        if ($type->isComposite()) {
+        if ($type instanceof CompositeType) {
             foreach ($type->getTypes() as $subtype) {
                 if (($subtype->isArray() && is_array($value)) || $subtype->isValid($value)) {
                     return $this->toType($value, $subtype);
@@ -149,13 +223,23 @@ class Serializer implements NormalizerInterface, JsonSerializerInterface, Logger
             }
         }
 
-        if ($type->isScalar() || $type->isValid($value)) {
+        if ($type->isScalar()) {
             return $type->sanitize($value);
+        }
+
+        // Handle mixed and other pseudo types - accept any value
+        if ($type->isPseudo()) {
+            return $value;
         }
 
         throw new UnexpectedValueException("Expects '$type', got ".ReflectionType::describe($value));
     }
 
+    /**
+     * @param array<mixed> $value
+     *
+     * @return array<mixed>
+     */
     private function toArrayType(array $value, ReflectionTypeInterface $valueType, int $dimension): array
     {
         $result = [];
@@ -165,20 +249,27 @@ class Serializer implements NormalizerInterface, JsonSerializerInterface, Logger
             }
         } else {
             foreach ($value as $item) {
-                $result[] = $this->toArrayType($item, $valueType, $dimension - 1);
+                $result[] = is_array($item) ? $this->toArrayType($item, $valueType, $dimension - 1) : $this->toType($item, $valueType);
             }
         }
 
         return $result;
     }
 
-    private function normalizeObject(object $object): mixed
+    /**
+     * @param int<0, max> $depth
+     */
+    private function normalizeObjectWithDepth(object $object, int $depth): mixed
     {
-        if ($object instanceof JsonSerializable) {
+        if ($depth > self::MAX_RECURSION_DEPTH) {
+            throw new SerializeException('Maximum recursion depth ('.self::MAX_RECURSION_DEPTH.') exceeded');
+        }
+
+        if ($object instanceof \JsonSerializable) {
             return $object->jsonSerialize();
         }
         foreach ($this->normalizers as $className => $normalizer) {
-            if ($object instanceof $className) {
+            if (is_string($className) && $object instanceof $className) {
                 return $normalizer->normalize($object);
             }
         }
@@ -188,6 +279,9 @@ class Serializer implements NormalizerInterface, JsonSerializerInterface, Logger
 
     private function denormalizeObject(mixed $data, string $className): mixed
     {
+        // 检查反序列化白名单
+        $this->checkClassAllowed($className);
+
         foreach ($this->normalizers as $typeClass => $normalizer) {
             if (is_a($className, $typeClass, true)) {
                 return $normalizer->denormalize($data, $className);
@@ -198,20 +292,144 @@ class Serializer implements NormalizerInterface, JsonSerializerInterface, Logger
     }
 
     /**
-     * @throws JsonException
+     * 检查类是否允许反序列化.
+     *
+     * @throws SerializeException
+     */
+    private function checkClassAllowed(string $className): void
+    {
+        // 如果启用了严格模式，只允许白名单中的类
+        if ($this->allowedClasses) {
+            if (isset($this->allowedClasses[$className])) {
+                return;
+            }
+            // 检查通配符匹配
+            if ($this->matchWildcard($className)) {
+                return;
+            }
+            throw new SerializeException("Class '{$className}' is not in the deserialization whitelist. ".'Add it to the allowed classes list or disable strict mode.');
+        }
+
+        // 在非严格模式下，检查黑名单（已知的危险类）
+        if ($this->isDangerousClass($className)) {
+            throw new SerializeException("Class '{$className}' is blacklisted and cannot be deserialized due to security reasons.");
+        }
+    }
+
+    /**
+     * 检查类名是否匹配白名单中的通配符.
+     */
+    private function matchWildcard(string $className): bool
+    {
+        foreach ($this->allowedClasses as $allowed => $flag) {
+            // 通配符格式: App\Entity\* (最后的 \* 是两个字符)
+            if (strlen($allowed) >= 2 && str_ends_with($allowed, '*')) {
+                $namespace = substr($allowed, 0, -2); // 去掉最后的 \*
+                if (str_starts_with($className, $namespace.'\\')) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * 检查是否为已知危险类.
+     */
+    private function isDangerousClass(string $className): bool
+    {
+        // 已知的危险类黑名单（可根据需要扩展）
+        $dangerousClasses = [
+            // PHP 原生危险类
+            'ReflectionClass',
+            'ReflectionFunction',
+            'ReflectionMethod',
+            'ReflectionProperty',
+            'SoapClient',
+            'SimpleXMLElement',
+            'DOMDocument',
+            'SplObjectStorage',
+            // 常见危险模式类
+            'GuzzleHttp\Cookie\FileCookieJar', // 可能导致任意文件写入
+            'Monolog\Handler\RotatingFileHandler', // 可能导致任意文件写入
+            'Swift_KeyCache_DiskKeyCache', // 可能导致任意文件写入
+        ];
+
+        foreach ($dangerousClasses as $dangerousClass) {
+            if ($className === $dangerousClass || is_a($className, $dangerousClass, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @throws \JsonException
      */
     public static function decodeJson(string $json): mixed
     {
-        $data = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-        if (false === $data) {
-            throw new MalformedJsonException(sprintf("%s, json string was '%s'", json_last_error_msg(), $json));
-        }
+        // Use JSON_THROW_ON_ERROR to handle malformed JSON
+        // Note: json_decode('false', true) returns false which is a valid decoded value
+        // The JSON_THROW_ON_ERROR flag ensures exceptions are thrown for actual errors
+        return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+    }
 
-        return $data;
+    public static function getMaxJsonSize(): int
+    {
+        return self::MAX_JSON_SIZE;
+    }
+
+    public static function getMaxRecursionDepth(): int
+    {
+        return self::MAX_RECURSION_DEPTH;
     }
 
     public function addObjectNormalizer(string $className, NormalizerInterface $normalizer): void
     {
         $this->normalizers[$className] = $normalizer;
+    }
+
+    /**
+     * 获取当前的白名单.
+     *
+     * @return string[]
+     */
+    public function getAllowedClasses(): array
+    {
+        return array_keys($this->allowedClasses);
+    }
+
+    /**
+     * 是否处于严格模式（配置了白名单，只允许白名单类反序列化）.
+     */
+    public function isStrictMode(): bool
+    {
+        return [] !== $this->allowedClasses;
+    }
+
+    /**
+     * 添加白名单类.
+     *
+     * @param string[] $classes
+     */
+    public function addAllowedClasses(array $classes): void
+    {
+        foreach ($classes as $class) {
+            $this->allowedClasses[$class] = true;
+        }
+    }
+
+    /**
+     * 移除白名单类.
+     *
+     * @param string[] $classes
+     */
+    public function removeAllowedClasses(array $classes): void
+    {
+        foreach ($classes as $class) {
+            unset($this->allowedClasses[$class]);
+        }
     }
 }

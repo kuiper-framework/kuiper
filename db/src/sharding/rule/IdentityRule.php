@@ -19,6 +19,9 @@ class IdentityRule implements RuleInterface
     {
     }
 
+    /**
+     * @param array<mixed> $fields
+     */
     public function getPartition(array $fields): int|string
     {
         return $this->id;

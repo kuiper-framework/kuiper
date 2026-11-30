@@ -13,7 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker;
 
+/**
+ * 熔断器工厂接口.
+ */
 interface CircuitBreakerFactory
 {
+    /**
+     * 按名称获取熔断器，同名熔断器会被复用.
+     */
     public function create(string $name): CircuitBreaker;
 }

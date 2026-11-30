@@ -13,9 +13,10 @@ declare(strict_types=1);
 
 namespace kuiper\event\attribute;
 
-use Attribute;
-
-#[Attribute(Attribute::TARGET_CLASS)]
+/**
+ * @deprecated v0.9 起异步事件体系已移除，该标记属性不再被任何代码读取，加了也不生效。
+ */
+#[\Attribute(\Attribute::TARGET_CLASS)]
 final class Async
 {
 }

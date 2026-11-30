@@ -13,53 +13,210 @@ declare(strict_types=1);
 
 namespace kuiper\serializer;
 
-use DateTimeInterface;
+use CuyZ\Valinor\Cache\FileSystemCache;
+use CuyZ\Valinor\MapperBuilder;
+use CuyZ\Valinor\NormalizerBuilder;
 use DI\Attribute\Inject;
 
+use function DI\autowire;
 use function DI\get;
 
-use Exception;
 use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\ConditionalOnClass;
+use kuiper\di\attribute\Configuration;
 use kuiper\di\ContainerBuilderAwareTrait;
 use kuiper\di\DefinitionConfiguration;
-use kuiper\helper\Enum;
-use kuiper\reflection\ReflectionDocBlockFactoryInterface;
+use kuiper\helper\ConfigAwareInterface;
+use kuiper\helper\ConfigAwareTrait;
+
+use function kuiper\helper\env;
+
+use kuiper\reflection\ReflectionConfiguration;
+use kuiper\serializer\adapter\valinor\DateTimeTransformer;
+use kuiper\serializer\adapter\ValinorSerializerAdapter;
+use kuiper\serializer\compiler\CompiledTypeValidator;
+use kuiper\serializer\compiler\TypeValidationCodeGenerator;
+use kuiper\serializer\normalizer\BinaryStringNormalizer;
 use kuiper\serializer\normalizer\DateTimeNormalizer;
-use kuiper\serializer\normalizer\EnumNormalizer;
 use kuiper\serializer\normalizer\ExceptionNormalizer;
 use kuiper\serializer\normalizer\PhpEnumNormalizer;
-use kuiper\swoole\attribute\BootstrapConfiguration;
 use Psr\Container\ContainerInterface;
-use UnitEnum;
 
-#[BootstrapConfiguration]
-class SerializerConfiguration implements DefinitionConfiguration
+#[Configuration(dependsOn: [ReflectionConfiguration::class])]
+#[ConditionalOnClass(MapperBuilder::class)]
+class SerializerConfiguration implements DefinitionConfiguration, ConfigAwareInterface
 {
     use ContainerBuilderAwareTrait;
+    use ConfigAwareTrait;
 
     public function getDefinitions(): array
     {
+        $this->config->mergeWhenAbsent([
+            'application' => [
+                'serializer' => [
+                    'type' => env('SERIALIZER_TYPE', 'kuiper'),
+                    'secret_key' => env('SERIALIZER_SECRET_KEY'),
+                    'valinor' => [
+                        'cache_enabled' => 'true' === env('VALINOR_CACHE_ENABLED', 'false'),
+                        'cache_dir' => env('VALINOR_CACHE_DIR', 'cache/valinor'),
+                    ],
+                    // 反序列化安全配置
+                    'security' => [
+                        // 是否启用严格模式（只允许白名单中的类）
+                        'strict_mode' => 'true' === env('SERIALIZER_STRICT_MODE', 'false'),
+                        // 允许反序列化的类白名单（逗号分隔）
+                        'allowed_classes' => env('SERIALIZER_ALLOWED_CLASSES', ''),
+                    ],
+                ],
+            ],
+        ]);
+
         return [
-            NormalizerInterface::class => get(Serializer::class),
-            JsonSerializerInterface::class => get(Serializer::class),
+            NormalizerInterface::class => get(SerializerInterface::class),
+            JsonSerializerInterface::class => get(SerializerInterface::class),
+            ClassMetadataFactory::class => autowire(ClassMetadataFactory::class)
+            ->constructorParameter('cache', get('metadataCache')),
         ];
     }
 
-    #[Bean]
-    public function serializer(ReflectionDocBlockFactoryInterface $reflectionDocBlockFactory,
-                               #[Inject('serializerNormalizers')] array $normalizers): Serializer
+    /**
+     * 获取序列化器签名密钥.
+     *
+     * 优先级:
+     * 1. SERIALIZER_SECRET 环境变量 (推荐用于生产)
+     * 2. APP_SECRET 或 APP_KEY 环境变量
+     * 3. 开发环境使用默认密钥
+     */
+    private function getSecretKey(): string
     {
-        return new Serializer($reflectionDocBlockFactory, $normalizers);
+        // 从配置中获取
+        $secret = $this->config->getString('application.serializer.secret_key');
+
+        if (!empty($secret)) {
+            return $secret;
+        }
+
+        // 回退到应用密钥
+        $appSecret = env('APP_SECRET_KEY') ?: env('SECRET_KEY');
+        if ($appSecret) {
+            return hash('sha256', 'serializer:'.$appSecret);
+        }
+
+        // 开发环境使用默认密钥
+        $env = env('APP_ENV') ?: 'dev';
+        if ('prod' !== $env) {
+            return hash('sha256', 'dev-secret-key-'.gethostname());
+        }
+
+        // 生产环境必须有密钥
+        throw new \InvalidArgumentException("SERIALIZER_SECRET_KEY environment variable must be set in production environment.\n".'Generate one using: openssl rand -base64 32');
     }
 
-    #[Bean('serializerNormalizers')]
+    #[Bean]
+    public function serializer(ContainerInterface $container, #[Inject('application.serializer.type')] ?string $type): SerializerInterface
+    {
+        $type ??= 'kuiper';
+
+        $serializer = match ($type) {
+            'valinor' => $container->get(ValinorSerializerAdapter::class),
+            default => $container->get(Serializer::class),
+        };
+        if (!$serializer instanceof SerializerInterface) {
+            throw new \InvalidArgumentException("Unknown serializer type '$type'");
+        }
+
+        return $serializer;
+    }
+
+    /**
+     * @param array<mixed> $config
+     */
+    #[Bean]
+    public function valinorMapperBuilder(#[Inject('application.serializer.valinor')] ?array $config): MapperBuilder
+    {
+        $mapperBuilder = (new MapperBuilder())
+            ->allowPermissiveTypes();
+
+        // 配置缓存
+        if ($config && !empty($config['cache_enabled'])) {
+            $cacheDir = $config['cache_dir'] ?? 'cache/valinor';
+            $mapperBuilder = $mapperBuilder->withCache(new FileSystemCache(is_string($cacheDir) ? $cacheDir : 'cache/valinor'));
+        }
+
+        return $mapperBuilder;
+    }
+
+    #[Bean]
+    public function valinorNormalizerBuilder(): NormalizerBuilder
+    {
+        $normalizerBuilder = new NormalizerBuilder();
+
+        // 必须传实例：类字符串不是 callable，Valinor 会把它登记为属性型 transformer，全局转换失效
+        // DateTimeTransformer 无副作用，满足 Valinor 对 pure-callable 的要求
+        /** @var DateTimeTransformer&pure-callable $transformer */
+        $transformer = new DateTimeTransformer();
+
+        return $normalizerBuilder->registerTransformer($transformer);
+    }
+
+    /**
+     * @param array<mixed> $securityConfig
+     * @param array<mixed> $normalizers
+     */
+    #[Bean]
+    public function kuiperSerializer(
+        ClassMetadataFactory $classMetadataFactory,
+        #[Inject('serializer.normalizers')]
+        array $normalizers,
+        #[Inject('application.serializer.security')]
+        ?array $securityConfig,
+    ): Serializer {
+        // 解析安全配置
+        $allowedClasses = [];
+        $typeValidator = new CompiledTypeValidator(new TypeValidationCodeGenerator(), $this->getSecretKey());
+
+        if ($securityConfig) {
+            $strictMode = $securityConfig['strict_mode'] ?? false;
+
+            // 解析白名单
+            $allowedClassesStr = $securityConfig['allowed_classes'] ?? '';
+            if (is_string($allowedClassesStr) && '' !== $allowedClassesStr) {
+                $allowedClasses = array_map('trim', explode(',', $allowedClassesStr));
+                $allowedClasses = array_filter($allowedClasses, fn ($class) => !empty($class));
+            }
+            if ($strictMode && empty($allowedClasses)) {
+                throw new \InvalidArgumentException('Strict mode is enabled but no allowed classes are configured. Please set SERIALIZER_ALLOWED_CLASSES environment variable with a comma-separated list of allowed classes.');
+            }
+        }
+
+        return new Serializer(
+            $classMetadataFactory,
+            $normalizers,
+            $typeValidator,
+            $allowedClasses,
+        );
+    }
+
+    /**
+     * @return array<string, NormalizerInterface>
+     */
+    #[Bean('serializer.normalizers')]
     public function serializerNormalizers(ContainerInterface $container): array
     {
+        $resolve = static function (ContainerInterface $container, string $id): NormalizerInterface {
+            $normalizer = $container->get($id);
+            if (!$normalizer instanceof NormalizerInterface) {
+                throw new \InvalidArgumentException("$id is not a NormalizerInterface");
+            }
+
+            return $normalizer;
+        };
+
         return [
-            DateTimeInterface::class => $container->get(DateTimeNormalizer::class),
-            Enum::class => $container->get(EnumNormalizer::class),
-            Exception::class => $container->get(ExceptionNormalizer::class),
-            UnitEnum::class => $container->get(PhpEnumNormalizer::class),
+            \DateTimeInterface::class => $resolve($container, DateTimeNormalizer::class),
+            BinaryString::class => $resolve($container, BinaryStringNormalizer::class),
+            \Exception::class => $resolve($container, ExceptionNormalizer::class),
+            \UnitEnum::class => $resolve($container, PhpEnumNormalizer::class),
         ];
     }
 }

@@ -13,17 +13,12 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\client;
 
-use Exception;
-use kuiper\rpc\RpcRequestInterface;
-use kuiper\rpc\RpcResponseInterface;
-use Psr\Http\Message\ResponseInterface;
+use kuiper\rpc\message\RpcRequestInterface;
+use kuiper\rpc\message\RpcResponseInterface;
 
 interface RpcResponseFactoryInterface
 {
-    /**
-     * Creates the rpc response from http response.
-     *
-     * @throws Exception
-     */
-    public function createResponse(RpcRequestInterface $request, ResponseInterface $response): RpcResponseInterface;
+    public function createResponse(RpcRequestInterface $request, mixed $result): RpcResponseInterface;
+
+    public function createErrorResponse(RpcRequestInterface $request, \Throwable $error): RpcResponseInterface;
 }

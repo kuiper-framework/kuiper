@@ -18,9 +18,10 @@ use Symfony\Component\Serializer\SerializerInterface;
 
 class ObjectConverter implements AttributeConverterInterface
 {
-    public function __construct(private readonly SerializerInterface $serializer,
-                                private readonly string $format = 'json')
-    {
+    public function __construct(
+        private readonly SerializerInterface $serializer,
+        private readonly string $format = 'json',
+    ) {
     }
 
     /**

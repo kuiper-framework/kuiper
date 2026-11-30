@@ -1,0 +1,381 @@
+<?php
+
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+declare(strict_types=1);
+
+namespace kuiper\swoole\pool;
+
+use kuiper\swoole\exception\ConnectionException;
+use kuiper\swoole\pool\PoolConfig;
+use kuiper\swoole\pool\SingleConnectionPool;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerAwareInterface;
+
+class SingleConnectionPoolTest extends TestCase
+{
+    public function testConstructor(): void
+    {
+        $factory = function () {
+            return new \stdClass();
+        };
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('test-pool', $factory, $config);
+
+        $this->assertEquals('test-pool', $pool->getName());
+        $this->assertInstanceOf(LoggerAwareInterface::class, $pool);
+    }
+
+    public function testTakeCreatesConnection(): void
+    {
+        $factory = function ($id) {
+            $conn = new \stdClass();
+            $conn->id = $id;
+
+            return $conn;
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('db', $factory, $config);
+
+        $connection = $pool->take();
+
+        $this->assertIsObject($connection);
+        $this->assertObjectHasProperty('id', $connection);
+    }
+
+    public function testTakeReturnsSameConnection(): void
+    {
+        $factory = function ($id) {
+            $conn = new \stdClass();
+            $conn->id = $id;
+
+            return $conn;
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('db', $factory, $config);
+
+        $conn1 = $pool->take();
+        $conn2 = $pool->take();
+
+        $this->assertSame($conn1, $conn2, 'Should return the same connection instance');
+    }
+
+    public function testReleaseDoesNothing(): void
+    {
+        $factory = function () {
+            return new \stdClass();
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('db', $factory, $config);
+
+        $connection = $pool->take();
+
+        // Release should not throw
+        $pool->release($connection);
+
+        // Connection should still be available
+        $conn2 = $pool->take();
+        $this->assertSame($connection, $conn2);
+    }
+
+    public function testGetName(): void
+    {
+        $names = ['db', 'cache', 'redis', 'rpc'];
+
+        foreach ($names as $name) {
+            $factory = function () {
+                return new \stdClass();
+            };
+
+            $config = new PoolConfig();
+            $pool = new SingleConnectionPool($name, $factory, $config);
+
+            $this->assertEquals($name, $pool->getName());
+        }
+    }
+
+    public function testGetConnectionsWhenEmpty(): void
+    {
+        $factory = function () {
+            return new \stdClass();
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('test', $factory, $config);
+
+        $connections = $pool->getConnections();
+
+        $this->assertIsArray($connections);
+        $this->assertEmpty($connections);
+    }
+
+    public function testGetConnectionsAfterTake(): void
+    {
+        $factory = function ($id) {
+            $conn = new \stdClass();
+            $conn->id = $id;
+
+            return $conn;
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('test', $factory, $config);
+
+        $connection = $pool->take();
+        $connections = $pool->getConnections();
+
+        $this->assertIsArray($connections);
+        $this->assertCount(1, $connections);
+        $this->assertSame($connection, $connections[0]);
+    }
+
+    public function testCloseClosesConnection(): void
+    {
+        $closed = false;
+        $factory = function () use (&$closed) {
+            $conn = new \stdClass();
+            $conn->close = function () use (&$closed) {
+                $closed = true;
+            };
+
+            return $conn;
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('test', $factory, $config);
+
+        $pool->take();
+        $pool->close();
+
+        // Note: This test depends on Connection::close() implementation
+        // which calls close() method on the resource if it exists
+        $this->assertTrue($closed);
+    }
+
+    public function testCloseMultipleTimes(): void
+    {
+        $closeCount = 0;
+        $factory = function () use (&$closeCount) {
+            $conn = new \stdClass();
+            $conn->close = function () use (&$closeCount) {
+                ++$closeCount;
+            };
+
+            return $conn;
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('test', $factory, $config);
+
+        $pool->take();
+        $pool->close();
+        $pool->close();
+        $pool->close();
+
+        // Connection should only be closed once
+        $this->assertEquals(1, $closeCount);
+    }
+
+    public function testTakeAfterClose(): void
+    {
+        $factory = function ($id) {
+            $conn = new \stdClass();
+            $conn->id = $id;
+
+            return $conn;
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('test', $factory, $config);
+
+        $conn1 = $pool->take();
+        $id1 = $conn1->id;
+
+        $pool->close();
+
+        // Should throw exception when trying to take from closed pool
+        $this->expectException(ConnectionException::class);
+        $this->expectExceptionMessage("Connection pool 'test' is closed");
+
+        $pool->take();
+    }
+
+    public function testFactoryReturnsNull(): void
+    {
+        $factory = function ($id, &$conn) {
+            $conn = null;
+
+            return null;
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('test', $factory, $config);
+
+        $this->expectException(ConnectionException::class);
+        $this->expectExceptionMessage('Failed to create connection');
+
+        $pool->take();
+    }
+
+    public function testFactoryThrowsException(): void
+    {
+        $factory = function () {
+            throw new \RuntimeException('Connection failed');
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('test', $factory, $config);
+
+        $this->expectException(ConnectionException::class);
+        $this->expectExceptionMessage('Failed to create connection');
+
+        $pool->take();
+    }
+
+    public function testAgedTimeoutIsDisabledByDefault(): void
+    {
+        $factory = function ($id) {
+            return new \stdClass();
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('test', $factory, $config);
+
+        $conn1 = $pool->take();
+        sleep(2); // Wait 2 seconds
+        $conn2 = $pool->take();
+
+        // Should return the same connection (no aged timeout)
+        $this->assertSame($conn1, $conn2);
+    }
+
+    public function testAgedTimeoutReplacesOldConnection(): void
+    {
+        $factory = function ($id) {
+            $conn = new \stdClass();
+            $conn->id = $id;
+
+            return $conn;
+        };
+
+        $config = new PoolConfig(['aged_timeout' => 1]);
+        $pool = new SingleConnectionPool('test', $factory, $config);
+
+        $conn1 = $pool->take();
+        $id1 = $conn1->id;
+
+        sleep(2); // Wait for connection to age
+
+        $conn2 = $pool->take();
+        $id2 = $conn2->id;
+
+        // Should have replaced the aged connection
+        $this->assertNotEquals($id1, $id2);
+    }
+
+    public function testSetLogger(): void
+    {
+        $factory = function () {
+            return new \stdClass();
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('test', $factory, $config);
+
+        $logger = new class implements \Psr\Log\LoggerInterface {
+            public function emergency(\Stringable|string $message, array $context = []): void
+            {
+            }
+
+            public function alert(\Stringable|string $message, array $context = []): void
+            {
+            }
+
+            public function critical(\Stringable|string $message, array $context = []): void
+            {
+            }
+
+            public function error(\Stringable|string $message, array $context = []): void
+            {
+            }
+
+            public function warning(\Stringable|string $message, array $context = []): void
+            {
+            }
+
+            public function notice(\Stringable|string $message, array $context = []): void
+            {
+            }
+
+            public function info(\Stringable|string $message, array $context = []): void
+            {
+            }
+
+            public function debug(\Stringable|string $message, array $context = []): void
+            {
+            }
+
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+            }
+        };
+
+        $pool->setLogger($logger);
+
+        // Logger should be set without error
+        $this->addToAssertionCount(1);
+    }
+
+    public function testFactoryReceivesCorrectId(): void
+    {
+        $receivedId = null;
+        $factory = function ($id) use (&$receivedId) {
+            $receivedId = $id;
+
+            return new \stdClass();
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('test', $factory, $config);
+
+        $pool->take();
+
+        $this->assertIsInt($receivedId);
+        $this->assertGreaterThan(0, $receivedId);
+    }
+
+    public function testConnectionIdIncrements(): void
+    {
+        $ids = [];
+        $factory = function ($id) use (&$ids) {
+            $ids[] = $id;
+
+            return new \stdClass();
+        };
+
+        $config = new PoolConfig();
+
+        // Create multiple pools
+        $pool1 = new SingleConnectionPool('pool1', $factory, $config);
+        $pool2 = new SingleConnectionPool('pool2', $factory, $config);
+        $pool3 = new SingleConnectionPool('pool3', $factory, $config);
+
+        $pool1->take();
+        $pool2->take();
+        $pool3->take();
+
+        // Each pool should start ID from 1 (independent counters)
+        $this->assertCount(3, $ids);
+        $this->assertEquals([1, 1, 1], $ids, 'Each pool should start ID from 1');
+    }
+}

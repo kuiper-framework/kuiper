@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\db\converter;
 
-use InvalidArgumentException;
 use kuiper\db\metadata\ColumnInterface;
 use kuiper\reflection\ReflectionType;
 use kuiper\reflection\ReflectionTypeInterface;
@@ -30,7 +29,7 @@ class PrimitiveConverter implements AttributeConverterInterface
     public function convertToDatabaseColumn(mixed $attribute, ColumnInterface $column): mixed
     {
         if (isset($attribute) && !is_scalar($attribute)) {
-            throw new InvalidArgumentException(sprintf('Cannot convert %s to %s', ReflectionType::describe($attribute), $this->type->getName()));
+            throw new \InvalidArgumentException(sprintf('Cannot convert %s to %s', ReflectionType::describe($attribute), $this->type->getName()));
         }
 
         return $attribute;

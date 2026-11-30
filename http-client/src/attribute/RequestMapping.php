@@ -13,15 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\http\client\attribute;
 
-use Attribute;
-
-#[Attribute(Attribute::TARGET_METHOD)]
+#[\Attribute(\Attribute::TARGET_METHOD)]
 class RequestMapping
 {
     public function __construct(
         private readonly string $path,
-        private readonly string $method = '')
-    {
+        private readonly string $method = '',
+    ) {
     }
 
     /**

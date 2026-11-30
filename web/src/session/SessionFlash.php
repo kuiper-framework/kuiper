@@ -15,12 +15,15 @@ namespace kuiper\web\session;
 
 class SessionFlash implements FlashInterface
 {
+    /**
+     * @var array<string, array<int, string>>|null
+     */
     private ?array $messages = null;
 
     public function __construct(
         private readonly SessionInterface $session,
-        private readonly string $sessionKey = '_flashMessages')
-    {
+        private readonly string $sessionKey = '_flashMessages',
+    ) {
     }
 
     /**
@@ -68,20 +71,38 @@ class SessionFlash implements FlashInterface
     /**
      * {@inheritdoc}
      */
-    public function has(string $type = null): bool
+    public function has(?string $type = null): bool
     {
         $messages = $this->getMessages();
 
-        return !empty($messages);
+        if (null === $type) {
+            return !empty($messages);
+        }
+
+        return !empty($messages[$type]);
     }
 
     /**
      * {@inheritdoc}
      */
+    /**
+     * @return array<string, array<int, string>>
+     */
     public function getMessages(): array
     {
         if (null === $this->messages) {
-            $this->messages = $this->session->get($this->sessionKey) ?? [];
+            $messages = $this->session->get($this->sessionKey);
+            $normalized = [];
+            if (is_array($messages)) {
+                foreach ($messages as $type => $list) {
+                    if (is_string($type) && is_array($list)) {
+                        /** @var array<int, string> $strings */
+                        $strings = array_values(array_filter($list, 'is_string'));
+                        $normalized[$type] = $strings;
+                    }
+                }
+            }
+            $this->messages = $normalized;
             $this->session->remove($this->sessionKey);
         }
 
@@ -94,11 +115,24 @@ class SessionFlash implements FlashInterface
     public function clearAll(): void
     {
         $this->messages = null;
+        $this->session->remove($this->sessionKey);
     }
 
+    /**
+     * @param array<mixed> $messages
+     */
     protected function setMessages(array $messages): void
     {
-        $this->messages = $messages;
-        $this->session->set($this->sessionKey, $messages);
+        $normalized = [];
+        foreach ($messages as $type => $list) {
+            if (!is_string($type) || !is_array($list)) {
+                continue;
+            }
+            /** @var array<int, string> $strings */
+            $strings = array_values(array_filter($list, 'is_string'));
+            $normalized[$type] = $strings;
+        }
+        $this->messages = $normalized;
+        $this->session->set($this->sessionKey, $normalized);
     }
 }

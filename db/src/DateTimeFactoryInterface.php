@@ -13,9 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\db;
 
-use DateTimeInterface;
-use Exception;
-
 interface DateTimeFactoryInterface
 {
     /**
@@ -26,12 +23,12 @@ interface DateTimeFactoryInterface
     /**
      * Parses time string to time.
      *
-     * @throws Exception
+     * @throws \Exception
      */
-    public function stringToTime(string $timeString): ?DateTimeInterface;
+    public function stringToTime(string $timeString): ?\DateTimeInterface;
 
     /**
      * Formats time string.
      */
-    public function timeToString(DateTimeInterface $time): string;
+    public function timeToString(\DateTimeInterface $time): string;
 }

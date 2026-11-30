@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\db\sharding;
 
-use InvalidArgumentException;
 use kuiper\db\ConnectionInterface;
 use kuiper\db\ConnectionPoolInterface;
 
@@ -21,6 +20,9 @@ class ClusterConnectionPool implements ConnectionPoolInterface
 {
     private int $connectionId = -1;
 
+    /**
+     * @param array<int, ConnectionPoolInterface> $poolList
+     */
     public function __construct(private readonly array $poolList)
     {
     }
@@ -33,7 +35,7 @@ class ClusterConnectionPool implements ConnectionPoolInterface
     public function getConnectionId(): int
     {
         if (!$this->hasConnection()) {
-            throw new InvalidArgumentException('Connection id not set yet');
+            throw new \InvalidArgumentException('Connection id not set yet');
         }
 
         return $this->connectionId;
@@ -42,7 +44,7 @@ class ClusterConnectionPool implements ConnectionPoolInterface
     public function setConnectionId(int $connectionId): void
     {
         if ($connectionId < 0 || $connectionId >= count($this->poolList)) {
-            throw new InvalidArgumentException("invalid connection id $connectionId");
+            throw new \InvalidArgumentException("invalid connection id $connectionId");
         }
         $this->connectionId = $connectionId;
     }
@@ -50,7 +52,7 @@ class ClusterConnectionPool implements ConnectionPoolInterface
     public function take(): ConnectionInterface
     {
         if (!$this->hasConnection()) {
-            throw new InvalidArgumentException('connection id not set');
+            throw new \InvalidArgumentException('connection id not set');
         }
 
         return $this->poolList[$this->connectionId]->take();

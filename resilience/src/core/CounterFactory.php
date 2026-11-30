@@ -13,10 +13,17 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
+/**
+ * 计数器工厂.
+ */
 interface CounterFactory
 {
     /**
-     * Creates a counter.
+     * 创建（或复用）一个计数器.
+     *
+     * @param string $name 计数器名称
+     *
+     * @return Counter 计数器实例
      */
     public function create(string $name): Counter;
 }

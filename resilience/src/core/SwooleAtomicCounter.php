@@ -15,12 +15,23 @@ namespace kuiper\resilience\core;
 
 use Swoole\Atomic;
 
+/**
+ * 基于 Swoole 原子变量的计数器（多 worker 场景下的线程安全计数）.
+ *
+ * 需要 Swoole 扩展，未安装时构造会抛出 {@see \RuntimeException}。
+ */
 class SwooleAtomicCounter implements Counter
 {
+    /**
+     * Swoole 原子变量.
+     */
     private readonly Atomic $atomic;
 
     public function __construct()
     {
+        if (!class_exists(Atomic::class)) {
+            throw new \RuntimeException('Swoole extension is required to use '.self::class);
+        }
         $this->atomic = new Atomic();
     }
 

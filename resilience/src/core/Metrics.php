@@ -15,35 +15,44 @@ namespace kuiper\resilience\core;
 
 use kuiper\resilience\circuitbreaker\SlideWindowType;
 
+/**
+ * 滑动窗口指标.
+ */
 interface Metrics
 {
     /**
-     * Records a call.
+     * 记录一次调用.
      *
-     * @param int     $duration the duration of the call
-     * @param Outcome $outcome  the outcome of the call
+     * @param int     $duration 调用耗时（毫秒）
+     * @param Outcome $outcome  调用结果
+     *
+     * @return Snapshot 当前窗口的快照
      */
     public function record(int $duration, Outcome $outcome): Snapshot;
 
     /**
-     * Reset metric.
+     * 重置所有统计量.
      */
     public function reset(): void;
 
     /**
-     * Returns a snapshot.
+     * 返回当前窗口的快照.
      *
-     * @return Snapshot a snapshot
+     * @return Snapshot 快照
      */
     public function getSnapshot(): Snapshot;
 
     /**
-     * @return int
+     * 返回窗口大小.
+     *
+     * @return int 窗口大小（计数型为次数，时间型为秒数）
      */
     public function getWindowSize(): int;
 
     /**
-     * @return SlideWindowType
+     * 返回窗口类型.
+     *
+     * @return SlideWindowType 窗口类型
      */
     public function getWindowType(): SlideWindowType;
 }

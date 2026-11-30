@@ -26,11 +26,18 @@ interface PoolInterface
     public function take(): mixed;
 
     /**
-     * Release the connection.
+     * Release the connection back to the pool (connection is healthy).
      *
      * @param mixed $connection
      */
     public function release(mixed $connection): void;
+
+    /**
+     * Discard a broken connection permanently (will not be reused).
+     *
+     * @param mixed $connection
+     */
+    public function discard(mixed $connection): void;
 
     /**
      * Close the pool.

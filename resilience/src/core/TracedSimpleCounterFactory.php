@@ -13,10 +13,15 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
+/**
+ * 带调用轨迹的内存计数器工厂，仅用于测试断言.
+ */
 class TracedSimpleCounterFactory extends AbstractCounterFactory
 {
     /**
-     * @var string[]
+     * 已记录的动作轨迹.
+     *
+     * @var array<int, string>
      */
     private array $actions = [];
 
@@ -25,13 +30,20 @@ class TracedSimpleCounterFactory extends AbstractCounterFactory
         return new TracedSimpleCounter($this, $name);
     }
 
+    /**
+     * 记录一条动作轨迹.
+     *
+     * @param string $log 轨迹内容
+     */
     public function trace(string $log): void
     {
         $this->actions[] = $log;
     }
 
     /**
-     * @return string[]
+     * 返回已记录的动作轨迹.
+     *
+     * @return array<int, string>
      */
     public function getActions(): array
     {

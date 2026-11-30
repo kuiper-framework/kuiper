@@ -13,15 +13,23 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\server;
 
+use kuiper\rpc\message\ServiceLocatorInterface;
+
 interface ServiceRegistryInterface
 {
-    /**
-     * @param Service $service
-     */
-    public function register(Service $service): void;
+    public function getService(ServiceLocatorInterface $locator): ?object;
+
+    public function register(string $serviceName, object $serviceInstance): void;
 
     /**
-     * @param Service $service
+     * 按完整 ServiceLocator（name + namespace + version）注册服务.
      */
-    public function deregister(Service $service): void;
+    public function registerService(ServiceLocatorInterface $locator, object $serviceInstance): void;
+
+    public function deregister(string $serviceName): void;
+
+    /**
+     * @return array<string, object> all registered services indexed by service name
+     */
+    public function getServices(): array;
 }

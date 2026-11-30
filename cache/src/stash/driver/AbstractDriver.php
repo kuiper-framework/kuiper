@@ -17,19 +17,25 @@ use kuiper\cache\stash\DriverInterface;
 
 abstract class AbstractDriver implements DriverInterface
 {
+    /**
+     * @var array<mixed>
+     */
     protected array $options = [];
 
     /**
      * Initializes the driver.
      *
-     * @param array $options
-     *                       An additional array of options to pass through to setOptions()
+     * @param array<mixed> $options
+     *                              An additional array of options to pass through to setOptions()
      */
     public function __construct(array $options = [])
     {
         $this->setOptions($options);
     }
 
+    /**
+     * @param array<mixed> $options
+     */
     protected function setOptions(array $options = []): void
     {
         $this->options = $options;

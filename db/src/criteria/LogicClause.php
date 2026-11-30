@@ -15,9 +15,10 @@ namespace kuiper\db\criteria;
 
 abstract class LogicClause implements CriteriaClauseInterface
 {
-    public function __construct(private readonly CriteriaClauseInterface $left,
-                                private readonly CriteriaClauseInterface $right)
-    {
+    public function __construct(
+        private readonly CriteriaClauseInterface $left,
+        private readonly CriteriaClauseInterface $right,
+    ) {
     }
 
     public function getLeft(): CriteriaClauseInterface

@@ -13,26 +13,18 @@ declare(strict_types=1);
 
 namespace kuiper\db\metadata;
 
-use InvalidArgumentException;
 use kuiper\db\attribute\Attribute;
 use kuiper\db\attribute\Column as ColumnAttribute;
 use kuiper\db\attribute\Convert;
 use kuiper\db\attribute\Embeddable;
-use kuiper\db\attribute\Enumerated;
 use kuiper\db\attribute\Repository;
 use kuiper\db\attribute\Table;
 use kuiper\db\attribute\Transient;
 use kuiper\db\converter\AttributeConverterInterface;
 use kuiper\db\converter\AttributeConverterRegistry;
-use kuiper\db\converter\EnumConverter;
 use kuiper\db\converter\PhpEnumConverter;
 use kuiper\db\exception\MetaModelException;
 use kuiper\reflection\ReflectionDocBlockFactoryInterface;
-use ReflectionAttribute;
-use ReflectionClass;
-use ReflectionException;
-use ReflectionProperty;
-use UnitEnum;
 
 class MetaModelFactory implements MetaModelFactoryInterface
 {
@@ -44,8 +36,8 @@ class MetaModelFactory implements MetaModelFactoryInterface
     public function __construct(
         private readonly AttributeConverterRegistry $attributeConverterRegistry,
         private readonly NamingStrategyInterface $namingStrategy,
-        private readonly ReflectionDocBlockFactoryInterface $reflectionDocBlockFactory)
-    {
+        private readonly ReflectionDocBlockFactoryInterface $reflectionDocBlockFactory,
+    ) {
     }
 
     /**
@@ -53,7 +45,10 @@ class MetaModelFactory implements MetaModelFactoryInterface
      */
     public function create(string $entityClass): MetaModelInterface
     {
-        return $this->createInterval(new ReflectionClass($entityClass));
+        /** @var class-string $entityClass */
+        $entityClass = func_get_arg(0);
+
+        return $this->createInterval(new \ReflectionClass($entityClass));
     }
 
     /**
@@ -61,20 +56,34 @@ class MetaModelFactory implements MetaModelFactoryInterface
      */
     public function createFromRepository(string $repositoryClass): MetaModelInterface
     {
-        return $this->createInterval($this->getEntityClass(new ReflectionClass($repositoryClass)));
+        /** @var class-string $repositoryClass */
+        $repositoryClass = func_get_arg(0);
+
+        return $this->createInterval($this->getEntityClass(new \ReflectionClass($repositoryClass)));
     }
 
-    private function createInterval(ReflectionClass $entityClass): MetaModelInterface
+    /**
+     * @param \ReflectionClass<object> $entityClass
+     */
+    private function createInterval(\ReflectionClass $entityClass): MetaModelInterface
     {
         if (isset($this->cache[$entityClass->getName()])) {
             return $this->cache[$entityClass->getName()];
         }
 
         return $this->cache[$entityClass->getName()] = new MetaModel(
-            $this->getTableName($entityClass), $entityClass, $this->getProperties($entityClass, null));
+            $this->getTableName($entityClass),
+            $entityClass,
+            $this->getProperties($entityClass, null)
+        );
     }
 
-    private function getEntityClass(ReflectionClass $reflectionClass): ReflectionClass
+    /**
+     * @param \ReflectionClass<object> $reflectionClass
+     *
+     * @return \ReflectionClass<object>
+     */
+    private function getEntityClass(\ReflectionClass $reflectionClass): \ReflectionClass
     {
         $attributes = $reflectionClass->getAttributes(Repository::class);
         if (0 === count($attributes)) {
@@ -86,16 +95,24 @@ class MetaModelFactory implements MetaModelFactoryInterface
             }
         }
         if (0 === count($attributes)) {
-            throw new InvalidArgumentException($reflectionClass->getName().' should annotation with @'.Repository::class);
+            throw new \InvalidArgumentException($reflectionClass->getName().' should annotation with @'.Repository::class);
         }
 
         /** @var Repository $attribute */
         $attribute = $attributes[0]->newInstance();
 
-        return new ReflectionClass($attribute->getEntityClass());
+        $entityClass = $attribute->getEntityClass();
+        if (!class_exists($entityClass)) {
+            throw new MetaModelException("Entity class '$entityClass' does not exist");
+        }
+
+        return new \ReflectionClass($entityClass);
     }
 
-    private function getTableName(ReflectionClass $entityClass): string
+    /**
+     * @param \ReflectionClass<object> $entityClass
+     */
+    private function getTableName(\ReflectionClass $entityClass): string
     {
         $context = new NamingContext();
         $context->setEntityClass($entityClass);
@@ -110,7 +127,12 @@ class MetaModelFactory implements MetaModelFactoryInterface
         return $this->namingStrategy->toTableName($context);
     }
 
-    private function getProperties(ReflectionClass $modelClass, ?MetaModelProperty $parent): array
+    /**
+     * @param \ReflectionClass<object> $modelClass
+     *
+     * @return array<MetaModelProperty>
+     */
+    private function getProperties(\ReflectionClass $modelClass, ?MetaModelProperty $parent): array
     {
         $metaProperties = [];
         foreach ($modelClass->getProperties() as $property) {
@@ -121,9 +143,9 @@ class MetaModelFactory implements MetaModelFactoryInterface
             if (count($attributes) > 0) {
                 continue;
             }
-            $attributes = array_map(static function (ReflectionAttribute $attribute) {
+            $attributes = array_map(static function (\ReflectionAttribute $attribute) {
                 return $attribute->newInstance();
-            }, $property->getAttributes(Attribute::class, ReflectionAttribute::IS_INSTANCEOF));
+            }, $property->getAttributes(Attribute::class, \ReflectionAttribute::IS_INSTANCEOF));
             $metaProperties[] = $this->createProperty($property, $attributes, $parent);
         }
 
@@ -134,9 +156,9 @@ class MetaModelFactory implements MetaModelFactoryInterface
      * @param Attribute[] $attributes
      *
      * @throws MetaModelException
-     * @throws ReflectionException
+     * @throws \ReflectionException
      */
-    private function createProperty(ReflectionProperty $property, array $attributes, ?MetaModelProperty $parent): MetaModelProperty
+    private function createProperty(\ReflectionProperty $property, array $attributes, ?MetaModelProperty $parent): MetaModelProperty
     {
         $type = $this->reflectionDocBlockFactory->createPropertyDocBlock($property)->getType();
         $metaProperty = new MetaModelProperty($property, $type, $parent, $attributes);
@@ -158,7 +180,11 @@ class MetaModelFactory implements MetaModelFactoryInterface
             if (!$type->isClass()) {
                 throw new MetaModelException(sprintf('Unsupported type %s for %s property %s', $type->getName(), $metaProperty->getEntityClass()->getName(), $metaProperty->getPath()));
             }
-            $reflectionClass = new ReflectionClass($type->getName());
+            $embeddableClass = $type->getName();
+            if (!class_exists($embeddableClass)) {
+                throw new MetaModelException(sprintf('%s property %s type class %s does not exist', $metaProperty->getEntityClass()->getName(), $metaProperty->getPath(), $embeddableClass));
+            }
+            $reflectionClass = new \ReflectionClass($embeddableClass);
             if (0 === count($reflectionClass->getAttributes(Embeddable::class))) {
                 throw new MetaModelException(sprintf('%s property %s type class %s is not annotated with %s', $metaProperty->getEntityClass()->getName(), $metaProperty->getPath(), $type->getName(), Embeddable::class));
             }
@@ -176,13 +202,8 @@ class MetaModelFactory implements MetaModelFactoryInterface
             return $this->attributeConverterRegistry->get($converter->getConverter());
         }
         if ($metaProperty->getType()->isClass()
-                && is_a($metaProperty->getType()->getName(), UnitEnum::class, true)) {
+                && is_a($metaProperty->getType()->getName(), \UnitEnum::class, true)) {
             return new PhpEnumConverter();
-        }
-        /** @var Enumerated|null $enumerated */
-        $enumerated = $metaProperty->getAttribute(Enumerated::class);
-        if (null !== $enumerated) {
-            return new EnumConverter(Enumerated::ORDINAL === $enumerated->value);
         }
 
         return $this->attributeConverterRegistry->get($metaProperty->getType()->getName());

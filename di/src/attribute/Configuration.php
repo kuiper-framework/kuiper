@@ -1,48 +1,26 @@
 <?php
 
-/*
- * This file is part of the Kuiper package.
- *
- * (c) Ye Wenbin <wenbinye@gmail.com>
- *
- * For the full copyright and license information, please view the LICENSE
- * file that was distributed with this source code.
- */
-
 declare(strict_types=1);
 
 namespace kuiper\di\attribute;
 
-use Attribute;
-use kuiper\di\Component;
-use kuiper\di\ContainerBuilderAwareInterface;
-use kuiper\di\ContainerBuilderAwareTrait;
-
-#[Attribute(Attribute::TARGET_CLASS)]
-class Configuration implements Component, ContainerBuilderAwareInterface
+#[\Attribute(\Attribute::TARGET_CLASS)]
+final class Configuration extends Component
 {
-    use ComponentTrait;
-    use ContainerBuilderAwareTrait;
-
     /**
      * Configuration constructor.
      *
-     * @param string[] $dependOn
+     * @param string[] $dependsOn
      */
-    public function __construct(private readonly array $dependOn = [])
+    public function __construct(private readonly array $dependsOn = [])
     {
     }
 
     /**
      * @return string[]
      */
-    public function getDependOn(): array
+    public function getDependsOn(): array
     {
-        return $this->dependOn;
-    }
-
-    public function handle(): void
-    {
-        $this->containerBuilder->addConfiguration($this->class->newInstance());
+        return $this->dependsOn;
     }
 }

@@ -13,12 +13,10 @@ declare(strict_types=1);
 
 namespace kuiper\serializer\normalizer;
 
-use InvalidArgumentException;
 use kuiper\helper\Text;
 use kuiper\reflection\ReflectionTypeInterface;
 use kuiper\serializer\ClassMetadataFactory;
 use kuiper\serializer\NormalizerInterface;
-use ReflectionClass;
 
 class ObjectNormalizer implements NormalizerInterface
 {
@@ -27,19 +25,35 @@ class ObjectNormalizer implements NormalizerInterface
      */
     public function __construct(
         private readonly ClassMetadataFactory $classMetadataFactory,
-        private readonly NormalizerInterface $serializer
+        private readonly NormalizerInterface $serializer,
     ) {
     }
 
     /**
      * {@inheritdoc}
      */
+    /**
+     * 反序列化字段值；字段类型未知时原样返回.
+     */
+    private function denormalizeField(mixed $value, ?ReflectionTypeInterface $type): mixed
+    {
+        if (null === $type) {
+            return $value;
+        }
+
+        return $this->serializer->denormalize($value, $type);
+    }
+
     public function normalize(mixed $object): mixed
     {
+        if (!is_object($object)) {
+            return $object;
+        }
         $metadata = $this->classMetadataFactory->create(get_class($object));
         $data = [];
         foreach ($metadata->getGetters() as $getter) {
-            $data[$getter->getSerializeName()] = $this->serializer->normalize($getter->getValue($object));
+            $value = $getter->getValue($object);
+            $data[$getter->getSerializeName()] = $this->serializer->normalize($value);
         }
 
         return $data;
@@ -51,22 +65,23 @@ class ObjectNormalizer implements NormalizerInterface
     public function denormalize(mixed $data, string|ReflectionTypeInterface $className): mixed
     {
         if (!is_array($data)) {
-            throw new InvalidArgumentException('Expected array, got '.gettype($data));
+            throw new \InvalidArgumentException('Expected array, got '.gettype($data));
         }
         if (!is_string($className)) {
-            throw new InvalidArgumentException('Expected class name, got '.gettype($className));
+            throw new \InvalidArgumentException('Expected class name, got '.gettype($className));
         }
         $metadata = $this->classMetadataFactory->create($className);
-        $class = new ReflectionClass($className);
+        /** @var class-string $className */
+        $class = new \ReflectionClass($className);
         if ($metadata->hasConstructor()) {
             $args = [];
             foreach ($metadata->getConstructorArgs() as $field) {
                 $args[$field->getName()] = $field->getDefaultValue();
                 foreach ([$field->getSerializeName(),
-                             Text::snakeCase($field->getSerializeName()),
-                             Text::snakeCase($field->getSerializeName(), '-'), ] as $key) {
+                    Text::snakeCase($field->getSerializeName()),
+                    Text::snakeCase($field->getSerializeName(), '-'), ] as $key) {
                     if (isset($data[$key])) {
-                        $args[$field->getName()] = $this->serializer->denormalize($data[$key], $field->getType());
+                        $args[$field->getName()] = $this->denormalizeField($data[$key], $field->getType());
                         break;
                     }
                 }
@@ -77,10 +92,10 @@ class ObjectNormalizer implements NormalizerInterface
         }
         foreach ($metadata->getSetters() as $setter) {
             foreach ([$setter->getSerializeName(),
-                         Text::snakeCase($setter->getSerializeName()),
-                         Text::snakeCase($setter->getSerializeName(), '-'), ] as $key) {
+                Text::snakeCase($setter->getSerializeName()),
+                Text::snakeCase($setter->getSerializeName(), '-'), ] as $key) {
                 if (isset($data[$key])) {
-                    $setter->setValue($object, $this->serializer->denormalize($data[$key], $setter->getType()));
+                    $setter->setValue($object, $this->denormalizeField($data[$key], $setter->getType()));
                     break;
                 }
             }

@@ -21,8 +21,8 @@ class MapType extends ReflectionType
     public function __construct(
         private readonly ReflectionTypeInterface $keyType,
         private readonly ReflectionTypeInterface $valueType,
-        bool $allowsNull = false)
-    {
+        bool $allowsNull = false,
+    ) {
         parent::__construct($allowsNull);
     }
 

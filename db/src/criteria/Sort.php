@@ -24,8 +24,8 @@ class Sort
      */
     private function __construct(
         private readonly string $column,
-        private readonly string $direction = self::ASC)
-    {
+        private readonly string $direction = self::ASC,
+    ) {
     }
 
     public static function of(string $column, string $direction = self::ASC): Sort

@@ -21,9 +21,10 @@ abstract class AbstractPersistEvent implements StoppableEventInterface
 {
     use StoppableEventTrait;
 
-    public function __construct(private readonly CrudRepositoryInterface $repository,
-                                private readonly object $entity)
-    {
+    public function __construct(
+        private readonly CrudRepositoryInterface $repository,
+        private readonly object $entity,
+    ) {
     }
 
     public function getRepository(): CrudRepositoryInterface

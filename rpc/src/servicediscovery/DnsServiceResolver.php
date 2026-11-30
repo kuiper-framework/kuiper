@@ -13,47 +13,107 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\servicediscovery;
 
+use kuiper\rpc\message\ServiceLocatorInterface;
 use kuiper\rpc\servicediscovery\dns\DnsResolverInterface;
-use kuiper\rpc\ServiceLocator;
+use kuiper\rpc\servicediscovery\dns\NativeDnsResolver;
+use kuiper\rpc\servicediscovery\dns\NetDns2Resolver;
 use kuiper\rpc\transporter\Endpoint;
 
+/**
+ * 通过 DNS 把服务定位器解析成一组服务端点.
+ *
+ * 主机名由可配置的模板生成，支持以下占位符：
+ *
+ * - `{namespace}`: 服务命名空间
+ * - `{name}`: 服务名称
+ * - `{version}`: 服务版本
+ * - `{app}`: 服务名称按 `.` 拆分后的第一段
+ * - `{server}`: 服务名称按 `.` 拆分后的最后一段
+ *
+ * 模板渲染结果会统一转成小写；如果要使用 SRV 记录，
+ * 可以通过 {@see DnsServiceResolver::$queryPrefix} 补上 `_service._proto.` 这样的前缀.
+ */
 class DnsServiceResolver implements ServiceResolverInterface
 {
-    public function __construct(private readonly DnsResolverInterface $dnsResolver)
-    {
+    public const DEFAULT_HOSTNAME_TEMPLATE = '{namespace}-{server}';
+
+    /**
+     * @param DnsResolverInterface $dnsResolver      DNS 解析器
+     * @param string               $hostnameTemplate 主机名模板，支持 `{namespace}`、`{name}`、
+     *                                               `{version}`、`{app}`、`{server}` 占位符
+     * @param string               $protocol         生成的 Endpoint 协议，默认 `tcp`
+     * @param string               $queryPrefix      追加在主机名前的查询前缀，SRV 记录一般
+     *                                               需要 `_service._proto.` 这样的前缀
+     */
+    public function __construct(
+        private readonly DnsResolverInterface $dnsResolver,
+        private readonly string $hostnameTemplate = self::DEFAULT_HOSTNAME_TEMPLATE,
+        private readonly string $protocol = 'tcp',
+        private readonly string $queryPrefix = '',
+    ) {
     }
 
-    public function resolve(ServiceLocator $serviceLocator): ?ServiceEndpoint
+    /**
+     * 创建 DNS 解析器，优先使用 netdns2 扩展（解析更可靠），扩展未安装时自动回退到原生实现.
+     */
+    public static function create(
+        string $hostnameTemplate = self::DEFAULT_HOSTNAME_TEMPLATE,
+        string $protocol = 'tcp',
+        string $queryPrefix = '',
+    ): self {
+        $dnsResolver = class_exists('Net_DNS2_Resolver')
+            ? new NetDns2Resolver()
+            : new NativeDnsResolver();
+
+        return new self($dnsResolver, $hostnameTemplate, $protocol, $queryPrefix);
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function resolve(ServiceLocatorInterface $serviceLocator): ?ServiceEndpoint
     {
-        $records = $this->getDnsRecords($serviceLocator);
-        if (empty($records)) {
+        $records = $this->dnsResolver->resolve($this->buildHostname($serviceLocator));
+        if ([] === $records) {
             return null;
         }
+
         $endpoints = [];
-        foreach ($records  as $record) {
-            $endpoint = new Endpoint(
-                'tcp',
+        foreach ($records as $record) {
+            $endpoints[] = new Endpoint(
+                $this->protocol,
                 $record['target'],
                 $record['port'],
                 null,
                 null,
-                ['weight' => $record['weight']]
+                ['weight' => $record['weight']],
             );
-            $endpoints[] = $endpoint;
         }
 
-        return new ServiceEndpoint($serviceLocator, $endpoints);
+        return new ServiceEndpoint($endpoints);
     }
 
-    protected function getDnsRecords(ServiceLocator $serviceLocator): array
+    /**
+     * 根据服务定位器渲染要查询的主机名.
+     */
+    protected function buildHostname(ServiceLocatorInterface $serviceLocator): string
     {
-        return $this->dnsResolver->resolve($this->getServiceHost($serviceLocator));
-    }
+        $name = $serviceLocator->getName();
+        $segments = explode('.', $name);
+        $firstSegment = $segments[0] ?? $name;
+        $lastSegment = end($segments);
+        if (false === $lastSegment || '' === $lastSegment) {
+            $lastSegment = $name;
+        }
 
-    protected function getServiceHost(ServiceLocator $serviceLocator): string
-    {
-        [$app, $server] = explode('.', strtolower($serviceLocator->getName()));
+        $hostname = strtr($this->hostnameTemplate, [
+            '{namespace}' => $serviceLocator->getNamespace(),
+            '{name}' => $name,
+            '{version}' => $serviceLocator->getVersion(),
+            '{app}' => $firstSegment,
+            '{server}' => $lastSegment,
+        ]);
 
-        return "{$app}-{$server}-tarsrpc";
+        return $this->queryPrefix.strtolower(trim($hostname));
     }
 }

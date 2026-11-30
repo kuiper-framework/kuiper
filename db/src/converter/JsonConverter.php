@@ -17,9 +17,10 @@ use kuiper\db\metadata\ColumnInterface;
 
 class JsonConverter implements AttributeConverterInterface
 {
-    public function __construct(private readonly bool $assoc = true,
-                                private readonly int $options = (JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES))
-    {
+    public function __construct(
+        private readonly bool $assoc = true,
+        private readonly int $options = (JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+    ) {
     }
 
     /**
@@ -27,7 +28,9 @@ class JsonConverter implements AttributeConverterInterface
      */
     public function convertToDatabaseColumn(mixed $attribute, ColumnInterface $column): mixed
     {
-        return json_encode($attribute, $this->options);
+        $json = json_encode($attribute, $this->options);
+
+        return false === $json ? null : $json;
     }
 
     /**
@@ -35,6 +38,6 @@ class JsonConverter implements AttributeConverterInterface
      */
     public function convertToEntityAttribute(mixed $dbData, ColumnInterface $column): mixed
     {
-        return json_decode($dbData, $this->assoc);
+        return is_string($dbData) ? json_decode($dbData, $this->assoc) : null;
     }
 }

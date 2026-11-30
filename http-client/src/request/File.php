@@ -27,8 +27,9 @@ class File
      * @param string|null $name
      */
     public function __construct(
-        private readonly string $path, string $name = null)
-    {
+        private readonly string $path,
+        ?string $name = null,
+    ) {
         $this->name = $name ?? basename($path);
     }
 

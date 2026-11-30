@@ -19,9 +19,15 @@ class PoolHelper
     {
         $conn = $pool->take();
         try {
-            return $call($conn);
-        } finally {
-            $pool->release($conn);
+            $result = $call($conn);
+        } catch (\Throwable $e) {
+            // 连接可能已损坏，丢弃后重新创建，避免长驻 worker 复用坏连接
+            $pool->discard($conn);
+
+            throw $e;
         }
+        $pool->release($conn);
+
+        return $result;
     }
 }

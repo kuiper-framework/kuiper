@@ -13,13 +13,12 @@ declare(strict_types=1);
 
 namespace kuiper\web\attribute;
 
-use Attribute;
 use kuiper\web\middleware\AbstractMiddlewareFactory;
 use kuiper\web\middleware\LoginOnly as LoginOnlyMiddleware;
 use Psr\Container\ContainerInterface;
 use Psr\Http\Server\MiddlewareInterface;
 
-#[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
+#[\Attribute(\Attribute::TARGET_CLASS | \Attribute::TARGET_METHOD)]
 class LoginOnly extends AbstractMiddlewareFactory
 {
     public function __construct(int $priority = 101)

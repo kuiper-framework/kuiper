@@ -17,5 +17,8 @@ use GuzzleHttp\ClientInterface;
 
 interface HttpClientFactoryInterface
 {
+    /**
+     * @param array<mixed> $options
+     */
     public function create(array $options = []): ClientInterface;
 }

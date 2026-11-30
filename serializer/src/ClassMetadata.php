@@ -26,7 +26,7 @@ class ClassMetadata
     private array $setters = [];
 
     /**
-     * @var Field[]
+     * @var array<string, Field>
      */
     private array $constructorArgs = [];
 
@@ -92,10 +92,50 @@ class ClassMetadata
     }
 
     /**
-     * @return array
+     * @return array<mixed>
+     * @return array<mixed>
+     */
+    /**
+     * @return array<string, Field>
      */
     public function getConstructorArgs(): array
     {
         return $this->constructorArgs;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function __serialize(): array
+    {
+        return [
+            'className' => $this->className,
+            'getters' => array_values($this->getters),
+            'setters' => array_values($this->setters),
+            'constructorArgs' => array_values($this->constructorArgs),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    public function __unserialize(array $data): void
+    {
+        $this->className = is_scalar($data['className']) ? (string) $data['className'] : '';
+        foreach ((array) $data['getters'] as $field) {
+            if ($field instanceof Field) {
+                $this->getters[$field->getName()] = $field;
+            }
+        }
+        foreach ((array) $data['setters'] as $field) {
+            if ($field instanceof Field) {
+                $this->setters[$field->getName()] = $field;
+            }
+        }
+        foreach ((array) $data['constructorArgs'] as $field) {
+            if ($field instanceof Field) {
+                $this->constructorArgs[$field->getName()] = $field;
+            }
+        }
     }
 }

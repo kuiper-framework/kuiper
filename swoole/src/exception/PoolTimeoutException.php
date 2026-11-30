@@ -13,24 +13,43 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\exception;
 
-use Exception;
 use kuiper\swoole\pool\PoolInterface;
 
-class PoolTimeoutException extends Exception
+/**
+ * Exception thrown when connection pool timeout occurs.
+ */
+class PoolTimeoutException extends PoolException
 {
-    private PoolInterface $pool;
+    public function __construct(
+        PoolInterface $pool,
+        private readonly float $timeout,
+    ) {
+        $stats = $pool instanceof \kuiper\swoole\pool\PoolStatisticsInterface
+            ? $pool->getStatistics()
+            : [];
 
-    /**
-     * PoolTimeoutException constructor.
-     */
-    public function __construct(PoolInterface $pool)
-    {
-        parent::__construct("Cannot get connection because pool {$pool->getName()} is exhausted");
-        $this->pool = $pool;
+        $message = sprintf(
+            'Connection pool "%s" timeout after %.2fs',
+            $pool->getName(),
+            $timeout
+        );
+
+        if (!empty($stats)) {
+            $message .= sprintf(
+                '. Active: %d, Idle: %d, Waiting: %d, Max: %d, Avg wait: %.4fs',
+                is_numeric($stats['active_connections'] ?? null) ? (int) $stats['active_connections'] : 0,
+                is_numeric($stats['idle_connections'] ?? null) ? (int) $stats['idle_connections'] : 0,
+                is_numeric($stats['waiting_coroutines'] ?? null) ? (int) $stats['waiting_coroutines'] : 0,
+                is_numeric($stats['max_connections'] ?? null) ? (int) $stats['max_connections'] : 0,
+                is_numeric($stats['average_wait_time'] ?? null) ? (float) $stats['average_wait_time'] : 0.0
+            );
+        }
+
+        parent::__construct($message);
     }
 
-    public function getPool(): PoolInterface
+    public function getTimeout(): float
     {
-        return $this->pool;
+        return $this->timeout;
     }
 }

@@ -33,8 +33,23 @@ class CompositeType extends ReflectionType
         parent::__construct($allowsNull);
     }
 
+    /**
+     * @param array<int, ReflectionTypeInterface> $types
+     */
     public static function create(array $types): ReflectionTypeInterface
     {
+        // Remove duplicate types
+        $uniqueTypes = [];
+        $seen = [];
+        foreach ($types as $type) {
+            $key = $type->getName();
+            if (!isset($seen[$key])) {
+                $uniqueTypes[] = $type;
+                $seen[$key] = true;
+            }
+        }
+        $types = $uniqueTypes;
+
         if (1 === count($types)) {
             return $types[0];
         }

@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\cache;
 
-use DateInterval;
 use Psr\SimpleCache\CacheInterface;
 
 /**
@@ -36,9 +35,8 @@ class ChainedCache implements CacheInterface
     public function get(string $key, mixed $default = null): mixed
     {
         foreach ($this->cacheList as $cache) {
-            $value = $cache->get($key);
-            if (isset($value)) {
-                return $value;
+            if ($cache->has($key)) {
+                return $cache->get($key, $default);
             }
         }
 
@@ -48,7 +46,7 @@ class ChainedCache implements CacheInterface
     /**
      * {@inheritDoc}
      */
-    public function set(string $key, mixed $value, null|int|DateInterval $ttl = null): bool
+    public function set(string $key, mixed $value, int|\DateInterval|null $ttl = null): bool
     {
         foreach ($this->cacheList as $cache) {
             $cache->set($key, $value, $ttl);
@@ -88,7 +86,7 @@ class ChainedCache implements CacheInterface
     {
         $values = [];
         foreach ($keys as $key) {
-            $values[] = $this->get($key, $default);
+            $values[$key] = $this->get((string) $key, $default);
         }
 
         return $values;
@@ -96,10 +94,15 @@ class ChainedCache implements CacheInterface
 
     /**
      * {@inheritDoc}
+     *
+     * @param iterable<mixed> $values
      */
-    public function setMultiple(iterable $values, null|int|DateInterval $ttl = null): bool
+    public function setMultiple(iterable $values, int|\DateInterval|null $ttl = null): bool
     {
         foreach ($values as $key => $value) {
+            if (!is_string($key)) {
+                continue;
+            }
             $this->set($key, $value, $ttl);
         }
 

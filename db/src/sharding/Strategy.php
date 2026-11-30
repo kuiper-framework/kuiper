@@ -49,6 +49,8 @@ class Strategy implements StrategyInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $fields
      */
     public function getTable(array $fields, $table): string
     {
@@ -57,9 +59,13 @@ class Strategy implements StrategyInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $fields
      */
     public function getDb(array $fields): int
     {
-        return $this->dbRule->getPartition($fields);
+        $partition = $this->dbRule->getPartition($fields);
+
+        return is_int($partition) ? $partition : (int) $partition;
     }
 }

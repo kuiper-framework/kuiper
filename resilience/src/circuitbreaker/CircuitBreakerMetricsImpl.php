@@ -18,8 +18,14 @@ use kuiper\resilience\core\Metrics;
 use kuiper\resilience\core\Outcome;
 use kuiper\resilience\core\Snapshot;
 
+/**
+ * 熔断器度量指标实现.
+ */
 class CircuitBreakerMetricsImpl implements CircuitBreakerMetrics
 {
+    /**
+     * 比率无法计算时的标记值.
+     */
     private const RATE_NA = -1.0;
 
     private Snapshot $snapshot;
@@ -32,8 +38,8 @@ class CircuitBreakerMetricsImpl implements CircuitBreakerMetrics
     public function __construct(
         private readonly Counter $numberOfNotPermittedCalls,
         private readonly Metrics $metrics,
-        private readonly CircuitBreakerConfig $config)
-    {
+        private readonly CircuitBreakerConfig $config,
+    ) {
         if (SlideWindowType::COUNT_BASED === $metrics->getWindowType()) {
             $this->minimumNumberOfCalls = min($config->getMinimumNumberOfCalls(), $metrics->getWindowSize());
         } else {
@@ -42,15 +48,18 @@ class CircuitBreakerMetricsImpl implements CircuitBreakerMetrics
         $this->snapshot = Snapshot::dummy();
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function onCallNotPermitted(): void
     {
         $this->numberOfNotPermittedCalls->increment();
     }
 
     /**
-     * Records a successful call and checks if the thresholds are exceeded.
+     * 记录一次成功调用并检查阈值是否被超过.
      *
-     * @return Result the result of the check
+     * @return Result 阈值检查结果
      */
     public function onSuccess(int $duration): Result
     {
@@ -64,9 +73,9 @@ class CircuitBreakerMetricsImpl implements CircuitBreakerMetrics
     }
 
     /**
-     * Records a failed call and checks if the thresholds are exceeded.
+     * 记录一次失败调用并检查阈值是否被超过.
      *
-     * @return Result the result of the check
+     * @return Result 阈值检查结果
      */
     public function onError(int $duration): Result
     {
@@ -184,6 +193,9 @@ class CircuitBreakerMetricsImpl implements CircuitBreakerMetrics
         return $this->numberOfNotPermittedCalls->get();
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function reset(): void
     {
         $this->metrics->reset();

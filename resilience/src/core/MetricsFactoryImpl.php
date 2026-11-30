@@ -15,17 +15,26 @@ namespace kuiper\resilience\core;
 
 use kuiper\resilience\circuitbreaker\SlideWindowType;
 
+/**
+ * 滑动窗口指标工厂实现：按名称缓存实例，窗口类型或大小变化时重建.
+ */
 class MetricsFactoryImpl implements MetricsFactory
 {
+    /**
+     * 已创建的指标.
+     *
+     * @var array<string, array{type: SlideWindowType, size: int, metrics: Metrics}>
+     */
     private array $metrics = [];
 
     /**
-     * MetricsFactoryImpl constructor.
+     * @param Clock          $clock          时钟
+     * @param CounterFactory $counterFactory 计数器工厂
      */
     public function __construct(
         private readonly Clock $clock,
-        private readonly CounterFactory $counterFactory)
-    {
+        private readonly CounterFactory $counterFactory,
+    ) {
     }
 
     public function create(string $name, SlideWindowType $type, int $windowSize): Metrics

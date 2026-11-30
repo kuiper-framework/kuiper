@@ -13,8 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\db\exception;
 
-use RuntimeException;
-
-abstract class DataAccessException extends RuntimeException
+abstract class DataAccessException extends \RuntimeException
 {
 }

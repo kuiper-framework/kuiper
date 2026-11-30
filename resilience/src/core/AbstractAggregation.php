@@ -13,20 +13,33 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
+/**
+ * 聚合统计基类：把调用结果累加到各个计数器上.
+ */
 abstract class AbstractAggregation
 {
     /**
-     * TotalAggregation constructor.
+     * @param Counter $totalDuration                总耗时计数器
+     * @param Counter $totalNumberOfSlowCalls       慢调用次数计数器
+     * @param Counter $totalNumberOfSlowFailedCalls 慢失败次数计数器
+     * @param Counter $totalNumberOfFailedCalls     失败次数计数器
+     * @param Counter $totalNumberOfCalls           总调用次数计数器
      */
     public function __construct(
         protected readonly Counter $totalDuration,
         protected readonly Counter $totalNumberOfSlowCalls,
         protected readonly Counter $totalNumberOfSlowFailedCalls,
         protected readonly Counter $totalNumberOfFailedCalls,
-        protected readonly Counter $totalNumberOfCalls)
-    {
+        protected readonly Counter $totalNumberOfCalls,
+    ) {
     }
 
+    /**
+     * 记录一次调用.
+     *
+     * @param int     $duration 调用耗时（毫秒）
+     * @param Outcome $outcome  调用结果
+     */
     public function record(int $duration, Outcome $outcome): void
     {
         $this->totalNumberOfCalls->increment();
@@ -51,6 +64,9 @@ abstract class AbstractAggregation
         }
     }
 
+    /**
+     * 重置所有统计量.
+     */
     public function reset(): void
     {
         $this->totalDuration->set(0);

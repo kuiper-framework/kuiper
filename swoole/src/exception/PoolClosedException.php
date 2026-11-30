@@ -13,15 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\exception;
 
-use Exception;
-
-class PoolClosedException extends Exception
+/**
+ * Exception thrown when attempting to use a closed pool.
+ */
+class PoolClosedException extends PoolException
 {
-    /**
-     * PoolTimeoutException constructor.
-     */
     public function __construct()
     {
-        parent::__construct('Cannot get connection because pool is closed');
+        parent::__construct('Connection pool is closed');
     }
 }

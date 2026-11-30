@@ -1,66 +1,78 @@
 <?php
 
-/*
- * This file is part of the Kuiper package.
- *
- * (c) Ye Wenbin <wenbinye@gmail.com>
- *
- * For the full copyright and license information, please view the LICENSE
- * file that was distributed with this source code.
- */
-
 declare(strict_types=1);
 
 namespace kuiper\cache;
 
-use Psr\Cache\CacheItemPoolInterface;
-use Psr\SimpleCache\CacheInterface;
-use Redis;
+use kuiper\helper\Config;
+use PHPUnit\Framework\TestCase;
 
-class CacheConfigurationTest extends CacheTestCase
+class CacheConfigurationTest extends TestCase
 {
-    public function testCheckConfigCondition(): void
+    private const ENV_NAMES = [
+        'CACHE_IMPLEMENTATION',
+        'CACHE_REDIS_ENABLED',
+        'CACHE_FILE_ENABLED',
+        'CACHE_MEMORY_ENABLED',
+    ];
+
+    /**
+     * @var array<string, string|null>
+     */
+    private array $envBackup = [];
+
+    protected function setUp(): void
     {
-        $this->assertTrue($this->createContainer()->has(CacheItemPoolInterface::class));
+        foreach (self::ENV_NAMES as $name) {
+            $this->envBackup[$name] = $_ENV[$name] ?? null;
+            unset($_ENV[$name], $_SERVER[$name]);
+        }
     }
 
-    public function testRedis(): void
+    protected function tearDown(): void
     {
-        $redis = $this->createContainer()->get(Redis::class);
-        $this->assertInstanceOf(Redis::class, $redis);
-        $ret = $redis->set('foo', 'bar');
-        $this->assertTrue($ret);
-        $this->assertTrue((bool) $redis->exists('foo'));
+        foreach ($this->envBackup as $name => $value) {
+            unset($_ENV[$name], $_SERVER[$name]);
+            if (null !== $value) {
+                $_ENV[$name] = $value;
+            }
+        }
     }
 
-    public function testCachePsr6(): void
+    public function testRedisDriverDisabledByDefault(): void
     {
-        $container = $this->createContainer([
-            'application' => [
-                'cache' => [
-                    'namespace' => 'test',
-                ],
-            ],
-        ]);
-        $cache = $container->get(CacheItemPoolInterface::class);
-        $item = $cache->getItem('foo');
-        $item->set((object) ['a' => 1]);
-        $cache->save($item);
-        $this->assertTrue((bool) $container->get(Redis::class)->exists('test:foo'));
+        $config = $this->createConfig();
+
+        self::assertNull($config->get('application.cache.redis'));
+        self::assertFalse($config->get('application.cache.file.enabled'));
+        self::assertFalse($config->get('application.cache.memory.enabled'));
     }
 
-    public function testSimpleCache(): void
+    public function testRedisDriverEnabledByEnv(): void
     {
-        $cache = $this->createContainer()->get(CacheInterface::class);
-        $key = 'foo';
-        $cache->delete($key);
-        $value = $cache->get($key);
+        $_ENV['CACHE_REDIS_ENABLED'] = 'true';
 
-        $cache->set($key, date('c'));
-        $newValue = $cache->get($key);
-        // var_export([$value, $newValue]);
-        $this->assertNull($value);
-        $this->assertNotNull($newValue);
-        $this->assertInstanceOf(SimpleCache::class, $cache);
+        self::assertSame([], $this->createConfig()->get('application.cache.redis'));
+    }
+
+    public function testImplementationShorthandEnablesDrivers(): void
+    {
+        $_ENV['CACHE_IMPLEMENTATION'] = 'file,redis';
+
+        $config = $this->createConfig();
+
+        self::assertTrue($config->get('application.cache.file.enabled'));
+        self::assertSame([], $config->get('application.cache.redis'));
+        self::assertFalse($config->get('application.cache.memory.enabled'));
+    }
+
+    private function createConfig(): Config
+    {
+        $config = Config::create();
+        $configuration = new CacheConfiguration();
+        $configuration->setConfig($config);
+        $configuration->getDefinitions();
+
+        return $config;
     }
 }

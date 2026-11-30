@@ -13,81 +13,102 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker;
 
+/**
+ * 熔断器度量指标接口.
+ */
 interface CircuitBreakerMetrics
 {
     /**
-     * Returns the current failure rate in percentage. If the number of measured calls is below
-     * the minimum number of measured calls, it returns -1.
+     * 返回当前失败率（百分比）.
+     * 当采样调用数小于最小调用次数时返回 -1.
      *
-     * @return float the failure rate in percentage
+     * @return float 失败率百分比
      */
     public function getFailureRate(): float;
 
     /**
-     * Returns the current percentage of calls which were slower than a certain threshold. If
-     * the number of measured calls is below the minimum number of measured calls, it returns
-     * -1.
+     * 返回当前慢调用率（百分比）.
+     * 当采样调用数小于最小调用次数时返回 -1.
      *
-     * @return float the failure rate in percentage
+     * @return float 慢调用率百分比
      */
     public function getSlowCallRate(): float;
 
     /**
-     * Returns the current total number of calls which were slower than a certain threshold.
+     * 返回当前慢调用总数.
      *
-     * @return int the current total number of calls which were slower than a certain threshold
+     * @return int 慢调用总数
      */
     public function getNumberOfSlowCalls(): int;
 
     /**
-     * Returns the current number of successful calls which were slower than a certain
-     * threshold.
+     * 返回当前成功的慢调用数量.
      *
-     * @return int the current number of successful calls which were slower than a certain threshold
+     * @return int 成功的慢调用数量
      */
     public function getNumberOfSlowSuccessfulCalls(): int;
 
     /**
-     * Returns the current number of failed calls which were slower than a certain threshold.
+     * 返回当前失败的慢调用数量.
      *
-     * @return int the current number of failed calls which were slower than a certain threshold
+     * @return int 失败的慢调用数量
      */
     public function getNumberOfSlowFailedCalls(): int;
 
     /**
-     * Returns the current total number of buffered calls in the ring buffer.
+     * 返回当前滑动窗口中缓冲的调用总数.
      *
-     * @return int the current total number of buffered calls in the ring buffer
+     * @return int 缓冲的调用总数
      */
     public function getNumberOfBufferedCalls(): int;
 
     /**
-     * Returns the current number of failed buffered calls in the ring buffer.
+     * 返回当前滑动窗口中缓冲的失败调用数.
      *
-     * @return int the current number of failed buffered calls in the ring buffer
+     * @return int 缓冲的失败调用数
      */
     public function getNumberOfFailedCalls(): int;
 
     /**
-     * Returns the current number of not permitted calls, when the state is OPEN.
-     * <p>
-     * The number of denied calls is always 0, when the CircuitBreaker state is CLOSED or
-     * HALF_OPEN. The number of denied calls is only increased when the CircuitBreaker state is
-     * OPEN.
+     * 返回当前被拒绝的调用数量.
+     * 只有在 OPEN 状态下该值才会增长，CLOSED 与 HALF_OPEN 状态下恒为 0.
      *
-     * @return int the current number of not permitted calls
+     * @return int 被拒绝的调用数量
      */
     public function getNumberOfNotPermittedCalls(): int;
 
     /**
-     * Returns the current number of successful buffered calls in the ring buffer.
+     * 返回当前滑动窗口中缓冲的成功调用数.
      *
-     * @return int the current number of successful buffered calls in the ring buffer
+     * @return int 缓冲的成功调用数
      */
     public function getNumberOfSuccessfulCalls(): int;
 
     /**
-     * reset metric.
+     * 重置度量指标.
      */
     public function reset(): void;
+
+    /**
+     * 记录一次被拒绝的调用.
+     */
+    public function onCallNotPermitted(): void;
+
+    /**
+     * 记录一次成功调用并检查阈值.
+     *
+     * @param int $duration 本次调用耗时（毫秒）
+     *
+     * @return Result 阈值检查结果
+     */
+    public function onSuccess(int $duration): Result;
+
+    /**
+     * 记录一次失败调用并检查阈值.
+     *
+     * @param int $duration 本次调用耗时（毫秒）
+     *
+     * @return Result 阈值检查结果
+     */
+    public function onError(int $duration): Result;
 }

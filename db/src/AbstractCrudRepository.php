@@ -13,13 +13,11 @@ declare(strict_types=1);
 
 namespace kuiper\db;
 
-use InvalidArgumentException;
 use kuiper\db\exception\ExecutionFailException;
 use kuiper\db\metadata\MetaModelFactoryInterface;
 use kuiper\db\metadata\MetaModelInterface;
+use kuiper\helper\Arrays;
 use kuiper\swoole\coroutine\Coroutine;
-use PDO;
-use Psr\EventDispatcher\EventDispatcherInterface;
 
 abstract class AbstractCrudRepository implements CrudRepositoryInterface
 {
@@ -33,8 +31,7 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         private readonly QueryBuilderInterface $queryBuilder,
         MetaModelFactoryInterface $metaModelFactory,
         private readonly DateTimeFactoryInterface $dateTimeFactory,
-        private readonly EventDispatcherInterface $eventDispatcher)
-    {
+    ) {
         $this->metaModel = $metaModelFactory->createFromRepository(get_class($this));
     }
 
@@ -51,7 +48,10 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         if (null !== $autoIncrementColumn) {
             $value = $this->metaModel->getValue($entity, $autoIncrementColumn);
             if (null === $value) {
-                $this->metaModel->setValue($entity, $autoIncrementColumn, $stmt->getLastInsertId());
+                $lastInsertId = $stmt->getLastInsertId();
+                if (null !== $lastInsertId) {
+                    $this->metaModel->setValue($entity, $autoIncrementColumn, $lastInsertId);
+                }
             }
         }
 
@@ -60,6 +60,10 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<int, object> $entities
+     *
+     * @return array<object>
      */
     public function batchInsert(array $entities): array
     {
@@ -105,7 +109,7 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
 
         $uniqueKeys = $this->getUniqueKeyValues($entity);
         if (!isset($uniqueKeys)) {
-            throw new InvalidArgumentException('Unique key is not set');
+            throw new \InvalidArgumentException('Unique key is not set');
         }
         $stmt = $this->buildUpdateStatement($entity, $uniqueKeys);
         $this->doExecute($stmt);
@@ -115,6 +119,10 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<int, object> $entities
+     *
+     * @return array<object>
      */
     public function batchUpdate(array $entities): array
     {
@@ -146,6 +154,11 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         return $this->insert($entity);
     }
 
+    /**
+     * @param array<int, object> $entities
+     *
+     * @return array<object>
+     */
     public function batchSave(array $entities): array
     {
         $inserts = [];
@@ -167,6 +180,9 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $criteria
+     * @param array<mixed> $update
      */
     public function updateBy($criteria, $update): void
     {
@@ -189,7 +205,7 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         } elseif (is_callable($update)) {
             $stmt = $update($stmt);
         } else {
-            throw new InvalidArgumentException('Expected array or callable, got '.gettype($update));
+            throw new \InvalidArgumentException('Expected array or callable, got '.gettype($update));
         }
         $this->doExecute($stmt);
     }
@@ -212,13 +228,15 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $criteria
      */
     public function findFirstBy(mixed $criteria): ?object
     {
         $stmt = $this->buildQueryStatement($criteria)->limit(1)
             ->offset(0);
-        $row = $this->doQuery($stmt)->fetch(PDO::FETCH_ASSOC);
-        if (!empty($row)) {
+        $row = $this->doQuery($stmt)->fetch(\PDO::FETCH_ASSOC);
+        if (is_array($row)) {
             return $this->metaModel->thaw($row);
         }
 
@@ -234,7 +252,7 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
 
         $criteria = $this->metaModel->getNaturalIdValues($example);
         if (!isset($criteria)) {
-            throw new InvalidArgumentException('Cannot extract unique constraint from input');
+            throw new \InvalidArgumentException('Cannot extract unique constraint from input');
         }
 
         return $this->findFirstBy($criteria);
@@ -242,6 +260,10 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<int, object> $examples
+     *
+     * @return array<object>
      */
     public function findAllByNaturalId(array $examples): array
     {
@@ -251,11 +273,13 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         $values = [];
         foreach ($examples as $example) {
             $this->checkEntityClassMatch($example);
-            $criteria = $values[] = $this->metaModel->getNaturalIdValues($example);
-            if (!isset($criteria)) {
-                throw new InvalidArgumentException('Cannot extract unique constraint from input');
+            $naturalIdValues = $this->metaModel->getNaturalIdValues($example);
+            if (null === $naturalIdValues) {
+                throw new \InvalidArgumentException('Cannot extract unique constraint from input');
             }
+            $values[] = $naturalIdValues;
         }
+
         // 不能直接使用 Criteria 对象，因为  criteria 对象会被 filterCriteria 进行值转换
         return $this->findAllBy(function ($stmt) use ($values): StatementInterface {
             $naturalIdIndex = $this->metaModel->getNaturalIdIndex();
@@ -271,6 +295,10 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $ids
+     *
+     * @return array<mixed>
      */
     public function findAllById(array $ids): array
     {
@@ -283,16 +311,29 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed>|Criteria|callable $criteria
+     *
+     * @return array<object>
      */
     public function findAllBy($criteria): array
     {
         $stmt = $this->buildQueryStatement($criteria);
 
-        return array_map([$this->metaModel, 'thaw'], $this->doQuery($stmt)->fetchAll(PDO::FETCH_ASSOC));
+        $entities = [];
+        foreach ($this->doQuery($stmt)->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            if (is_array($row)) {
+                $entities[] = $this->metaModel->thaw($row);
+            }
+        }
+
+        return $entities;
     }
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $criteria
      */
     public function count($criteria): int
     {
@@ -307,11 +348,15 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $criteria
+     *
+     * @return array<mixed>
      */
     public function query($criteria): array
     {
         return $this->doQuery($this->buildQueryStatement($criteria))
-            ->fetchAll(PDO::FETCH_ASSOC);
+            ->fetchAll(\PDO::FETCH_ASSOC);
     }
 
     /**
@@ -331,7 +376,7 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
 
         $uniqueKeys = $this->getUniqueKeyValues($entity);
         if (!isset($uniqueKeys)) {
-            throw new InvalidArgumentException('missing unique key');
+            throw new \InvalidArgumentException('missing unique key');
         }
         $this->deleteAllBy($uniqueKeys);
     }
@@ -342,7 +387,8 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
     public function deleteFirstBy($criteria): void
     {
         $stmt = $this->buildStatement(
-            $this->queryBuilder->delete($this->getTableName()), $criteria
+            $this->queryBuilder->delete($this->getTableName()),
+            $criteria
         );
         $stmt->limit(1);
         $this->doExecute($stmt);
@@ -350,6 +396,8 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed> $ids
      */
     public function deleteAllById(array $ids): void
     {
@@ -362,18 +410,24 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
     /**
      * {@inheritdoc}
      */
+    /**
+     * @param array<int, object> $entities
+     */
     public function deleteAll(array $entities): void
     {
-        $this->deleteAllById(array_map([$this->metaModel, 'getId'], $entities));
+        $this->deleteAllById(array_map(fn (object $entity): mixed => $this->metaModel->getId($entity), $entities));
     }
 
     /**
      * {@inheritdoc}
+     *
+     * @param array<mixed>|Criteria|callable $criteria
      */
     public function deleteAllBy($criteria): void
     {
         $stmt = $this->buildStatement(
-            $this->queryBuilder->delete($this->getTableName()), $criteria
+            $this->queryBuilder->delete($this->getTableName()),
+            $criteria
         );
         $this->doExecute($stmt);
     }
@@ -429,13 +483,13 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
             $this->buildStatementByCriteria($stmt, $this->metaModel->filterCriteria($condition));
         } elseif (is_array($condition)) {
             if (empty($condition)) {
-                throw new InvalidArgumentException('Condition cannot be empty');
+                throw new \InvalidArgumentException('Condition cannot be empty');
             }
             $stmt->where($condition);
         } elseif (is_callable($condition)) {
             $stmt = $condition($stmt);
         } else {
-            throw new InvalidArgumentException('Expected primary key, Got '.gettype($condition));
+            throw new \InvalidArgumentException('Expected primary key, Got '.gettype($condition));
         }
 
         return $stmt;
@@ -446,10 +500,13 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         return $criteria->buildStatement($stmt);
     }
 
+    /**
+     * @param array<mixed> $ids
+     */
     protected function createCriteriaById(array $ids): callable
     {
         if (empty($ids)) {
-            throw new InvalidArgumentException('id list is empty');
+            throw new \InvalidArgumentException('id list is empty');
         }
 
         return function (StatementInterface $stmt) use ($ids): StatementInterface {
@@ -469,11 +526,6 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
 
             return $stmt;
         };
-    }
-
-    protected function dispatch(object $event): void
-    {
-        $this->eventDispatcher->dispatch($event);
     }
 
     protected function doExecute(StatementInterface $stmt): void
@@ -497,7 +549,9 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
     public function getLastStatement(): ?StatementInterface
     {
         if (class_exists(Coroutine::class)) {
-            return Coroutine::getContext()[self::DB_LAST_STATEMENT] ?? null;
+            $stmt = Coroutine::getContext()[self::DB_LAST_STATEMENT] ?? null;
+
+            return $stmt instanceof StatementInterface ? $stmt : null;
         }
 
         return $this->lastStatement;
@@ -534,6 +588,9 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         }
     }
 
+    /**
+     * @return array<mixed>
+     */
     protected function getUniqueKeyValues(object $entity): ?array
     {
         return $this->metaModel->getIdValues($entity)
@@ -548,10 +605,13 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
     protected function checkEntityClassMatch(object $entity): void
     {
         if (!$this->metaModel->getEntityClass()->isInstance($entity)) {
-            throw new InvalidArgumentException('Expected entity instance of '.$this->metaModel->getEntityClass()->getName().', got '.get_class($entity));
+            throw new \InvalidArgumentException('Expected entity instance of '.$this->metaModel->getEntityClass()->getName().', got '.get_class($entity));
         }
     }
 
+    /**
+     * @param array<int, object> $entities
+     */
     protected function buildBatchUpdateStatement(array $entities): StatementInterface
     {
         [$idColumn, $idValues] = $this->extractIdValues($entities);
@@ -566,7 +626,8 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
             if (empty($fields)) {
                 $fields = array_keys($cols);
             }
-            $rows[$idValues[$i]] = $cols;
+            // id 值仅作为 $rows 的内部查找键，按 PHP 数组键转换规则归一化
+            $rows[Arrays::toArrayKey($idValues[$i])] = $cols;
         }
 
         $i = 1;
@@ -577,7 +638,7 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
                 $v2 = 'i'.($i++);
                 $caseExp[] = sprintf('when :%s then :%s', $v1, $v2);
                 $bindValues[$v1] = $idValue;
-                $bindValues[$v2] = $rows[$idValue][$field] ?? null;
+                $bindValues[$v2] = $rows[Arrays::toArrayKey($idValue)][$field] ?? null;
             }
             $stmt->set($field, implode(' ', $caseExp).' end');
         }
@@ -587,6 +648,16 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         return $stmt;
     }
 
+    /**
+     * @param array<int, object> $entities
+     *
+     * @return array<mixed>
+     */
+    /**
+     * @param array<int, object> $entities
+     *
+     * @return array{0: string, 1: array<int, mixed>}
+     */
     protected function extractIdValues(array $entities): array
     {
         $idValues = [];
@@ -595,12 +666,12 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
             $this->checkEntityClassMatch($entity);
             $id = $this->metaModel->getId($entity);
             if (!isset($id)) {
-                throw new InvalidArgumentException('entity id should not empty');
+                throw new \InvalidArgumentException('entity id should not empty');
             }
             $idColumns = $this->metaModel->idToPrimaryKey($id);
             if (empty($idColumn)) {
                 if (1 !== count($idColumns)) {
-                    throw new InvalidArgumentException('Cannot batch update for primary key that contain multiple columns');
+                    throw new \InvalidArgumentException('Cannot batch update for primary key that contain multiple columns');
                 }
                 $idColumn = array_keys($idColumns)[0];
             }

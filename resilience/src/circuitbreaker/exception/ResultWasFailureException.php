@@ -13,16 +13,24 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker\exception;
 
-use Exception;
 use kuiper\resilience\circuitbreaker\CircuitBreaker;
 use kuiper\resilience\core\ResilienceException;
 
-class ResultWasFailureException extends Exception implements ResilienceException
+/**
+ * 调用正常返回，但返回结果被配置的谓词判定为失败.
+ */
+class ResultWasFailureException extends \Exception implements ResilienceException
 {
+    /**
+     * ResultWasFailureException constructor.
+     *
+     * @param CircuitBreaker $circuitBreaker 所属熔断器
+     * @param mixed          $result         被判定为失败的返回结果
+     */
     public function __construct(
         private readonly CircuitBreaker $circuitBreaker,
-        private readonly mixed $result)
-    {
+        private readonly mixed $result,
+    ) {
         parent::__construct('result is failure');
     }
 

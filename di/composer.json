@@ -2,7 +2,6 @@
     "name": "kuiper/di",
     "type": "library",
     "description": "PHP-DI extra feature",
-    "keywords": [],
     "license": "MIT",
     "authors": [
         {
@@ -11,10 +10,9 @@
         }
     ],
     "require": {
-        "php": ">=8.1",
-        "php-di/php-di": "^7.0",
-        "kuiper/helper": "^0.8",
-        "kuiper/reflection": "^0.8"
+        "php": "^8.1",
+        "kuiper/helper": "^0.9",
+        "kuiper/reflection": "^0.9"
     },
     "autoload": {
         "psr-4": {
@@ -25,5 +23,6 @@
         "psr-4": {
             "kuiper\\di\\": "tests/"
         }
-    }
+    },
+    "keywords": []
 }

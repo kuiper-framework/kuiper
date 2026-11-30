@@ -14,13 +14,13 @@ declare(strict_types=1);
 namespace kuiper\db\event;
 
 use kuiper\db\StatementInterface;
-use PDOException;
 
 class StatementQueriedEvent
 {
-    public function __construct(private readonly StatementInterface $statement,
-                                private readonly ?PDOException $exception = null)
-    {
+    public function __construct(
+        private readonly StatementInterface $statement,
+        private readonly ?\PDOException $exception = null,
+    ) {
     }
 
     public function getStatement(): StatementInterface
@@ -28,7 +28,7 @@ class StatementQueriedEvent
         return $this->statement;
     }
 
-    public function getException(): ?PDOException
+    public function getException(): ?\PDOException
     {
         return $this->exception;
     }

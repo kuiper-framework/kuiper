@@ -13,6 +13,9 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
+/**
+ * 内存计数器工厂.
+ */
 class SimpleCounterFactory extends AbstractCounterFactory
 {
     protected function createInternal(string $name): Counter

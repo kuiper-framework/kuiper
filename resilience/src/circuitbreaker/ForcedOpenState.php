@@ -13,9 +13,11 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker;
 
-use Exception;
 use kuiper\resilience\circuitbreaker\exception\CallNotPermittedException;
 
+/**
+ * 强制打开状态，始终拒绝请求.
+ */
 class ForcedOpenState implements CircuitBreakerState
 {
     private readonly CircuitBreakerMetrics $metrics;
@@ -23,15 +25,19 @@ class ForcedOpenState implements CircuitBreakerState
     /**
      * ForcedOpenState constructor.
      *
-     * @param CircuitBreakerImpl $circuitBreaker
+     * @param CircuitBreakerImpl $circuitBreaker 所属熔断器
+     * @param int                $attempts       已经尝试的次数
      */
     public function __construct(
-        CircuitBreaker $circuitBreaker,
-        private readonly int $attempts)
-    {
+        private readonly CircuitBreakerImpl $circuitBreaker,
+        private readonly int $attempts,
+    ) {
         $this->metrics = $circuitBreaker->getMetrics();
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function tryAcquirePermission(): bool
     {
         $this->metrics->onCallNotPermitted();
@@ -39,6 +45,9 @@ class ForcedOpenState implements CircuitBreakerState
         return false;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function acquirePermission(): void
     {
         if (!$this->tryAcquirePermission()) {
@@ -46,26 +55,41 @@ class ForcedOpenState implements CircuitBreakerState
         }
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function releasePermission(): void
     {
-        // noOp
+        // 强制打开状态无需限流
     }
 
-    public function onError(int $duration, Exception $exception): void
+    /**
+     * {@inheritDoc}
+     */
+    public function onError(int $duration, \Exception $exception): void
     {
-        // noOp
+        // 强制打开状态不统计调用结果
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function onSuccess(int $duration): void
     {
-        // noOp
+        // 强制打开状态不统计调用结果
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function attempts(): int
     {
         return $this->attempts;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function getState(): State
     {
         return State::FORCED_OPEN;

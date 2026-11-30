@@ -13,31 +13,48 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker;
 
-use Exception;
 use kuiper\resilience\circuitbreaker\exception\CallNotPermittedException;
 use kuiper\resilience\core\Counter;
 
+/**
+ * 半开状态，放行少量探测请求.
+ */
 class HalfOpenState implements CircuitBreakerState
 {
+    /**
+     * HalfOpenState constructor.
+     *
+     * @param CircuitBreakerImpl    $circuitBreaker         所属熔断器
+     * @param int                   $attempts               已经尝试的次数
+     * @param CircuitBreakerMetrics $metrics                半开状态的度量指标
+     * @param Counter               $permittedNumberOfCalls 剩余允许通过的调用次数
+     */
     public function __construct(
-        private readonly CircuitBreaker $circuitBreaker,
+        private readonly CircuitBreakerImpl $circuitBreaker,
         private readonly int $attempts,
         private readonly CircuitBreakerMetrics $metrics,
-        private readonly Counter $permittedNumberOfCalls)
-    {
+        private readonly Counter $permittedNumberOfCalls,
+    ) {
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function tryAcquirePermission(): bool
     {
         if (($this->permittedNumberOfCalls->get() > 0) && $this->permittedNumberOfCalls->decrement() >= 0) {
             return true;
         }
-        $this->circuitBreaker->transitionToOpenState();
+        // 配额耗尽时保持半开：转 CLOSED / OPEN 由探测结果判定驱动，
+        // 避免探测请求尚在执行时被新的请求提前打回 OPEN
         $this->metrics->onCallNotPermitted();
 
         return false;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function acquirePermission(): void
     {
         if (!$this->tryAcquirePermission()) {
@@ -45,26 +62,41 @@ class HalfOpenState implements CircuitBreakerState
         }
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function releasePermission(): void
     {
         $this->permittedNumberOfCalls->increment();
     }
 
-    public function onError(int $duration, Exception $exception): void
+    /**
+     * {@inheritDoc}
+     */
+    public function onError(int $duration, \Exception $exception): void
     {
         $this->checkIfThresholdsExceeded($this->metrics->onError($duration));
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function onSuccess(int $duration): void
     {
         $this->checkIfThresholdsExceeded($this->metrics->onSuccess($duration));
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function attempts(): int
     {
         return $this->attempts;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function getState(): State
     {
         return State::HALF_OPEN;

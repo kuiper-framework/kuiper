@@ -1,0 +1,384 @@
+<?php
+
+declare(strict_types=1);
+
+namespace kuiper\web\test\session;
+
+use kuiper\web\session\CacheStoreSession;
+use kuiper\web\test\WebTestCase;
+use PHPUnit\Framework\MockObject\MockObject;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Message\ResponseInterface;
+
+/**
+ * CacheStoreSession 会话安全功能单元测试.
+ *
+ * 测试会话数据的加密、签名和验证功能。
+ */
+class CacheStoreSessionSecurityTest extends WebTestCase
+{
+    private const SIGNING_KEY = '0123456789abcdef0123456789abcdef'; // 32 bytes
+    private const ENCRYPTION_KEY = '0123456789abcdefghijklmnopqrstuv'; // 32 bytes
+
+    /** @var SessionHandlerInterface|MockObject */
+    private $sessionHandler;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->sessionHandler = $this->createMock(\SessionHandlerInterface::class);
+    }
+
+    /**
+     * 测试不安全模式输出警告.
+     */
+    public function testInsecureModeEmitsWarning(): void
+    {
+        // Arrange & Act
+        $warningEmitted = false;
+        set_error_handler(function ($errno, $errstr) use (&$warningEmitted) {
+            if ($errno === E_USER_WARNING && str_contains($errstr, '会话数据未加密或签名')) {
+                $warningEmitted = true;
+            }
+
+            return true;
+        });
+
+        $request = $this->createServerRequest();
+        new CacheStoreSession(
+            $this->sessionHandler,
+            $request,
+            'TESTSESSION',
+            1800,
+            true,
+            null,
+            null
+        );
+
+        restore_error_handler();
+
+        // Assert
+        $this->assertTrue($warningEmitted, '应该输出 E_USER_WARNING 警告');
+    }
+
+    /**
+     * 测试签名模式：数据签名和验证.
+     */
+    public function testSigningModeGeneratesAndVerifiesSignature(): void
+    {
+        // Arrange
+        $request = $this->createServerRequest();
+        $session = new CacheStoreSession(
+            $this->sessionHandler,
+            $request,
+            'TESTSESSION',
+            1800,
+            true,
+            self::SIGNING_KEY,
+            null
+        );
+
+        $testData = ['user_id' => 123, 'name' => 'test_user'];
+
+        // Act - 使用反射调用 encode 方法
+        $reflection = new \ReflectionClass($session);
+        $encodeMethod = $reflection->getMethod('encode');
+        $encodeMethod->setAccessible(true);
+        $encoded = $encodeMethod->invoke($session, $testData);
+
+        // Assert - 验证格式为 {signature}:{data}
+        $this->assertStringContainsString(':', $encoded);
+        [$signature, $data] = explode(':', $encoded, 2);
+        $this->assertNotEmpty($signature);
+        $this->assertNotEmpty($data);
+
+        // Act - 解码并验证
+        $decodeMethod = $reflection->getMethod('decode');
+        $decodeMethod->setAccessible(true);
+        $decoded = $decodeMethod->invoke($session, $encoded);
+
+        // Assert
+        $this->assertEquals($testData, $decoded);
+    }
+
+    /**
+     * 测试签名模式：检测篡改数据.
+     */
+    public function testSigningModeDetectsTampering(): void
+    {
+        // Arrange
+        $request = $this->createServerRequest();
+        $session = new CacheStoreSession(
+            $this->sessionHandler,
+            $request,
+            'TESTSESSION',
+            1800,
+            true,
+            self::SIGNING_KEY,
+            null
+        );
+
+        $testData = ['user_id' => 123];
+
+        // Act
+        $reflection = new \ReflectionClass($session);
+        $encodeMethod = $reflection->getMethod('encode');
+        $encodeMethod->setAccessible(true);
+        $encoded = $encodeMethod->invoke($session, $testData);
+
+        // 篡改数据
+        $parts = explode(':', $encoded, 2);
+        $tamperedData = $parts[0] . ':' . $parts[1] . 'tampered';
+
+        // 尝试解码篡改的数据
+        $decodeMethod = $reflection->getMethod('decode');
+        $decodeMethod->setAccessible(true);
+        $decoded = $decodeMethod->invoke($session, $tamperedData);
+
+        // Assert - 篡改的数据应该返回空数组
+        $this->assertEmpty($decoded);
+    }
+
+    /**
+     * 测试加密模式：数据加密和解密.
+     */
+    public function testEncryptionModeEncryptsAndDecryptsData(): void
+    {
+        // Arrange
+        $request = $this->createServerRequest();
+        $session = new CacheStoreSession(
+            $this->sessionHandler,
+            $request,
+            'TESTSESSION',
+            1800,
+            true,
+            null,
+            self::ENCRYPTION_KEY
+        );
+
+        $testData = ['user_id' => 456, 'secret' => 'sensitive_data'];
+
+        // Act
+        $reflection = new \ReflectionClass($session);
+        $encodeMethod = $reflection->getMethod('encode');
+        $encodeMethod->setAccessible(true);
+        $encoded = $encodeMethod->invoke($session, $testData);
+
+        // Assert - 加密后的数据格式应为 {base64(iv)}:{base64(tag)}:{base64(ciphertext)}
+        $this->assertNotEmpty($encoded);
+        $parts = explode(':', $encoded);
+        $this->assertCount(3, $parts, '加密数据应包含 IV、tag 和 ciphertext 三个部分');
+
+        // 每个部分都应该是有效的 Base64
+        foreach ($parts as $i => $part) {
+            $decoded = base64_decode($part, true);
+            $this->assertIsString($decoded, sprintf('第 %d 部分应该是有效的 Base64', $i));
+        }
+
+        // 解密验证
+        $decodeMethod = $reflection->getMethod('decode');
+        $decodeMethod->setAccessible(true);
+        $decoded = $decodeMethod->invoke($session, $encoded);
+
+        $this->assertEquals($testData, $decoded);
+    }
+
+    /**
+     * 测试加密+签名模式：完整流程.
+     */
+    public function testEncryptionAndSigningMode(): void
+    {
+        // Arrange
+        $request = $this->createServerRequest();
+        $session = new CacheStoreSession(
+            $this->sessionHandler,
+            $request,
+            'TESTSESSION',
+            1800,
+            true,
+            self::SIGNING_KEY,
+            self::ENCRYPTION_KEY
+        );
+
+        $testData = ['user_id' => 789, 'admin' => true];
+
+        // Act
+        $reflection = new \ReflectionClass($session);
+        $encodeMethod = $reflection->getMethod('encode');
+        $encodeMethod->setAccessible(true);
+        $encoded = $encodeMethod->invoke($session, $testData);
+
+        // Assert - 格式为 {signature}:{encrypted_data}
+        $this->assertStringContainsString(':', $encoded);
+        [$signature, $encryptedData] = explode(':', $encoded, 2);
+        $this->assertNotEmpty($signature);
+        $this->assertNotEmpty($encryptedData);
+
+        // 解密并验证
+        $decodeMethod = $reflection->getMethod('decode');
+        $decodeMethod->setAccessible(true);
+        $decoded = $decodeMethod->invoke($session, $encoded);
+
+        $this->assertEquals($testData, $decoded);
+    }
+
+    /**
+     * 测试无效密钥长度抛出异常.
+     *
+     * @dataProvider invalidKeyProvider
+     */
+    public function testInvalidKeyLengthThrowsException(?string $signingKey, ?string $encryptionKey, string $expectedMessage): void
+    {
+        // Arrange & Act & Assert
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage($expectedMessage);
+
+        $request = $this->createServerRequest();
+        new CacheStoreSession(
+            $this->sessionHandler,
+            $request,
+            'TESTSESSION',
+            1800,
+            true,
+            $signingKey,
+            $encryptionKey
+        );
+    }
+
+    /**
+     * 无效密钥数据提供者.
+     */
+    public static function invalidKeyProvider(): array
+    {
+        return [
+            'signing_key_too_short' => [
+                'short',
+                null,
+                'signingKey 必须至少 32 字节',
+            ],
+            'encryption_key_too_short' => [
+                null,
+                'short',
+                'encryptionKey 必须正好 32 字节',
+            ],
+            'encryption_key_too_long' => [
+                null,
+                '0123456789abcdefghijklmnopqrstuvwxy',
+                'encryptionKey 必须正好 32 字节',
+            ],
+        ];
+    }
+
+    /**
+     * 测试向后兼容：无密钥时使用不安全模式.
+     */
+    public function testBackwardCompatibilityWithoutKeys(): void
+    {
+        // Arrange
+        $request = $this->createServerRequest();
+        $session = new CacheStoreSession(
+            $this->sessionHandler,
+            $request,
+            'TESTSESSION',
+            1800,
+            true,
+            null,
+            null
+        );
+
+        $testData = ['legacy' => 'data'];
+
+        // Act & Assert - 应该仍然可以编码和解码
+        $reflection = new \ReflectionClass($session);
+        $encodeMethod = $reflection->getMethod('encode');
+        $encodeMethod->setAccessible(true);
+        $encoded = $encodeMethod->invoke($session, $testData);
+
+        $decodeMethod = $reflection->getMethod('decode');
+        $decodeMethod->setAccessible(true);
+        $decoded = $decodeMethod->invoke($session, $encoded);
+
+        $this->assertEquals($testData, $decoded);
+    }
+
+    /**
+     * 测试边界情况：空会话数据.
+     */
+    public function testEmptySessionData(): void
+    {
+        // Arrange
+        $request = $this->createServerRequest();
+        $session = new CacheStoreSession(
+            $this->sessionHandler,
+            $request,
+            'TESTSESSION',
+            1800,
+            true,
+            self::SIGNING_KEY,
+            self::ENCRYPTION_KEY
+        );
+
+        // Act
+        $reflection = new \ReflectionClass($session);
+        $decodeMethod = $reflection->getMethod('decode');
+        $decodeMethod->setAccessible(true);
+        $decoded = $decodeMethod->invoke($session, '');
+
+        // Assert
+        $this->assertEmpty($decoded);
+    }
+
+    /**
+     * 测试边界情况：无效的签名分隔符.
+     */
+    public function testInvalidSignatureSeparator(): void
+    {
+        // Arrange
+        $request = $this->createServerRequest();
+        $session = new CacheStoreSession(
+            $this->sessionHandler,
+            $request,
+            'TESTSESSION',
+            1800,
+            true,
+            self::SIGNING_KEY,
+            null
+        );
+
+        // Act - 缺少分隔符的数据
+        $reflection = new \ReflectionClass($session);
+        $decodeMethod = $reflection->getMethod('decode');
+        $decodeMethod->setAccessible(true);
+        $decoded = $decodeMethod->invoke($session, 'invalid_data_without_separator');
+
+        // Assert - 应该返回空数组
+        $this->assertEmpty($decoded);
+    }
+
+    /**
+     * 测试边界情况：无效的 Base64 数据.
+     */
+    public function testInvalidBase64Data(): void
+    {
+        // Arrange
+        $request = $this->createServerRequest();
+        $session = new CacheStoreSession(
+            $this->sessionHandler,
+            $request,
+            'TESTSESSION',
+            1800,
+            true,
+            null,
+            self::ENCRYPTION_KEY
+        );
+
+        // Act - 无效的 Base64 数据
+        $reflection = new \ReflectionClass($session);
+        $decodeMethod = $reflection->getMethod('decode');
+        $decodeMethod->setAccessible(true);
+        $decoded = $decodeMethod->invoke($session, 'invalid:not_base64!!!');
+
+        // Assert - 应该返回空数组
+        $this->assertEmpty($decoded);
+    }
+}

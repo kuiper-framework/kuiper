@@ -18,15 +18,17 @@ use kuiper\reflection\ReflectionTypeInterface;
 
 class ArrayType extends ReflectionType
 {
+    private const DEFAULT_DIMENSION = 1;
+
     public function __construct(
         private readonly ReflectionTypeInterface $valueType,
-        private readonly int $dimension = 1,
-        bool $allowsNull = false)
-    {
+        private readonly int $dimension = self::DEFAULT_DIMENSION,
+        bool $allowsNull = false,
+    ) {
         parent::__construct($allowsNull);
     }
 
-    public static function create(ReflectionTypeInterface $valueType, bool $allowsNull = false, int $dimension = 1): self
+    public static function create(ReflectionTypeInterface $valueType, bool $allowsNull = false, int $dimension = self::DEFAULT_DIMENSION): self
     {
         if ($valueType instanceof self) {
             return self::create($valueType->valueType, $allowsNull, $dimension + $valueType->dimension);
@@ -52,7 +54,7 @@ class ArrayType extends ReflectionType
 
     protected function getDisplayString(): string
     {
-        return 1 === $this->dimension && $this->valueType instanceof MixedType ? 'array' : $this->getName();
+        return self::DEFAULT_DIMENSION === $this->dimension && $this->valueType instanceof MixedType ? 'array' : $this->getName();
     }
 
     public function isArray(): bool
@@ -73,5 +75,13 @@ class ArrayType extends ReflectionType
     public function isPrimitive(): bool
     {
         return $this->isCompound();
+    }
+
+    public function equals(ReflectionTypeInterface $other): bool
+    {
+        return $other instanceof self
+            && $this->allowsNull() === $other->allowsNull()
+            && $this->getDimension() === $other->getDimension()
+            && $this->getValueType()->equals($other->getValueType());
     }
 }

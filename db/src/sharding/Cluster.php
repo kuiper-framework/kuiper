@@ -15,7 +15,6 @@ namespace kuiper\db\sharding;
 
 use Aura\SqlQuery\QueryFactory;
 use Aura\SqlQuery\QueryInterface;
-use InvalidArgumentException;
 use kuiper\db\ConnectionPoolInterface;
 use kuiper\event\EventDispatcherAwareInterface;
 use kuiper\event\EventDispatcherAwareTrait;
@@ -26,22 +25,25 @@ class Cluster implements ClusterInterface, EventDispatcherAwareInterface
     use EventDispatcherAwareTrait;
 
     /**
-     * @var array
+     * @var array<string, StrategyInterface>
      */
     private array $tables;
 
+    /**
+     * @param array<int, ConnectionPoolInterface> $poolList
+     */
     public function __construct(
         private readonly array $poolList,
         private readonly QueryFactory $queryFactory,
-        EventDispatcherInterface $eventDispatcher)
-    {
+        EventDispatcherInterface $eventDispatcher,
+    ) {
         $this->setEventDispatcher($eventDispatcher);
     }
 
     public function getConnectionPool(int $connectionId): ConnectionPoolInterface
     {
         if (!isset($this->poolList[$connectionId])) {
-            throw new InvalidArgumentException("unknown connection $connectionId");
+            throw new \InvalidArgumentException("unknown connection $connectionId");
         }
 
         return $this->poolList[$connectionId];
@@ -100,7 +102,11 @@ class Cluster implements ClusterInterface, EventDispatcherAwareInterface
     protected function createStatement(string $table, QueryInterface $query): \kuiper\db\StatementInterface
     {
         if (!isset($this->tables[$table])) {
-            throw new InvalidArgumentException("Table '{$table}' strategy was not configured, call setTableStrategy first");
+            throw new \InvalidArgumentException("Table '{$table}' strategy was not configured, call setTableStrategy first");
+        }
+
+        if (null === $this->eventDispatcher) {
+            throw new \LogicException('event dispatcher is not set');
         }
 
         return new Statement(new ClusterConnectionPool($this->poolList), $query, $table, $this->tables[$table], $this->eventDispatcher);

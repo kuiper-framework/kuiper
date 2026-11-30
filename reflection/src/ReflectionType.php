@@ -13,33 +13,14 @@ declare(strict_types=1);
 
 namespace kuiper\reflection;
 
+use kuiper\reflection\parser\PhpstanTypeParser;
 use kuiper\reflection\type\CompositeType;
-use ReflectionNamedType;
-use ReflectionUnionType;
 
 abstract class ReflectionType implements ReflectionTypeInterface
 {
-    /**
-     * @var string[]
-     */
-    private static array $FILTERS = [
-        type\ArrayType::class => filter\ArrayTypeFilter::class,
-        type\BooleanType::class => filter\BooleanTypeFilter::class,
-        type\CallableType::class => filter\CallableTypeFilter::class,
-        type\ClassType::class => filter\ClassTypeFilter::class,
-        type\CompositeType::class => filter\CompositeTypeFilter::class,
-        type\FloatType::class => filter\FloatTypeFilter::class,
-        type\IntegerType::class => filter\IntegerTypeFilter::class,
-        type\IterableType::class => filter\IterableTypeFilter::class,
-        type\NullType::class => filter\NullTypeFilter::class,
-        type\NumberType::class => filter\FloatTypeFilter::class,
-        type\ObjectType::class => filter\ObjectTypeFilter::class,
-        type\ResourceType::class => filter\ResourceTypeFilter::class,
-        type\StringType::class => filter\StringTypeFilter::class,
-        type\VoidType::class => filter\NullTypeFilter::class,
-    ];
-
     private static ?TypeParserInterface $PARSER = null;
+
+    private static ?TypeFilterRegistryInterface $filterRegistry = null;
 
     public function __construct(private bool $allowsNull = false)
     {
@@ -66,11 +47,11 @@ abstract class ReflectionType implements ReflectionTypeInterface
         if (null === $type) {
             return self::parse('mixed');
         }
-        if ($type instanceof ReflectionNamedType) {
+        if ($type instanceof \ReflectionNamedType) {
             return self::parse(($type->allowsNull() ? '?' : '').$type->getName());
         }
 
-        if ($type instanceof ReflectionUnionType) {
+        if ($type instanceof \ReflectionUnionType) {
             return new CompositeType(array_map(static function (\ReflectionType $subType) {
                 return self::fromPhpType($subType);
             }, $type->getTypes()));
@@ -86,6 +67,11 @@ abstract class ReflectionType implements ReflectionTypeInterface
 
     public static function parse(string $typeString): ReflectionTypeInterface
     {
+        $typeString = trim($typeString);
+        if ('' === $typeString) {
+            throw new \InvalidArgumentException('Type string cannot be empty');
+        }
+
         return self::getParser()->parse($typeString);
     }
 
@@ -101,6 +87,30 @@ abstract class ReflectionType implements ReflectionTypeInterface
     public static function setParser(TypeParserInterface $parser): void
     {
         self::$PARSER = $parser;
+    }
+
+    /**
+     * Sets the type filter registry.
+     *
+     * Allows custom type and filter mapping relationships
+     */
+    public static function setFilterRegistry(TypeFilterRegistryInterface $registry): void
+    {
+        self::$filterRegistry = $registry;
+    }
+
+    /**
+     * Gets the type filter registry.
+     *
+     * Returns the default registry instance if not set
+     */
+    public static function getFilterRegistry(): TypeFilterRegistryInterface
+    {
+        if (null === self::$filterRegistry) {
+            self::$filterRegistry = new DefaultTypeFilterRegistry();
+        }
+
+        return self::$filterRegistry;
     }
 
     /**
@@ -122,7 +132,7 @@ abstract class ReflectionType implements ReflectionTypeInterface
      */
     public function isValid(mixed $value): bool
     {
-        if (!isset($value) && $this->allowsNull()) {
+        if (null === $value && $this->allowsNull()) {
             return true;
         }
         $filter = self::createFilter($this);
@@ -142,7 +152,7 @@ abstract class ReflectionType implements ReflectionTypeInterface
      */
     public function sanitize(mixed $value): mixed
     {
-        if (!isset($value) && $this->allowsNull()) {
+        if (null === $value && $this->allowsNull()) {
             return null;
         }
         $filter = self::createFilter($this);
@@ -157,11 +167,7 @@ abstract class ReflectionType implements ReflectionTypeInterface
      */
     private static function createFilter(ReflectionTypeInterface $type): ?TypeFilterInterface
     {
-        if (isset(self::$FILTERS[get_class($type)])) {
-            return new self::$FILTERS[get_class($type)]($type);
-        }
-
-        return null;
+        return self::getFilterRegistry()->getFilter($type);
     }
 
     protected function getDisplayString(): string
@@ -227,5 +233,12 @@ abstract class ReflectionType implements ReflectionTypeInterface
     public function isUnknown(): bool
     {
         return false;
+    }
+
+    public function equals(ReflectionTypeInterface $other): bool
+    {
+        return get_class($other) === get_class($this)
+            && $this->getName() === $other->getName()
+            && $this->allowsNull() === $other->allowsNull();
     }
 }

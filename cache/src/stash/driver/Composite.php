@@ -23,6 +23,9 @@ class Composite extends AbstractDriver
      */
     private array $drivers;
 
+    /**
+     * @param array<mixed> $options
+     */
     protected function setOptions(array $options = []): void
     {
         if (!isset($options['drivers'])) {
@@ -39,7 +42,7 @@ class Composite extends AbstractDriver
 
         $this->drivers = [];
         foreach ($options['drivers'] as $driver) {
-            if (!($driver instanceof DriverInterface)) {
+            if (!$driver instanceof DriverInterface) {
                 continue;
             }
             $this->drivers[] = $driver;
@@ -53,23 +56,26 @@ class Composite extends AbstractDriver
     public function getData(string $key): array
     {
         $failedDrivers = [];
-        $return = false;
         foreach ($this->drivers as $driver) {
-            if ($return = $driver->getData($key)) {
-                $failedDrivers = array_reverse($failedDrivers);
-                /* @var DriverInterface[] $failedDrivers */
-
-                foreach ($failedDrivers as $failedDriver) {
-                    $failedDriver->storeData($key, $return['data'], $return['expiration']);
+            $data = $driver->getData($key);
+            if (!empty($data)) {
+                // 同步到失败的驱动
+                foreach (array_reverse($failedDrivers) as $failedDriver) {
+                    try {
+                        $expiration = $data['expiration'] ?? null;
+                        $failedDriver->storeData($key, $data['data'], is_numeric($expiration) ? (int) $expiration : time());
+                    } catch (\Exception $e) {
+                        // 记录日志但不中断，允许部分同步失败
+                        // TODO: 添加日志记录
+                    }
                 }
 
-                break;
+                return $data;
             }
-
             $failedDrivers[] = $driver;
         }
 
-        return $return;
+        return [];
     }
 
     public function storeData(string $key, mixed $data, int $expiration): bool
@@ -77,7 +83,7 @@ class Composite extends AbstractDriver
         return $this->actOnAll('storeData', [$key, $data, $expiration]);
     }
 
-    public function clear(string $key = null): bool
+    public function clear(?string $key = null): bool
     {
         return $this->actOnAll('clear', [$key]);
     }
@@ -90,8 +96,8 @@ class Composite extends AbstractDriver
     /**
      * This function runs the suggested action on all drivers in the reverse order, passing arguments when called for.
      *
-     * @param string $action purge|clear|storeData
-     * @param array  $args
+     * @param string       $action purge|clear|storeData
+     * @param array<mixed> $args
      *
      * @return bool
      */
@@ -108,10 +114,14 @@ class Composite extends AbstractDriver
                     $results = $driver->purge();
                     break;
                 case 'clear':
-                    $results = $driver->clear($args[0]);
+                    $clearKey = $args[0] ?? null;
+                    $results = $driver->clear(is_string($clearKey) || null === $clearKey ? $clearKey : null);
                     break;
                 case 'storeData':
-                    $results = $driver->storeData($args[0], $args[1], $args[2]);
+                    $storeKey = $args[0] ?? null;
+                    $expiration = $args[2] ?? null;
+                    $results = is_string($storeKey)
+                        && $driver->storeData($storeKey, $args[1] ?? null, is_numeric($expiration) ? (int) $expiration : time());
                     break;
             }
             $return = $return && $results;

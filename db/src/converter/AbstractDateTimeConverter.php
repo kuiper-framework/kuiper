@@ -13,8 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\db\converter;
 
-use DateTimeInterface;
-use Exception;
 use kuiper\db\DateTimeFactoryInterface;
 use kuiper\db\metadata\ColumnInterface;
 
@@ -29,26 +27,29 @@ class AbstractDateTimeConverter implements AttributeConverterInterface
      */
     public function convertToDatabaseColumn(mixed $attribute, ColumnInterface $column): string
     {
-        if ($attribute instanceof DateTimeInterface) {
+        if ($attribute instanceof \DateTimeInterface) {
             return $this->format($attribute);
         }
 
-        return $attribute;
+        return is_scalar($attribute) ? (string) $attribute : '';
     }
 
     /**
      * {@inheritdoc}
      */
-    public function convertToEntityAttribute(mixed $dbData, ColumnInterface $column): ?DateTimeInterface
+    public function convertToEntityAttribute(mixed $dbData, ColumnInterface $column): ?\DateTimeInterface
     {
+        if (!is_string($dbData)) {
+            return null;
+        }
         try {
             return $this->dateTimeFactory->stringToTime($dbData);
-        } catch (Exception $e) {
+        } catch (\Exception $e) {
             return null;
         }
     }
 
-    protected function format(DateTimeInterface $attribute): string
+    protected function format(\DateTimeInterface $attribute): string
     {
         return $this->dateTimeFactory->timeToString($attribute);
     }

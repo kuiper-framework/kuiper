@@ -14,13 +14,11 @@ declare(strict_types=1);
 namespace kuiper\web\session;
 
 use Psr\Cache\CacheItemPoolInterface;
-use SessionHandlerInterface;
-use SessionIdInterface;
 
 /**
  * Use cache component as session storage.
  */
-class CacheSessionHandler implements SessionHandlerInterface, SessionIdInterface
+class CacheSessionHandler implements \SessionHandlerInterface, \SessionIdInterface
 {
     /**
      * @var int
@@ -32,12 +30,17 @@ class CacheSessionHandler implements SessionHandlerInterface, SessionIdInterface
      */
     private readonly string $prefix;
 
+    /**
+     * @param array<mixed> $options
+     */
     public function __construct(
         private readonly CacheItemPoolInterface $cache,
-        array $options = []
+        array $options = [],
     ) {
-        $this->prefix = $options['prefix'] ?? 'session_';
-        $this->lifetime = (int) ($options['lifetime'] ?? 3600);
+        $prefix = $options['prefix'] ?? 'session_';
+        $lifetime = $options['lifetime'] ?? 3600;
+        $this->prefix = is_string($prefix) ? $prefix : 'session_';
+        $this->lifetime = is_numeric($lifetime) ? (int) $lifetime : 3600;
     }
 
     /**
@@ -58,15 +61,22 @@ class CacheSessionHandler implements SessionHandlerInterface, SessionIdInterface
     public function create_sid(): string
     {
         $len = (int) ini_get('session.sid_length');
-        if (empty($len)) {
+        // PHP 8.4 之前默认 sid_length=26，超出 CacheStoreSession 的 32~128 约束时回退到 48
+        if ($len < 32 || $len > 128) {
             $len = 48;
         }
-        $func = ini_get('session.hash_function');
-        if (empty($func)) {
-            $func = 'sha256';
-        }
 
-        return substr(hash($func, uniqid('session', true)), 0, $len);
+        // 使用 cryptographically secure 的随机数生成器
+        // random_bytes 比 uniqid + hash 更安全,具有更高的熵值
+        return bin2hex(random_bytes(max(1, (int) ceil($len / 2))));
+    }
+
+    /**
+     * 校验 session id 格式（PHP 8.4+ 要求，PHP 9 起为必选方法）.
+     */
+    public function validateId(string $id): bool
+    {
+        return 1 === preg_match('/^[A-Za-z0-9,_-]{22,256}$/', $id);
     }
 
     /**
@@ -82,7 +92,9 @@ class CacheSessionHandler implements SessionHandlerInterface, SessionIdInterface
      */
     public function read(string $id): string|false
     {
-        return $this->cache->getItem($this->prefix.$id)->get() ?? '';
+        $data = $this->cache->getItem($this->prefix.$id)->get();
+
+        return is_string($data) ? $data : '';
     }
 
     /**

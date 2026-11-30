@@ -13,24 +13,36 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\circuitbreaker;
 
-use Exception;
 use kuiper\resilience\circuitbreaker\exception\CallNotPermittedException;
 
+/**
+ * 打开状态，拒绝所有请求，直到等待时长结束.
+ */
 class OpenState implements CircuitBreakerState
 {
     private readonly CircuitBreakerMetrics $metrics;
 
     private readonly int $retryAfterWaitDuration;
 
+    /**
+     * OpenState constructor.
+     *
+     * @param CircuitBreakerImpl $circuitBreaker  所属熔断器
+     * @param int                $attempts        已经尝试的次数
+     * @param int                $stateChangeTime 进入 OPEN 状态的时间戳（毫秒）
+     */
     public function __construct(
         private readonly CircuitBreakerImpl $circuitBreaker,
         private readonly int $attempts,
-        int $stateChangeTime)
-    {
+        int $stateChangeTime,
+    ) {
         $this->metrics = $circuitBreaker->getMetrics();
         $this->retryAfterWaitDuration = $stateChangeTime + $circuitBreaker->getConfig()->getWaitIntervalInOpenState($this->attempts);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function tryAcquirePermission(): bool
     {
         if ($this->circuitBreaker->getCurrentTimestamp() > $this->retryAfterWaitDuration) {
@@ -43,6 +55,9 @@ class OpenState implements CircuitBreakerState
         return false;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function acquirePermission(): void
     {
         if (!$this->tryAcquirePermission()) {
@@ -50,26 +65,41 @@ class OpenState implements CircuitBreakerState
         }
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function releasePermission(): void
     {
-        // noOp
+        // 打开状态无需限流
     }
 
-    public function onError(int $duration, Exception $exception): void
+    /**
+     * {@inheritDoc}
+     */
+    public function onError(int $duration, \Exception $exception): void
     {
         $this->metrics->onError($duration);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function onSuccess(int $duration): void
     {
         $this->metrics->onSuccess($duration);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function attempts(): int
     {
         return $this->attempts;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function getState(): State
     {
         return State::OPEN;

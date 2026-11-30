@@ -1,115 +1,182 @@
 <?php
 
-/*
- * This file is part of the Kuiper package.
- *
- * (c) Ye Wenbin <wenbinye@gmail.com>
- *
- * For the full copyright and license information, please view the LICENSE
- * file that was distributed with this source code.
- */
-
 declare(strict_types=1);
 
-namespace kuiper\resilience\circuitbreaker;
+namespace kuiper\resilience\tests\circuitbreaker;
 
-use kuiper\event\InMemoryEventDispatcher;
-use kuiper\resilience\circuitbreaker\event\CircuitBreakerOnError;
-use kuiper\resilience\circuitbreaker\event\CircuitBreakerOnFailureRateExceeded;
-use kuiper\resilience\circuitbreaker\event\CircuitBreakerOnStateTransition;
+use kuiper\resilience\circuitbreaker\CircuitBreakerConfig;
+use kuiper\resilience\circuitbreaker\CircuitBreakerImpl;
 use kuiper\resilience\circuitbreaker\exception\CallNotPermittedException;
+use kuiper\resilience\circuitbreaker\InMemoryStateStore;
+use kuiper\resilience\circuitbreaker\State;
 use kuiper\resilience\core\MetricsFactoryImpl;
 use kuiper\resilience\core\MockClock;
 use kuiper\resilience\core\SimpleCounterFactory;
-use kuiper\resilience\core\TryCall;
 use PHPUnit\Framework\TestCase;
 
 class CircuitBreakerImplTest extends TestCase
 {
-    private InMemoryEventDispatcher $eventDispatcher;
-
-    private CircuitBreaker $circuitBreaker;
-
-    private CircuitBreakerConfig $config;
-
     private MockClock $clock;
+
+    private SimpleCounterFactory $counterFactory;
+
+    private CircuitBreakerImpl $circuitBreaker;
 
     protected function setUp(): void
     {
-        $this->eventDispatcher = new InMemoryEventDispatcher();
         $this->clock = new MockClock();
-        $this->config = CircuitBreakerConfig::builder()
-            ->setSlidingWindowSize(4)
-            ->setMinimumNumberOfCalls(2)
-            ->setPermittedNumberOfCallsInHalfOpenState(2)
-            ->build();
-        $counterFactory = new SimpleCounterFactory();
-        $metricFactory = new MetricsFactoryImpl($this->clock, $counterFactory);
-        $this->circuitBreaker = new CircuitBreakerImpl('test', $this->config, $this->clock, new SwooleTableStateStore(), $counterFactory, $metricFactory);
-        $this->circuitBreaker->setEventDispatcher($this->eventDispatcher);
+        $this->counterFactory = new SimpleCounterFactory();
+        $this->circuitBreaker = new CircuitBreakerImpl(
+            'breaker.svc',
+            CircuitBreakerConfig::builder()
+                ->setSlidingWindowSize(4)
+                ->setMinimumNumberOfCalls(4)
+                ->setFailureRateThreshold(50)
+                ->setPermittedNumberOfCallsInHalfOpenState(2)
+                ->setWaitIntervalInOpenState(1000)
+                ->setIgnoreExceptions([\InvalidArgumentException::class])
+                ->build(),
+            $this->clock,
+            new InMemoryStateStore($this->clock),
+            $this->counterFactory,
+            new MetricsFactoryImpl($this->clock, $this->counterFactory)
+        );
     }
 
-    public function testSuccess(): void
+    public function testOpensAfterConsecutiveFailures(): void
     {
-        $call = static function () {
-        };
-        $this->circuitBreaker->call($call);
-        $metrics = $this->circuitBreaker->getMetrics();
-        // print_r($metrics);
-        $this->assertEquals(1, $metrics->getNumberOfSuccessfulCalls());
-        $this->assertEquals(-1, $metrics->getFailureRate());
-    }
-
-    public function testShouldTransitToOpenState(): void
-    {
-        $call = static function () {
-            throw new \RuntimeException('error');
-        };
-        $result = [];
-        foreach (range(1, 3) as $i) {
-            $result[] = TryCall::call([$this->circuitBreaker, 'call'], $call);
+        for ($i = 0; $i < 4; ++$i) {
+            try {
+                $this->circuitBreaker->call(static fn () => throw new \RuntimeException('boom'));
+                $this->fail('call should rethrow the exception');
+            } catch (\RuntimeException) {
+                // expected
+            }
         }
-        $this->assertCount(3, array_filter($result, static function (TryCall $call) {
-            return $call->isFailure();
-        }));
-        $this->assertInstanceOf(CallNotPermittedException::class, $result[2]->getException());
-        $events = $this->eventDispatcher->getEvents();
-        $this->assertEquals([
-            CircuitBreakerOnError::class,
-            CircuitBreakerOnError::class,
-            CircuitBreakerOnFailureRateExceeded::class,
-            CircuitBreakerOnStateTransition::class,
-        ], array_map('get_class', $events));
-        $metrics = $this->circuitBreaker->getMetrics();
-        // print_r($metrics);
-        $this->assertEquals(0, $metrics->getNumberOfSuccessfulCalls());
-        $this->assertEquals(2, $metrics->getNumberOfFailedCalls());
-        $this->assertEquals(1, $metrics->getNumberOfNotPermittedCalls());
-        $this->assertEquals(100, $metrics->getFailureRate());
-        $this->assertEquals(State::OPEN, $this->circuitBreaker->getState());
+
+        $this->assertSame(State::OPEN, $this->circuitBreaker->getState());
     }
 
-    public function testShouldTransitToHalfOpen(): void
+    public function testDoesNotOpenBelowMinimumCalls(): void
     {
-        $counterFactory = new SimpleCounterFactory();
-        $metricFactory = new MetricsFactoryImpl($this->clock, $counterFactory);
-        $stateStore = new SwooleTableStateStore();
-        $stateStore->setState('test', State::OPEN);
-        $this->circuitBreaker = new CircuitBreakerImpl('test', $this->config, $this->clock, $stateStore, $counterFactory, $metricFactory);
-        $this->circuitBreaker->setEventDispatcher($this->eventDispatcher);
-        $this->assertEquals(State::OPEN, $this->circuitBreaker->getState());
-        $this->clock->tick($this->config->getWaitIntervalInOpenState(1) + 10);
-        $call = static function () {
-            throw new \RuntimeException('error');
-        };
-        $result = TryCall::call([$this->circuitBreaker, 'call'], $call);
-        $this->assertEquals(State::HALF_OPEN, $this->circuitBreaker->getState());
-        $this->assertTrue($result->isFailure());
-        $this->assertInstanceOf(\RuntimeException::class, $result->getException());
-        $events = $this->eventDispatcher->getEvents();
-        $this->assertEquals([
-            CircuitBreakerOnStateTransition::class,
-            CircuitBreakerOnError::class,
-        ], array_map('get_class', $events));
+        for ($i = 0; $i < 3; ++$i) {
+            try {
+                $this->circuitBreaker->call(static fn () => throw new \RuntimeException('boom'));
+            } catch (\RuntimeException) {
+                // expected
+            }
+        }
+
+        $this->assertSame(State::CLOSED, $this->circuitBreaker->getState());
+    }
+
+    public function testHalfOpenProbeRecoversToClosed(): void
+    {
+        $this->openCircuit();
+        $this->clock->tick(1001);
+
+        // 半开配额 2，两次探测成功：minimum 被 cap 到窗口 2，达到即回 CLOSED
+        $result = $this->circuitBreaker->call(static fn (): string => 'ok');
+        $this->assertSame('ok', $result);
+        $this->assertSame(State::HALF_OPEN, $this->circuitBreaker->getState());
+
+        $this->circuitBreaker->call(static fn (): string => 'ok');
+        $this->assertSame(State::CLOSED, $this->circuitBreaker->getState());
+    }
+
+    public function testHalfOpenProbeFailureReopens(): void
+    {
+        $this->openCircuit();
+        $this->clock->tick(1001);
+
+        try {
+            $this->circuitBreaker->call(static fn () => throw new \RuntimeException('boom'));
+        } catch (\RuntimeException) {
+            // expected
+        }
+        // 1 次探测失败，样本 1 < 半开门槛 2，保持半开
+        $this->assertSame(State::HALF_OPEN, $this->circuitBreaker->getState());
+
+        try {
+            $this->circuitBreaker->call(static fn () => throw new \RuntimeException('boom'));
+        } catch (\RuntimeException) {
+            // expected
+        }
+        // 2/2 失败，达到失败率阈值，回到 OPEN
+        $this->assertSame(State::OPEN, $this->circuitBreaker->getState());
+    }
+
+    public function testHalfOpenExhaustedQuotaKeepsHalfOpenState(): void
+    {
+        $this->openCircuit();
+        $this->clock->tick(1001);
+
+        // 探测 1 转入半开
+        $this->circuitBreaker->call(static fn (): string => 'ok');
+        $this->assertSame(State::HALF_OPEN, $this->circuitBreaker->getState());
+
+        // 模拟配额被并发请求占满
+        $this->counterFactory->create('breaker.svc.calls_half_open')->set(0);
+
+        try {
+            $this->circuitBreaker->call(static fn (): string => 'ok');
+            $this->fail('exhausted quota should reject the call');
+        } catch (CallNotPermittedException) {
+            // expected
+        }
+
+        // 配额耗尽时保持半开，等待探测结果判定，而不是打回 OPEN
+        $this->assertSame(State::HALF_OPEN, $this->circuitBreaker->getState());
+    }
+
+    public function testIgnoredExceptionDoesNotCountAsFailure(): void
+    {
+        try {
+            $this->circuitBreaker->call(static fn () => throw new \InvalidArgumentException('bad request'));
+            $this->fail('ignored exception should be rethrown');
+        } catch (\InvalidArgumentException) {
+            // expected: 忽略类异常原样抛出
+        }
+        try {
+            $this->circuitBreaker->call(static fn () => throw new \InvalidArgumentException('bad request'));
+        } catch (\InvalidArgumentException) {
+            // expected
+        }
+
+        $metrics = $this->circuitBreaker->getMetrics();
+        $this->assertSame(0, $metrics->getNumberOfFailedCalls());
+        $this->assertSame(State::CLOSED, $this->circuitBreaker->getState());
+    }
+
+    public function testMockClockDrivesOpenWaitInterval(): void
+    {
+        $this->openCircuit();
+
+        // 未到等待时长，保持 OPEN 并拒绝调用
+        $this->clock->tick(500);
+        try {
+            $this->circuitBreaker->call(static fn (): string => 'ok');
+            $this->fail('open circuit should reject the call');
+        } catch (CallNotPermittedException) {
+            // expected
+        }
+        $this->assertSame(State::OPEN, $this->circuitBreaker->getState());
+
+        // MockClock 推进超过等待时长，下一次调用触发 OPEN -> HALF_OPEN
+        $this->clock->tick(501);
+        $this->circuitBreaker->call(static fn (): string => 'ok');
+        $this->assertSame(State::HALF_OPEN, $this->circuitBreaker->getState());
+    }
+
+    private function openCircuit(): void
+    {
+        for ($i = 0; $i < 4; ++$i) {
+            try {
+                $this->circuitBreaker->call(static fn () => throw new \RuntimeException('boom'));
+            } catch (\RuntimeException) {
+                // expected
+            }
+        }
+        $this->assertSame(State::OPEN, $this->circuitBreaker->getState());
     }
 }

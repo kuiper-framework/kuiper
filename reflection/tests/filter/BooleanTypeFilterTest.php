@@ -2,60 +2,96 @@
 
 declare(strict_types=1);
 
-/*
- * This file is part of the Kuiper package.
- *
- * (c) Ye Wenbin <wenbinye@gmail.com>
- *
- * For the full copyright and license information, please view the LICENSE
- * file that was distributed with this source code.
- */
-
 namespace kuiper\reflection\filter;
 
-class BooleanTypeFilterTest extends \PHPUnit\Framework\TestCase
+use kuiper\reflection\ReflectionType;
+use PHPUnit\Framework\TestCase;
+
+class BooleanTypeFilterTest extends TestCase
 {
-    /**
-     * @dataProvider valuesForValidate
-     */
-    public function testValidate($value, $valid)
+    public function testValidateBooleanTrue(): void
     {
-        $filter = new BooleanTypeFilter();
-        $this->assertEquals($valid, $filter->isValid($value));
+        $type = ReflectionType::parse('bool');
+        $this->assertTrue($type->isValid(true));
     }
 
-    public static function valuesForValidate()
+    public function testValidateBooleanFalse(): void
     {
-        foreach (['1', 'true', 'on', 'yes', true, '0', 'false', 'off', 'no', '', false, null] as $value) {
-            yield [$value, true];
-        }
-        foreach (['xxx', 3] as $value) {
-            yield [$value, false];
-        }
+        $type = ReflectionType::parse('bool');
+        $this->assertTrue($type->isValid(false));
     }
 
-    /**
-     * @dataProvider valuesForSanitize
-     *
-     * @param $value
-     * @param $expected
-     */
-    public function testSanitize($value, $expected)
+    public function testValidateStringTrue(): void
     {
-        $filter = new BooleanTypeFilter();
-        $this->assertEquals($expected, $filter->sanitize($value));
+        $type = ReflectionType::parse('bool');
+        $this->assertTrue($type->isValid('true'));
+        $this->assertTrue($type->isValid('1'));
+        $this->assertTrue($type->isValid('yes'));
+        $this->assertTrue($type->isValid('on'));
     }
 
-    public static function valuesForSanitize()
+    public function testValidateStringFalse(): void
     {
-        foreach (['1', 'true', 'on', 'yes', true] as $value) {
-            yield [$value, true];
-        }
-        foreach (['0', 'false', 'off', 'no', '', false, null] as $value) {
-            yield [$value, false];
-        }
-        foreach (['xxx', 3] as $value) {
-            yield [$value, false];
-        }
+        $type = ReflectionType::parse('bool');
+        $this->assertTrue($type->isValid('false'));
+        $this->assertTrue($type->isValid('0'));
+        $this->assertTrue($type->isValid('no'));
+        $this->assertTrue($type->isValid('off'));
+    }
+
+    public function testValidateInteger(): void
+    {
+        $type = ReflectionType::parse('bool');
+        $this->assertTrue($type->isValid(1));
+        $this->assertTrue($type->isValid(0));
+    }
+
+    public function testValidateInvalidValues(): void
+    {
+        $type = ReflectionType::parse('bool');
+        $this->assertFalse($type->isValid('invalid'));
+        $this->assertFalse($type->isValid(2));
+        $this->assertFalse($type->isValid([]));
+        $this->assertFalse($type->isValid(new \stdClass()));
+    }
+
+    public function testSanitizeToBoolean(): void
+    {
+        $type = ReflectionType::parse('bool');
+        $this->assertTrue($type->sanitize('true'));
+        $this->assertTrue($type->sanitize('1'));
+        $this->assertTrue($type->sanitize(1));
+        $this->assertFalse($type->sanitize('false'));
+        $this->assertFalse($type->sanitize('0'));
+        $this->assertFalse($type->sanitize(0));
+    }
+
+    public function testSanitizePreservesBoolean(): void
+    {
+        $type = ReflectionType::parse('bool');
+        $this->assertTrue($type->sanitize(true));
+        $this->assertFalse($type->sanitize(false));
+    }
+
+    public function testSanitizeInvalidValueReturnsFalse(): void
+    {
+        $type = ReflectionType::parse('bool');
+        // 无效值转换为 false
+        $this->assertFalse($type->sanitize('invalid'));
+    }
+
+    public function testValidateNullableBoolean(): void
+    {
+        $type = ReflectionType::parse('?bool');
+        $this->assertTrue($type->isValid(null));
+        $this->assertTrue($type->isValid(true));
+        $this->assertTrue($type->isValid(false));
+    }
+
+    public function testSanitizeNullableBoolean(): void
+    {
+        $type = ReflectionType::parse('?bool');
+        $this->assertNull($type->sanitize(null));
+        $this->assertTrue($type->sanitize('true'));
     }
 }

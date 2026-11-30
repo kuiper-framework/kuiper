@@ -13,6 +13,21 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\exception;
 
-class RequestException extends ClientException
+use kuiper\rpc\transporter\TransporterInterface;
+
+class RequestException extends \RuntimeException
 {
+    public function __construct(
+        private readonly TransporterInterface $transporter,
+        string $message = '',
+        int $code = 0,
+        ?\Throwable $previous = null,
+    ) {
+        parent::__construct($message, $code, $previous);
+    }
+
+    public function getTransporter(): TransporterInterface
+    {
+        return $this->transporter;
+    }
 }

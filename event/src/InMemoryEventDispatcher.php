@@ -30,6 +30,9 @@ class InMemoryEventDispatcher implements EventDispatcherInterface
         return $this->events[] = $event;
     }
 
+    /**
+     * @return array<mixed>
+     */
     public function getEvents(): array
     {
         return $this->events;

@@ -19,8 +19,8 @@ class DefaultLoginUrlBuilder implements LoginUrlBuilderInterface
 {
     public function __construct(
         private readonly string $loginUrl = '/login',
-        private readonly ?string $redirectParam = 'redirect')
-    {
+        private readonly ?string $redirectParam = 'redirect',
+    ) {
     }
 
     public function build(ServerRequestInterface $request): string
@@ -31,8 +31,8 @@ class DefaultLoginUrlBuilder implements LoginUrlBuilderInterface
             return $this->loginUrl
                 .(str_contains($this->loginUrl, '?') ? '&' : '?')
                 .$this->redirectParam.'='.urlencode($redirectUrl);
-        } else {
-            return $this->loginUrl;
         }
+
+        return $this->loginUrl;
     }
 }

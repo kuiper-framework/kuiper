@@ -1,60 +1,72 @@
 <?php
 
-/*
- * This file is part of the Kuiper package.
- *
- * (c) Ye Wenbin <wenbinye@gmail.com>
- *
- * For the full copyright and license information, please view the LICENSE
- * file that was distributed with this source code.
- */
-
 declare(strict_types=1);
 
-namespace kuiper\rpc\transporter;
+namespace kuiper\rpc\tests\transporter;
 
-use GuzzleHttp\Psr7\Uri;
+use kuiper\rpc\transporter\Endpoint;
 use PHPUnit\Framework\TestCase;
 
 class EndpointTest extends TestCase
 {
-    public function testFromUriWithPort(): void
+    public function testFromAddressCreatesTcpEndpoint(): void
     {
-        $uri = new Uri('tcp://server:18000?connectTimeout=100&receiveTimeout=300');
-        $endpoint = Endpoint::fromUri($uri);
-        // var_export($endpoint);
-        $this->assertEquals('server', $endpoint->getHost());
+        $endpoint = Endpoint::fromAddress('127.0.0.1:8080');
+
+        $this->assertEquals('tcp', $endpoint->getProtocol());
+        $this->assertEquals('127.0.0.1', $endpoint->getHost());
+        $this->assertEquals(8080, $endpoint->getPort());
     }
 
-    public function testFromUriWithoutPort(): void
+    public function testFromStringCreatesHttpEndpoint(): void
     {
-        $uri = new Uri('tcp://server?connectTimeout=100&receiveTimeout=300');
-        $endpoint = Endpoint::fromUri($uri);
-        // var_export($endpoint);
-        $this->assertEquals('server', $endpoint->getHost());
+        $endpoint = Endpoint::fromString('http://127.0.0.1:8080');
+
+        $this->assertEquals('http', $endpoint->getProtocol());
+        $this->assertEquals('127.0.0.1', $endpoint->getHost());
+        $this->assertEquals(8080, $endpoint->getPort());
     }
 
-    public function testFromUriHttp(): void
+    public function testEquals(): void
     {
-        $uri = new Uri('http://server?connectTimeout=100&receiveTimeout=300');
-//        var_export([
-//            $uri->getHost(),
-//            $uri->getPort()
-//        ]);
-        $endpoint = Endpoint::fromUri($uri);
-        // var_export($endpoint);
-        $this->assertEquals('server', $endpoint->getHost());
+        $endpoint1 = new Endpoint('http', '127.0.0.1', 8080);
+        $endpoint2 = new Endpoint('http', '127.0.0.1', 8080);
+        $endpoint3 = new Endpoint('http', '127.0.0.1', 9090);
+
+        $this->assertTrue($endpoint1->equals($endpoint2));
+        $this->assertFalse($endpoint1->equals($endpoint3));
     }
 
-    public function testFromPartial(): void
+    public function testFromStringKeepsPath(): void
     {
-        $uri = new Uri('/?connectTimeout=100&receiveTimeout=300');
-//        var_export([
-//            $uri->getHost(),
-//            $uri->getPort()
-//        ]);
-        $endpoint = Endpoint::fromUri($uri);
-        // var_export($endpoint);
-        $this->assertEquals('', $endpoint->getHost());
+        $endpoint = Endpoint::fromString('http://127.0.0.1:8080/rpc');
+
+        $this->assertSame('/rpc', $endpoint->getPath());
+        $this->assertSame('http://127.0.0.1:8080/rpc', (string) $endpoint);
+    }
+
+    public function testPathIsOptional(): void
+    {
+        $endpoint = new Endpoint('http', '127.0.0.1', 8080);
+
+        $this->assertNull($endpoint->getPath());
+        $this->assertSame('http://127.0.0.1:8080', (string) $endpoint);
+    }
+
+    public function testPathIsPartOfIdentity(): void
+    {
+        $endpoint = Endpoint::fromString('http://127.0.0.1:8080');
+
+        $this->assertTrue($endpoint->withPath('/')->equals(Endpoint::fromString('http://127.0.0.1:8080/')));
+        $this->assertFalse($endpoint->withPath('/rpc')->equals($endpoint->withPath('/api')));
+        $this->assertSame('https://127.0.0.1:8080/rpc?x=1', (string) Endpoint::fromString('https://127.0.0.1:8080/rpc?x=1'));
+    }
+
+    public function testFromStringWithOptions(): void
+    {
+        $endpoint = Endpoint::fromString('http://127.0.0.1:8080?pool_size=10&timeout=5');
+
+        $this->assertEquals(10, $endpoint->getOption('pool_size'));
+        $this->assertEquals('5', $endpoint->getOption('timeout'));
     }
 }

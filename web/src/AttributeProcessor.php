@@ -13,37 +13,40 @@ declare(strict_types=1);
 
 namespace kuiper\web;
 
-use InvalidArgumentException;
-use kuiper\di\attribute\Controller;
 use kuiper\di\ComponentCollection;
 use kuiper\helper\Text;
+use kuiper\reflection\ReflectionClassInterface;
+use kuiper\web\attribute\Controller;
 use kuiper\web\attribute\RequestMapping;
 use kuiper\web\middleware\MiddlewareFactory;
 use Psr\Container\ContainerInterface;
-use ReflectionAttribute;
-use ReflectionClass;
-use ReflectionMethod;
 use Slim\Interfaces\RouteCollectorProxyInterface;
 use Slim\Interfaces\RouteGroupInterface;
 use Slim\Interfaces\RouteInterface;
 
 class AttributeProcessor implements AttributeProcessorInterface
 {
+    private bool $processed = false;
+
     public function __construct(
         private readonly ContainerInterface $container,
+        /** @var RouteCollectorProxyInterface<ContainerInterface> */
         private readonly RouteCollectorProxyInterface $routeCollector,
         private readonly ?string $contextUrl = null,
-        private readonly ?string $namespace = null)
-    {
+        private readonly ?string $namespace = null,
+    ) {
     }
 
     public function process(): void
     {
+        // 如果已经处理过路由,则跳过 (路由缓存优化)
+        if ($this->processed) {
+            return;
+        }
+
         $seen = [];
         foreach (ComponentCollection::getComponents(Controller::class) as $attribute) {
-            /** @var Controller $attribute */
-            /** @var ReflectionClass $controllerClass */
-            $controllerClass = $attribute->getTarget();
+            $controllerClass = $attribute->getComponentClass();
             if (null !== $this->namespace && !str_starts_with($controllerClass->getNamespaceName(), $this->namespace)) {
                 continue;
             }
@@ -67,29 +70,48 @@ class AttributeProcessor implements AttributeProcessorInterface
                 });
             }
         }
+
+        // 标记为已处理
+        $this->processed = true;
     }
 
-    private function addMapping(RouteCollectorProxyInterface $routeCollector, ReflectionClass $controllerClass): void
+    /**
+     * @param RouteCollectorProxyInterface<ContainerInterface> $routeCollector
+     */
+    private function addMapping(RouteCollectorProxyInterface $routeCollector, ReflectionClassInterface $controllerClass): void
     {
-        $controller = $this->container->get($controllerClass->getName());
-        foreach ($controllerClass->getMethods() as $reflectionMethod) {
+        // 转换为 ReflectionClass 以访问方法信息
+        $reflectionClass = $controllerClass instanceof \ReflectionClass
+            ? $controllerClass
+            : $controllerClass->toReflectionClass();
+
+        $controller = $this->container->get($reflectionClass->getName());
+        if (!is_object($controller)) {
+            throw new \InvalidArgumentException(sprintf('Controller %s is not instantiable', $reflectionClass->getName()));
+        }
+        foreach ($reflectionClass->getMethods() as $reflectionMethod) {
             if (!$reflectionMethod->isPublic() || $reflectionMethod->isStatic()) {
                 continue;
             }
-            $attributes = $reflectionMethod->getAttributes(RequestMapping::class, ReflectionAttribute::IS_INSTANCEOF);
+            $attributes = $reflectionMethod->getAttributes(RequestMapping::class, \ReflectionAttribute::IS_INSTANCEOF);
             if (count($attributes) > 0) {
                 /** @var RequestMapping $requestMapping */
                 $requestMapping = $attributes[0]->newInstance();
+                /** @var class-string $controllerClass */
+                $controllerClass = get_class($controller);
+                /** @var array{0: class-string, 1: string} $handler */
+                $handler = [$controllerClass, $reflectionMethod->getName()];
                 foreach ($requestMapping->getMapping() as $pattern) {
-                    if (count($requestMapping->getMethod()) > 0) {
-                        $route = $routeCollector->map($requestMapping->getMethod(), $pattern, [$controller, $reflectionMethod->getName()]);
+                    $methods = $requestMapping->getMethod();
+                    if (count($methods) > 0) {
+                        $route = $routeCollector->map($methods, $pattern, $handler);
                     } else {
-                        $route = $routeCollector->any($pattern, [$controller, $reflectionMethod->getName()]);
+                        $route = $routeCollector->any($pattern, $handler);
                     }
                     $this->addRouteMiddleware($route, $reflectionMethod);
                     if (Text::isNotEmpty($requestMapping->getName())) {
                         if (count($requestMapping->getMapping()) > 1) {
-                            throw new InvalidArgumentException('Cannot set route name when there multiple routes for method '.$reflectionMethod->getDeclaringClass().'::'.$reflectionMethod->getName());
+                            throw new \InvalidArgumentException('Cannot set route name when there multiple routes for method '.$reflectionMethod->getDeclaringClass().'::'.$reflectionMethod->getName());
                         }
                         $route->setName($requestMapping->getName());
                     }
@@ -98,15 +120,15 @@ class AttributeProcessor implements AttributeProcessorInterface
         }
     }
 
-    private function addRouteMiddleware(RouteInterface|RouteGroupInterface $route, ReflectionMethod $method): void
+    private function addRouteMiddleware(RouteInterface|RouteGroupInterface $route, \ReflectionMethod $method): void
     {
         /** @var MiddlewareFactory[] $filters */
         $filters = [];
-        foreach ($method->getAttributes(MiddlewareFactory::class, ReflectionAttribute::IS_INSTANCEOF) as $attribute) {
+        foreach ($method->getAttributes(MiddlewareFactory::class, \ReflectionAttribute::IS_INSTANCEOF) as $attribute) {
             $attr = $attribute->newInstance();
             $filters[get_class($attr)] = $attr;
         }
-        foreach ($method->getDeclaringClass()->getAttributes(MiddlewareFactory::class, ReflectionAttribute::IS_INSTANCEOF) as $attribute) {
+        foreach ($method->getDeclaringClass()->getAttributes(MiddlewareFactory::class, \ReflectionAttribute::IS_INSTANCEOF) as $attribute) {
             $attr = $attribute->newInstance();
             if (!isset($filters[get_class($attr)])) {
                 $filters[get_class($attr)] = $attr;

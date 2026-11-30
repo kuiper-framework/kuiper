@@ -13,16 +13,20 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\transporter;
 
-use kuiper\rpc\Closable;
-use kuiper\rpc\exception\CommunicationException;
-use kuiper\rpc\exception\InvalidRequestException;
-use Psr\Http\Message\RequestInterface;
+use kuiper\rpc\transporter\message\TransportRequestInterface;
+use kuiper\rpc\transporter\message\TransportResponseInterface;
 
 interface TransporterInterface extends Closable
 {
+    public function send(TransportRequestInterface $request): TransportResponseInterface;
+
     /**
-     * @throws CommunicationException
-     * @throws InvalidRequestException
+     * Send request using an already-established connection.
+     *
+     * @param mixed                     $connection the connection taken from pool
+     * @param TransportRequestInterface $request
+     *
+     * @return TransportResponseInterface
      */
-    public function createSession(RequestInterface $request): Session;
+    public function sendDirect(mixed $connection, TransportRequestInterface $request): TransportResponseInterface;
 }

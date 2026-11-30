@@ -13,8 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\reflection\exception;
 
-use Exception;
-
-class ReflectionException extends Exception
+class ReflectionException extends \Exception
 {
 }

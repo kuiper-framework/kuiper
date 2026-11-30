@@ -13,13 +13,12 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\client;
 
-use kuiper\swoole\pool\GeneratedClass;
-use ReflectionException;
-
 interface ProxyGeneratorInterface
 {
     /**
-     * @throws ReflectionException
+     * @param array<mixed> $context
+     *
+     * @return \kuiper\swoole\pool\GeneratedClass
      */
-    public function generate(string $interfaceName, array $context = []): GeneratedClass;
+    public function generate(string $interfaceName, array $context = []): mixed;
 }

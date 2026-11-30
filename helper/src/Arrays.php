@@ -13,21 +13,45 @@ declare(strict_types=1);
 
 namespace kuiper\helper;
 
-use ArrayAccess;
-use Countable;
-use InvalidArgumentException;
-use Iterator;
-use ReflectionClass;
-use ReflectionException;
-
 class Arrays
 {
-    public static function isEmpty(Countable|array|null $arr): bool
+    /**
+     * 将任意值转换为合法的数组键。
+     *
+     * 转换规则与 PHP 数组键的隐式转换保持一致：bool/float/null 分别转换为
+     * int/int/''；数组和无法转换的对象作为键使用时 PHP 会抛出 TypeError，
+     * 这里保持相同行为。
+     */
+    public static function toArrayKey(mixed $key): int|string
+    {
+        if (is_int($key) || is_string($key)) {
+            return $key;
+        }
+        if (null === $key) {
+            return '';
+        }
+        if (is_bool($key)) {
+            return $key ? 1 : 0;
+        }
+        if (is_float($key)) {
+            return (int) $key;
+        }
+
+        throw new \TypeError('Illegal offset type: '.get_debug_type($key));
+    }
+
+    /**
+     * @param array<mixed> $arr
+     */
+    public static function isEmpty(\Countable|array|null $arr): bool
     {
         return !isset($arr) || 0 === count($arr);
     }
 
-    public static function isNotEmpty(Countable|array|null $arr): bool
+    /**
+     * @param array<mixed> $arr
+     */
+    public static function isNotEmpty(\Countable|array|null $arr): bool
     {
         return isset($arr) && count($arr) > 0;
     }
@@ -35,10 +59,10 @@ class Arrays
     /**
      * Collects value from array.
      *
-     * @param array|Iterator $arr
-     * @param string|int     $name
+     * @param iterable<int|string, mixed> $arr
+     * @param string|int                  $name
      *
-     * @return array
+     * @return array<mixed>
      */
     public static function pull(iterable $arr, string|int $name): array
     {
@@ -46,10 +70,15 @@ class Arrays
         foreach ($arr as $elem) {
             if (is_object($elem)) {
                 $method = 'get'.$name;
-                /* @phpstan-ignore-next-line */
-                $ret[] = $elem->$method();
-            } else {
+                if (method_exists($elem, $method)) {
+                    $ret[] = $elem->$method();
+                } else {
+                    $ret[] = null;
+                }
+            } elseif (is_array($elem)) {
                 $ret[] = $elem[$name] ?? null;
+            } else {
+                $ret[] = null;
             }
         }
 
@@ -57,14 +86,19 @@ class Arrays
     }
 
     /**
-     * @param array|Iterator $arr
+     * @param iterable<int|string, mixed> $arr
+     *
+     * @return array<mixed>
      */
     public static function pullField(iterable $arr, string $name): array
     {
         $ret = [];
         foreach ($arr as $elem) {
-            /* @phpstan-ignore-next-line */
-            $ret[] = $elem->$name;
+            if (is_object($elem) && isset($elem->$name)) {
+                $ret[] = $elem->$name;
+            } else {
+                $ret[] = null;
+            }
         }
 
         return $ret;
@@ -73,10 +107,10 @@ class Arrays
     /**
      * Creates associated array.
      *
-     * @param array|Iterator  $arr
-     * @param callable|string $name
+     * @param iterable<mixed, mixed> $arr
+     * @param callable|string        $name
      *
-     * @return array
+     * @return array<mixed>
      */
     public static function assoc(iterable $arr, callable|string $name): array
     {
@@ -87,10 +121,11 @@ class Arrays
                 $ret[$name($elem)] = $elem;
             } elseif (is_object($elem)) {
                 $method = 'get'.$name;
-                /* @phpstan-ignore-next-line */
-                $ret[$elem->$method()] = $elem;
-            } else {
-                $ret[$elem[$name] ?? null] = $elem;
+                if (method_exists($elem, $method)) {
+                    $ret[$elem->$method()] = $elem;
+                }
+            } elseif (is_array($elem)) {
+                $ret[self::toArrayKey($elem[$name] ?? null)] = $elem;
             }
         }
 
@@ -98,38 +133,65 @@ class Arrays
     }
 
     /**
-     * @param array|Iterator $arr
+     * @param iterable<int|string, mixed> $arr
+     *
+     * @return array<mixed>
      */
     public static function assocByField(iterable $arr, string $name): array
     {
         return self::assoc($arr, static function ($item) use ($name) {
-            /* @phpstan-ignore-next-line */
-            return $item->$name;
+            if (is_object($item) && isset($item->$name)) {
+                return $item->$name;
+            }
+
+            return null;
         });
     }
 
+    /**
+     * @param iterable<mixed> $arr
+     *
+     * @return array<mixed>
+     */
     public static function toMap(iterable $arr, callable|string $name): array
     {
         return self::assoc($arr, $name);
     }
 
+    /**
+     * @param iterable<mixed> $arr
+     *
+     * @return array<mixed>
+     */
+    /**
+     * @template T
+     *
+     * @param iterable<T> $arr
+     *
+     * @return array<array-key, array<int, T>>
+     */
     public static function groupBy(iterable $arr, callable|string $groupBy): array
     {
         $ret = [];
         foreach ($arr as $elem) {
+            // 用副本做类型判断，避免窄化 $elem 导致返回值类型丢失模板参数
+            $item = $elem;
+            $key = null;
             if (is_callable($groupBy)) {
-                $key = $groupBy($elem);
-            } elseif (is_object($elem)) {
+                $key = $groupBy($item);
+            } elseif (is_object($item)) {
                 $method = 'get'.$groupBy;
-                /** @phpstan-ignore-next-line */
-                $key = $elem->$method();
-            } else {
-                $key = $elem[$groupBy] ?? null;
+                if (method_exists($item, $method)) {
+                    $key = $item->$method();
+                }
+            } elseif (is_array($item)) {
+                $key = $item[$groupBy] ?? null;
             }
             if (null === $key || is_scalar($key)) {
-                $ret[$key][] = $elem;
+                $ret[self::toArrayKey($key)][] = $elem;
             } else {
-                throw new InvalidArgumentException("Cannot group by key '$groupBy', support only scalar type, got ".get_debug_type($key));
+                $groupByLabel = is_callable($groupBy) ? 'callable' : $groupBy;
+                throw new \InvalidArgumentException("Cannot group by key '$groupByLabel', support only scalar type, got ".get_debug_type($key));
             }
         }
 
@@ -137,18 +199,24 @@ class Arrays
     }
 
     /**
-     * @param array|Iterator $arr
+     * @param iterable<int|string, mixed> $arr
+     *
+     * @return array<mixed>
      */
     public static function groupByField(iterable $arr, string $groupBy): array
     {
         $ret = [];
         foreach ($arr as $elem) {
-            /** @phpstan-ignore-next-line */
-            $key = $elem->$groupBy;
-            if (null === $key || is_scalar($key)) {
-                $ret[$key][] = $elem;
+            if (is_object($elem) && isset($elem->$groupBy)) {
+                $key = $elem->$groupBy;
             } else {
-                throw new InvalidArgumentException("Cannot group by key '$groupBy', support only scalar type, got ".get_debug_type($key));
+                $key = null;
+            }
+            if (null === $key || is_scalar($key)) {
+                $ret[self::toArrayKey($key)][] = $elem;
+            } else {
+                $groupByLabel = $groupBy;
+                throw new \InvalidArgumentException("Cannot group by key '$groupByLabel', support only scalar type, got ".get_debug_type($key));
             }
         }
 
@@ -157,6 +225,11 @@ class Arrays
 
     /**
      * Excludes key in given keys.
+     *
+     * @param array<int|string> $excludedKeys
+     * @param array<mixed>      $arr
+     *
+     * @return array<mixed>
      */
     public static function exclude(array $arr, array $excludedKeys): array
     {
@@ -165,6 +238,11 @@ class Arrays
 
     /**
      * Changes key name.
+     *
+     * @param array<mixed> $arr
+     * @param array<mixed> $columnMap
+     *
+     * @return array<mixed>
      */
     public static function rename(array $arr, array $columnMap): array
     {
@@ -172,32 +250,40 @@ class Arrays
         foreach ($columnMap as $key => $newKey) {
             if (array_key_exists($key, $arr)) {
                 unset($ret[$key]);
-                $ret[$newKey] = $arr[$key];
+                $ret[self::toArrayKey($newKey)] = $arr[$key];
             }
         }
 
         return $ret;
     }
 
+    /**
+     * @param array<mixed> $arr
+     *
+     * @return array<mixed>
+     */
     public static function flatten(array $arr, int $depth = 1, bool $keepKeys = false): array
     {
         if (empty($arr) || $depth < 1) {
             return $arr;
         }
         if (1 === $depth) {
+            $items = [];
             foreach ($arr as $item) {
                 if (!is_array($item)) {
-                    throw new InvalidArgumentException('element type is not array');
+                    throw new \InvalidArgumentException('element type is not array');
                 }
+                $items[] = $keepKeys ? $item : array_values($item);
             }
 
-            return $keepKeys
-                ? array_merge(...array_values($arr))
-                : array_merge(...array_map('array_values', array_values($arr)));
+            return array_merge(...$items);
         }
 
         $items = [];
         foreach ($arr as $item) {
+            if (!is_array($item)) {
+                throw new \InvalidArgumentException('element type is not array');
+            }
             $items[] = self::flatten($item, $depth - 1, $keepKeys);
         }
 
@@ -207,31 +293,40 @@ class Arrays
     /**
      * Create array with given keys.
      *
-     * @param mixed $arr
-     * @param array $includedKeys
+     * @param mixed        $arr
+     * @param array<mixed> $includedKeys
      *
-     * @return array
+     * @return array<mixed>
+     */
+    /**
+     * @param array<mixed> $includedKeys
+     *
+     * @return array<string, mixed>
      */
     public static function select(mixed $arr, array $includedKeys): array
     {
         $ret = [];
         if (is_object($arr)) {
-            foreach ($includedKeys as $name) {
-                $method = 'get'.$name;
-                if (method_exists($arr, $method)) {
-                    /* @phpstan-ignore-next-line */
-                    $ret[$name] = $arr->$method();
+            if ($arr instanceof \ArrayAccess) {
+                foreach ($includedKeys as $key) {
+                    if ($arr->offsetExists($key)) {
+                        $ret[self::toArrayKey($key)] = $arr[$key];
+                    }
                 }
-            }
-        } elseif ($arr instanceof ArrayAccess) {
-            foreach ($includedKeys as $key) {
-                if ($arr->offsetExists($key)) {
-                    $ret[$key] = $arr[$key];
+            } else {
+                foreach ($includedKeys as $name) {
+                    if (!is_string($name)) {
+                        continue;
+                    }
+                    $method = 'get'.$name;
+                    if (method_exists($arr, $method)) {
+                        $ret[$name] = $arr->$method();
+                    }
                 }
             }
         } else {
             foreach ($includedKeys as $key) {
-                if (array_key_exists($key, $arr)) {
+                if ((is_string($key) || is_int($key)) && is_array($arr) && array_key_exists($key, $arr)) {
                     $ret[$key] = $arr[$key];
                 }
             }
@@ -244,15 +339,22 @@ class Arrays
      * Create array with given keys.
      *
      * @param object|array $arr
+     * @param array<mixed> $arr
+     * @param array<mixed> $includedKeys
+     *
+     * @return array<mixed>
      */
     public static function selectField(object|array $arr, array $includedKeys): array
     {
         $ret = [];
         foreach ($includedKeys as $name) {
-            /* @phpstan-ignore-next-line */
-            if (isset($arr->$name)) {
-                /* @phpstan-ignore-next-line */
-                $ret[$name] = $arr->$name;
+            if (is_object($arr) && isset($arr->$name)) {
+                $ret[self::toArrayKey($name)] = $arr->$name;
+            } elseif (is_array($arr)) {
+                $key = self::toArrayKey($name);
+                if (isset($arr[$key])) {
+                    $ret[$key] = $arr[$key];
+                }
             }
         }
 
@@ -261,6 +363,10 @@ class Arrays
 
     /**
      * Filter null value.
+     *
+     * @param array<mixed> $arr
+     *
+     * @return array<mixed>
      */
     public static function filter(array $arr): array
     {
@@ -269,9 +375,12 @@ class Arrays
         });
     }
 
+    /**
+     * @param iterable<string, mixed> $attributes
+     */
     public static function assign(object $bean, iterable $attributes, bool $onlyPublic = true): object
     {
-        if ($bean instanceof ArrayAccess) {
+        if ($bean instanceof \ArrayAccess) {
             foreach ($attributes as $name => $val) {
                 $bean[$name] = $val;
             }
@@ -280,10 +389,10 @@ class Arrays
             $failed = [];
             foreach ($attributes as $name => $val) {
                 if (array_key_exists($name, $properties)) {
-                    /* @phpstan-ignore-next-line */
+                    // Dynamic property assignment - PHPStan cannot infer type
                     $bean->{$name} = $val;
                 } elseif (method_exists($bean, $method = 'set'.Text::camelCase($name))) {
-                    /* @phpstan-ignore-next-line */
+                    // Dynamic method call - PHPStan cannot infer method signature
                     $bean->$method($val);
                 } elseif (!$onlyPublic) {
                     $failed[$name] = $val;
@@ -291,7 +400,7 @@ class Arrays
             }
             if (!$onlyPublic && !empty($failed)) {
                 try {
-                    $class = new ReflectionClass($bean);
+                    $class = new \ReflectionClass($bean);
                     foreach ($failed as $name => $val) {
                         if (!$class->hasProperty($name)) {
                             continue;
@@ -299,7 +408,7 @@ class Arrays
                         $property = $class->getProperty($name);
                         $property->setValue($bean, $val);
                     }
-                } catch (ReflectionException $e) {
+                } catch (\ReflectionException $e) {
                     trigger_error('Cannot assign attributes to bean: '.$e->getMessage());
                 }
             }
@@ -308,12 +417,15 @@ class Arrays
         return $bean;
     }
 
+    /**
+     * @return array<mixed>
+     */
     public static function toArray(object $bean, bool $includeGetters = true, bool $snakeCaseKey = false, bool $recursive = false): array
     {
         $properties = get_object_vars($bean);
         if ($includeGetters) {
             try {
-                $class = new ReflectionClass($bean);
+                $class = new \ReflectionClass($bean);
                 foreach ($class->getMethods() as $method) {
                     if ($method->isStatic() || !$method->isPublic()) {
                         continue;
@@ -323,7 +435,7 @@ class Arrays
                         $properties[lcfirst($matches[2])] = $method->invoke($bean);
                     }
                 }
-            } catch (ReflectionException $e) {
+            } catch (\ReflectionException $e) {
                 trigger_error('Cannot convert bean to array: '.$e->getMessage());
             }
         }
@@ -337,6 +449,11 @@ class Arrays
         return $properties;
     }
 
+    /**
+     * @param array<mixed> $values
+     *
+     * @return array<mixed>
+     */
     private static function recursiveToArray(array $values, bool $includeGetters, bool $snakeCaseKey): array
     {
         foreach ($values as $key => $val) {
@@ -361,15 +478,21 @@ class Arrays
      *
      * Borrow from yii\helper\ArrayHelper
      *
-     * @param array $args arrays to be merged
+     * @param array<mixed> $args arrays to be merged
      *
-     * @return array the merged array (the original arrays are not changed.)
+     * @return array<mixed> the merged array (the original arrays are not changed.)
      */
     public static function merge(...$args): array
     {
         $res = array_shift($args);
+        if (!is_array($res)) {
+            $res = [];
+        }
         while (!empty($args)) {
             $next = array_shift($args);
+            if (!is_array($next)) {
+                continue;
+            }
             foreach ($next as $k => $v) {
                 if (is_int($k)) {
                     if (isset($res[$k])) {
@@ -390,6 +513,10 @@ class Arrays
 
     /**
      * Applies the callback to the keys of given array.
+     *
+     * @param array<mixed> $arr
+     *
+     * @return array<mixed>
      */
     public static function mapKeys(array $arr, callable $callback): array
     {
@@ -401,6 +528,11 @@ class Arrays
         return $result;
     }
 
+    /**
+     * @param array<mixed> $arr
+     *
+     * @return array<mixed>
+     */
     public static function snakeCaseKeys(array $arr): array
     {
         return self::mapKeys($arr, [Text::class, 'snakeCase']);

@@ -13,8 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\serializer\exception;
 
-use Exception;
-
-class SerializeException extends Exception
+class SerializeException extends \Exception
 {
 }

@@ -21,8 +21,8 @@ class ExpressionClause implements CriteriaClauseInterface
     public function __construct(
         private readonly string $column,
         private readonly string $operator,
-        private readonly mixed $value)
-    {
+        private readonly mixed $value,
+    ) {
     }
 
     public function getColumn(): string

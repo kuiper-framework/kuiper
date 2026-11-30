@@ -13,12 +13,9 @@ declare(strict_types=1);
 
 namespace kuiper\serializer\normalizer;
 
-use Exception;
 use kuiper\reflection\ReflectionTypeInterface;
 use kuiper\serializer\exception\UnexpectedValueException;
 use kuiper\serializer\NormalizerInterface;
-use ReflectionClass;
-use Serializable;
 
 class ExceptionNormalizer implements NormalizerInterface
 {
@@ -28,18 +25,29 @@ class ExceptionNormalizer implements NormalizerInterface
     public function normalize(mixed $object): mixed
     {
         $exception = $object;
-        /** @var Exception $exception */
-        if ($exception instanceof Serializable) {
-            $data = $exception;
-        } else {
+
+        // 统一使用 JSON 格式序列化
+        if ($exception instanceof \Throwable) {
+            // 对于 Serializable 异常，提取关键信息
+            // 不输出 file/line：异常会随 RPC 响应下发，泄露服务器绝对路径
             $data = [
                 'class' => get_class($exception),
                 'message' => $exception->getMessage(),
                 'code' => $exception->getCode(),
             ];
+        } else {
+            // 非 Throwable 对象/其他类型，尽量提取可用信息
+            $data = [
+                'class' => is_object($exception) ? get_class($exception) : get_debug_type($exception),
+                'message' => is_object($exception) && method_exists($exception, 'getMessage') ? $exception->getMessage() : '',
+                'code' => is_object($exception) && method_exists($exception, 'getCode') ? $exception->getCode() : 0,
+            ];
         }
 
-        return base64_encode(serialize($data));
+        // 使用 base64 编码 JSON 字符串
+        $json = json_encode($data);
+
+        return base64_encode(false === $json ? '' : $json);
     }
 
     /**
@@ -50,35 +58,72 @@ class ExceptionNormalizer implements NormalizerInterface
         if (!is_string($data)) {
             throw new UnexpectedValueException('Bad exception data: '.json_encode($data));
         }
-        $serialized = base64_decode($data, true);
-        if (false === $serialized) {
-            throw new UnexpectedValueException('Bad exception data: '.json_encode($data));
-        }
-        $exception = unserialize($serialized, ['allowed_classes' => true]);
-        if (false === $exception) {
-            throw new UnexpectedValueException('Bad exception data: '.json_encode($data));
-        }
-        if ($exception instanceof Exception) {
-            return $exception;
-        }
-        if (is_array($exception)
-            && isset($exception['class'], $exception['message'], $exception['code'])
-            && class_exists($exception['class'])) {
-            $exceptionClass = $exception['class'];
-            $class = new ReflectionClass($exceptionClass);
-            $constructor = $class->getConstructor();
-            if (null !== $constructor && $class->isSubclassOf(Exception::class)) {
-                $params = $constructor->getParameters();
-                $paramNames = [];
-                foreach ($params as $param) {
-                    $paramNames[$param->getName()] = true;
-                }
-                if (isset($paramNames['message'], $paramNames['code'])) {
-                    return new $exceptionClass($exception['message'], (int) $exception['code']);
-                }
-            }
+
+        // 解码 base64 并解析 JSON
+        $decoded = base64_decode($data, true);
+        if (false === $decoded) {
+            throw new UnexpectedValueException('Failed to decode base64 data');
         }
 
-        throw new UnexpectedValueException('Bad exception data: '.json_encode($exception));
+        try {
+            $exceptionData = json_decode($decoded, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            throw new UnexpectedValueException('Invalid exception data format: '.$e->getMessage(), 0, $e);
+        }
+
+        if (!is_array($exceptionData)) {
+            throw new UnexpectedValueException('Invalid exception data format');
+        }
+
+        // 验证数据结构
+        if (!isset($exceptionData['class'])) {
+            throw new UnexpectedValueException('Missing class name in exception data');
+        }
+
+        $exceptionClass = $exceptionData['class'] ?? null;
+        if (!is_string($exceptionClass) || (!class_exists($exceptionClass) && !interface_exists($exceptionClass))) {
+            throw new UnexpectedValueException('Exception class "'.(is_string($exceptionClass) ? $exceptionClass : get_debug_type($exceptionClass)).'" does not exist');
+        }
+
+        // 如果就是目标异常类型，尝试重建异常
+        $targetClass = is_string($className) ? $className : \Exception::class;
+        if (is_a($exceptionClass, $targetClass, true)) {
+            return $this->reconstructException($exceptionData);
+        }
+
+        // 如果目标类型是 Exception 的父类，返回重建的异常
+        if (is_a($exceptionClass, \Exception::class, true)) {
+            return $this->reconstructException($exceptionData);
+        }
+
+        throw new UnexpectedValueException("Cannot convert $exceptionClass to $className");
+    }
+
+    /**
+     * 从数据重建异常对象.
+     *
+     * @param array<mixed> $data
+     */
+    private function reconstructException(array $data): \Exception
+    {
+        $className = $data['class'] ?? null;
+        if (!is_string($className)) {
+            throw new UnexpectedValueException('Exception class name must be a string');
+        }
+        $message = $data['message'] ?? '';
+        $code = $data['code'] ?? 0;
+
+        try {
+            // 尝试使用标准 Exception 构造函数创建异常实例
+            // Exception::__construct(string $message = "", int $code = 0, ?Throwable $previous = null)
+            $exception = new $className($message, $code);
+            if (!$exception instanceof \Exception) {
+                throw new UnexpectedValueException("Class '$className' is not an Exception");
+            }
+
+            return $exception;
+        } catch (\TypeError $e) {
+            throw new UnexpectedValueException("Failed to reconstruct exception $className: ".$e->getMessage());
+        }
     }
 }

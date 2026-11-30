@@ -22,7 +22,8 @@ interface DriverInterface
      *
      * @param string $key
      *
-     * @return array
+     * @return array<mixed>
+     * @return array<mixed>
      */
     public function getData(string $key): array;
 
@@ -56,7 +57,7 @@ interface DriverInterface
      *
      * @return bool
      */
-    public function clear(string $key = null): bool;
+    public function clear(?string $key = null): bool;
 
     /**
      * Remove any expired code from the cache. For some drivers this can just return true, as their underlying engines

@@ -1,27 +1,20 @@
 {
     "name": "kuiper/cache",
-    "license": "MIT",
+    "type": "library",
     "description": "cache component for swoole coroutine",
-    "keywords": [
-        "redis",
-        "cache"
-    ],
-    "minimum-stability": "dev",
-    "prefer-stable": true,
+    "license": "MIT",
     "authors": [
         {
             "name": "Ye Wenbin",
-            "email": "yewenbin@winwin-inc.com"
+            "email": "wenbinye@gmail.com"
         }
     ],
     "require": {
-        "php": ">=8.1",
-        "psr/simple-cache": "^1.0||^2.0||^3.0",
-        "symfony/cache": "^6.0"
-    }
-    ,
-    "require-dev": {
-        "roave/security-advisories": "dev-latest"
+        "php": "^8.1",
+        "kuiper/di": "^0.9",
+        "kuiper/helper": "^0.9",
+        "kuiper/otel": "^0.9",
+        "kuiper/swoole": "^0.9"
     },
     "autoload": {
         "psr-4": {
@@ -39,5 +32,9 @@
                 "kuiper\\cache\\CacheConfiguration"
             ]
         }
-    }
+    },
+    "keywords": [
+        "redis",
+        "cache"
+    ]
 }

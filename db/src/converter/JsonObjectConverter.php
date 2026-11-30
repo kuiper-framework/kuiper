@@ -35,6 +35,6 @@ class JsonObjectConverter implements AttributeConverterInterface
      */
     public function convertToEntityAttribute(mixed $dbData, ColumnInterface $column): mixed
     {
-        return $this->serializer->fromJson($dbData, $column->getType());
+        return is_string($dbData) ? $this->serializer->fromJson($dbData, $column->getType()) : null;
     }
 }

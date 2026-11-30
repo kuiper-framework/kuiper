@@ -15,32 +15,40 @@ namespace kuiper\resilience\core;
 
 use kuiper\resilience\circuitbreaker\SlideWindowType;
 
+/**
+ * 时间型滑动窗口指标：只保留最近 N 秒的调用.
+ */
 class SlidingTimeWindowMetrics implements Metrics
 {
     /**
-     * @var int
+     * 当前写入的分片下标.
      */
     private int $headIndex = 0;
 
     /**
-     * @var PartialAggregation[]
+     * 各个秒级分片的聚合.
+     *
+     * @var array<int, PartialAggregation>
      */
     private array $measurements;
 
     /**
-     * @var TotalAggregation
+     * 全窗口累计聚合.
      */
     private readonly TotalAggregation $totalAggregation;
 
     /**
-     * FixedSizeSlidingWindowMetrics constructor.
+     * @param string         $name                    指标名称
+     * @param int            $timeWindowSizeInSeconds 窗口大小（秒）
+     * @param Clock          $clock                   时钟
+     * @param CounterFactory $counterFactory          计数器工厂
      */
     public function __construct(
         string $name,
         private readonly int $timeWindowSizeInSeconds,
         private readonly Clock $clock,
-        CounterFactory $counterFactory)
-    {
+        CounterFactory $counterFactory,
+    ) {
         $epochSecond = $clock->getEpochSecond();
         foreach (range(0, $this->timeWindowSizeInSeconds - 1) as $i) {
             $prefix = $name.'_'.$i;

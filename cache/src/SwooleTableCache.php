@@ -13,14 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\cache;
 
-use DateInterval;
 use Psr\SimpleCache\CacheInterface;
-
-use function serialize;
-
 use Swoole\Table;
-
-use function unserialize;
 
 /**
  * A cache storage based on swoole table.
@@ -33,16 +27,43 @@ class SwooleTableCache implements CacheInterface
     private Table $table;
 
     /**
-     * @param int $ttl
-     * @param int $capacity number of entries to save
-     * @param int $size     size for the data
+     * @var int Original capacity for table recreation
      */
-    public function __construct(private readonly int $ttl = 60, int $capacity = 1024, int $size = 512)
+    private readonly int $capacity;
+
+    /**
+     * @var int Original data size for table recreation
+     */
+    private readonly int $dataSize;
+
+    /**
+     * @param int           $ttl
+     * @param int           $capacity       number of entries to save
+     * @param int           $size           size for the data
+     * @param bool|string[] $allowedClasses classes allowed during unserialize, default true (symfony/cache strategy)
+     */
+    public function __construct(
+        private readonly int $ttl = 60,
+        int $capacity = 1024,
+        int $size = 512,
+        private readonly bool|array $allowedClasses = true,
+    ) {
+        $this->capacity = $capacity;
+        $this->dataSize = $size;
+        $this->table = $this->createTable($capacity, $size);
+    }
+
+    /**
+     * Create a new Swoole Table with the specified configuration.
+     */
+    private function createTable(int $capacity, int $size): Table
     {
-        $this->table = new Table($capacity);
-        $this->table->column(self::KEY_DATA, Table::TYPE_STRING, $size);
-        $this->table->column(self::KEY_EXPIRES, Table::TYPE_INT, 4);
-        $this->table->create();
+        $table = new Table($capacity);
+        $table->column(self::KEY_DATA, Table::TYPE_STRING, $size);
+        $table->column(self::KEY_EXPIRES, Table::TYPE_INT, 4);
+        $table->create();
+
+        return $table;
     }
 
     /**
@@ -66,9 +87,11 @@ class SwooleTableCache implements CacheInterface
      */
     public function get(string $key, mixed $default = null): mixed
     {
+        /** @var array{data: mixed, expires: int}|false $result */
         $result = $this->table->get($key);
-        if ($result && time() < $result[self::KEY_EXPIRES]) {
-            return $this->unserialize($result[self::KEY_DATA]);
+        $data = $result[self::KEY_DATA] ?? null;
+        if ($result && is_string($data) && time() < $result[self::KEY_EXPIRES]) {
+            return $this->unserialize($data);
         }
 
         return $default;
@@ -77,11 +100,11 @@ class SwooleTableCache implements CacheInterface
     /**
      * {@inheritdoc}
      */
-    public function set(string $key, mixed $value, null|int|DateInterval $ttl = null): bool
+    public function set(string $key, mixed $value, int|\DateInterval|null $ttl = null): bool
     {
         $this->table->set($key, [
             self::KEY_DATA => $this->serialize($value),
-            self::KEY_EXPIRES => time() + ($ttl ?? $this->ttl),
+            self::KEY_EXPIRES => time() + $this->ttlSeconds($ttl),
         ]);
 
         return true;
@@ -89,12 +112,20 @@ class SwooleTableCache implements CacheInterface
 
     protected function serialize(mixed $value): string
     {
-        return serialize($value);
+        return \serialize($value);
     }
 
+    /**
+     * Unserialize data.
+     *
+     * 默认策略与 symfony/cache 一致：允许反序列化所有类。
+     * 如需更严格的安全策略，可传入 $allowedClasses 白名单或 false。
+     *
+     * @see https://www.php.net/manual/en/function.unserialize.php
+     */
     protected function unserialize(string $data): mixed
     {
-        return unserialize($data, ['allowed_classes' => true]);
+        return \unserialize($data, ['allowed_classes' => $this->allowedClasses]);
     }
 
     /**
@@ -112,11 +143,9 @@ class SwooleTableCache implements CacheInterface
      */
     public function clear(): bool
     {
-        $keys = [];
-        foreach ($this->table as $key => $row) {
-            $keys[] = $key;
-        }
-        $this->deleteMultiple($keys);
+        // 重建 Table 是最快的清空方式
+        // 性能: O(1) vs O(n) 的遍历删除方式
+        $this->table = $this->createTable($this->capacity, $this->dataSize);
 
         return true;
     }
@@ -136,10 +165,15 @@ class SwooleTableCache implements CacheInterface
 
     /**
      * {@inheritdoc}
+     *
+     * @param iterable<mixed> $values
      */
-    public function setMultiple(iterable $values, null|int|DateInterval $ttl = null): bool
+    public function setMultiple(iterable $values, int|\DateInterval|null $ttl = null): bool
     {
         foreach ($values as $key => $value) {
+            if (!is_string($key)) {
+                continue;
+            }
             $this->set($key, $value, $ttl);
         }
 
@@ -166,5 +200,14 @@ class SwooleTableCache implements CacheInterface
         $expire = $this->table->get($key, self::KEY_EXPIRES);
 
         return isset($expire) && time() < $expire;
+    }
+
+    private function ttlSeconds(\DateInterval|int|null $ttl): int
+    {
+        if ($ttl instanceof \DateInterval) {
+            return (new \DateTimeImmutable())->add($ttl)->getTimestamp() - time();
+        }
+
+        return $ttl ?? $this->ttl;
     }
 }

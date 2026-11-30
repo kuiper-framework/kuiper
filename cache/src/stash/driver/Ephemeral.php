@@ -15,6 +15,9 @@ namespace kuiper\cache\stash\driver;
 
 class Ephemeral extends AbstractDriver
 {
+    /**
+     * @var array<string, array{data: mixed, expiration: int}>
+     */
     private array $store = [];
 
     private int $maxItems = 256;
@@ -26,26 +29,55 @@ class Ephemeral extends AbstractDriver
 
     private bool $serialized = true;
 
+    /**
+     * @var bool|string[] 允许反序列化的类，默认 true 与 symfony/cache 策略一致
+     */
+    private bool|array $allowedClasses = true;
+
     private int $maxLifetime = 0;
 
     private float $fillRate = 0.6;
 
+    /**
+     * @param array<mixed> $options
+     */
     protected function setOptions(array $options = []): void
     {
         if (isset($options['maxItems'])) {
-            $this->maxItems = (int) $options['maxItems'];
+            $maxItems = $options['maxItems'];
+            $this->maxItems = is_numeric($maxItems) ? (int) $maxItems : $this->maxItems;
         }
         if (isset($options['serialized'])) {
             $this->serialized = (bool) $options['serialized'];
+        } elseif (isset($options['serialize'])) {
+            // CacheConfiguration 使用 serialize 作为配置键名
+            $this->serialized = (bool) $options['serialize'];
+        }
+        $allowedClasses = $options['allowed_classes'] ?? $options['allowedClasses'] ?? true;
+        if (is_array($allowedClasses)) {
+            // unserialize 需要类名列表，兼容 ['Foo' => true] 这种映射写法
+            $this->allowedClasses = array_values(array_filter(
+                array_is_list($allowedClasses) ? $allowedClasses : array_values($allowedClasses),
+                'is_string'
+            ));
+        } else {
+            $this->allowedClasses = true === $allowedClasses;
         }
         if (isset($options['fillRate'])) {
-            $this->fillRate = (float) $options['fillRate'];
+            $fillRate = $options['fillRate'];
+            $this->fillRate = is_scalar($fillRate) ? (float) $fillRate : $this->fillRate;
         }
         if (isset($options['maxLifetime'])) {
-            $this->maxLifetime = (int) $options['maxLifetime'];
+            $maxLifetime = $options['maxLifetime'];
+            $this->maxLifetime = is_scalar($maxLifetime) ? (int) $maxLifetime : $this->maxLifetime;
         }
         if (isset($options['timeFactory'])) {
-            $this->timeFactory = $options['timeFactory'];
+            $timeFactory = $options['timeFactory'];
+            if (is_callable($timeFactory)) {
+                $this->timeFactory = $timeFactory;
+            } else {
+                $this->timeFactory = 'time';
+            }
         } else {
             $this->timeFactory = 'time';
         }
@@ -57,8 +89,16 @@ class Ephemeral extends AbstractDriver
             return [];
         }
         $data = $this->store[$key];
-        if ($this->serialized && isset($data['data'])) {
-            $data['data'] = unserialize($data['data'], ['allow_classes' => true]);
+        if ($this->serialized && isset($data['data']) && is_string($data['data'])) {
+            // unserialize 内部可能因反序列化对象的 __wakeup 抛出异常（phpstan 无法推断），
+            // 通过 callable 间接调用以保留对这类异常的捕获
+            $unserialize = \Closure::fromCallable('unserialize');
+            try {
+                $data['data'] = $unserialize($data['data'], ['allowed_classes' => $this->allowedClasses]);
+            } catch (\Exception $e) {
+                // 反序列化失败，返回空数组
+                return [];
+            }
         }
         $now = $this->currentTime();
         if (isset($data['expiration']) && $data['expiration'] > $now) {
@@ -85,7 +125,7 @@ class Ephemeral extends AbstractDriver
         return true;
     }
 
-    public function clear(string $key = null): bool
+    public function clear(?string $key = null): bool
     {
         if (!isset($key)) {
             $this->store = [];
@@ -110,7 +150,7 @@ class Ephemeral extends AbstractDriver
         $count = count($this->store);
         $now = $this->currentTime();
         foreach ($this->store as $itemKey => $item) {
-            if ($item['expiration'] < $now) {
+            if ($item['expiration'] <= $now) {
                 unset($this->store[$itemKey]);
                 --$count;
             }

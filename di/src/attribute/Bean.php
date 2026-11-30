@@ -13,9 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\di\attribute;
 
-use Attribute;
-
-#[Attribute(Attribute::TARGET_METHOD)]
+#[\Attribute(\Attribute::TARGET_METHOD)]
 final class Bean
 {
     public function __construct(private readonly ?string $name = null)

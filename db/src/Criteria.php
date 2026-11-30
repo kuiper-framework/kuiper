@@ -15,7 +15,6 @@ declare(strict_types=1);
 
 namespace kuiper\db;
 
-use InvalidArgumentException;
 use kuiper\db\criteria\AndClause;
 use kuiper\db\criteria\CriteriaClauseInterface;
 use kuiper\db\criteria\CriteriaFilterInterface;
@@ -51,16 +50,28 @@ class Criteria
 
     private ?int $offset = null;
 
+    /**
+     * @var array<mixed>
+     */
     private array $orderBy = [];
 
+    /**
+     * @var array<mixed>
+     */
     private array $groupBy = [];
 
+    /**
+     * @var array<mixed>
+     */
     private array $bindValues = [];
 
     final private function __construct()
     {
     }
 
+    /**
+     * @param array<mixed> $conditions
+     */
     public static function create(array $conditions = []): self
     {
         $criteria = new static();
@@ -108,6 +119,9 @@ class Criteria
         return $this->merge(new ExpressionClause($column, $op, $value));
     }
 
+    /**
+     * @param mixed ...$bindValues
+     */
     public function expression(string $expression, ...$bindValues): self
     {
         return $this->merge(new RawClause($expression, $bindValues));
@@ -123,19 +137,25 @@ class Criteria
         return $this->where($column, $value, self::OPERATOR_NOT_LIKE);
     }
 
+    /**
+     * @param array<mixed> $value
+     */
     public function in(string $column, array $value): self
     {
         if (empty($value)) {
-            throw new InvalidArgumentException('value expected not empty');
+            throw new \InvalidArgumentException('value expected not empty');
         }
 
         return $this->where($column, $value, self::OPERATOR_IN);
     }
 
+    /**
+     * @param array<mixed> $value
+     */
     public function notIn(string $column, array $value): self
     {
         if (empty($value)) {
-            throw new InvalidArgumentException('value expected not empty');
+            throw new \InvalidArgumentException('value expected not empty');
         }
 
         return $this->where($column, $value, self::OPERATOR_NOT_IN);
@@ -157,8 +177,9 @@ class Criteria
 
     public function and(Criteria $criteria): self
     {
-        if (null !== $criteria->getClause()) {
-            $this->merge($criteria->getClause());
+        $clause = $criteria->getClause();
+        if (null !== $clause) {
+            $this->merge($clause);
         }
 
         return $this;
@@ -166,13 +187,19 @@ class Criteria
 
     public function not(Criteria $criteria): self
     {
-        if (null !== $criteria->clause) {
-            $this->merge(new NotClause($criteria->getClause()));
+        $clause = $criteria->getClause();
+        if (null !== $clause) {
+            $this->merge(new NotClause($clause));
         }
 
         return $this;
     }
 
+    /**
+     * @param array<mixed>                            $columns
+     * @param array<int|string, array<string, mixed>> $naturalIds
+     * @param array<int, string>                      $columns
+     */
     public function matches(array $naturalIds, array $columns): self
     {
         if (empty($naturalIds) || empty($columns)) {
@@ -185,10 +212,10 @@ class Criteria
             foreach ($naturalIds as $naturalId) {
                 $value = $naturalId[$column] ?? null;
                 if (!isset($value)) {
-                    throw new InvalidArgumentException("$column is required");
+                    throw new \InvalidArgumentException("$column is required");
                 }
                 if (!is_scalar($value)) {
-                    throw new InvalidArgumentException("Support only scalar type, $column is ".get_debug_type($value));
+                    throw new \InvalidArgumentException("Support only scalar type, $column is ".get_debug_type($value));
                 }
             }
         }
@@ -196,19 +223,27 @@ class Criteria
         return $this->matchesInternal($naturalIds, $columns);
     }
 
+    /**
+     * @param array<int|string, array<string, mixed>> $naturalIds
+     * @param array<int, string>                      $columns
+     */
     private function matchesInternal(array $naturalIds, array $columns): self
     {
         $groupCounts = [];
         foreach ($columns as $column) {
             $values = [];
             foreach ($naturalIds as $naturalId) {
-                $values[$naturalId[$column]] = true;
+                // 键值只用于统计去重个数，按 PHP 数组键转换规则归一化
+                $values[Arrays::toArrayKey($naturalId[$column])] = true;
             }
             $groupCounts[$column] = count($values);
         }
         asort($groupCounts);
         $columns = array_keys($groupCounts);
         $column = array_shift($columns);
+        if (null === $column) {
+            return $this;
+        }
         $match = self::create();
         foreach (Arrays::groupBy($naturalIds, $column) as $columnValue => $group) {
             // $columnValue type may change to int, should use original value
@@ -222,10 +257,15 @@ class Criteria
             } else {
                 $criteria->and(self::create()->matchesInternal($group, $columns));
             }
-            $match->merge($criteria->getClause(), false);
+            $subClause = $criteria->getClause();
+            if (null !== $subClause) {
+                $match->merge($subClause, false);
+            }
         }
 
-        return $this->merge($match->getClause());
+        $clause = $match->getClause();
+
+        return null !== $clause ? $this->merge($clause) : $this;
     }
 
     private function merge(CriteriaClauseInterface $clause, bool $and = true): self
@@ -250,6 +290,9 @@ class Criteria
         return $this;
     }
 
+    /**
+     * @param array<mixed> $columns
+     */
     public function groupBy(array $columns): self
     {
         $this->groupBy = $columns;
@@ -280,21 +323,33 @@ class Criteria
         return $this->offset;
     }
 
+    /**
+     * @return array<mixed>
+     */
     public function getOrderBy(): array
     {
         return $this->orderBy;
     }
 
+    /**
+     * @return array<mixed>
+     */
     public function getGroupBy(): array
     {
         return $this->groupBy;
     }
 
+    /**
+     * @return array<mixed>
+     */
     public function getBindValues(): array
     {
         return $this->bindValues;
     }
 
+    /**
+     * @return array<mixed>
+     */
     public function getQuery(): array
     {
         if (null === $this->clause) {
@@ -322,34 +377,46 @@ class Criteria
         return $copy;
     }
 
+    /**
+     * @param array<mixed> $columnAlias
+     */
     public function alias(array $columnAlias): self
     {
         $copy = clone $this;
 
         if (!empty($this->columns)) {
-            $copy->columns = array_map(static function (string $column) use ($columnAlias) {
-                return $columnAlias[$column] ?? $column;
-            }, $this->columns);
+            $aliased = [];
+            foreach ($this->columns as $column) {
+                if (!is_string($column)) {
+                    continue;
+                }
+                $alias = $columnAlias[$column] ?? $column;
+                $aliased[] = is_string($alias) ? $alias : $column;
+            }
+            $copy->columns = $aliased;
         }
 
         if (!empty($this->groupBy)) {
-            $copy->groupBy = array_map(static function (string $column) use ($columnAlias) {
-                return $columnAlias[$column] ?? $column;
+            $copy->groupBy = array_map(static function (mixed $column) use ($columnAlias): mixed {
+                return is_string($column) ? ($columnAlias[$column] ?? $column) : $column;
             }, $this->groupBy);
         }
 
         if (!empty($this->orderBy)) {
-            $copy->orderBy = array_map(static function (Sort $sort) use ($columnAlias): Sort {
-                return isset($columnAlias[$sort->getColumn()])
-                    ? Sort::of($columnAlias[$sort->getColumn()], $sort->getDirection())
-                    : $sort;
+            $copy->orderBy = array_map(static function (mixed $sort) use ($columnAlias): mixed {
+                if (!$sort instanceof Sort) {
+                    return $sort;
+                }
+                $alias = $columnAlias[$sort->getColumn()] ?? null;
+
+                return is_string($alias) ? Sort::of($alias, $sort->getDirection()) : $sort;
             }, $this->orderBy);
         }
 
         if (!empty($this->bindValues)) {
             $copy->bindValues = [];
             foreach ($this->bindValues as $name => $value) {
-                $copy->bindValues[$columnAlias[$name] ?? $name] = $value;
+                $copy->bindValues[Arrays::toArrayKey($columnAlias[$name] ?? $name)] = $value;
             }
         }
 
@@ -363,14 +430,20 @@ class Criteria
             $stmt->select(...$this->getColumns());
         }
         if (isset($this->limit)) {
-            $stmt->limit($this->getLimit());
+            $limit = $this->getLimit();
+            if (null !== $limit) {
+                $stmt->limit($limit);
+            }
             if (isset($this->offset)) {
-                $stmt->offset($this->getOffset());
+                $offset = $this->getOffset();
+                if (null !== $offset) {
+                    $stmt->offset($offset);
+                }
             }
         }
         if (!empty($this->orderBy)) {
-            $stmt->orderBy(array_map(static function (Sort $sort): string {
-                return (string) $sort;
+            $stmt->orderBy(array_map(static function (mixed $sort): string {
+                return $sort instanceof Sort ? (string) $sort : '';
             }, $this->getOrderBy()));
         }
         if (!empty($this->groupBy)) {
@@ -380,6 +453,9 @@ class Criteria
         return $stmt;
     }
 
+    /**
+     * @return array<mixed>
+     */
     private function buildQuery(CriteriaClauseInterface $clause): array
     {
         if ($clause instanceof LogicClause) {
@@ -389,7 +465,12 @@ class Criteria
             $stmtRight = array_shift($right);
             $bindValues = array_merge($left, $right);
             $op = $clause instanceof AndClause ? 'AND' : 'OR';
-            $stmt = sprintf('(%s) %s (%s)', $stmtLeft, $op, $stmtRight);
+            $stmt = sprintf(
+                '(%s) %s (%s)',
+                is_scalar($stmtLeft) ? (string) $stmtLeft : '',
+                $op,
+                is_scalar($stmtRight) ? (string) $stmtRight : ''
+            );
             array_unshift($bindValues, $stmt);
 
             return $bindValues;
@@ -398,12 +479,14 @@ class Criteria
             $column = $clause->getColumn();
             if (is_array($clause->getValue())) {
                 if (!in_array($clause->getOperator(), [self::OPERATOR_IN, self::OPERATOR_NOT_IN], true)) {
-                    throw new InvalidArgumentException($clause->getOperator().' does not support array value');
+                    throw new \InvalidArgumentException($clause->getOperator().' does not support array value');
                 }
-                $stmt = sprintf('%s %s (%s)',
+                $stmt = sprintf(
+                    '%s %s (%s)',
                     $column,
                     self::OPERATOR_NOT_IN === $clause->getOperator() ? self::OPERATOR_NOT_IN : self::OPERATOR_IN,
-                    implode(',', array_fill(0, count($clause->getValue()), '?')));
+                    implode(',', array_fill(0, count($clause->getValue()), '?'))
+                );
 
                 return array_merge([$stmt], $clause->getValue());
             }
@@ -415,12 +498,12 @@ class Criteria
         if ($clause instanceof NotClause) {
             $stmt = $this->buildQuery($clause->getClause());
 
-            return [sprintf('!(%s)', $stmt[0]), $stmt[1]];
+            return [sprintf('!(%s)', is_scalar($stmt[0]) ? (string) $stmt[0] : ''), $stmt[1]];
         }
         if ($clause instanceof RawClause) {
             return array_merge([$clause->getExpression()], $clause->getBindValues());
         }
-        throw new InvalidArgumentException('unknown conditions type '.get_class($clause));
+        throw new \InvalidArgumentException('unknown conditions type '.get_class($clause));
     }
 
     private function filterClause(CriteriaClauseInterface $clause, CriteriaFilterInterface|callable $callback): CriteriaClauseInterface
@@ -428,8 +511,10 @@ class Criteria
         if ($clause instanceof LogicClause) {
             $class = get_class($clause);
 
-            return new $class($this->filterClause($clause->getLeft(), $callback),
-                $this->filterClause($clause->getRight(), $callback));
+            return new $class(
+                $this->filterClause($clause->getLeft(), $callback),
+                $this->filterClause($clause->getRight(), $callback)
+            );
         }
 
         if ($clause instanceof ExpressionClause) {
@@ -441,7 +526,7 @@ class Criteria
             if ($ret instanceof CriteriaClauseInterface) {
                 return $ret;
             }
-            throw new InvalidArgumentException('invalid filter callback return value');
+            throw new \InvalidArgumentException('invalid filter callback return value');
         }
 
         if ($clause instanceof NotClause) {
@@ -451,6 +536,6 @@ class Criteria
         if ($clause instanceof RawClause) {
             return $clause;
         }
-        throw new InvalidArgumentException('unknown conditions type '.get_class($clause));
+        throw new \InvalidArgumentException('unknown conditions type '.get_class($clause));
     }
 }

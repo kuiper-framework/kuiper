@@ -1,28 +1,23 @@
 {
     "name": "kuiper/db",
-    "license": "MIT",
+    "type": "library",
     "description": "A PDO extension that provides lazy connections, auto reconnecting, and fluent query builder",
-    "keywords": [
-        "mysql",
-        "pdo"
-    ],
-    "minimum-stability": "dev",
-    "prefer-stable": true,
+    "license": "MIT",
     "authors": [
         {
             "name": "Ye Wenbin",
-            "email": "yewenbin@winwin-inc.com"
+            "email": "wenbinye@gmail.com"
         }
     ],
     "require": {
-        "php": ">=8.1",
-        "ext-pdo": "*",
-        "aura/sqlquery": "^2.0",
-        "webmozart/assert": "^1.0",
-        "kuiper/event": "^0.8",
-        "kuiper/helper": "^0.8",
-        "kuiper/logger": "^0.8",
-        "kuiper/reflection": "^0.8"
+        "php": "^8.1",
+        "kuiper/di": "^0.9",
+        "kuiper/event": "^0.9",
+        "kuiper/helper": "^0.9",
+        "kuiper/logger": "^0.9",
+        "kuiper/reflection": "^0.9",
+        "kuiper/serializer": "^0.9",
+        "kuiper/swoole": "^0.9"
     },
     "autoload": {
         "psr-4": {
@@ -40,5 +35,9 @@
                 "kuiper\\db\\DbConfiguration"
             ]
         }
-    }
+    },
+    "keywords": [
+        "mysql",
+        "pdo"
+    ]
 }

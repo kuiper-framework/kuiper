@@ -18,7 +18,7 @@ interface FlashInterface
     /**
      * Checks whether there are messages.
      */
-    public function has(string $type = null): bool;
+    public function has(?string $type = null): bool;
 
     /**
      * Shows a HTML error message.
@@ -52,6 +52,8 @@ interface FlashInterface
 
     /**
      * Gets all messages.
+     *
+     * @return array<mixed>
      */
     public function getMessages(): array;
 }

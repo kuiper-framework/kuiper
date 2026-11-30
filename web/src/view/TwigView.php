@@ -21,8 +21,8 @@ class TwigView implements ViewInterface
 {
     public function __construct(
         private readonly Environment $twig,
-        private readonly ?string $extension = '.html')
-    {
+        private readonly ?string $extension = '.html',
+    ) {
     }
 
     public function getTwig(): Environment
@@ -30,6 +30,9 @@ class TwigView implements ViewInterface
         return $this->twig;
     }
 
+    /**
+     * @param array<mixed> $context
+     */
     public function render(string $name, array $context = []): string
     {
         try {

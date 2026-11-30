@@ -13,8 +13,14 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\core;
 
+/**
+ * 可手动推进的假时钟，仅用于测试.
+ */
 class MockClock implements Clock
 {
+    /**
+     * 当前时间（毫秒）.
+     */
     private int $time;
 
     public function __construct()
@@ -46,6 +52,11 @@ class MockClock implements Clock
         $this->time += $millis;
     }
 
+    /**
+     * 推进时钟（等价于 sleep，但语义上更明确是"时间流逝"）.
+     *
+     * @param int $millis 毫秒数
+     */
     public function tick(int $millis): void
     {
         $this->time += $millis;

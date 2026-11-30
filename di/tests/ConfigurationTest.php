@@ -1,27 +1,27 @@
 <?php
 
-/*
- * This file is part of the Kuiper package.
- *
- * (c) Ye Wenbin <wenbinye@gmail.com>
- *
- * For the full copyright and license information, please view the LICENSE
- * file that was distributed with this source code.
- */
-
-declare(strict_types=1);
-
 namespace kuiper\di;
+
+use Composer\Autoload\ClassLoader;
+use kuiper\TestCase;
+use kuiper\helper\Config;
 
 use kuiper\di\fixtures\Bar;
 use kuiper\di\fixtures\BeanConfiguration;
-use PHPUnit\Framework\TestCase;
 
 class ConfigurationTest extends TestCase
 {
+    private function createBuilder(): ContainerBuilder
+    {
+        $classLoader = $this->createMock(ClassLoader::class);
+        $config = Config::create([]);
+
+        return new ContainerBuilder($classLoader, $config);
+    }
+
     public function testBeanConfiguration(): void
     {
-        $builder = new ContainerBuilder();
+        $builder = $this->createBuilder();
         $builder->addConfiguration(new BeanConfiguration());
         $container = $builder->build();
         $bar = $container->get(Bar::class);
@@ -32,8 +32,7 @@ class ConfigurationTest extends TestCase
 
     public function testInject(): void
     {
-        $builder = new ContainerBuilder();
-        $builder->useAttribute(true);
+        $builder = $this->createBuilder();
         $builder->addConfiguration(new BeanConfiguration());
         $container = $builder->build();
         $bar = $container->get('foo');

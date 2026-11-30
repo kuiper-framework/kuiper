@@ -1,0 +1,706 @@
+<?php
+
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+declare(strict_types=1);
+
+namespace kuiper\swoole\pool;
+
+use kuiper\logger\Logger;
+use kuiper\swoole\coroutine\Channel;
+use kuiper\swoole\coroutine\ChannelInterface;
+use kuiper\swoole\coroutine\Coroutine;
+use kuiper\swoole\coroutine\SplQueueChannel;
+use kuiper\swoole\exception\ConnectionException;
+use kuiper\swoole\exception\PoolClosedException;
+use kuiper\swoole\exception\PoolInitializationException;
+use kuiper\swoole\exception\PoolTimeoutException;
+use Psr\Log\LoggerAwareInterface;
+use Psr\Log\LoggerAwareTrait;
+
+class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, LoggerAwareInterface
+{
+    use LoggerAwareTrait;
+    use PoolStatisticsTrait;
+
+    protected const TAG = '['.__CLASS__.'] ';
+
+    /**
+     * @var callable|null
+     */
+    private $connectionFactory;
+
+    private readonly ChannelInterface $channel;
+
+    private int $nextConnectionId = 0;
+
+    /**
+     * Pool constructor.
+     */
+    public function __construct(
+        private readonly string $poolName,
+        callable $connectionFactory,
+        private readonly PoolConfig $poolConfig,
+    ) {
+        $this->connectionFactory = $connectionFactory;
+        // Use SplQueueChannel for non-coroutine environment, Channel for coroutine environment
+        if (Coroutine::isEnabled()) {
+            $this->channel = new Channel($this->poolConfig->getMaxConnections());
+        } else {
+            $this->channel = new SplQueueChannel();
+        }
+        $this->setLogger(Logger::nullLogger());
+
+        // Pre-create minimum connections
+        $this->initializeConnections();
+    }
+
+    protected function getChannel(): ChannelInterface
+    {
+        return $this->channel;
+    }
+
+    protected function getPoolConfig(): PoolConfig
+    {
+        return $this->poolConfig;
+    }
+
+    protected function getPoolName(): string
+    {
+        return $this->poolName;
+    }
+
+    /**
+     * @var PoolLifecycleListenerInterface[]
+     */
+    private array $lifecycleListeners = [];
+
+    public function close(): void
+    {
+        $connectionCount = count($this->getConnectionsArray());
+
+        // Close all active connections
+        foreach ($this->getConnectionsArray() as $connection) {
+            try {
+                $connection->close();
+                $this->cleanupConnection($connection);
+            } catch (\Exception $e) {
+                $this->logger?->warning(self::TAG.sprintf('Failed to close connection: %s', $e->getMessage()), [
+                    'pool' => $this->poolName,
+                    'connection_id' => $connection->getId(),
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        $this->clearConnections();
+        unset($this->connectionFactory);
+
+        $this->logger?->info(self::TAG.sprintf('Pool closed, released %d connections', $connectionCount));
+
+        // Notify lifecycle listeners
+        $this->notifyPoolClose();
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function take(): mixed
+    {
+        $this->ensurePoolOpen();
+        $this->checkConnectionLeak();
+
+        $connection = $this->getConnectionFromPool();
+        $connection = $this->validateAndRefreshConnection($connection);
+
+        return $this->deferReleaseConnection($connection);
+    }
+
+    /**
+     * Ensures the pool is open and ready to serve connections.
+     *
+     * @throws PoolClosedException
+     */
+    private function ensurePoolOpen(): void
+    {
+        if (!isset($this->connectionFactory)) {
+            throw new PoolClosedException();
+        }
+    }
+
+    /**
+     * Checks for potential connection leaks.
+     */
+    private function checkConnectionLeak(): void
+    {
+        $totalConnections = count($this->getConnectionsArray());
+        $leakThreshold = (int) ($this->poolConfig->getMaxConnections() * 1.5);
+
+        if ($totalConnections > $leakThreshold) {
+            $this->logger?->warning(self::TAG.'Potential connection leak detected', [
+                'pool' => $this->poolName,
+                'current_connections' => $totalConnections,
+                'max_connections' => $this->poolConfig->getMaxConnections(),
+                'active_connections' => $this->getActiveConnections(),
+                'idle_connections' => $this->getIdleConnections(),
+            ]);
+        }
+    }
+
+    /**
+     * Gets a connection from the pool (handles fast path and timeout).
+     */
+    private function getConnectionFromPool(): ConnectionInterface
+    {
+        // Fast path: if pool is empty and we can create new connection, do it immediately
+        if ($this->canCreateNewConnection()) {
+            return $this->createConnection();
+        }
+
+        // Pop from channel with timeout
+        return $this->popConnectionWithTimeout();
+    }
+
+    /**
+     * Checks if a new connection can be created.
+     */
+    private function canCreateNewConnection(): bool
+    {
+        return 0 === $this->channel->size()
+            && count($this->getConnectionsArray()) < $this->poolConfig->getMaxConnections();
+    }
+
+    /**
+     * Pops a connection from the channel with timeout.
+     *
+     * @throws PoolTimeoutException
+     */
+    private function popConnectionWithTimeout(): ConnectionInterface
+    {
+        $startTime = microtime(true);
+        $connection = $this->channel->pop($this->poolConfig->getWaitTimeout());
+
+        $waitTime = microtime(true) - $startTime;
+        $this->recordWaitTime($waitTime);
+
+        if (false === $connection) {
+            $this->logPoolTimeout();
+            throw new PoolTimeoutException($this, $this->poolConfig->getWaitTimeout());
+        }
+        if (!$connection instanceof ConnectionInterface) {
+            throw new PoolTimeoutException($this, $this->poolConfig->getWaitTimeout());
+        }
+
+        return $connection;
+    }
+
+    /**
+     * Logs connection pool timeout with detailed context.
+     */
+    private function logPoolTimeout(): void
+    {
+        $this->logger?->warning(self::TAG.'Connection pool timeout', [
+            'pool' => $this->poolName,
+            'max_connections' => $this->poolConfig->getMaxConnections(),
+            'active_connections' => $this->getActiveConnections(),
+            'idle_connections' => $this->getIdleConnections(),
+            'waiting_coroutines' => $this->getWaitingCoroutines(),
+            'wait_timeout' => $this->poolConfig->getWaitTimeout(),
+            'average_wait_time' => $this->getAverageWaitTime(),
+        ]);
+    }
+
+    /**
+     * Validates connection and refreshes if needed (handles aged and unhealthy connections).
+     */
+    private function validateAndRefreshConnection(ConnectionInterface $connection): ConnectionInterface
+    {
+        if ($this->shouldReplaceConnection($connection)) {
+            $connection = $this->replaceConnection($connection);
+        }
+
+        return $connection;
+    }
+
+    /**
+     * Determines if a connection should be replaced.
+     */
+    private function shouldReplaceConnection(ConnectionInterface $connection): bool
+    {
+        return $this->isConnectionAged($connection)
+            || $this->isConnectionUnhealthy($connection);
+    }
+
+    /**
+     * Checks if a connection is aged.
+     */
+    private function isConnectionAged(ConnectionInterface $connection): bool
+    {
+        return $this->poolConfig->getAgedTimeout() > 0
+            && $connection->getCreatedAt() + $this->poolConfig->getAgedTimeout() < time();
+    }
+
+    /**
+     * Checks if a connection is unhealthy.
+     */
+    private function isConnectionUnhealthy(ConnectionInterface $connection): bool
+    {
+        $healthCheck = $this->poolConfig->getHealthCheck();
+
+        return null !== $healthCheck
+            && !$healthCheck->isHealthy($connection->getResource());
+    }
+
+    /**
+     * Replaces an old or unhealthy connection with a new one.
+     */
+    private function replaceConnection(ConnectionInterface $oldConnection): ConnectionInterface
+    {
+        $reason = $this->isConnectionAged($oldConnection) ? 'aged' : 'unhealthy';
+
+        $this->logger?->info(self::TAG.sprintf(
+            'Replacing %s connection %s#%d',
+            $reason,
+            $this->poolName,
+            $oldConnection->getId()
+        ));
+
+        $oldConnection->close();
+        $newConnection = $this->createConnection($oldConnection->getId());
+
+        return $newConnection;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function release(mixed $connection): void
+    {
+        $coroutineId = $this->getCoroutineId();
+        $coroutineConnections = $this->getCoroutineConnectionsArray();
+        if (isset($coroutineConnections[$coroutineId])) {
+            foreach ($coroutineConnections[$coroutineId] as $i => $conn) {
+                if ($conn->getResource() === $connection) {
+                    unset($coroutineConnections[$coroutineId][$i]);
+                    $coroutineConnections[$coroutineId] = array_values($coroutineConnections[$coroutineId]);
+                    $this->setCoroutineConnectionsArray($coroutineConnections);
+                    $this->channel->push($conn);
+                    $this->notifyConnectionRelease($conn);
+
+                    return;
+                }
+            }
+        }
+    }
+
+    public function discard(mixed $connection): void
+    {
+        $coroutineId = $this->getCoroutineId();
+        $coroutineConnections = $this->getCoroutineConnectionsArray();
+        if (isset($coroutineConnections[$coroutineId])) {
+            foreach ($coroutineConnections[$coroutineId] as $i => $conn) {
+                if ($conn->getResource() === $connection) {
+                    unset($coroutineConnections[$coroutineId][$i]);
+                    $coroutineConnections[$coroutineId] = array_values($coroutineConnections[$coroutineId]);
+                    $this->setCoroutineConnectionsArray($coroutineConnections);
+                    $this->cleanupConnection($conn);
+                    $this->logger?->warning(self::TAG.'Connection discarded', [
+                        'pool' => $this->poolName,
+                        'connection_id' => $conn->getId(),
+                    ]);
+
+                    return;
+                }
+            }
+        }
+        // Connection not found in coroutine local list — try to find and close it
+        $this->logger?->warning(self::TAG.'Discarded connection not in coroutine list', [
+            'pool' => $this->poolName,
+        ]);
+    }
+
+    /**
+     * @return array<mixed>
+     */
+    public function getConnections(): array
+    {
+        $list = [];
+        foreach ($this->getConnectionsArray() as $conn) {
+            $list[] = $conn->getResource();
+        }
+
+        return $list;
+    }
+
+    private function deferReleaseConnection(ConnectionInterface $connection): mixed
+    {
+        $coroutineId = $this->getCoroutineId();
+        $coroutineConnections = $this->getCoroutineConnectionsArray();
+        if (!isset($coroutineConnections[$coroutineId])) {
+            Coroutine::defer(function () use ($coroutineId): void {
+                $coroutineConnections = $this->getCoroutineConnectionsArray();
+                if (!empty($coroutineConnections[$coroutineId])) {
+                    foreach ($coroutineConnections[$coroutineId] as $conn) {
+                        $this->channel->push($conn);
+                    }
+                }
+                unset($coroutineConnections[$coroutineId]);
+                $this->setCoroutineConnectionsArray($coroutineConnections);
+            });
+        }
+        $coroutineConnections[$coroutineId][] = $connection;
+        $this->setCoroutineConnectionsArray($coroutineConnections);
+
+        return $connection->getResource();
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function getName(): string
+    {
+        return $this->poolName;
+    }
+
+    private function createConnection(?int $id = null): Connection
+    {
+        $id ??= $this->getNextConnectionId();
+
+        try {
+            $resource = $this->createConnectionResource($id);
+            $connection = $this->buildConnection($id, $resource);
+            $this->warmupConnection($connection);
+
+            return $connection;
+        } catch (\Exception $e) {
+            $this->handleConnectionCreationFailure($id, $resource ?? null, $e);
+            throw ConnectionException::factoryFailed($this->poolName, $id, $e);
+        }
+    }
+
+    /**
+     * Calls the connection factory to create a resource.
+     *
+     * @return mixed the created resource
+     *
+     * @throws \RuntimeException if factory returns null
+     */
+    private function createConnectionResource(int $id): mixed
+    {
+        $this->logger?->debug(self::TAG.sprintf('Creating connection %s#%d', $this->poolName, $id));
+
+        $resource = null;
+        $factory = $this->connectionFactory;
+        if (null === $factory) {
+            throw new \RuntimeException('connection factory is not available');
+        }
+        $ret = \call_user_func_array($factory, [$id, &$resource]);
+
+        // @phpstan-ignore isset.variable
+        if (!isset($resource)) {
+            $resource = $ret;
+        }
+
+        $this->validateConnectionResource($resource);
+
+        return $resource;
+    }
+
+    /**
+     * Validates the connection resource.
+     *
+     * @param mixed $resource the resource to validate
+     *
+     * @throws \RuntimeException if resource is null
+     */
+    private function validateConnectionResource(mixed $resource): void
+    {
+        if (!isset($resource)) {
+            throw new \RuntimeException('Connection factory returned null resource');
+        }
+    }
+
+    /**
+     * Builds a connection object and records statistics.
+     */
+    private function buildConnection(int $id, mixed $resource): Connection
+    {
+        $connection = new Connection($id, $resource);
+
+        $this->recordConnectionCreate($connection);
+        $this->notifyConnectionCreate($connection);
+
+        $this->logger?->info(self::TAG.sprintf(
+            'Connection created %s#%d, total: %d',
+            $this->poolName,
+            $id,
+            count($this->getConnectionsArray())
+        ));
+
+        return $connection;
+    }
+
+    /**
+     * Warms up the connection if warmup is configured.
+     */
+    private function warmupConnection(Connection $connection): void
+    {
+        $warmup = $this->poolConfig->getWarmup();
+
+        if (null === $warmup) {
+            return;
+        }
+
+        try {
+            $warmup->warmup($connection->getResource());
+
+            $this->logger?->debug(self::TAG.sprintf(
+                'Connection warmed up %s#%d',
+                $this->poolName,
+                $connection->getId()
+            ));
+        } catch (\Exception $e) {
+            $this->logger?->warning(self::TAG.sprintf(
+                'Failed to warm up connection %s#%d: %s',
+                $this->poolName,
+                $connection->getId(),
+                $e->getMessage()
+            ), [
+                'pool' => $this->poolName,
+                'connection_id' => $connection->getId(),
+                'error' => $e->getMessage(),
+                'trace' => $e->getTraceAsString(),
+            ]);
+
+            // Warmup failure is not critical, log and continue
+        }
+    }
+
+    /**
+     * Handles connection creation failure by cleaning up resources.
+     *
+     * @param int        $id       the connection ID
+     * @param mixed      $resource the resource that was being created (may be null)
+     * @param \Exception $e        the exception that occurred
+     */
+    private function handleConnectionCreationFailure(int $id, mixed $resource, \Exception $e): void
+    {
+        if (!isset($resource) || !\is_object($resource)) {
+            return;
+        }
+
+        $this->cleanupFailedResource($resource, $id);
+    }
+
+    /**
+     * Cleans up a failed connection resource.
+     *
+     * @param object $resource the resource to cleanup
+     * @param int    $id       the connection ID
+     */
+    private function cleanupFailedResource(object $resource, int $id): void
+    {
+        if (!\method_exists($resource, 'close')) {
+            return;
+        }
+
+        try {
+            $resource->close();
+        } catch (\Exception $cleanupError) {
+            $this->logger?->warning(self::TAG.sprintf(
+                'Failed to cleanup resource after creation failure: %s',
+                $cleanupError->getMessage()
+            ), [
+                'pool' => $this->poolName,
+                'connection_id' => $id,
+                'error' => $cleanupError->getMessage(),
+            ]);
+        }
+    }
+
+    private function getNextConnectionId(): int
+    {
+        return ++$this->nextConnectionId;
+    }
+
+    /**
+     * Initialize the pool with minimum connections.
+     * This method is called in the constructor to pre-create connections.
+     */
+    private function initializeConnections(): void
+    {
+        $min = $this->poolConfig->getMinConnections();
+
+        if ($min <= 0) {
+            return;
+        }
+
+        $this->logger?->info(self::TAG.sprintf(
+            'Initializing pool %s with %d connections',
+            $this->poolName,
+            $min
+        ));
+
+        for ($i = 0; $i < $min; ++$i) {
+            try {
+                $connection = $this->createConnection();
+                $this->channel->push($connection);
+
+                $this->logger?->debug(self::TAG.sprintf(
+                    'Pre-created connection %s#%d',
+                    $this->poolName,
+                    $connection->getId()
+                ));
+            } catch (\Exception $e) {
+                $this->logger?->error(self::TAG.sprintf(
+                    'Failed to pre-create connection %s#%d: %s',
+                    $this->poolName,
+                    $i,
+                    $e->getMessage()
+                ), [
+                    'pool' => $this->poolName,
+                    'error' => $e->getMessage(),
+                    'trace' => $e->getTraceAsString(),
+                ]);
+
+                // Re-throw to prevent pool initialization with insufficient connections
+                throw new PoolInitializationException(sprintf('Failed to initialize pool "%s": %s', $this->poolName, $e->getMessage()), previous: $e);
+            }
+        }
+
+        $this->logger?->info(self::TAG.sprintf(
+            'Pool %s initialized with %d connections',
+            $this->poolName,
+            $min
+        ));
+
+        // Notify lifecycle listeners
+        $this->notifyPoolInitialize();
+    }
+
+    private function cleanupConnection(ConnectionInterface $connection): void
+    {
+        $id = $connection->getId();
+        $this->recordConnectionDestroy($connection);
+
+        $this->logger?->debug(self::TAG.'Connection cleaned up', [
+            'pool' => $this->poolName,
+            'connection_id' => $id,
+            'active_connections' => count($this->getConnectionsArray()),
+        ]);
+
+        // Notify lifecycle listeners
+        $this->notifyConnectionDestroy($connection);
+    }
+
+    private function getCoroutineId(): int
+    {
+        return Coroutine::isEnabled() ? Coroutine::getCoroutineId() : (int) getmypid();
+    }
+
+    /**
+     * Adds a lifecycle listener to the pool.
+     */
+    public function addLifecycleListener(PoolLifecycleListenerInterface $listener): void
+    {
+        $this->lifecycleListeners[] = $listener;
+    }
+
+    /**
+     * Removes all lifecycle listeners from the pool.
+     */
+    public function clearLifecycleListeners(): void
+    {
+        $this->lifecycleListeners = [];
+    }
+
+    /**
+     * Notifies listeners that the pool has been initialized.
+     */
+    private function notifyPoolInitialize(): void
+    {
+        $this->notifyListeners('onPoolInitialize', [$this]);
+    }
+
+    /**
+     * Notifies listeners that the pool is closing.
+     */
+    private function notifyPoolClose(): void
+    {
+        $this->notifyListeners('onPoolClose', [$this]);
+    }
+
+    /**
+     * Notifies listeners that a connection has been created.
+     */
+    private function notifyConnectionCreate(ConnectionInterface $connection): void
+    {
+        $this->notifyListeners('onConnectionCreate', [$connection]);
+    }
+
+    /**
+     * Notifies listeners that a connection is about to be released.
+     */
+    private function notifyConnectionRelease(ConnectionInterface $connection): void
+    {
+        $this->notifyListeners('onConnectionRelease', [$connection]);
+    }
+
+    /**
+     * Notifies listeners that a connection is about to be destroyed.
+     */
+    private function notifyConnectionDestroy(ConnectionInterface $connection): void
+    {
+        $this->notifyListeners('onConnectionDestroy', [$connection]);
+    }
+
+    /**
+     * Notifies all lifecycle listeners with error handling.
+     *
+     * @param string       $method the listener method to call
+     * @param array<mixed> $args   the arguments to pass to the listener method
+     */
+    private function notifyListeners(string $method, array $args = []): void
+    {
+        foreach ($this->lifecycleListeners as $listener) {
+            try {
+                $listener->$method(...$args);
+            } catch (\Exception $e) {
+                $this->logListenerError($method, $e, $args);
+            }
+        }
+    }
+
+    /**
+     * Logs lifecycle listener error with context.
+     *
+     * @param string       $method the method being called
+     * @param \Exception   $e      the exception that occurred
+     * @param array<mixed> $args   the arguments passed to the method
+     */
+    private function logListenerError(string $method, \Exception $e, array $args): void
+    {
+        $context = [
+            'pool' => $this->poolName,
+            'error' => $e->getMessage(),
+            'trace' => $e->getTraceAsString(),
+        ];
+
+        // Add connection_id if the first argument is a ConnectionInterface
+        if (!empty($args) && $args[0] instanceof ConnectionInterface) {
+            $context['connection_id'] = $args[0]->getId();
+        }
+
+        $this->logger?->error(
+            self::TAG.'Lifecycle listener error in '.$method,
+            $context
+        );
+    }
+}

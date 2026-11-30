@@ -20,8 +20,9 @@ class Auth implements AuthInterface
 {
     public function __construct(
         private readonly SessionInterface $session,
-        private readonly string $sessionKey = 'auth')
-    {
+        private readonly ?UserIdentityNormalizerInterface $normalizer = null,
+        private readonly string $sessionKey = 'auth',
+    ) {
     }
 
     public function getSessionKey(): string
@@ -35,7 +36,19 @@ class Auth implements AuthInterface
             throw new UnauthorizedException('Current user was not authorized');
         }
 
-        return $this->session->get($this->sessionKey);
+        $data = $this->session->get($this->sessionKey);
+
+        // 向后兼容：如果是对象直接返回
+        if ($data instanceof UserIdentity) {
+            return $data;
+        }
+
+        // 新方式：从数组反序列化
+        if (is_array($data)) {
+            return $this->denormalizeIdentity($data);
+        }
+
+        throw new UnauthorizedException('Invalid session data');
     }
 
     /**
@@ -45,7 +58,10 @@ class Auth implements AuthInterface
      */
     public function login(UserIdentity $identity): void
     {
-        $this->session->set($this->sessionKey, $identity);
+        // 防止会话固定攻击: 登录后重新生成 session ID
+        $this->session->regenerateId(true);
+        $data = $this->normalizeIdentity($identity);
+        $this->session->set($this->sessionKey, $data);
     }
 
     /**
@@ -74,5 +90,51 @@ class Auth implements AuthInterface
     public function isAuthorized(): bool
     {
         return $this->session->has($this->sessionKey);
+    }
+
+    /**
+     * 将 UserIdentity 序列化为数组用于会话存储.
+     *
+     * @return array<mixed>
+     */
+    private function normalizeIdentity(UserIdentity $identity): array
+    {
+        if (null !== $this->normalizer) {
+            return $this->normalizer->normalize($identity);
+        }
+
+        // 降级方案：使用反射
+        $data = get_object_vars($identity);
+        $data['_class'] = get_class($identity);
+
+        return $data;
+    }
+
+    /**
+     * 从数组反序列化为 UserIdentity 对象.
+     *
+     * @param array<mixed> $data
+     */
+    private function denormalizeIdentity(array $data): UserIdentity
+    {
+        $className = $data['_class'] ?? GenericUserIdentity::class;
+        unset($data['_class']);
+        if (!is_string($className)) {
+            throw new \InvalidArgumentException('User identity class name must be a string');
+        }
+
+        if (null !== $this->normalizer) {
+            return $this->normalizer->denormalize($data, $className);
+        }
+
+        // 降级方案：使用 GenericUserIdentity
+        if (GenericUserIdentity::class === $className) {
+            // 如果有 attributes 键，使用它；否则直接使用整个数组
+            $attributes = $data['attributes'] ?? $data;
+
+            return new GenericUserIdentity(is_array($attributes) ? $attributes : $data);
+        }
+
+        throw new \InvalidArgumentException(sprintf('UserIdentityNormalizer required for class "%s"', $className));
     }
 }

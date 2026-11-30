@@ -19,12 +19,15 @@ class PhpSessionFactory implements SessionFactoryInterface
 {
     private bool $autoStart;
 
+    /**
+     * @param array<mixed> $options
+     */
     public function __construct(array $options = [])
     {
-        if (isset($options['cookie_lifetime'])) {
-            ini_set('session.cookie_lifetime', $options['cookie_lifetime']);
+        if (isset($options['cookie_lifetime']) && is_scalar($options['cookie_lifetime'])) {
+            ini_set('session.cookie_lifetime', (string) $options['cookie_lifetime']);
         }
-        if (isset($options['cookie_name'])) {
+        if (isset($options['cookie_name']) && is_string($options['cookie_name'])) {
             ini_set('session.name', $options['cookie_name']);
         }
         $this->autoStart = (bool) ($options['auto_start'] ?? ini_get('session.auto_start'));

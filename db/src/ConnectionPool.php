@@ -33,7 +33,12 @@ class ConnectionPool implements ConnectionPoolInterface
             return $this->connections[$this->getCoroutineId()];
         }
 
-        return $this->connections[$this->getCoroutineId()] = $this->pool->take();
+        $connection = $this->pool->take();
+        if (!$connection instanceof ConnectionInterface) {
+            throw new \UnexpectedValueException('Pool returned invalid connection type: '.get_debug_type($connection));
+        }
+
+        return $this->connections[$this->getCoroutineId()] = $connection;
     }
 
     public function release(ConnectionInterface $connection): void

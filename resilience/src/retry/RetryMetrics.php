@@ -13,33 +13,38 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\retry;
 
+/**
+ * 重试统计指标.
+ *
+ * 四个象限分别表示：首次即成功、首次即失败（不重试）、重试后成功、重试后仍然失败。
+ */
 interface RetryMetrics
 {
     /**
-     * Returns the number of successful calls without a retry attempt.
+     * 返回没有发生重试就成功的调用次数.
      *
-     * @return int the number of successful calls without a retry attempt
+     * @return int 没有发生重试就成功的调用次数
      */
     public function getNumberOfSuccessfulCallsWithoutRetryAttempt(): int;
 
     /**
-     * Returns the number of failed calls without a retry attempt.
+     * 返回没有发生重试就失败的调用次数.
      *
-     * @return int the number of failed calls without a retry attempt
+     * @return int 没有发生重试就失败的调用次数
      */
     public function getNumberOfFailedCallsWithoutRetryAttempt(): int;
 
     /**
-     * Returns the number of successful calls after a retry attempt.
+     * 返回重试之后成功的调用次数.
      *
-     * @return int the number of successful calls after a retry attempt
+     * @return int 重试之后成功的调用次数
      */
     public function getNumberOfSuccessfulCallsWithRetryAttempt(): int;
 
     /**
-     * Returns the number of failed calls after all retry attempts.
+     * 返回重试之后依然失败的调用次数.
      *
-     * @return int the number of failed calls after all retry attempts
+     * @return int 重试之后依然失败的调用次数
      */
     public function getNumberOfFailedCallsWithRetryAttempt(): int;
 }

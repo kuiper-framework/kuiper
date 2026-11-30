@@ -13,9 +13,11 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\retry\exception;
 
-use Exception;
 use kuiper\resilience\core\ResilienceException;
 
-class MaxRetriesExceededException extends Exception implements ResilienceException
+/**
+ * 重试次数达到上限仍未成功时抛出.
+ */
+class MaxRetriesExceededException extends \Exception implements ResilienceException
 {
 }

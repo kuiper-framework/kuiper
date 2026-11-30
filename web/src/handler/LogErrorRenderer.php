@@ -15,17 +15,21 @@ namespace kuiper\web\handler;
 
 use Slim\Error\Renderers\PlainTextErrorRenderer;
 use Slim\Exception\HttpException;
-use Throwable;
 
 class LogErrorRenderer extends PlainTextErrorRenderer
 {
-    protected function getErrorTitle(Throwable $exception): string
+    protected function getErrorTitle(\Throwable $exception): string
     {
         if ($exception instanceof HttpException) {
             return $exception->getTitle().', uri='.$exception->getRequest()->getUri();
         }
 
-        return sprintf('%s: %s at %s:%d',
-            get_class($exception), $exception->getMessage(), $exception->getFile(), $exception->getLine());
+        return sprintf(
+            '%s: %s at %s:%d',
+            get_class($exception),
+            $exception->getMessage(),
+            $exception->getFile(),
+            $exception->getLine()
+        );
     }
 }

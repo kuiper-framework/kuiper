@@ -13,14 +13,39 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\servicediscovery\loadbalance;
 
+/**
+ * 随机选择候选.
+ *
+ * @template T
+ *
+ * @implements LoadBalanceInterface<T>
+ */
 class Random implements LoadBalanceInterface
 {
-    public function __construct(private readonly array $hosts)
+    /**
+     * @var list<T>
+     */
+    private readonly array $hosts;
+
+    /**
+     * @param list<T> $hosts
+     */
+    public function __construct(array $hosts)
     {
+        $this->hosts = array_values($hosts);
     }
 
+    /**
+     * {@inheritdoc}
+     *
+     * @return T|null
+     */
     public function select(): mixed
     {
-        return $this->hosts[array_rand($this->hosts)];
+        if ([] === $this->hosts) {
+            return null;
+        }
+
+        return $this->hosts[random_int(0, count($this->hosts) - 1)];
     }
 }

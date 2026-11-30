@@ -13,12 +13,15 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\retry;
 
+/**
+ * 重试器工厂.
+ */
 interface RetryFactory
 {
     /**
-     * @param string $name
+     * 根据名称创建（或者复用）一个重试器.
      *
-     * @return Retry
+     * @param string $name 重试器名称，同时作为配置的分段名
      */
     public function create(string $name): Retry;
 }
