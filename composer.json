@@ -51,21 +51,7 @@
         },
         {
             "type": "path",
-            "url": "jsonrpc",
-            "options": {
-                "symlink": true
-            }
-        },
-        {
-            "type": "path",
             "url": "logger",
-            "options": {
-                "symlink": true
-            }
-        },
-        {
-            "type": "path",
-            "url": "metrics",
             "options": {
                 "symlink": true
             }
@@ -100,13 +86,6 @@
         },
         {
             "type": "path",
-            "url": "rpc-registry",
-            "options": {
-                "symlink": true
-            }
-        },
-        {
-            "type": "path",
             "url": "serializer",
             "options": {
                 "symlink": true
@@ -115,20 +94,6 @@
         {
             "type": "path",
             "url": "swoole",
-            "options": {
-                "symlink": true
-            }
-        },
-        {
-            "type": "path",
-            "url": "tars",
-            "options": {
-                "symlink": true
-            }
-        },
-        {
-            "type": "path",
-            "url": "tracing-client",
             "options": {
                 "symlink": true
             }
@@ -175,16 +140,11 @@
             "kuiper\\helper\\": "helper/src/",
             "kuiper\\http\\client\\": "http-client/src/",
             "kuiper\\logger\\": "logger/src/",
-            "kuiper\\metrics\\": "metrics/src/",
             "kuiper\\reflection\\": "reflection/src/",
             "kuiper\\resilience\\": "resilience/src/",
             "kuiper\\rpc\\": "rpc/src/",
-            "kuiper\\rpc\\registry\\": "rpc-registry/src/",
-            "kuiper\\jsonrpc\\": "jsonrpc/src/",
             "kuiper\\serializer\\": "serializer/src/",
             "kuiper\\swoole\\": "swoole/src/",
-            "kuiper\\tars\\": "tars/src/",
-            "kuiper\\tracing\\": "tracing-client/src/",
             "kuiper\\web\\": "web/src/",
             "kuiper\\console\\": "console/src/",
             "kuiper\\otel\\": "otel/src/",
@@ -203,16 +163,11 @@
             "kuiper\\helper\\": "helper/tests/",
             "kuiper\\http\\client\\": "http-client/tests/",
             "kuiper\\logger\\": "logger/tests/",
-            "kuiper\\metrics\\": "metrics/tests/",
-            "kuiper\\jsonrpc\\": "jsonrpc/tests/",
             "kuiper\\reflection\\": "reflection/tests/",
             "kuiper\\resilience\\": "resilience/tests/",
-            "kuiper\\rpc\\registry\\": "rpc-registry/tests/",
             "kuiper\\rpc\\": "rpc/tests/",
             "kuiper\\swoole\\": "swoole/tests/",
             "kuiper\\serializer\\": "serializer/tests/",
-            "kuiper\\tars\\": "tars/tests/",
-            "kuiper\\tracing\\": "tracing-client/tests/",
             "kuiper\\web\\": "web/tests/",
             "kuiper\\console\\": "console/tests/",
             "kuiper\\otel\\": "otel/tests/",
@@ -274,14 +229,10 @@
         "symfony/serializer": "*",
         "nyholm/psr7": "*",
         "laminas/laminas-code": "^4.5",
-        "opentracing/opentracing": "^1.0",
-        "pear/net_dns2": "^1.5",
         "phpstan/extension-installer": "^1.0",
         "predis/predis": "^2.0",
         "roave/security-advisories": "dev-latest",
-        "slickdeals/statsd": "^3.1",
         "symfony/cache": "^6.0",
-        "symfony/validator": "^6.0",
         "vlucas/phpdotenv": "^5.0"
     },
     "scripts": {
@@ -309,25 +260,25 @@
         }
     },
     "extra": {
-        "configuration": [
-            "kuiper\\reflection\\ReflectionConfiguration",
-            "kuiper\\logger\\LoggerConfiguration",
-            "kuiper\\serializer\\SerializerConfiguration",
-            "kuiper\\event\\EventConfiguration",
-            "kuiper\\cache\\CacheConfiguration",
-            "kuiper\\db\\DbConfiguration",
-            "kuiper\\http\\client\\HttpClientConfiguration",
-            "kuiper\\web\\HttpMessageFactoryConfiguration",
-            "kuiper\\otel\\OtelConfiguration",
-            "kuiper\\web\\WebConfiguration",
-            "kuiper\\console\\ConsoleApplicationConfiguration",
-            "kuiper\\swoole\\PoolConfiguration",
-            "kuiper\\rpc\\RpcClientConfiguration",
-            "kuiper\\rpc\\RpcServerConfiguration",
-            "kuiper\\resilience\\ResilienceConfiguration",
-            "kuiper\\tracing\\TracingConfiguration",
-            "kuiper\\tars\\config\\TarsClientConfiguration"
-        ]
+        "kuiper": {
+            "configuration": [
+                "kuiper\\reflection\\ReflectionConfiguration",
+                "kuiper\\logger\\LoggerConfiguration",
+                "kuiper\\serializer\\SerializerConfiguration",
+                "kuiper\\event\\EventConfiguration",
+                "kuiper\\cache\\CacheConfiguration",
+                "kuiper\\db\\DbConfiguration",
+                "kuiper\\http\\client\\HttpClientConfiguration",
+                "kuiper\\web\\HttpMessageFactoryConfiguration",
+                "kuiper\\otel\\OtelConfiguration",
+                "kuiper\\web\\WebConfiguration",
+                "kuiper\\console\\ConsoleApplicationConfiguration",
+                "kuiper\\swoole\\PoolConfiguration",
+                "kuiper\\rpc\\RpcClientConfiguration",
+                "kuiper\\rpc\\RpcServerConfiguration",
+                "kuiper\\resilience\\ResilienceConfiguration"
+            ]
+        }
     },
     "suggest": {
         "aura/sqlquery": "使用 db 组件时需要",

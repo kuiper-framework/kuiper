@@ -20,11 +20,6 @@ parameters:
     excludePaths:
         - vendor/*
         - */vendor/*
-        - jsonrpc/*
-        - metrics/*
-        - tars/*
-        - tracing-client/*
-        - rpc-registry/*
         - swoole/demo/*
     treatPhpDocTypesAsCertain: false
     reportUnmatchedIgnoredErrors: false

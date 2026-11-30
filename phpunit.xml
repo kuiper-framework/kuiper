@@ -48,19 +48,14 @@
             <directory suffix=".php">event/src/</directory>
             <directory suffix=".php">helper/src/</directory>
             <directory suffix=".php">http-client/src/</directory>
-            <directory suffix=".php">jsonrpc/src/</directory>
             <directory suffix=".php">logger/src/</directory>
-            <directory suffix=".php">metrics/src/</directory>
             <directory suffix=".php">otel/src/</directory>
             <directory suffix=".php">reflection/src/</directory>
             <directory suffix=".php">resilience/src/</directory>
             <directory suffix=".php">rpc/src/</directory>
-            <directory suffix=".php">rpc-registry/src/</directory>
             <directory suffix=".php">runtime/src/</directory>
             <directory suffix=".php">serializer/src/</directory>
             <directory suffix=".php">swoole/src/</directory>
-            <directory suffix=".php">tars/src/</directory>
-            <directory suffix=".php">tracing-client/src/</directory>
             <directory suffix=".php">web/src/</directory>
             <directory suffix=".php">tests/</directory>
         </include>

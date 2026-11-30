@@ -11,7 +11,15 @@
 
 ## 未完成
 
-- [ ] #1: **适配 v0.8 遗留包到 v0.9 并纳入全量测试**（2026-11-30 Ye Wenbin 登记）：
+## 已完成
+
+- [x] #1: **适配 v0.8 遗留包到 v0.9 并纳入全量测试**（2026-11-30 Ye Wenbin 登记；2026-11-30，Ye Wenbin 执行）：
+  - 结论：确认 jsonrpc、tracing-client、metrics、rpc-registry、tars 五个包已废弃
+    （功能分别由 v0.9 的 rpc 包 codec、otel 包、rpc 包 service discovery 内化），
+    迁移的 16 个包对它们零引用，直接 `git rm` 删除并同步全部配置引用，
+    require-dev 一并清理只为废弃包存在的依赖（opentracing、net_dns2、statsd、
+    symfony/validator）；顺带修正根 composer.json 的 extra 结构
+    （此前 configuration 少了 kuiper 一层，会导致自动装配清单失效）
   - 现状（2026-11-30 迁移时统计）：`jsonrpc`、`tars`、`metrics`、`tracing-client`、
     `rpc-registry` 五个包仍是 v0.8 代码，与 v0.9 的 di / rpc / swoole API 不兼容，
     共引用约 289 个 v0.9 中不存在的类（jsonrpc 64、tars 140、metrics 30、
@@ -26,5 +34,3 @@
     标记 deprecated 并归档；适配完成后把各包 tests 重新加入 phpunit.xml
   - 待定：`tars` 包 113 个文件、含完整 TARS 协议栈，是否值得迁移还是交给
     独立的 `kuiper-framework/tars` 仓库维护
-
-## 已完成
