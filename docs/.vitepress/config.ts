@@ -149,6 +149,7 @@ export default withMermaid({
           items: [
             { text: '最佳实践', link: '/guide/best-practices' },
             { text: '故障排查', link: '/guide/troubleshooting' },
+            { text: '示例工程', link: '/guide/examples' },
           ]
         },
       ],
