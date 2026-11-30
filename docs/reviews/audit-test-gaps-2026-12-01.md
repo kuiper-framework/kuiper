@@ -2,7 +2,7 @@
 
 > 来源：为发布文档补齐能力级测试时，由测试用例实测暴露的 `src/` 行为问题。
 > **本次未修改任何 `src/` 代码**——这些是待决策项，不是已修复项。
-> 每条都附了可复现的证据；标注「实测」的均已由测试断言固定。
+> 每条都附了可复现的证据；标注「实测」的均已由测试断言固定。共 30 条（补测新增 527 个用例）。
 
 ## 一、db 包（6 条）
 
@@ -51,12 +51,20 @@
 | 26 | `runtime/src/AutoConfigurationLoader.php:62` | 用 `getenv()` 而非框架统一的 `kuiper\helper\env()` | 写在 `.env` 里的 `AUTO_CONFIGURATION_ENABLED=false`（只进 `$_ENV`/`$_SERVER`）**不生效**（`docs/reviews/audit-undocumented.md` 已记录） |
 | 27 | `runtime/src/AutoConfigurationLoader.php:73-83 / 249-254` | 缓存文件非原子写入且直接 `include` | 并发冷启动可能读到半截文件导致 Parse Error，无降级路径（同上 audit 已记录） |
 
-## 五、覆盖与建议优先级
+## 五、rpc / swoole（3 条）
+
+| # | 位置 | 问题 | 证据 |
+|---|---|---|---|
+| 28 | `rpc/src/transporter/SwooleTcpTransporter.php:42`、`SwooleCoroutineTcpTransporter.php:42` | **Swoole 6.x 上 `send()` 必然崩溃**：`new \Swoole\Coroutine\Socket($host, $port, $timeout)` 是 Swoole ≤5 的构造签名；Swoole ≥6（本机 6.2.3，composer 已依赖 `swoole/ide-helper: ^6.0`）改为 `__construct(int $domain, int $type, int $protocol)` + 显式 `connect()` | 实测 `send()` 100% 抛 `TypeError: Argument #1 ($domain) must be of type int, string given`，只有 `sendDirect()` 可用。附带：两个类除类名外**逐字节相同**（纯复制粘贴） |
+| 29 | `rpc/src/message/RpcRequest.php:77` | **`withAttribute()` 无法覆盖已有属性**：`$this->attributes + [$name => $value]` 用数组 union（左操作数键值优先），实测 `withAttribute('a', 2)` 在已有 `a=1` 时仍返回 1 | 与 `with*` 的不可变替换语义不符；影响 `NamespaceAsHost`（预置的 `rpc.host` 不会被替换）。现有调用方恰好都「先读后写」未触发线上问题 |
+| 30 | `swoole/src/pool/PoolStatisticsTrait.php:148` + `PrometheusMetricsExporter.php:49` | `waiting_coroutines` 键被注释掉，而导出器读 `$stats['waiting_coroutines'] ?? 0` → `connection_pool_waiting_coroutines` 指标恒为 0 | trait 内 `getWaitingCoroutines()` 本身也恒返 0（源码有注释，属半已知问题） |
+
+## 六、覆盖与建议优先级
 
 | 优先级 | 条目 | 理由 |
 |---|---|---|
-| **高** | #1（绑定值丢失）、#7（priority 方向）、#13（键碰撞） | 直接导致查询报错 / 执行顺序与文档相反 / 数据互相覆盖 |
-| **中** | #2、#3、#10、#14、#15、#16、#17、#20、#25、#26 | 功能或数据正确性受影响，但有绕行方式 |
-| **低** | #4–#6、#8、#9、#11、#12、#18、#19、#21–#24、#27 | 报错信息、可观测性、文档注释与死代码清理 |
+| **高** | #1（绑定值丢失）、#7（priority 方向）、#13（键碰撞）、#28（Swoole 6 上 TCP send 必崩） | 直接导致查询报错 / 执行顺序与文档相反 / 数据互相覆盖 / 传输器不可用 |
+| **中** | #2、#3、#10、#14、#15、#16、#17、#20、#25、#26、#29 | 功能或数据正确性受影响，但有绕行方式 |
+| **低** | #4–#6、#8、#9、#11、#12、#18、#19、#21–#24、#27、#30 | 报错信息、可观测性、文档注释与死代码清理 |
 
 其中 #19、#26、#27 已在 `docs/reviews/audit-undocumented.md` 有历史记录，属未闭环项。
