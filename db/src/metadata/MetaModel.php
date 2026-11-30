@@ -258,7 +258,7 @@ class MetaModel implements MetaModelInterface
     /**
      * {@inheritdoc}
      */
-    public function getUniqueKey(object $entity, string $joiner = "\0x1", bool $ignoreCase = true): string
+    public function getUniqueKey(object $entity, string $joiner = "\x01", bool $ignoreCase = true): string
     {
         $this->checkEntityMatch($entity);
         $values = $this->getUniqueKeyValues($entity, NaturalId::class);

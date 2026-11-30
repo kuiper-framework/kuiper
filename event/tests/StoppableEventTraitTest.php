@@ -21,8 +21,9 @@ use Psr\EventDispatcher\StoppableEventInterface;
 /**
  * StoppableEventTrait 提供 stopPropagation()/isPropagationStopped().
  *
- * 注意：Symfony 的分发器只对实现了 PSR-14 StoppableEventInterface 的事件
- * 才会真正中断后续监听器，仅使用本 trait 不会中断传播（见 report）.
+ * trait 无法自动实现 PSR-14 的 StoppableEventInterface，
+ * 但 kuiper 自己的分发器会识别事件上的 isPropagationStopped()，
+ * 因此仅使用本 trait 也能中断后续监听器.
  */
 class StoppableEventTraitTest extends TestCase
 {
@@ -58,15 +59,31 @@ class StoppableEventTraitTest extends TestCase
         $this->assertSame(['first'], $called);
     }
 
-    public function testTraitAloneDoesNotInterruptRemainingListeners(): void
+    public function testTraitAloneInterruptsRemainingListeners(): void
     {
-        // 当前实现：trait 只提供方法，不自动实现 PSR-14 StoppableEventInterface，
-        // 因此 Symfony 不会中断传播
+        // trait 无法自动实现 PSR-14 的 StoppableEventInterface，
+        // 但 kuiper 的分发器会识别事件上的 isPropagationStopped()
         $dispatcher = new EventDispatcher();
         $called = [];
         $dispatcher->addListener(PlainStoppableEvent::class, static function (PlainStoppableEvent $event) use (&$called): void {
             $called[] = 'first';
             $event->stopPropagation();
+        });
+        $dispatcher->addListener(PlainStoppableEvent::class, static function () use (&$called): void {
+            $called[] = 'second';
+        });
+
+        $dispatcher->dispatch(new PlainStoppableEvent());
+
+        $this->assertSame(['first'], $called);
+    }
+
+    public function testPropagationContinuesWhenStopPropagationIsNotCalled(): void
+    {
+        $dispatcher = new EventDispatcher();
+        $called = [];
+        $dispatcher->addListener(PlainStoppableEvent::class, static function () use (&$called): void {
+            $called[] = 'first';
         });
         $dispatcher->addListener(PlainStoppableEvent::class, static function () use (&$called): void {
             $called[] = 'second';

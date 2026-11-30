@@ -25,6 +25,7 @@ use kuiper\db\converter\AttributeConverterRegistry;
 use kuiper\db\converter\DateConverter;
 use kuiper\db\criteria\Sort;
 use kuiper\db\Criteria;
+use kuiper\db\metadata\MetaModel;
 use kuiper\db\metadata\MetaModelFactory;
 use kuiper\db\metadata\MetaModelInterface;
 use kuiper\db\metadata\NamingStrategy;
@@ -154,8 +155,19 @@ class MetaModelTest extends TestCase
         $user->code = 'C1';
         $user->alias = 'a';
 
-        // 实现里的默认分隔符是 "\0x1"（chr(0).'x1'），与 MetaModelInterface 声明的 "\x01" 不一致
-        $this->assertSame('c1'.chr(0).'x1a', $this->metaModel->getUniqueKey($user));
+        $this->assertSame("c1\x01a", $this->metaModel->getUniqueKey($user));
+    }
+
+    public function testGetUniqueKeyDefaultJoinerMatchesTheInterface(): void
+    {
+        $implementation = new \ReflectionMethod(MetaModel::class, 'getUniqueKey');
+        $contract = new \ReflectionMethod(MetaModelInterface::class, 'getUniqueKey');
+
+        $this->assertSame(
+            $contract->getParameters()[1]->getDefaultValue(),
+            $implementation->getParameters()[1]->getDefaultValue()
+        );
+        $this->assertSame("\x01", $implementation->getParameters()[1]->getDefaultValue());
     }
 
     public function testGetUniqueKeyKeepsCaseWhenIgnoreCaseIsDisabled(): void

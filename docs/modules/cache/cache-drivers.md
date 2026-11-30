@@ -424,8 +424,11 @@ RedisDriver 的键映射规则以源码 `RedisDriver::makeKeyString()` / `normal
 | 分布式支持 | 是 | 支持 Redis 集群 |
 | 容量限制 | 有 | 受 Redis 内存限制 |
 
-::: tip `clear()` 是无操作
-`RedisDriver::clear(null)` 与 `purge()` 只是返回 `true`，不会删除任何 Redis 键；`clear($key)` 也只删除精确匹配的键。需要整体清理时，请使用独立 DB/前缀并配合 Redis 的 `SCAN` + `DEL` 或 `FLUSHDB`。
+::: warning `clear(null)` 按 SCAN 清理本驱动命名空间
+`RedisDriver::clear(null)` 会按 `prefix + 32 位 hex` 的键形 SCAN 并删除本驱动的数据键与
+`:pathdb::` 索引键，并重置本地分组索引缓存；其它前缀或非 md5 形态的键不受影响。
+**共享 Redis 时请务必配置 namespace**（prefix 为空时任意 32 位 hex 键都在本驱动的
+清理范围内）。`purge()` 仍是空操作；`clear($key)` 只删除精确匹配的键。
 :::
 
 ## Composite

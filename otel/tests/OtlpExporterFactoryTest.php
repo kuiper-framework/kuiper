@@ -50,14 +50,33 @@ class OtlpExporterFactoryTest extends TestCase
     }
 
     /**
-     * 已知行为：endpoint 显式带路径时不再补全，metrics 也会沿用同一个路径.
+     * endpoint 显式带信号路径时，按信号替换末段：metrics 不能复用 traces 的地址.
      */
-    public function testExplicitPathIsKeptAsIs(): void
+    public function testExplicitSignalPathIsReplacedPerSignal(): void
     {
         $factory = $this->createFactory('http://127.0.0.1:4318/v1/traces');
 
         $this->assertSame('http://127.0.0.1:4318/v1/traces', $this->resolve($factory, Signals::TRACE));
-        $this->assertSame('http://127.0.0.1:4318/v1/traces', $this->resolve($factory, Signals::METRICS));
+        $this->assertSame('http://127.0.0.1:4318/v1/metrics', $this->resolve($factory, Signals::METRICS));
+    }
+
+    public function testExplicitMetricsPathIsReplacedPerSignal(): void
+    {
+        $factory = $this->createFactory('http://127.0.0.1:4318/v1/metrics');
+
+        $this->assertSame('http://127.0.0.1:4318/v1/metrics', $this->resolve($factory, Signals::METRICS));
+        $this->assertSame('http://127.0.0.1:4318/v1/traces', $this->resolve($factory, Signals::TRACE));
+    }
+
+    /**
+     * 用户自定义的路径（不是信号路径）原样使用，两个信号共用.
+     */
+    public function testCustomPathIsKeptAsIs(): void
+    {
+        $factory = $this->createFactory('http://127.0.0.1:4318/otlp');
+
+        $this->assertSame('http://127.0.0.1:4318/otlp', $this->resolve($factory, Signals::TRACE));
+        $this->assertSame('http://127.0.0.1:4318/otlp', $this->resolve($factory, Signals::METRICS));
     }
 
     public function testUnsupportedSignalThrows(): void

@@ -96,6 +96,10 @@ class Cluster implements ClusterInterface, EventDispatcherAwareInterface
      */
     public function getTableStrategy(string $table): StrategyInterface
     {
+        if (!isset($this->tables[$table])) {
+            throw new \InvalidArgumentException("Table '{$table}' strategy was not configured, call setTableStrategy first");
+        }
+
         return $this->tables[$table];
     }
 

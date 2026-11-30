@@ -72,6 +72,10 @@ class MetaModelCriteriaFilter implements CriteriaFilterInterface
         }
 
         $column = current($columns);
+        if (false === $column) {
+            throw new \InvalidArgumentException('Column not found');
+        }
+
         $value = $clause->getValue();
         if ($clause->isInClause()) {
             $value = is_array($value)
@@ -84,10 +88,6 @@ class MetaModelCriteriaFilter implements CriteriaFilterInterface
         } elseif (!$clause->isLikeClause()) {
             $columnValues = $property->getColumnValues($value);
             $value = current($columnValues);
-        }
-
-        if (false === $column) {
-            throw new \InvalidArgumentException('Column not found');
         }
 
         return new ExpressionClause($column->getName(), $clause->getOperator(), $value);

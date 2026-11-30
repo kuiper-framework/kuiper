@@ -16,7 +16,7 @@ namespace kuiper\cache\support;
 /**
  * 不依赖真实 Redis 服务的 \Redis 替身.
  *
- * RedisDriver 只用到 get / setex / del / incr 四个命令，这里用内存数组实现，
+ * RedisDriver 只用到 get / setex / del / incr / scan 五个命令，这里用内存数组实现，
  * 并记录每次调用的参数，便于断言「键映射」「TTL」「group 索引自增」等行为。
  */
 final class FakeRedis extends \Redis
@@ -60,10 +60,17 @@ final class FakeRedis extends \Redis
 
     public function del(array|string $key, string ...$other_keys): \Redis|int|false
     {
-        $this->calls[] = ['method' => 'del', 'key' => $key];
-        unset($this->store[$key]);
+        $keys = array_merge(is_array($key) ? $key : [$key], $other_keys);
+        $this->calls[] = ['method' => 'del', 'key' => $key, 'keys' => $keys];
+        $deleted = 0;
+        foreach ($keys as $oneKey) {
+            if (array_key_exists($oneKey, $this->store)) {
+                unset($this->store[$oneKey]);
+                ++$deleted;
+            }
+        }
 
-        return 1;
+        return $deleted;
     }
 
     public function incr(string $key, int $by = 1): \Redis|int|false
@@ -73,6 +80,27 @@ final class FakeRedis extends \Redis
         $this->store[$key] = $current + $by;
 
         return $current + $by;
+    }
+
+    /**
+     * 模拟 SCAN：支持形如 "前缀*" 的 MATCH 模式，一次返回全部命中键，
+     * 游标置 0 表示迭代完成（与真实 SCAN 的循环语义兼容）.
+     *
+     * @param string|int|null $iterator
+     */
+    public function scan(&$iterator, $pattern = null, $count = 0, $type = null): array|false
+    {
+        $this->calls[] = ['method' => 'scan', 'pattern' => $pattern, 'count' => $count];
+        $keys = [];
+        foreach (array_keys($this->store) as $key) {
+            if (null === $pattern || $this->matchGlob((string) $pattern, $key)) {
+                $keys[] = $key;
+            }
+        }
+        sort($keys);
+        $iterator = 0;
+
+        return $keys;
     }
 
     /**
@@ -103,5 +131,46 @@ final class FakeRedis extends \Redis
     public function storedKeys(): array
     {
         return array_keys($this->store);
+    }
+
+    /**
+     * 简化版 glob 匹配：支持 '*'（任意长度）、'?'（单字符）和 '[0-9a-f]' 字符类，
+     * 与 Redis 的 MATCH 语义兼容（反斜杠转义）.
+     */
+    private function matchGlob(string $pattern, string $key): bool
+    {
+        $regex = '';
+        $length = strlen($pattern);
+        for ($i = 0; $i < $length; ++$i) {
+            $char = $pattern[$i];
+            if ('\\' === $char && $i + 1 < $length) {
+                $regex .= preg_quote($pattern[++$i], '#');
+
+                continue;
+            }
+            if ('*' === $char) {
+                $regex .= '.*';
+
+                continue;
+            }
+            if ('?' === $char) {
+                $regex .= '.';
+
+                continue;
+            }
+            if ('[' === $char) {
+                $end = strpos($pattern, ']', $i);
+                if (false !== $end) {
+                    $class = substr($pattern, $i, $end - $i + 1);
+                    $regex .= str_starts_with($class, '[^') ? $class : '['.substr($class, 1);
+                    $i = $end;
+
+                    continue;
+                }
+            }
+            $regex .= preg_quote($char, '#');
+        }
+
+        return 1 === preg_match('/\A'.$regex.'\z/', $key);
     }
 }

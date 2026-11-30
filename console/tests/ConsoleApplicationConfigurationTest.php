@@ -17,6 +17,7 @@ use kuiper\console\ConsoleApplicationConfiguration;
 use kuiper\console\fixtures\HelloCommand;
 use kuiper\console\fixtures\LegacyQueryCommand;
 use kuiper\console\fixtures\NamelessCommand;
+use kuiper\console\fixtures\NamelessCommandWithAsCommand;
 use kuiper\di\ComponentCollection;
 use kuiper\di\ComponentScanner;
 use kuiper\helper\Config;
@@ -111,18 +112,18 @@ class ConsoleApplicationConfigurationTest extends TestCase
     public function testConfigCommandKeyMustMatchTheCommandOwnName(): void
     {
         // Symfony 的 Application::addCommand() 按命令自身的名字登记，
-        // 配置里的键与命令自身名字不一致时取不到命令
-        $console = $this->consoleApplication([
+        // 配置里的键与命令自身名字不一致时取不到命令，
+        // 所以在装配阶段就明确报错，而不是等到运行时才抛 CommandNotFoundException
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('application.commands key "app:other" does not match the name "app:config"');
+
+        $this->consoleApplication([
             'application' => [
                 'commands' => [
                     'app:other' => ConfigCommand::class,
                 ],
             ],
         ]);
-
-        $this->expectException(\Symfony\Component\Console\Exception\CommandNotFoundException::class);
-
-        $console->get('app:other');
     }
 
     public function testAsCommandComponentOverridesConfigCommandWithTheSameName(): void
@@ -188,21 +189,33 @@ class ConsoleApplicationConfigurationTest extends TestCase
         $this->assertStringContainsString('hello', $output->fetch());
     }
 
-    public function testLegacyCommandWithoutNameFailsWithInvalidCommandName(): void
+    public function testLegacyCommandWithoutNameIsRejectedWithItsClassName(): void
     {
-        // 已知缺陷：#[Command] 不带名字时 setName('') 抛出的异常里没有类名信息
+        // #[Command] 不带名字时明确报错，异常信息里带上类名，方便定位是哪个命令
         $collection = ComponentCollection::getInstance();
         $collection->register(new \kuiper\di\Component(
             new \kuiper\di\attribute\Command(),
             $this->classMetadata(NamelessCommand::class)
         ));
 
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Command '.NamelessCommand::class.' has no name');
+
+        $this->consoleApplication();
+    }
+
+    public function testLegacyCommandWithoutNameButWithAsCommandUsesTheAsCommandName(): void
+    {
+        // 类上有 #[AsCommand] 时命令名以它为准
+        $collection = ComponentCollection::getInstance();
+        $collection->register(new \kuiper\di\Component(
+            new \kuiper\di\attribute\Command(),
+            $this->classMetadata(NamelessCommandWithAsCommand::class)
+        ));
+
         $console = $this->consoleApplication();
 
-        $this->expectException(\Symfony\Component\Console\Exception\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Command name "" is invalid');
-
-        $console->get('');
+        $this->assertTrue($console->has('app:nameless'));
     }
 
     /**
@@ -236,6 +249,7 @@ class ConsoleApplicationConfigurationTest extends TestCase
             LegacyQueryCommand::class => new LegacyQueryCommand(),
             ConfigCommand::class => new ConfigCommand(),
             NamelessCommand::class => new NamelessCommand(),
+            NamelessCommandWithAsCommand::class => new NamelessCommandWithAsCommand(),
         ]);
     }
 

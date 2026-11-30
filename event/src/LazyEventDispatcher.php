@@ -31,9 +31,19 @@ final class LazyEventDispatcher implements EventDispatcherInterface
     ) {
     }
 
-    public function dispatch(object $event): object
+    /**
+     * 分发事件.
+     *
+     * @param string|null $eventName 事件名，null 时使用事件的类名
+     */
+    public function dispatch(object $event, ?string $eventName = null): object
     {
         $this->initialize();
+
+        // 只有 kuiper 自己的分发器支持自定义事件名，PSR-14 的接口没有这个参数
+        if (null !== $eventName && $this->delegate instanceof EventDispatcher) {
+            return $this->delegate->dispatch($event, $eventName);
+        }
 
         return $this->delegate->dispatch($event);
     }

@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\cache\stash\driver;
 
 use kuiper\cache\ArrayCache;
+use kuiper\cache\stash\InvalidArgumentException;
 use Redis;
 
 class RedisDriver extends AbstractDriver
@@ -55,6 +56,7 @@ class RedisDriver extends AbstractDriver
 
     public function getData(string $key): array
     {
+        $this->assertValidKey($key);
         $data = $this->redis->get($this->makeKeyString($key));
         if (!is_string($data)) {
             return [];
@@ -72,13 +74,19 @@ class RedisDriver extends AbstractDriver
 
     public function storeData(string $key, mixed $data, int $expiration): bool
     {
+        $this->assertValidKey($key);
         try {
             $store = serialize(['data' => $data, 'expiration' => $expiration]);
             $ttl = $expiration - time();
 
-            // Prevent us from even passing a negative ttl'd item to redis,
-            // since it will just round up to zero and cache forever.
             if ($ttl < 1) {
+                // 条目的过期时间已经过去（例如 expiresAfter(0)、expiresAt(过去的时间)）：
+                // Redis 不接受 <=0 的 TTL（会被当成永久键），且条目必须立即失效。
+                // 这里删除同键上可能残留的旧值，避免旧值继续可读（陈旧命中），
+                // 然后返回 true —— 池中状态已与「条目已过期」的语义一致，
+                // 也满足 PSR-16 set(ttl=0) 必须返回 true 的约定。
+                $this->redis->del($this->makeKeyString($key));
+
                 return true;
             }
 
@@ -92,9 +100,10 @@ class RedisDriver extends AbstractDriver
     public function clear(?string $key = null): bool
     {
         if (is_null($key)) {
-            return true;
+            return $this->clearAll();
         }
 
+        $this->assertValidKey($key);
         $redis = $this->redis;
         $keyReal = $this->makeKeyString($key);
         $redis->del($keyReal); // remove direct item.
@@ -113,34 +122,85 @@ class RedisDriver extends AbstractDriver
     }
 
     /**
-     * 生成层级化的 Redis 键。
+     * 清空整个缓存池（PSR-6 的 clear() 语义）.
      *
-     * 设计说明：
-     * 1. 层级化存储：使用 ::: 分隔层级（例如：cache:::name:::sub）
-     * 2. 索引机制：每个层级都有对应的索引键（:pathdb::cache:::name）
-     * 3. MD5 哈希：最终的键名使用 MD5 避免冲突和键名过长
-     * 4. 一级 key 优化：对于一级 key（无 / 分隔）直接 MD5，不创建索引
+     * 数据键被 md5 化，无法反推原始键名，因此按本驱动写出的键形态扫描清理：
+     * 本驱动写出的所有 Redis 键都是 prefix + 32 位十六进制（md5 输出），
+     * 既包括数据键，也包括分组索引键（:pathdb::），一并删除即可整体失效。
      *
-     * 为什么一级 key 不做索引？
-     * - 一级 key 不需要支持级联删除（delete(key/sub)）
-     * - 减少内存占用（无需存储额外的索引键）
-     * - 提高性能（减少一次 Redis 查询）
+     * 注意：prefix 为空（未配置 namespace）时，任何 32 位十六进制的键都属于本驱动，
+     * 若 Redis 同时承载其它业务请务必配置 namespace 前缀隔离，避免误删。
+     */
+    private function clearAll(): bool
+    {
+        $pattern = addcslashes($this->prefix, '*?[]\\').'*';
+        $iterator = null;
+        do {
+            $keys = $this->redis->scan($iterator, $pattern, 1000);
+            if (false === $keys) {
+                break;
+            }
+            foreach ($keys as $key) {
+                if (!is_string($key)) {
+                    continue;
+                }
+                if ($this->isDriverKey($key)) {
+                    $this->redis->del($key);
+                }
+            }
+        } while (0 !== (int) $iterator);
+        // 分组索引键已被删除，本地索引缓存不能复用旧版本号
+        $this->keyCache->clear();
+
+        return true;
+    }
+
+    private function isDriverKey(string $key): bool
+    {
+        if (!str_starts_with($key, $this->prefix)) {
+            return false;
+        }
+
+        return 1 === preg_match('/\A[0-9a-f]{32}\z/', substr($key, strlen($this->prefix)));
+    }
+
+    /**
+     * PSR-6 要求非法键必须抛出 InvalidArgumentException；这里拒绝空键
+     * （以及只含分隔符、没有任何有效分段的键），避免它们被 md5 成同一个键.
      *
-     * 级联删除机制：
-     * - 当删除 'path/to/key' 时，会递增 ':pathdb::cache:::path' 的索引值
-     * - 所有以 'path/' 开头的子键会自动失效（索引不匹配）
-     * - 这是一种轻量级的级联删除实现
+     * @throws InvalidArgumentException 键为空或不含任何有效分段时抛出
+     */
+    private function assertValidKey(string $key): void
+    {
+        if ([] === self::normalizeKeys($key)) {
+            throw new InvalidArgumentException(sprintf('Cache key "%s" is invalid: the key must contain at least one non-empty segment.', $key));
+        }
+    }
+
+    /**
+     * 生成 Redis 键名.
+     *
+     * 键名规则（prefix 为空时省略）：
+     *
+     * 1. 普通键（不以 "group." 开头）：prefix . md5(各分段 md5 用 '_' 拼接)。
+     *    每段都参与计算；单段键的拼接结果就是该段本身，键名与历史版本一致。
+     *    普通键不写入索引键，也不支持级联失效。
+     *
+     * 2. 分组键（以 "group." 开头）：层级化键名，每层追加
+     *    md5 的段名和该层的索引版本：'cache:::<段1>_<索引1>:::<段2>_<索引2>:::…'。
+     *    索引版本取自索引键 prefix . md5(':pathdb::cache:::' . <已处理层级>)，
+     *    clear() 递增索引版本即可让整组子键一次性失效（级联失效）。
      *
      * @param string $key  原始键名（例如：'path/to/key'）
      * @param bool   $path 是否返回路径键（用于索引），默认返回数据键
      *
      * @return string 最终的 Redis 键
      *
-     * 示例：
-     * - makeKeyString('simple') → prefix . md5(md5('simple'))
-     * - makeKeyString('path/to/key') → prefix . md5(md5('path')_md5('to')_md5('key'))
-     * - makeKeyString('group.path/to/key') → md5('cache:::path_1:::to_2:::key_3')
-     * - makeKeyString('group.path/to/key', true) → md5(':pathdb::cache:::path')
+     * 示例（prefix 为空时省略 prefix）：
+     * - makeKeyString('simple')         → prefix . md5(md5('simple'))
+     * - makeKeyString('path/to/key')    → prefix . md5(md5('path')_md5('to')_md5('key'))
+     * - makeKeyString('group.foo')      → prefix . md5('cache:::' . md5('group.foo') . '_:::')
+     * - makeKeyString('group.foo', true) → prefix . md5(':pathdb::cache:::' . md5('group.foo'))
      */
     protected function makeKeyString(string $key, bool $path = false): string
     {

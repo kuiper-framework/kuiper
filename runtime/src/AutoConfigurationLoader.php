@@ -15,6 +15,8 @@ namespace kuiper\runtime;
 
 use kuiper\helper\ComposerJson;
 
+use function kuiper\helper\env;
+
 /**
  * 运行时自动装配清单（Spring Boot autoconfigure 式）.
  *
@@ -59,8 +61,12 @@ final class AutoConfigurationLoader
      */
     public function load(string $projectDir): array
     {
-        $enabled = getenv('AUTO_CONFIGURATION_ENABLED');
-        if (false !== $enabled && !filter_var($enabled, FILTER_VALIDATE_BOOLEAN)) {
+        // 用框架统一的 env() 读取，.env 里的 AUTO_CONFIGURATION_ENABLED 也能生效
+        // （Symfony Dotenv 会把 .env 的值写进 $_ENV / $_SERVER）。
+        // 注意：Runtime 构造时（父类构造器）已经加载 dotenv，
+        // 而自动装配清单是在容器构建阶段读取的，此时 .env 已经就绪。
+        $enabled = env('AUTO_CONFIGURATION_ENABLED');
+        if (null !== $enabled && !filter_var((string) $enabled, FILTER_VALIDATE_BOOLEAN)) {
             return ['configuration' => [], 'component_scan' => []];
         }
 
@@ -75,9 +81,8 @@ final class AutoConfigurationLoader
             && is_file($cacheFile)
             && filemtime($cacheFile) >= max((int) filemtime($composerJsonFile), is_file($installedJsonFile) ? (int) filemtime($installedJsonFile) : 0)
         ) {
-            /** @var mixed $cached */
-            $cached = include $cacheFile;
-            if (is_array($cached) && isset($cached['configuration'], $cached['component_scan'])) {
+            $cached = $this->readCache($cacheFile);
+            if (null !== $cached) {
                 return $cached;
             }
         }
@@ -244,12 +249,47 @@ final class AutoConfigurationLoader
     }
 
     /**
+     * 读取缓存文件.
+     *
+     * 缓存文件损坏（例如并发写入留下的半截文件）时返回 null，
+     * 由调用方重新聚合，而不是直接抛 Parse Error.
+     *
+     * @return array{configuration: list<string>, component_scan: list<string>}|null
+     */
+    private function readCache(string $cacheFile): ?array
+    {
+        try {
+            /** @var mixed $cached */
+            $cached = include $cacheFile;
+        } catch (\Throwable) {
+            // 文件不完整或语法错误：当作没有缓存
+            return null;
+        }
+        if (is_array($cached) && isset($cached['configuration'], $cached['component_scan'])) {
+            return $cached;
+        }
+
+        return null;
+    }
+
+    /**
      * @param array{configuration: list<string>, component_scan: list<string>} $aggregate
      */
     private function writeCache(string $cacheFile, array $aggregate): void
     {
         $export = var_export($aggregate, true);
         // 缓存文件只是聚合清单的镜像（不含任何用户数据），失败时降级为不缓存
-        @file_put_contents($cacheFile, "<?php\n\nreturn ".$export.";\n");
+        $content = "<?php\n\nreturn ".$export.";\n";
+        // 先写临时文件再 rename：同一文件系统上的 rename 是原子操作，
+        // 并发冷启动时不会读到写了一半的缓存文件
+        $tmpFile = $cacheFile.'.'.getmypid().'.tmp';
+        if (false === @file_put_contents($tmpFile, $content)) {
+            @unlink($tmpFile);
+
+            return;
+        }
+        if (!@rename($tmpFile, $cacheFile)) {
+            @unlink($tmpFile);
+        }
     }
 }

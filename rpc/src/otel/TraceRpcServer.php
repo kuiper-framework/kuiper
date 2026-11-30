@@ -124,7 +124,8 @@ final class TraceRpcServer implements MiddlewareInterface
 
     /**
      * 客户端 targetClass 是 PHP 接口名（\ 分隔），服务端是服务定位器名
-     * （. 分隔）；统一取末段，保证两端 span 名一致.
+     * （. 分隔）；统一取末段，保证两端 span 名一致（与 TraceRpcClient::shortClassName
+     * 保持相同算法，两个中间件的 span 名必须一致）.
      */
     private static function shortClassName(string $className): string
     {

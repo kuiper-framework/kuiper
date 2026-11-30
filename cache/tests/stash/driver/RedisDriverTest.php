@@ -161,6 +161,39 @@ class RedisDriverTest extends TestCase
         $this->assertSame(['v' => 'single'], $driver->getData('a')['data'] ?? null);
     }
 
+    /**
+     * 普通键映射：docblock 中记载的示例必须与实现一致（防止注释再次漂移）.
+     */
+    public function testDocumentedKeyMappingMatchesImplementation(): void
+    {
+        $driver = $this->createDriver(['prefix' => 'app:']);
+        $makeKeyString = new \ReflectionMethod($driver, 'makeKeyString');
+        $makeKeyString->setAccessible(true);
+
+        // - makeKeyString('simple')      → prefix . md5(md5('simple'))
+        $this->assertSame(
+            'app:'.md5(md5('simple')),
+            $makeKeyString->invoke($driver, 'simple')
+        );
+
+        // - makeKeyString('path/to/key') → prefix . md5(md5('path')_md5('to')_md5('key'))
+        $this->assertSame(
+            'app:'.md5(md5('path').'_'.md5('to').'_'.md5('key')),
+            $makeKeyString->invoke($driver, 'path/to/key')
+        );
+
+        // - makeKeyString('group.foo')      → prefix . md5('cache:::' . md5('group.foo') . '_:::')
+        // - makeKeyString('group.foo', true) → prefix . md5(':pathdb::cache:::' . md5('group.foo'))
+        $this->assertSame(
+            'app:'.md5('cache:::'.md5('group.foo').'_:::'),
+            $makeKeyString->invoke($driver, 'group.foo')
+        );
+        $this->assertSame(
+            'app:'.md5(':pathdb::cache:::'.md5('group.foo')),
+            $makeKeyString->invoke($driver, 'group.foo', true)
+        );
+    }
+
     public function testNormalizeKeysHashesEachSegmentAndSkipsEmptyOnes(): void
     {
         $this->assertSame([md5('a'), md5('b')], RedisDriver::normalizeKeys('a/b'));
@@ -174,15 +207,75 @@ class RedisDriverTest extends TestCase
         $this->assertSame(['@'.md5('@x'), md5('y')], RedisDriver::normalizeKeys('@x/y'));
     }
 
-    public function testStoreDataSkipsWritingWhenTtlIsBelowOneSecond(): void
+    /**
+     * 过期时间已经过去的条目不应留在缓存中：不能以 <=0 的 TTL 写入 Redis
+     * （会被当成永久键），也不能只跳过写入 —— 同键上的旧值必须一并清掉，
+     * 否则旧值仍会被读到（陈旧命中）.
+     */
+    public function testExpiredItemIsRemovedInsteadOfStored(): void
     {
         $driver = $this->createDriver();
 
-        // 过期时间已经过去：驱动直接返回成功，但不写入 Redis（避免 TTL<=0 被当成永久）
+        // 过期时间已经过去：写入被解释为「立即失效」，同键旧值一并删除
         $this->assertTrue($driver->storeData('expired', ['v' => 1], time() - 10));
 
+        $del = $this->redis->lastCall('del');
+        $this->assertNotNull($del);
+        $this->assertSame(md5(md5('expired')), $del['key']);
         $this->assertSame([], $this->redis->callsOf('setex'));
         $this->assertSame([], $driver->getData('expired'));
+    }
+
+    /**
+     * 对已有有效值的键写入一个已过期的条目时，旧值必须一并失效.
+     */
+    public function testExpiredWriteInvalidatesThePreviouslyStoredValue(): void
+    {
+        $driver = $this->createDriver();
+        $driver->storeData('k', ['v' => 'old'], time() + 300);
+        $this->assertSame(['v' => 'old'], $driver->getData('k')['data'] ?? null);
+
+        $this->assertTrue($driver->storeData('k', ['v' => 'new'], time() - 1));
+
+        $this->assertSame([], $driver->getData('k'));
+        $this->assertArrayNotHasKey(md5(md5('k')), $this->redis->store);
+    }
+
+    /**
+     * 键合法性：空键（或只含分隔符、没有任何有效分段的键）必须抛出
+     * PSR-6 要求的 InvalidArgumentException，而不是被静默映射成 md5('').
+     */
+    public function testEmptyKeyIsRejected(): void
+    {
+        $driver = $this->createDriver();
+
+        $this->expectException(\Psr\Cache\InvalidArgumentException::class);
+        $this->expectExceptionMessage('must contain at least one non-empty segment');
+        $driver->getData('');
+    }
+
+    public function testEmptyKeyIsRejectedForStoreData(): void
+    {
+        $driver = $this->createDriver();
+
+        $this->expectException(\Psr\Cache\InvalidArgumentException::class);
+        $driver->storeData('', ['v' => 1], time() + 60);
+    }
+
+    public function testEmptyKeyIsRejectedForClear(): void
+    {
+        $driver = $this->createDriver();
+
+        $this->expectException(\Psr\Cache\InvalidArgumentException::class);
+        $driver->clear('');
+    }
+
+    public function testSlashOnlyKeyIsRejected(): void
+    {
+        $driver = $this->createDriver();
+
+        $this->expectException(\Psr\Cache\InvalidArgumentException::class);
+        $driver->getData('///');
     }
 
     public function testStoreDataUsesRemainingSecondsAsRedisTtl(): void
@@ -211,18 +304,62 @@ class RedisDriverTest extends TestCase
     }
 
     /**
-     * 已知行为：RedisDriver 不支持全量清理，clear() 不带参数时不触碰 Redis.
+     * PSR-6 的 clear() 应清空整个池：所有本驱动写出的键（含分组索引键）都要删除.
      */
-    public function testClearWithoutKeyDoesNotTouchRedis(): void
+    public function testClearWithoutKeyRemovesEveryDriverKey(): void
     {
         $driver = $this->createDriver();
         $driver->storeData('foo', ['v' => 1], time() + 60);
-        $this->redis->calls = [];
+        $driver->storeData('bar/baz', ['v' => 2], time() + 60);
+        $driver->storeData('group.foo', ['v' => 3], time() + 60);
+        // clear('group.foo') 会自增索引，落一个索引键（它也属于本驱动的键）
+        $driver->clear('group.foo');
+        $groupIndexKey = md5(':pathdb::cache:::'.md5('group.foo'));
+        $this->assertArrayHasKey($groupIndexKey, $this->redis->store);
 
         $this->assertTrue($driver->clear());
 
-        $this->assertSame([], $this->redis->calls);
-        $this->assertSame(['v' => 1], $driver->getData('foo')['data'] ?? null);
+        $this->assertSame([], $driver->getData('foo'));
+        $this->assertSame([], $driver->getData('bar/baz'));
+        $this->assertSame([], $driver->getData('group.foo'));
+        // 分组索引键也必须删除，否则整组数据不会失效
+        $this->assertArrayNotHasKey($groupIndexKey, $this->redis->store);
+    }
+
+    /**
+     * clear() 只清理本驱动写出的键：同库中其它前缀 / 其它形态的键不受影响.
+     */
+    public function testClearWithoutKeyKeepsForeignKeys(): void
+    {
+        $driver = $this->createDriver(['prefix' => 'app:']);
+        $driver->storeData('foo', ['v' => 1], time() + 60);
+
+        // 其它前缀的键，以及本前缀下形态不匹配的键，都不属于本驱动
+        $this->redis->store['other:'.md5('x')] = 'keep';
+        $this->redis->store['app:not-md5-shaped'] = 'keep';
+
+        $this->assertTrue($driver->clear());
+
+        $this->assertSame([], $driver->getData('foo'));
+        $this->assertSame('keep', $this->redis->store['other:'.md5('x')]);
+        $this->assertSame('keep', $this->redis->store['app:not-md5-shaped']);
+    }
+
+    /**
+     * clear() 之后分组键重新写入时使用新的索引版本（旧数据不会被复用）.
+     */
+    public function testClearResetsTheGroupIndex(): void
+    {
+        $driver = $this->createDriver();
+        $driver->storeData('group.foo', ['v' => 1], time() + 60);
+        $firstKey = $this->redis->lastCall('setex')['key'] ?? null;
+
+        $driver->clear();
+        $driver->storeData('group.foo', ['v' => 2], time() + 60);
+        $secondKey = $this->redis->lastCall('setex')['key'] ?? null;
+
+        $this->assertSame($firstKey, $secondKey);
+        $this->assertSame(['v' => 2], $driver->getData('group.foo')['data'] ?? null);
     }
 
     public function testPurgeIsANoOpBecauseRedisExpiresKeysByItself(): void

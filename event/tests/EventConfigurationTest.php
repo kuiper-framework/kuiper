@@ -25,6 +25,7 @@ use kuiper\helper\Config;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
+use Psr\Log\LoggerInterface;
 
 /**
  * EventConfiguration 负责把容器里的监听器接到事件分发器上.
@@ -152,16 +153,35 @@ class EventConfigurationTest extends TestCase
         ]);
         $dispatcher = $container->get(EventDispatcherInterface::class);
 
+        // 历史遗留配置项仍然可用，但已标记废弃
+        $this->expectUserDeprecationMessageMatches('/application\.bootstrap_listeners is deprecated/');
+
         $event = new ConfigEvent();
         $dispatcher->dispatch($event);
 
         $this->assertTrue($event->handled);
     }
 
-    public function testListenerRegisteredWithACustomEventNameIsNeverDispatched(): void
+    public function testBootstrapListenersConfigIsDeprecated(): void
     {
-        // EventDispatcher::dispatch() 用事件的**精确类名**作为事件名，不接受自定义事件名，
-        // 所以 application.listeners 用 map 形式配的自定义事件名虽然注册成功，但永远不会被触发
+        // application.bootstrap_listeners 与 application.listeners 语义完全相同，
+        // 前者是历史遗留别名，保留兼容但标记废弃
+        $container = $this->buildContainer([
+            'application' => [
+                'bootstrap_listeners' => [ConfigListener::class],
+            ],
+        ]);
+        $dispatcher = $container->get(EventDispatcherInterface::class);
+
+        $this->expectUserDeprecationMessageMatches('/application\.bootstrap_listeners is deprecated/');
+
+        $dispatcher->dispatch(new ConfigEvent());
+    }
+
+    public function testListenerRegisteredWithACustomEventNameIsDispatchedByThatName(): void
+    {
+        // application.listeners 用 map 形式配的自定义事件名，
+        // dispatch() 显式带上事件名时就能触发
         $container = $this->buildContainer([
             'application' => [
                 'listeners' => ['custom.event' => CallableListener::class],
@@ -175,33 +195,65 @@ class EventConfigurationTest extends TestCase
 
         // 监听器确实注册在 'custom.event' 上
         $this->assertNotEmpty($registry->getDelegateEventDispatcher()->getListeners('custom.event'));
-        // 但 dispatch() 用类名匹配，触发不到
+        // 按类名分发时不会触发
         $this->assertFalse($event->handled);
+
+        $dispatcher->dispatch($event, 'custom.event');
+
+        $this->assertTrue($event->handled);
     }
 
-    public function testListenerMatchingNoRegistrationRuleIsSilentlyIgnored(): void
+    public function testListenerRegisteredWithACustomEventNameOverridesItsOwnSubscribedEvent(): void
+    {
+        // 配置里显式给出的事件名优先于监听器自己声明的事件名
+        $container = $this->buildContainer([
+            'application' => [
+                'listeners' => ['custom.event' => ConfigListener::class],
+            ],
+        ]);
+        $dispatcher = $container->get(EventDispatcherInterface::class);
+        $registry = $container->get(EventRegistryInterface::class);
+
+        $event = new ConfigEvent();
+        $dispatcher->dispatch($event, 'custom.event');
+
+        $this->assertTrue($event->handled);
+        // 监听器注册在配置给出的事件名上，而不是它自己声明的事件名上
+        $this->assertNotEmpty($registry->getDelegateEventDispatcher()->getListeners('custom.event'));
+        $this->assertEmpty($registry->getDelegateEventDispatcher()->getListeners(ConfigEvent::class));
+    }
+
+    public function testListenerMatchingNoRegistrationRuleIsReportedAndIgnored(): void
     {
         // 既没有实现 EventListenerInterface/EventSubscriberInterface，也不可调用：
-        // 当前实现三个分支都不命中时静默丢弃，不注册也不报错
+        // 三个注册分支都不命中时要留下日志，不能静默丢弃
+        $logger = new EventConfigurationTestLogger();
         $container = $this->buildContainer([
             'application' => [
                 'listeners' => [NotAListener::class],
             ],
-        ]);
+        ], $logger);
         $dispatcher = $container->get(EventDispatcherInterface::class);
 
         $event = new ConfigEvent();
         $dispatcher->dispatch($event);
 
         $this->assertFalse($event->handled);
+        $this->assertNotEmpty($logger->warnings);
+        $this->assertStringContainsString(NotAListener::class, $logger->warnings[0]);
     }
 
-    private function buildContainer(array $config = []): ContainerInterface
+    private function buildContainer(array $config = [], ?LoggerInterface $logger = null): ContainerInterface
     {
         $classLoader = require dirname(__DIR__, 2).'/vendor/autoload.php';
         $builder = new ContainerBuilder($classLoader, Config::create($config));
         $builder->addConfiguration(new EventConfiguration());
         $builder->componentScan(['kuiper\event\fixtures']);
+        if (null !== $logger) {
+            $builder->addDefinitions([
+                LoggerInterface::class => \DI\factory(static fn (): LoggerInterface => $logger),
+            ]);
+        }
 
         return $builder->build();
     }
@@ -249,4 +301,52 @@ class CallableListener
 class ConfigEvent
 {
     public bool $handled = false;
+}
+
+/**
+ * 收集日志，用于断言被丢弃的监听器有被记录下来.
+ */
+class EventConfigurationTestLogger implements LoggerInterface
+{
+    /**
+     * @var string[]
+     */
+    public array $warnings = [];
+
+    public function emergency(string|\Stringable $message, array $context = []): void
+    {
+    }
+
+    public function alert(string|\Stringable $message, array $context = []): void
+    {
+    }
+
+    public function critical(string|\Stringable $message, array $context = []): void
+    {
+    }
+
+    public function error(string|\Stringable $message, array $context = []): void
+    {
+    }
+
+    public function warning(string|\Stringable $message, array $context = []): void
+    {
+        $this->warnings[] = (string) $message;
+    }
+
+    public function notice(string|\Stringable $message, array $context = []): void
+    {
+    }
+
+    public function info(string|\Stringable $message, array $context = []): void
+    {
+    }
+
+    public function debug(string|\Stringable $message, array $context = []): void
+    {
+    }
+
+    public function log($level, string|\Stringable $message, array $context = []): void
+    {
+    }
 }

@@ -103,8 +103,9 @@ class TraceRpcClientTest extends TestCase
 
         $spans = $this->storage->getSpans();
         $this->assertCount(1, $spans);
-        // 客户端的 shortClassName 只按 '\' 切分，点号分隔的服务名不会被截断
-        $this->assertSame('winwin.ip.IpServant/query', $spans[0]->getName());
+        // 客户端与服务端的 shortClassName 已统一为「取末段」：
+        // 点号分隔的服务名按最后一个 '.' 分段截断，与 TraceRpcServer 的 span 名一致
+        $this->assertSame('IpServant/query', $spans[0]->getName());
         $this->assertSame(SpanKind::KIND_CLIENT, $spans[0]->getKind());
 
         $attributes = $spans[0]->getAttributes()->toArray();

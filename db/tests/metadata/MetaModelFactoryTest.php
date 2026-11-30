@@ -27,6 +27,7 @@ use kuiper\db\attribute\Transient;
 use kuiper\db\attribute\UpdateTimestamp;
 use kuiper\db\converter\AttributeConverterRegistry;
 use kuiper\db\converter\DateConverter;
+use kuiper\db\converter\DateTimeConverter;
 use kuiper\db\converter\JsonConverter;
 use kuiper\db\converter\PhpEnumConverter;
 use kuiper\db\metadata\MetaModelFactory;
@@ -126,6 +127,16 @@ class MetaModelFactoryMissingConverter
     public string $name = '';
 }
 
+#[Entity]
+class MetaModelFactoryDateTime
+{
+    #[Id]
+    public int $id = 0;
+
+    #[Convert(DateTimeConverter::class)]
+    public ?\DateTimeInterface $createdAt = null;
+}
+
 #[Repository(MetaModelFactoryUser::class)]
 class MetaModelFactoryUserRepository
 {
@@ -151,6 +162,9 @@ class MetaModelFactoryTest extends TestCase
     {
         $registry = AttributeConverterRegistry::createDefault();
         $registry->register(DateConverter::class, new DateConverter(new \kuiper\db\DateTimeFactory()));
+        // 与 DbConfiguration::attributeConverterRegistry 保持一致的注册方式
+        $registry->register(\DateTimeInterface::class, new DateTimeConverter(new \kuiper\db\DateTimeFactory()));
+        $registry->register(DateTimeConverter::class, new DateTimeConverter(new \kuiper\db\DateTimeFactory()));
 
         return new MetaModelFactory(
             $registry,
@@ -278,12 +292,21 @@ class MetaModelFactoryTest extends TestCase
         $this->factory->create(MetaModelFactoryNotEmbeddable::class);
     }
 
-    public function testUnknownConverterFallsBackToUnsupportedType(): void
+    public function testUnknownConverterIsRejected(): void
     {
         $this->expectException(\kuiper\db\exception\MetaModelException::class);
-        $this->expectExceptionMessage('Unsupported type');
+        $this->expectExceptionMessage('Converter kuiper\db\converter\NotRegisteredConverter for '.MetaModelFactoryMissingConverter::class.' property name is not registered');
 
         $this->factory->create(MetaModelFactoryMissingConverter::class);
+    }
+
+    public function testConverterAnnotatedByClassNameIsResolved(): void
+    {
+        // #[Convert(DateTimeConverter::class)] 按类名查注册表，转换器需注册在自身类名下
+        $property = $this->factory->create(MetaModelFactoryDateTime::class)->getProperty('createdAt');
+
+        $this->assertNotNull($property);
+        $this->assertInstanceOf(DateTimeConverter::class, $property->getColumns()[0]->getConverter());
     }
 
     public function testModelIsCachedPerEntityClass(): void

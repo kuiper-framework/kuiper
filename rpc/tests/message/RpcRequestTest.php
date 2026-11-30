@@ -68,4 +68,28 @@ class RpcRequestTest extends TestCase
         $this->assertNull($request->getAttribute('nonexistent'));
         $this->assertEquals('default', $request->getAttribute('nonexistent', 'default'));
     }
+
+    /**
+     * withAttribute 与 PSR-7 的 with* 语义一致：同名属性被新值覆盖.
+     */
+    public function testWithAttributeOverridesAnExistingAttribute(): void
+    {
+        $request = new RpcRequest($this->rpcMethod, ['rpc.host' => 'old-host']);
+
+        $newRequest = $request->withAttribute('rpc.host', 'new-host');
+
+        $this->assertNotSame($request, $newRequest);
+        $this->assertSame('new-host', $newRequest->getAttribute('rpc.host'));
+        // 原对象不受影响
+        $this->assertSame('old-host', $request->getAttribute('rpc.host'));
+    }
+
+    public function testWithAttributeKeepsOtherAttributes(): void
+    {
+        $request = new RpcRequest($this->rpcMethod, ['a' => 1, 'b' => 2]);
+
+        $newRequest = $request->withAttribute('b', 3)->withAttribute('c', 4);
+
+        $this->assertSame(['a' => 1, 'b' => 3, 'c' => 4], $newRequest->getAttributes());
+    }
 }

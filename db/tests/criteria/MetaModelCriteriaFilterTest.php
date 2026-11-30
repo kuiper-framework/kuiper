@@ -32,6 +32,11 @@ class MetaModelCriteriaFilterAddress
     public string $street = '';
 }
 
+#[Embeddable]
+class MetaModelCriteriaFilterEmpty
+{
+}
+
 #[Entity]
 #[Table('filter_user')]
 class MetaModelCriteriaFilterUser
@@ -40,6 +45,8 @@ class MetaModelCriteriaFilterUser
     public int $id = 0;
 
     public ?MetaModelCriteriaFilterAddress $address = null;
+
+    public ?MetaModelCriteriaFilterEmpty $empty = null;
 }
 
 /**
@@ -102,6 +109,16 @@ class MetaModelCriteriaFilterTest extends TestCase
         $this->expectExceptionMessage('only = or in can apply to');
 
         $filter->filter(new \kuiper\db\criteria\ExpressionClause('address', 'LIKE', '%x%'));
+    }
+
+    public function testPropertyWithoutColumnsIsRejected(): void
+    {
+        $filter = new MetaModelCriteriaFilter($this->metaModel);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Column not found');
+
+        $filter->filter(new \kuiper\db\criteria\ExpressionClause('empty', '=', new MetaModelCriteriaFilterEmpty()));
     }
 
     public function testNonExpressionClauseIsReturnedUnchanged(): void

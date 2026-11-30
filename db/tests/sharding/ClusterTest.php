@@ -81,13 +81,12 @@ class ClusterTest extends TestCase
         $this->assertSame($this->strategy, $this->cluster->getTableStrategy('orders'));
     }
 
-    public function testGetTableStrategyForUnknownTableFails(): void
+    public function testGetTableStrategyForUnknownTableIsRejected(): void
     {
-        $this->expectException(\TypeError::class);
-        $this->expectExceptionMessage('StrategyInterface');
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage("Table 'unknown_table' strategy was not configured, call setTableStrategy first");
 
-        // 源码直接访问未配置的数组键，会先产生一条 warning，这里屏蔽以聚焦返回类型错误
-        @$this->cluster->getTableStrategy('unknown_table');
+        $this->cluster->getTableStrategy('unknown_table');
     }
 
     public function testConnectionPoolIsSelectedById(): void

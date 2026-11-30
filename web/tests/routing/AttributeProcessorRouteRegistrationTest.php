@@ -81,6 +81,18 @@ class AttributeProcessorRouteRegistrationTest extends TestCase
      */
     private function createApp(string $controllerClass, ?string $contextUrl = null, ?string $namespace = null): App
     {
+        [$app] = $this->createAppAndProcessor($controllerClass, $contextUrl, $namespace);
+
+        return $app;
+    }
+
+    /**
+     * @param class-string $controllerClass
+     *
+     * @return array{0: App, 1: AttributeProcessor}
+     */
+    private function createAppAndProcessor(string $controllerClass, ?string $contextUrl = null, ?string $namespace = null): array
+    {
         ComponentCollection::clear();
         ComponentCollection::register(new ComponentEntity(new Controller(), $this->createClassMetadata($controllerClass)));
 
@@ -92,9 +104,10 @@ class AttributeProcessorRouteRegistrationTest extends TestCase
         $app->addRoutingMiddleware();
         $app->addErrorMiddleware(false, true, true);
 
-        (new AttributeProcessor($container, $app, $contextUrl, $namespace))->process();
+        $processor = new AttributeProcessor($container, $app, $contextUrl, $namespace);
+        $processor->process();
 
-        return $app;
+        return [$app, $processor];
     }
 
     /**
@@ -223,6 +236,53 @@ class AttributeProcessorRouteRegistrationTest extends TestCase
         $this->expectExceptionMessage('Cannot set route name when there multiple routes');
 
         $this->createApp(RoutingNamedMultiPathController::class);
+    }
+
+    public function testRouteNameConflictMessageContainsTheDeclaringClassName(): void
+    {
+        try {
+            $this->createApp(RoutingNamedMultiPathController::class);
+            $this->fail('应抛出 InvalidArgumentException');
+        } catch (\InvalidArgumentException $e) {
+            // 消息里要是类名而不是 ReflectionClass 对象
+            $this->assertStringContainsString(
+                RoutingNamedMultiPathController::class.'::multi',
+                $e->getMessage()
+            );
+            $this->assertStringNotContainsString('ReflectionClass', $e->getMessage());
+        }
+    }
+
+    public function testRouteNameConflictDoesNotLeaveAnyRouteRegistered(): void
+    {
+        ComponentCollection::clear();
+        ComponentCollection::register(new ComponentEntity(new Controller(), $this->createClassMetadata(RoutingNamedMultiPathController::class)));
+
+        $container = new Container();
+        $container->set(RoutingNamedMultiPathController::class, new RoutingNamedMultiPathController());
+
+        $app = AppFactory::create(new ResponseFactory(), $container);
+
+        try {
+            (new AttributeProcessor($container, $app))->process();
+            $this->fail('应抛出 InvalidArgumentException');
+        } catch (\InvalidArgumentException) {
+            // 异常信息由上面的用例断言
+        }
+
+        // 校验失败时不能残留半截路由
+        $this->assertSame([], $app->getRouteCollector()->getRoutes());
+    }
+
+    public function testProcessingTwiceDoesNotRegisterRoutesTwice(): void
+    {
+        [$app, $processor] = $this->createAppAndProcessor(RoutingVerbController::class);
+        $routeCount = count($app->getRouteCollector()->getRoutes());
+        $this->assertGreaterThan(0, $routeCount);
+
+        $processor->process();
+
+        $this->assertCount($routeCount, $app->getRouteCollector()->getRoutes());
     }
 
     public function testNamedRouteIsRegisteredAndCanBeLookedUp(): void

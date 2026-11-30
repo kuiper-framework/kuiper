@@ -139,6 +139,98 @@ class AutoConfigurationLoaderTest extends TestCase
         }
     }
 
+    public function testLoadCanBeDisabledByDotEnvStyleEnvironmentVariable(): void
+    {
+        // .env 里的值只会进 $_ENV / $_SERVER（Symfony Dotenv 不写 putenv），
+        // 用 getenv() 读不到，这里要跟框架其它地方一样用 env()
+        $projectDir = $this->makeProjectDir([], [
+            ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting']]]],
+        ]);
+
+        $_ENV['AUTO_CONFIGURATION_ENABLED'] = 'false';
+        try {
+            $aggregate = (new AutoConfigurationLoader())->load($projectDir);
+
+            $this->assertSame(['configuration' => [], 'component_scan' => []], $aggregate);
+        } finally {
+            unset($_ENV['AUTO_CONFIGURATION_ENABLED']);
+        }
+    }
+
+    public function testLoadCanBeDisabledByServerEnvironmentVariable(): void
+    {
+        $projectDir = $this->makeProjectDir([], [
+            ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting']]]],
+        ]);
+
+        $_SERVER['AUTO_CONFIGURATION_ENABLED'] = '0';
+        try {
+            $aggregate = (new AutoConfigurationLoader())->load($projectDir);
+
+            $this->assertSame(['configuration' => [], 'component_scan' => []], $aggregate);
+        } finally {
+            unset($_SERVER['AUTO_CONFIGURATION_ENABLED']);
+        }
+    }
+
+    public function testLoadIsNotDisabledByATrueEnvironmentVariable(): void
+    {
+        $projectDir = $this->makeProjectDir([], [
+            ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting']]]],
+        ]);
+
+        $_ENV['AUTO_CONFIGURATION_ENABLED'] = 'true';
+        try {
+            $aggregate = (new AutoConfigurationLoader())->load($projectDir);
+
+            $this->assertSame(['Acme\\Greeting'], $aggregate['configuration']);
+        } finally {
+            unset($_ENV['AUTO_CONFIGURATION_ENABLED']);
+            @unlink($this->cacheFile($projectDir));
+        }
+    }
+
+    public function testLoadFallsBackToRecomputeWhenCacheFileIsBroken(): void
+    {
+        // 并发冷启动可能读到写了一半的缓存文件，
+        // 这时不能抛 Parse Error，而要当作没有缓存重新聚合
+        $projectDir = $this->makeProjectDir([], [
+            ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting']]]],
+        ]);
+        $cacheFile = $this->cacheFile($projectDir);
+        file_put_contents($cacheFile, "<?php\n\nreturn ['configuration' => ['Acme\\Gri");
+
+        try {
+            $aggregate = (new AutoConfigurationLoader())->load($projectDir);
+
+            $this->assertSame(['Acme\\Greeting'], $aggregate['configuration']);
+        } finally {
+            @unlink($cacheFile);
+        }
+    }
+
+    public function testCacheFileIsWrittenAtomically(): void
+    {
+        $projectDir = $this->makeProjectDir([], [
+            ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting']]]],
+        ]);
+        $cacheFile = $this->cacheFile($projectDir);
+
+        try {
+            (new AutoConfigurationLoader())->load($projectDir);
+
+            $this->assertFileExists($cacheFile);
+            // 临时文件已经 rename 掉，不应残留
+            $this->assertSame([], glob($cacheFile.'.*.tmp') ?: []);
+            /** @var mixed $cached */
+            $cached = include $cacheFile;
+            $this->assertIsArray($cached);
+            $this->assertSame(['Acme\\Greeting'], $cached['configuration']);
+        } finally {
+            @unlink($cacheFile);
+        }
+    }
+
     public function testLoadReturnsEmptyWithoutComposerJson(): void
     {
         $dir = sys_get_temp_dir().'/kuiper-auto-config-test-'.getmypid().'-'.mt_rand();
@@ -169,5 +261,10 @@ class AutoConfigurationLoaderTest extends TestCase
         file_put_contents($dir.'/vendor/composer/installed.json', json_encode(['packages' => $packages]));
 
         return $dir;
+    }
+
+    private function cacheFile(string $projectDir): string
+    {
+        return sys_get_temp_dir().'/kuiper-auto-configuration-'.md5($projectDir).'.php';
     }
 }

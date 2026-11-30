@@ -69,11 +69,19 @@ class RpcRequest implements RpcRequestInterface
     }
 
     /**
+     * 写入（或覆盖）一个请求属性.
+     *
+     * 与 PSR-7 的 with* 语义一致：同名属性被新值覆盖，
+     * 其余属性原样保留，且不修改原对象.
+     *
      * @phpstan-return static
      */
     public function withAttribute(string $name, mixed $value): static
     {
+        $attributes = $this->attributes;
+        $attributes[$name] = $value;
+
         // @phpstan-ignore new.static
-        return new static($this->rpcMethod, $this->attributes + [$name => $value], $this->endpoint);
+        return new static($this->rpcMethod, $attributes, $this->endpoint);
     }
 }

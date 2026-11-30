@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\pool;
 
+use kuiper\swoole\coroutine\Channel;
 use kuiper\swoole\coroutine\ChannelInterface;
 
 /**
@@ -101,13 +102,21 @@ trait PoolStatisticsTrait
     /**
      * {@inheritdoc}
      */
+    /**
+     * 正在等待连接的协程数量.
+     *
+     * 协程模式下等待方阻塞在通道的 pop() 上，
+     * Swoole Channel::stats() 的 consumer_num 正是这个数量；
+     * 非协程环境（SplQueueChannel）pop 不会阻塞，恒为 0.
+     */
     public function getWaitingCoroutines(): int
     {
-        // Note: Waiting coroutine count is not available through the ChannelInterface
-        // The Swoole Channel has a stats() method, but it's not exposed through our wrapper
-        // For other channel implementations (SplQueueChannel), there's no waiting mechanism
-        // Returning 0 for all implementations
-        return 0;
+        $channel = $this->getChannel();
+        if (!$channel instanceof Channel) {
+            return 0;
+        }
+
+        return $channel->waitingConsumers();
     }
 
     /**
@@ -145,7 +154,7 @@ trait PoolStatisticsTrait
             'pool_name' => $this->getPoolName(),
             'active_connections' => $this->getActiveConnections(),
             'idle_connections' => $this->getIdleConnections(),
-            // 'waiting_coroutines' => $this->getWaitingCoroutines(),
+            'waiting_coroutines' => $this->getWaitingCoroutines(),
             'total_connections' => count($this->connections),
             'total_created' => $this->totalCreated,
             'total_destroyed' => $this->totalDestroyed,

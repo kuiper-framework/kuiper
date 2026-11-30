@@ -199,7 +199,13 @@ class MetaModelFactory implements MetaModelFactoryInterface
     {
         $converter = $metaProperty->getAttribute(Convert::class);
         if (null !== $converter) {
-            return $this->attributeConverterRegistry->get($converter->getConverter());
+            $attributeConverter = $this->attributeConverterRegistry->get($converter->getConverter());
+            if (null === $attributeConverter) {
+                // 转换器没注册时直接报错，避免落到「类型不支持」分支掩盖真正原因
+                throw new MetaModelException(sprintf('Converter %s for %s property %s is not registered', $converter->getConverter(), $metaProperty->getEntityClass()->getName(), $metaProperty->getPath()));
+            }
+
+            return $attributeConverter;
         }
         if ($metaProperty->getType()->isClass()
                 && is_a($metaProperty->getType()->getName(), \UnitEnum::class, true)) {

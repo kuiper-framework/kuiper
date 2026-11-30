@@ -106,6 +106,36 @@ class HttpProxyClientFactoryRequestTest extends TestCase
         $this->assertSame('', $request->getUri()->getQuery());
     }
 
+    /**
+     * 同一个参数既用于 header 占位符又用于 path 占位符时，两处都必须正确替换.
+     */
+    public function testSameParameterUsedInHeaderAndPathIsSubstitutedInBothPlaces(): void
+    {
+        $client = $this->createClient(ProxySharedParameterDemoClient::class);
+
+        $client->item(42);
+
+        $request = $this->history[0]['request'];
+        $this->assertSame('item-42', $request->getHeaderLine('X-Item-Id'));
+        $this->assertSame('https://api.test/items/42', (string) $request->getUri());
+        // 被占位符消费的参数不应再作为查询参数发送
+        $this->assertSame('', $request->getUri()->getQuery());
+    }
+
+    /**
+     * 占位符引用不存在的参数时，异常消息必须带上方法名.
+     */
+    public function testMissingParameterErrorMessageContainsTheMethodName(): void
+    {
+        $client = $this->createClient(ProxyMissingParameterDemoClient::class);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('has no parameter $missing');
+        $this->expectExceptionMessage('ProxyMissingParameterDemoClient::broken');
+
+        $client->broken();
+    }
+
     public function testQueryParametersAreAppendedToTheUrl(): void
     {
         $client = $this->createClient(ProxyUrlDemoClient::class);
@@ -183,6 +213,21 @@ interface ProxyPlainUrlDemoClient
 {
     #[GetMapping('/items')]
     public function items(): array;
+}
+
+#[HttpClient(url: 'https://api.test')]
+interface ProxySharedParameterDemoClient
+{
+    #[GetMapping('/items/{id}')]
+    #[HttpHeader('X-Item-Id', 'item-{id}')]
+    public function item(int $id): array;
+}
+
+#[HttpClient(url: 'https://api.test')]
+interface ProxyMissingParameterDemoClient
+{
+    #[GetMapping('/broken/{missing}')]
+    public function broken(): array;
 }
 
 #[HttpClient(url: 'https://api.test')]

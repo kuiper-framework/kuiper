@@ -132,13 +132,17 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
             }
         }
 
-        $replacePlaceholder = function (array $matches) use (&$parameters): string {
+        // 占位符消费的参数记录在这里，替换完成后才从 $parameters 中移除：
+        // 同一个参数可能同时出现在 header 与 path 的占位符里，
+        // 若在 header 替换时就 unset，path 替换会误报「没有这个参数」。
+        $consumed = [];
+        $replacePlaceholder = function (array $matches) use (&$parameters, &$consumed, $method): string {
             $name = $matches[1];
             if (!array_key_exists($name, $parameters)) {
-                throw new \InvalidArgumentException(sprintf('Method %s::%s has no parameter $%s', $this->interfaceClass, '?', $name));
+                throw new \InvalidArgumentException(sprintf('Method %s::%s has no parameter $%s', $this->interfaceClass, $method->getName(), $name));
             }
+            $consumed[$name] = true;
             $value = $parameters[$name]['value'];
-            unset($parameters[$name]);
 
             return urlencode((string) $value);
         };
@@ -157,6 +161,11 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
             throw new \InvalidArgumentException(sprintf('Method %s::%s is missing a request mapping attribute', $this->interfaceClass, $method->getName()));
         }
         $uri = preg_replace_callback(self::PLACEHOLDER_RE, $replacePlaceholder, $mapping->getPath());
+
+        // 被占位符消费的参数不再作为查询参数/请求体发送
+        foreach (array_keys($consumed) as $consumedName) {
+            unset($parameters[$consumedName]);
+        }
 
         $httpClient = $this->getAttribute($method->getDeclaringClass(), HttpClient::class);
         if (null !== $httpClient) {

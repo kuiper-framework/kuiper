@@ -15,6 +15,7 @@ namespace kuiper\db\tests;
 
 use Aura\SqlQuery\QueryFactory;
 use kuiper\db\DbConfiguration;
+use kuiper\db\converter\DateTimeConverter;
 use kuiper\db\metadata\NamingStrategy;
 use kuiper\db\metadata\NamingStrategyInterface;
 use kuiper\helper\Config;
@@ -153,6 +154,15 @@ class DbConfigurationTest extends TestCase
         $this->assertInstanceOf(\Aura\SqlQuery\Mysql\Select::class, $configuration->queryFactory('mysql')->newSelect());
         $this->assertInstanceOf(\Aura\SqlQuery\Pgsql\Select::class, $configuration->queryFactory('pgsql')->newSelect());
         $this->assertInstanceOf(\Aura\SqlQuery\Sqlite\Select::class, $configuration->queryFactory('sqlite')->newSelect());
+    }
+
+    public function testAttributeConverterRegistryRegistersDateTimeConverterByTypeAndClassName(): void
+    {
+        // #[Convert(DateTimeConverter::class)] 按类名查注册表，转换器需同时注册在自身类名下
+        $registry = $this->createConfiguration()->attributeConverterRegistry(new \kuiper\db\DateTimeFactory());
+
+        $this->assertInstanceOf(DateTimeConverter::class, $registry->get(\DateTimeInterface::class));
+        $this->assertInstanceOf(DateTimeConverter::class, $registry->get(DateTimeConverter::class));
     }
 
     public function testDsnIsBuiltFromDatabaseConfig(): void

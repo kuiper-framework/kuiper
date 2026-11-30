@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\pool;
 
+use kuiper\swoole\coroutine\Channel;
 use kuiper\swoole\coroutine\ChannelInterface;
 use PHPUnit\Framework\TestCase;
 
@@ -82,10 +83,45 @@ class PoolStatisticsTraitTest extends TestCase
         $this->assertEquals(5, $this->getIdleConnections());
     }
 
-    public function testGetWaitingCoroutines(): void
+    /**
+     * 非协程环境的通道（SplQueueChannel / 普通接口实现）pop 不会阻塞，
+     * 没有等待协程的概念，恒为 0.
+     */
+    public function testGetWaitingCoroutinesReturnsZeroForNonCoroutineChannel(): void
     {
-        // 根据实现，getWaitingCoroutines 总是返回 0
         $this->assertEquals(0, $this->getWaitingCoroutines());
+    }
+
+    /**
+     * Swoole 通道的等待协程数直接透传给统计值.
+     */
+    public function testGetWaitingCoroutinesDelegatesToTheChannel(): void
+    {
+        $this->channel = new class extends Channel {
+            public function __construct()
+            {
+            }
+
+            public function waitingConsumers(): int
+            {
+                return 7;
+            }
+        };
+
+        $this->assertSame(7, $this->getWaitingCoroutines());
+    }
+
+    /**
+     * getStatistics() 必须暴露 waiting_coroutines 键（Prometheus 导出器读取它）.
+     */
+    public function testGetStatisticsContainsWaitingCoroutines(): void
+    {
+        $this->channel->method('size')->willReturn(3);
+
+        $stats = $this->getStatistics();
+
+        $this->assertArrayHasKey('waiting_coroutines', $stats);
+        $this->assertSame(0, $stats['waiting_coroutines']);
     }
 
     public function testGetTotalCreated(): void

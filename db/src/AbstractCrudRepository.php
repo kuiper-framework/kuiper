@@ -16,6 +16,7 @@ namespace kuiper\db;
 use kuiper\db\exception\ExecutionFailException;
 use kuiper\db\metadata\MetaModelFactoryInterface;
 use kuiper\db\metadata\MetaModelInterface;
+use kuiper\db\metadata\MetaModelProperty;
 use kuiper\helper\Arrays;
 use kuiper\swoole\coroutine\Coroutine;
 
@@ -45,13 +46,10 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         $this->doExecute($stmt);
 
         $autoIncrementColumn = $this->metaModel->getAutoIncrement();
-        if (null !== $autoIncrementColumn) {
-            $value = $this->metaModel->getValue($entity, $autoIncrementColumn);
-            if (null === $value) {
-                $lastInsertId = $stmt->getLastInsertId();
-                if (null !== $lastInsertId) {
-                    $this->metaModel->setValue($entity, $autoIncrementColumn, $lastInsertId);
-                }
+        if (null !== $autoIncrementColumn && $this->isIdUnset($entity)) {
+            $lastInsertId = $stmt->getLastInsertId();
+            if (null !== $lastInsertId) {
+                $this->metaModel->setValue($entity, $autoIncrementColumn, $lastInsertId);
             }
         }
 
@@ -76,23 +74,32 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
             return [$this->insert(current($entities))];
         }
         $stmt = $this->queryBuilder->insert($this->getTableName());
+        $autoIncrementColumn = $this->metaModel->getAutoIncrement();
         foreach ($entities as $entity) {
             $this->checkEntityClassMatch($entity);
 
             $this->setCreationTimestamp($entity);
             $this->setUpdateTimestamp($entity);
             $cols = $this->metaModel->freeze($entity, false);
+            if (null !== $autoIncrementColumn && $this->isIdUnset($entity)) {
+                // 自增列尚未赋值时写 NULL，交给数据库生成（各行列集合需保持一致）
+                $cols[$autoIncrementColumn] = null;
+            }
 
             $stmt->addRow($cols);
         }
         $stmt->execute();
-        $autoIncrementColumn = $this->metaModel->getAutoIncrement();
         if (null !== $autoIncrementColumn) {
             $lastInsertId = $stmt->getLastInsertId();
-            foreach ($entities as $entity) {
-                $value = $this->metaModel->getValue($entity, $autoIncrementColumn);
-                if (null === $value) {
-                    $this->metaModel->setValue($entity, $autoIncrementColumn, $lastInsertId++);
+            if (null !== $lastInsertId) {
+                // 批量插入的自增值是连续的：最后一条是 lastInsertId，往前依次递减
+                $unsetEntities = array_values(array_filter(
+                    $entities,
+                    fn (object $entity): bool => $this->isIdUnset($entity)
+                ));
+                $firstId = (int) $lastInsertId - count($unsetEntities) + 1;
+                foreach ($unsetEntities as $i => $entity) {
+                    $this->metaModel->setValue($entity, $autoIncrementColumn, $firstId + $i);
                 }
             }
         }
@@ -146,8 +153,7 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
     {
         $this->checkEntityClassMatch($entity);
 
-        $id = $this->metaModel->getId($entity);
-        if (isset($id)) {
+        if (!$this->isIdUnset($entity)) {
             return $this->update($entity);
         }
 
@@ -165,11 +171,10 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         $updates = [];
         foreach ($entities as $entity) {
             $this->checkEntityClassMatch($entity);
-            $id = $this->metaModel->getId($entity);
-            if (isset($id)) {
-                $updates[] = $entity;
-            } else {
+            if ($this->isIdUnset($entity)) {
                 $inserts[] = $entity;
+            } else {
+                $updates[] = $entity;
             }
         }
         $this->batchInsert($inserts);
@@ -456,6 +461,13 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         $this->setCreationTimestamp($entity);
         $this->setUpdateTimestamp($entity);
         $cols = $this->metaModel->freeze($entity);
+        $autoIncrementColumn = $this->metaModel->getAutoIncrement();
+        if (null !== $autoIncrementColumn
+            && array_key_exists($autoIncrementColumn, $cols)
+            && $this->isIdUnset($entity)) {
+            // 自增列尚未赋值时不能写入声明时的默认值（如 0），否则会占掉数据库生成的值
+            unset($cols[$autoIncrementColumn]);
+        }
 
         return $this->queryBuilder->insert($this->getTableName())
             ->cols($cols);
@@ -600,6 +612,45 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
     protected function getTableName(): string
     {
         return $this->metaModel->getTable();
+    }
+
+    /**
+     * 实体主键是否尚未赋值.
+     *
+     * 自增列（#[GeneratedValue]）的属性常写成 `public int $id = 0;`，
+     * 此时的 0 是声明时的默认值而不是业务赋值，与 null 一样都表示主键尚未生成，
+     * 需要交给数据库自增并把真实值回填到实体上.
+     */
+    protected function isIdUnset(object $entity): bool
+    {
+        $id = $this->metaModel->getId($entity);
+        if (null === $id) {
+            return true;
+        }
+        $autoIncrementColumn = $this->metaModel->getAutoIncrement();
+        if (null === $autoIncrementColumn) {
+            return false;
+        }
+        $property = $this->getAutoIncrementProperty($autoIncrementColumn);
+        if (null === $property || !$property->hasDefaultValue()) {
+            return false;
+        }
+
+        return $id === $property->getDefaultValue();
+    }
+
+    /**
+     * 获取自增列对应的属性.
+     */
+    private function getAutoIncrementProperty(string $column): ?MetaModelProperty
+    {
+        foreach ($this->metaModel->getColumns() as $metaColumn) {
+            if ($metaColumn->getName() === $column) {
+                return $metaColumn->getProperty();
+            }
+        }
+
+        return null;
     }
 
     protected function checkEntityClassMatch(object $entity): void

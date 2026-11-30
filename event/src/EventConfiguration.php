@@ -86,7 +86,15 @@ class EventConfiguration implements DefinitionConfiguration, ContainerBuilderAwa
         $addListener = static function (?string $eventName, string|object $listener) use ($container, $logger, $dispatcher): void {
             $eventListener = is_string($listener) ? $container->get($listener) : $listener;
             $listenerName = is_object($listener) ? get_class($listener) : $listener;
-            if ($eventListener instanceof EventListenerInterface) {
+            if (null !== $eventName) {
+                // 显式给出事件名（attribute 上的事件名，或者配置里 map 形式的键）时以事件名为准
+                if (is_callable($eventListener)) {
+                    $dispatcher->addListener($eventName, $eventListener);
+                    $logger?->debug(static::TAG."add event listener {$listenerName} for {$eventName}");
+                } else {
+                    self::reportSkippedListener($logger, $listenerName, 'it is not callable');
+                }
+            } elseif ($eventListener instanceof EventListenerInterface) {
                 $event = $eventListener->getSubscribedEvent();
                 $dispatcher->addListener($event, $eventListener);
                 $logger?->debug(static::TAG."add event listener {$listenerName} for {$event}");
@@ -95,9 +103,9 @@ class EventConfiguration implements DefinitionConfiguration, ContainerBuilderAwa
                     $dispatcher->addListener($event, $eventListener);
                     $logger?->debug(static::TAG."add event listener {$listenerName} for {$event}");
                 }
-            } elseif (is_string($eventName) && is_callable($eventListener)) {
-                $dispatcher->addListener($eventName, $eventListener);
-                $logger?->debug(static::TAG."add event listener {$listenerName} for {$eventName}");
+            } else {
+                // 三个注册规则都不命中：不能静默丢弃，至少要留下痕迹
+                self::reportSkippedListener($logger, $listenerName, 'it neither implements EventListenerInterface/EventSubscriberInterface nor is callable');
             }
         };
 
@@ -106,15 +114,31 @@ class EventConfiguration implements DefinitionConfiguration, ContainerBuilderAwa
             $attribute = $component->getComponentAttribute();
             $addListener($attribute->getEventName(), $component->getComponentClass()->getName());
         }
-        foreach ((array) $config->get('application.bootstrap_listeners', []) as $key => $listener) {
-            if (is_string($listener) || is_object($listener)) {
-                $addListener(is_string($key) ? $key : null, $listener);
+        // application.bootstrap_listeners 是 application.listeners 的历史遗留别名，
+        // 两者语义完全相同，保留兼容但标记废弃
+        $bootstrapListeners = (array) $config->get('application.bootstrap_listeners', []);
+        if (!empty($bootstrapListeners)) {
+            trigger_error(static::TAG.'application.bootstrap_listeners is deprecated, use application.listeners instead', \E_USER_DEPRECATED);
+        }
+        foreach ([$bootstrapListeners, (array) $config->get('application.listeners', [])] as $configured) {
+            foreach ($configured as $key => $listener) {
+                if (is_string($listener) || is_object($listener)) {
+                    $addListener(is_string($key) ? $key : null, $listener);
+                }
             }
         }
-        foreach ((array) $config->get('application.listeners', []) as $key => $listener) {
-            if (is_string($listener) || is_object($listener)) {
-                $addListener(is_string($key) ? $key : null, $listener);
-            }
+    }
+
+    /**
+     * 报告被丢弃的监听器，避免配置写错时没有任何提示.
+     */
+    private static function reportSkippedListener(?LoggerInterface $logger, string $listenerName, string $reason): void
+    {
+        $message = static::TAG."skip event listener {$listenerName}: {$reason}";
+        if (null !== $logger) {
+            $logger->warning($message);
+        } else {
+            error_log($message);
         }
     }
 }

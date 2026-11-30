@@ -56,14 +56,39 @@ class JoinerConverter implements AttributeConverterInterface
         if (!is_string($dbData)) {
             return [];
         }
-        $trim = trim($dbData, $this->delimiter);
-        if ('' === $trim) {
+        // 非 around 模式写入时不含首尾分隔符，读回时不能裁剪，否则会丢掉首尾的空元素
+        if ($this->around) {
+            $dbData = $this->stripAroundDelimiter($dbData);
+        }
+        if ('' === $dbData) {
             return [];
         }
         if ('' === $this->delimiter) {
-            return [$trim];
+            return [$dbData];
         }
 
-        return explode($this->delimiter, $trim);
+        return explode($this->delimiter, $dbData);
+    }
+
+    /**
+     * 去掉首尾各一个分隔符。
+     *
+     * 分隔符按「子串」处理（trim 的第二参是字符集，多字符分隔符会被逐字符裁剪），
+     * 只去掉一个，保证 ['', 'a'] 之类的空元素能原样读回.
+     */
+    private function stripAroundDelimiter(string $value): string
+    {
+        if ('' === $this->delimiter) {
+            return $value;
+        }
+        $length = strlen($this->delimiter);
+        if (str_starts_with($value, $this->delimiter)) {
+            $value = substr($value, $length);
+        }
+        if (str_ends_with($value, $this->delimiter)) {
+            $value = substr($value, 0, -$length);
+        }
+
+        return $value;
     }
 }

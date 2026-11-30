@@ -68,23 +68,48 @@ final class OtlpExporterFactory
     }
 
     /**
-     * 按信号推导导出地址：endpoint 未带路径时补上信号默认路径
-     * （`/v1/traces`、`/v1/metrics`），已带路径时原样使用.
+     * 按信号推导导出地址：
+     * - endpoint 未带路径时补上信号默认路径（`/v1/traces`、`/v1/metrics`）；
+     * - endpoint 带的路径以信号路径结尾（`/v1/traces`、`/v1/metrics`）时，
+     *   按当前信号替换该段，避免 metrics 复用 traces 的地址；
+     * - 其它显式路径（用户自定义的网关路径）原样使用.
      */
     private function resolveEndpoint(string $signal): string
     {
         $endpoint = $this->options->getEndpoint();
-        $path = parse_url($endpoint, PHP_URL_PATH);
-        if (is_string($path) && '' !== trim($path, '/')) {
-            // 用户显式指定了路径（如 /v1/traces），不再拼接
-            return $endpoint;
-        }
         $signalPath = match ($signal) {
             Signals::TRACE => 'v1/traces',
             Signals::METRICS => 'v1/metrics',
             default => throw new OtelException(sprintf('不支持的 OTLP 信号: %s', $signal)),
         };
+        $path = parse_url($endpoint, PHP_URL_PATH);
+        if (!is_string($path) || '' === trim($path, '/')) {
+            return rtrim($endpoint, '/').'/'.$signalPath;
+        }
 
-        return rtrim($endpoint, '/').'/'.$signalPath;
+        $trimmed = rtrim($path, '/');
+        foreach (['/v1/traces', '/v1/metrics'] as $knownSignalPath) {
+            if (str_ends_with($trimmed, $knownSignalPath)) {
+                $replaced = substr($trimmed, 0, -strlen($knownSignalPath)).'/'.$signalPath;
+
+                return $this->replacePath($endpoint, $trimmed, $replaced);
+            }
+        }
+
+        // 用户显式指定了自定义路径，原样使用
+        return $endpoint;
+    }
+
+    /**
+     * 替换 URL 中的路径部分，保留协议、主机与查询串.
+     */
+    private function replacePath(string $endpoint, string $oldPath, string $newPath): string
+    {
+        $position = strpos($endpoint, $oldPath);
+        if (false === $position) {
+            return $endpoint;
+        }
+
+        return substr_replace($endpoint, $newPath, $position, strlen($oldPath));
     }
 }

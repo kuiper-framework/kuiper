@@ -209,6 +209,28 @@ class RouteMiddlewareAttachmentTest extends TestCase
 
         $this->assertSame(200, $response->getStatusCode());
     }
+
+    public function testChildClassLevelMiddlewareAppliesToInheritedMethods(): void
+    {
+        $app = $this->createApp(RouteMiddlewareChildController::class);
+
+        $this->dispatch($app, 'GET', '/api/inherit/inherited');
+
+        // 子类自己的类级中间件对继承来的方法生效，
+        // 方法声明类（父类）的类级中间件同样保留
+        $this->assertSame(['child-class-level', 'class-level'], RouteMiddlewareRecorder::trace());
+    }
+
+    public function testChildClassLevelMiddlewareAppliesToItsOwnMethods(): void
+    {
+        $app = $this->createApp(RouteMiddlewareChildController::class);
+
+        $this->dispatch($app, 'GET', '/api/inherit/own');
+
+        // 自己声明的方法只拿子类自己的类级中间件
+        // （PHP 属性不继承，与类级前缀的取法一致）
+        $this->assertSame(['child-class-level'], RouteMiddlewareRecorder::trace());
+    }
 }
 
 /**
@@ -289,6 +311,20 @@ final class RouteClassMiddleware extends RouteMiddlewareRecorderFactory
     protected function label(): string
     {
         return 'class-level';
+    }
+}
+
+#[\Attribute(\Attribute::TARGET_CLASS | \Attribute::TARGET_METHOD)]
+final class RouteChildClassMiddleware extends RouteMiddlewareRecorderFactory
+{
+    public function __construct(int $priority = 1024)
+    {
+        parent::__construct($priority);
+    }
+
+    protected function label(): string
+    {
+        return 'child-class-level';
     }
 }
 
@@ -410,6 +446,30 @@ class RouteMiddlewarePriorityController extends AbstractController
     #[RouteLowPriorityMiddleware]
     #[RouteHighPriorityMiddleware]
     public function priority(): ResponseInterface
+    {
+        return $this->getResponse();
+    }
+}
+
+#[Controller]
+#[RequestMapping('/api/inherit')]
+#[RouteClassMiddleware]
+class RouteMiddlewareParentController extends AbstractController
+{
+    #[GetMapping('/inherited')]
+    public function inherited(): ResponseInterface
+    {
+        return $this->getResponse();
+    }
+}
+
+#[Controller]
+#[RequestMapping('/api/inherit')]
+#[RouteChildClassMiddleware]
+class RouteMiddlewareChildController extends RouteMiddlewareParentController
+{
+    #[GetMapping('/own')]
+    public function own(): ResponseInterface
     {
         return $this->getResponse();
     }

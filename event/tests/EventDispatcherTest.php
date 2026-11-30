@@ -22,8 +22,9 @@ use Symfony\Component\EventDispatcher\EventDispatcher as SymfonyEventDispatcher;
 /**
  * EventDispatcher 是 Symfony EventDispatcher 的薄封装.
  *
- * 关键语义：事件名取事件的**精确类名**（Symfony 的 dispatch() 行为），
- * 不做父类/接口兜底 —— 监听父类事件的监听器收不到子类事件.
+ * 关键语义：事件名默认取事件的**精确类名**（Symfony 的 dispatch() 行为），
+ * 不做父类/接口兜底 —— 监听父类事件的监听器收不到子类事件；
+ * 也可以显式指定事件名，用于触发 application.listeners 里 map 形式配置的自定义事件名.
  */
 class EventDispatcherTest extends TestCase
 {
@@ -75,6 +76,53 @@ class EventDispatcherTest extends TestCase
         $event = new DispatcherEvent();
 
         $this->assertSame($event, $dispatcher->dispatch($event));
+    }
+
+    public function testDispatchWithAnExplicitEventNameCallsTheListenerOfThatName(): void
+    {
+        // application.listeners 里 map 形式配置的自定义事件名要能真正被触发
+        $dispatcher = new EventDispatcher();
+        $called = 0;
+        $dispatcher->addListener('custom.event', static function () use (&$called): void {
+            ++$called;
+        });
+
+        $dispatcher->dispatch(new DispatcherEvent(), 'custom.event');
+
+        $this->assertSame(1, $called);
+    }
+
+    public function testDispatchWithoutEventNameDoesNotCallTheListenerOfACustomName(): void
+    {
+        // 事件名仍然默认取精确类名，自定义事件名的监听器不会被类名匹配到
+        $dispatcher = new EventDispatcher();
+        $called = 0;
+        $dispatcher->addListener('custom.event', static function () use (&$called): void {
+            ++$called;
+        });
+
+        $dispatcher->dispatch(new DispatcherEvent());
+
+        $this->assertSame(0, $called);
+    }
+
+    public function testDispatchWithAnExplicitEventNameDoesNotBreakClassNameMatching(): void
+    {
+        // 显式事件名只影响本次分发，按类名精确匹配的语义保持不变
+        $dispatcher = new EventDispatcher();
+        $called = [];
+        $dispatcher->addListener(DispatcherEvent::class, static function () use (&$called): void {
+            $called[] = 'class';
+        });
+        $dispatcher->addListener('custom.event', static function () use (&$called): void {
+            $called[] = 'custom';
+        });
+
+        $dispatcher->dispatch(new DispatcherEvent());
+        $this->assertSame(['class'], $called);
+
+        $dispatcher->dispatch(new DispatcherEvent(), 'custom.event');
+        $this->assertSame(['class', 'custom'], $called);
     }
 
     public function testListenersAreCalledInPriorityOrder(): void

@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\event;
 
 use Psr\EventDispatcher\EventDispatcherInterface;
+use Psr\EventDispatcher\StoppableEventInterface;
 use Symfony\Component\EventDispatcher\EventDispatcher as SymfonyEventDispatcher;
 
 class EventDispatcher implements EventDispatcherInterface, EventRegistryInterface
@@ -25,9 +26,31 @@ class EventDispatcher implements EventDispatcherInterface, EventRegistryInterfac
         $this->delegateEventDispatcher = new SymfonyEventDispatcher();
     }
 
-    public function dispatch(object $event)
+    /**
+     * 分发事件.
+     *
+     * 事件名默认取事件的**精确类名**（不做父类/接口兜底），
+     * 也可以显式指定事件名，用于 application.listeners 里 map 形式配置的自定义事件名.
+     *
+     * @param string|null $eventName 事件名，null 时使用事件的类名
+     */
+    public function dispatch(object $event, ?string $eventName = null): object
     {
-        return $this->delegateEventDispatcher->dispatch($event);
+        $eventName ??= $event::class;
+        // 这里自己遍历监听器而不是直接委托 Symfony 的 dispatch()，
+        // 因为 Symfony 只认 PSR-14 的 StoppableEventInterface，
+        // 仅使用 StoppableEventTrait 的事件无法中断传播.
+        foreach ($this->delegateEventDispatcher->getListeners($eventName) as $listener) {
+            if (!is_callable($listener)) {
+                continue;
+            }
+            if ($this->isPropagationStopped($event)) {
+                break;
+            }
+            $listener($event, $eventName, $this->delegateEventDispatcher);
+        }
+
+        return $event;
     }
 
     public function addListener(string $eventName, callable $listener, int $priority = 0): void
@@ -43,5 +66,23 @@ class EventDispatcher implements EventDispatcherInterface, EventRegistryInterfac
     public function getDelegateEventDispatcher(): SymfonyEventDispatcher
     {
         return $this->delegateEventDispatcher;
+    }
+
+    /**
+     * 事件是否已经停止传播.
+     *
+     * PSR-14 的 StoppableEventInterface 优先；
+     * 只使用 StoppableEventTrait（无法自动实现接口）的事件按同名方法判断.
+     */
+    private function isPropagationStopped(object $event): bool
+    {
+        if ($event instanceof StoppableEventInterface) {
+            return $event->isPropagationStopped();
+        }
+        if (method_exists($event, 'isPropagationStopped')) {
+            return (bool) $event->isPropagationStopped();
+        }
+
+        return false;
     }
 }

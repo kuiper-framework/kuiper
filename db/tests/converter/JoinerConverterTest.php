@@ -103,6 +103,46 @@ class JoinerConverterTest extends TestCase
         $this->assertSame(['1', '2', '3'], $converter->convertToEntityAttribute('1,2,3', $this->createColumn()));
     }
 
+    public function testMultiCharacterDelimiterIsNotTrimmedCharacterWise(): void
+    {
+        // trim() 的第二参是字符集，多字符分隔符会被逐字符裁剪
+        $converter = new JoinerConverter('::');
+
+        $this->assertSame([':a'], $converter->convertToEntityAttribute(':a', $this->createColumn()));
+        $this->assertSame(['a:'], $converter->convertToEntityAttribute('a:', $this->createColumn()));
+        $this->assertSame(['a', 'b'], $converter->convertToEntityAttribute('a::b', $this->createColumn()));
+    }
+
+    public function testMultiCharacterAroundModeStripsWholeDelimiter(): void
+    {
+        $converter = new JoinerConverter('::', true);
+
+        $this->assertSame(['a', 'b'], $converter->convertToEntityAttribute('::a::b::', $this->createColumn()));
+        $this->assertSame([], $converter->convertToEntityAttribute('::::', $this->createColumn()));
+    }
+
+    public function testEmptyElementsAreKeptOnRead(): void
+    {
+        $converter = new JoinerConverter();
+
+        $this->assertSame(['', 'a'], $converter->convertToEntityAttribute('|a', $this->createColumn()));
+        $this->assertSame(['a', ''], $converter->convertToEntityAttribute('a|', $this->createColumn()));
+    }
+
+    public function testAroundModeRoundTripsEmptyElements(): void
+    {
+        $converter = new JoinerConverter('|', true);
+
+        $this->assertSame(['', 'a'], $converter->convertToEntityAttribute(
+            $converter->convertToDatabaseColumn(['', 'a'], $this->createColumn()),
+            $this->createColumn()
+        ));
+        $this->assertSame(['a', ''], $converter->convertToEntityAttribute(
+            $converter->convertToDatabaseColumn(['a', ''], $this->createColumn()),
+            $this->createColumn()
+        ));
+    }
+
     private function createColumn(): ColumnInterface
     {
         return $this->createStub(ColumnInterface::class);

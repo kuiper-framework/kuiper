@@ -134,7 +134,10 @@ class DbConfiguration implements DefinitionConfiguration, ConfigAwareInterface
     public function attributeConverterRegistry(DateTimeFactoryInterface $dateTimeFactory): AttributeConverterRegistry
     {
         $registry = AttributeConverterRegistry::createDefault();
-        $registry->register(\DateTimeInterface::class, new DateTimeConverter($dateTimeFactory));
+        $dateTimeConverter = new DateTimeConverter($dateTimeFactory);
+        // 类型名用于按属性类型查找，类名用于 #[Convert(DateTimeConverter::class)] 显式标注
+        $registry->register(\DateTimeInterface::class, $dateTimeConverter);
+        $registry->register(DateTimeConverter::class, $dateTimeConverter);
         $registry->register(DateConverter::class, new DateConverter($dateTimeFactory));
 
         return $registry;

@@ -100,11 +100,14 @@ class Runtime extends SymfonyRuntime
                 return new SwooleHttpRunner($this->createApplicationFactory($application));
             }
 
-            $requestCreator = $this->createServerRequestCreator();
-
+            // 先判断运行模式：环境不对时直接说明原因，
+            // 不要先创建请求构造器（它要求容器里有 PSR-17 工厂），
+            // 否则用户看到的会是 "PSR-17 factories are not available"
             if (self::MODE_FRANKENPHP === $mode && !function_exists('frankenphp_handle_request')) {
                 throw new \RuntimeException('SERVER_MODE=frankenphp 需要在 FrankenPHP worker 模式下运行');
             }
+
+            $requestCreator = $this->createServerRequestCreator();
 
             if (self::MODE_FRANKENPHP === $mode
                 || (bool) ($_SERVER['FRANKENPHP_WORKER'] ?? $_ENV['FRANKENPHP_WORKER'] ?? false)) {

@@ -142,6 +142,10 @@ class MetaModelProperty
             }
             $entity = $value;
         }
+        // 非空 typed property 在未赋值时是「未初始化」状态，直接读取会抛 Error
+        if (!$this->property->isInitialized($entity)) {
+            return null;
+        }
 
         return $this->property->getValue($entity);
     }
@@ -150,7 +154,10 @@ class MetaModelProperty
     {
         $model = $entity;
         foreach ($this->ancestors as $path) {
-            $propertyValue = $path->property->getValue($model);
+            // 未初始化的 typed property 视为「未赋值」，需要新建内嵌实例
+            $propertyValue = $path->property->isInitialized($model)
+                ? $path->property->getValue($model)
+                : null;
             if (!is_object($propertyValue)) {
                 if (null === $path->modelClass) {
                     throw new \RuntimeException('Model class is not resolved');
@@ -162,6 +169,26 @@ class MetaModelProperty
         }
 
         $this->property->setValue($model, $value);
+    }
+
+    /**
+     * 属性是否声明了默认值.
+     */
+    public function hasDefaultValue(): bool
+    {
+        return $this->property->hasDefaultValue();
+    }
+
+    /**
+     * 属性声明的默认值，未声明时返回 null.
+     */
+    public function getDefaultValue(): mixed
+    {
+        if (!$this->property->hasDefaultValue()) {
+            return null;
+        }
+
+        return $this->property->getDefaultValue();
     }
 
     /**

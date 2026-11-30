@@ -128,6 +128,29 @@ class RuntimeRunnerTest extends TestCase
         $this->runtime->getRunner($this->handler());
     }
 
+    public function testFrankenphpModeIsCheckedBeforePsr17FactoriesAreRequired(): void
+    {
+        if (function_exists('frankenphp_handle_request')) {
+            $this->markTestSkipped('当前运行在 FrankenPHP worker 模式，frankenphp_handle_request() 存在');
+        }
+
+        // 容器里没有 PSR-17 工厂时，也要先说明"不在 FrankenPHP worker 模式"，
+        // 而不是先失败在 "PSR-17 factories are not available" 上
+        $project = TempProject::create();
+        $runtime = $project->runtime();
+
+        $this->setServerMode('frankenphp');
+
+        try {
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('SERVER_MODE=frankenphp 需要在 FrankenPHP worker 模式下运行');
+
+            $runtime->getRunner($this->handler());
+        } finally {
+            $project->cleanup();
+        }
+    }
+
     public function testFrankenPhpWorkerRunnerRequiresTheFrankenPhpFunction(): void
     {
         if (function_exists('frankenphp_handle_request')) {
