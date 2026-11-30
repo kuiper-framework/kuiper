@@ -903,6 +903,7 @@ declare(strict_types=1);
 namespace Tests\reflection;
 
 use PHPUnit\Framework\TestCase;
+use kuiper\reflection\parser\PhpstanTypeParser;
 use kuiper\reflection\TypeParserInterface;
 use kuiper\reflection\ReflectionTypeInterface;
 use kuiper\reflection\ReflectionType;
@@ -912,10 +913,11 @@ class CustomParserTest extends TestCase
     public function testSetCustomParser(): void
     {
         // 创建 Mock 解析器
+        // 注意：不要在自定义解析器里回调 ReflectionType::parse()，否则会无限递归
         $mockParser = $this->createMock(TypeParserInterface::class);
         $mockParser->method('parse')
             ->willReturnCallback(function (string $typeString) {
-                return ReflectionType::parse($typeString);
+                return (new PhpstanTypeParser())->parse($typeString);
             });
 
         // 设置自定义解析器
@@ -925,8 +927,8 @@ class CustomParserTest extends TestCase
         $type = ReflectionType::parse('string');
         $this->assertSame('string', $type->getName());
 
-        // 恢复默认解析器
-        ReflectionType::setParser(null);
+        // 恢复默认解析器（setParser 的参数不可为 null）
+        ReflectionType::setParser(new PhpstanTypeParser());
     }
 }
 ```

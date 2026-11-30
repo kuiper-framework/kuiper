@@ -317,12 +317,28 @@ class MemoryUsageProcessor implements ProcessorInterface
 
 ### 使用自定义处理器
 
-直接配置类
+直接配置类（root 日志器支持 `processors`）：
 
 ```php
-'processors' => [
-    \App\Logger\MemoryUsageProcessor::class
-],
+<?php
+
+declare(strict_types=1);
+
+use App\Logger\MemoryUsageProcessor;
+
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'root' => [
+                    'processors' => [
+                        MemoryUsageProcessor::class,
+                    ],
+                ],
+            ],
+        ],
+    ],
+];
 ```
 
 ## Monolog 内置处理器
@@ -360,7 +376,7 @@ return [
 - `ip`: 客户端 IP
 - `http_method`: HTTP 方法
 - `server`: 服务器数据
-- `referrer': 引用页面
+- `referrer`: 引用页面
 
 ### IntrospectionProcessor
 
@@ -409,6 +425,10 @@ return [
 
 declare(strict_types=1);
 
+namespace App;
+
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
 use Monolog\Processor\TagProcessor;
 
 #[Configuration]
@@ -433,9 +453,9 @@ declare(strict_types=1);
 
 namespace App;
 
-use App\Logger\RequestProcessor;
 use App\Logger\UserContextProcessor;
-use Psr\Http\Message\ServerRequestInterface;
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
 
 #[Configuration]
 class ProcessorConfiguration
@@ -451,10 +471,24 @@ class ProcessorConfiguration
 然后在 `src/config.php` 中引用这些处理器类名：
 
 ```php
-'processors' => [
-    // ... 其他处理器
-    \App\Logger\UserContextProcessor::class,
-],
+<?php
+
+declare(strict_types=1);
+
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'root' => [
+                    'processors' => [
+                        // ... 其他处理器
+                        \App\Logger\UserContextProcessor::class,
+                    ],
+                ],
+            ],
+        ],
+    ],
+];
 ```
 
 ### 输出示例
@@ -484,13 +518,31 @@ class ProcessorConfiguration
 只在需要时添加处理器，避免不必要的性能开销：
 
 ```php
-'processors' => array_filter([
-    // 仅在协程环境添加
-    Coroutine::isEnabled() ? CoroutineIdProcessor::class : null,
+<?php
 
-    // 仅在生产环境添加
-    env('APP_ENV') === 'prod' ? ProductionProcessor::class : null,
-]),
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+use kuiper\logger\processor\CoroutineIdProcessor;
+use kuiper\swoole\coroutine\Coroutine;
+
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'root' => [
+                    'processors' => array_filter([
+                        // 仅在协程环境添加
+                        Coroutine::isEnabled() ? CoroutineIdProcessor::class : null,
+
+                        // 仅在生产环境添加
+                        env('APP_ENV') === 'prod' ? \App\Logger\ProductionProcessor::class : null,
+                    ]),
+                ],
+            ],
+        ],
+    ],
+];
 ```
 
 ### 2. 处理器顺序很重要
@@ -498,19 +550,36 @@ class ProcessorConfiguration
 将常用的、必需的处理器放在前面：
 
 ```php
-'processors' => [
-    // 1. ID 处理器（始终需要）
-    CoroutineIdProcessor::class,
+<?php
 
-    // 2. 请求上下文（Web 应用）
-    RequestProcessor::class,
+declare(strict_types=1);
 
-    // 3. 用户上下文（需要认证）
-    UserContextProcessor::class,
+use kuiper\logger\processor\JsonUnescapeUnicode;
+use kuiper\logger\processor\CoroutineIdProcessor;
 
-    // 4. 特定场景处理器
-    JsonUnescapeUnicode::class,
-],
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'root' => [
+                    'processors' => [
+                        // 1. ID 处理器（始终需要）
+                        CoroutineIdProcessor::class,
+
+                        // 2. 请求上下文（Web 应用）
+                        \App\Logger\RequestProcessor::class,
+
+                        // 3. 用户上下文（需要认证）
+                        \App\Logger\UserContextProcessor::class,
+
+                        // 4. 特定场景处理器
+                        JsonUnescapeUnicode::class,
+                    ],
+                ],
+            ],
+        ],
+    ],
+];
 ```
 
 ### 3. 避免处理器中的阻塞操作
@@ -518,6 +587,13 @@ class ProcessorConfiguration
 处理器应该快速执行，避免阻塞：
 
 ```php
+<?php
+
+declare(strict_types=1);
+
+use Monolog\LogRecord;
+use Monolog\Processor\ProcessorInterface;
+
 // ❌ 不好：处理器中进行网络调用
 class BadProcessor implements ProcessorInterface
 {

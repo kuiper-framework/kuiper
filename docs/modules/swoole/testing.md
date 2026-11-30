@@ -551,7 +551,7 @@ class ConnectionPoolConcurrencyTest extends TestCase
             );
 
             $results = [];
-            $channel = new \Swoole\Coroutine Channel(10);
+            $channel = new \Swoole\Coroutine\Channel(10);
 
             // 启动 10 个协程并发获取连接
             for ($i = 0; $i < 10; $i++) {
@@ -627,10 +627,11 @@ declare(strict_types=1);
 namespace Tests\swoole;
 
 use PHPUnit\Framework\TestCase;
-use Swoole\Coroutine\Lock;
-use Swoole\Coroutine\Counter;
+use kuiper\swoole\concurrency\ConcurrencyFactory;
 use kuiper\swoole\coroutine\Coroutine;
 use kuiper\swoole\SwooleHelper;
+use Swoole\Coroutine\Lock;
+use Swoole\Coroutine\Channel;
 
 class ConcurrencyPrimitiveTest extends TestCase
 {
@@ -679,19 +680,27 @@ class ConcurrencyPrimitiveTest extends TestCase
     public function testCounter(): void
     {
         \Swoole\Coroutine\run(function () {
-            $counter = new Counter(3);
+            // Swoole\Coroutine\Counter 在 Swoole 5.x 后已移除，
+            // 使用模块提供的基于 \Swoole\Atomic 的计数器
+            $counter = ConcurrencyFactory::createCounter(0);
+            $done = new Channel(3);
             $results = [];
 
             for ($i = 1; $i <= 3; $i++) {
-                go(function () use ($i, $counter, &$results) {
+                go(function () use ($i, $counter, $done, &$results) {
                     \Swoole\Coroutine::sleep(0.01);
                     $results[] = $i;
-                    $counter->down();
+                    $counter->add();
+                    $done->push(true);
                 });
             }
 
-            $counter->wait(1.0);
+            // 等待 3 个协程完成
+            for ($i = 0; $i < 3; $i++) {
+                $done->pop(1.0);
+            }
 
+            $this->assertSame(3, $counter->get());
             $this->assertCount(3, $results);
             $this->assertContains(1, $results);
             $this->assertContains(2, $results);
@@ -868,18 +877,17 @@ protected function tearDown(): void
 ### 3. 并发测试的同步
 
 ```php
-// 使用 Channel 或 Counter 同步协程
+// 使用 Channel 同步协程；Swoole\Coroutine\Counter 已移除，
+// 需要计数时用 ConcurrencyFactory::createCounter()（基于 \Swoole\Atomic）
 public function testConcurrentOperation(): void
 {
     \Swoole\Coroutine\run(function () {
-        $channel = new \Swoole\Coroutine Channel(10);
-        $counter = new Counter(10);
+        $channel = new \Swoole\Coroutine\Channel(10);
 
         for ($i = 0; $i < 10; $i++) {
-            go(function () use ($channel, $counter) {
+            go(function () use ($channel) {
                 // 执行操作
                 $channel->push(true);
-                $counter->down();
             });
         }
 
@@ -887,8 +895,6 @@ public function testConcurrentOperation(): void
         for ($i = 0; $i < 10; $i++) {
             $channel->pop();
         }
-
-        $counter->wait(1.0);
     });
 }
 ```

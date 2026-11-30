@@ -181,16 +181,29 @@ flowchart LR
 配置值按以下方式确定：
 
 1. **配置文件 (src/config.php)**: 所有配置值都在配置文件中定义
-2. **env() 函数**: 在配置文件中读取环境变量，`env('LOG_LEVEL', 'info')` 表示有环境变量则使用，否则用默认值
+2. **env() 函数**: 在配置文件中读取环境变量，`env('LOGGING_LEVEL', 'info')` 表示有环境变量则使用，否则用默认值。注意 `env()` 是函数，需要用 `use function kuiper\helper\env;` 导入（`use kuiper\helper\env;` 只能导入类，会报错）
 3. **Configuration 类默认值**: 框架模块提供的默认配置
 
 ```php
+<?php
+
+declare(strict_types=1);
+
 // src/config.php 中定义日志配置
+use function kuiper\helper\env;
+
 return [
-    'logging' => [
-        // env() 在配置文件中使用，读取环境变量或使用默认值
-        'level' => env('LOG_LEVEL', 'info'),
-        'path' => env('LOGGING_PATH', __DIR__ . '/../logs'),
+    'application' => [
+        'logging' => [
+            'path' => env('LOGGING_PATH', __DIR__.'/../logs'),
+
+            'loggers' => [
+                'root' => [
+                    // env() 在配置文件中使用，读取环境变量或使用默认值
+                    'level' => env('LOGGING_LEVEL', 'info'),
+                ],
+            ],
+        ],
     ],
 ];
 ```
@@ -240,25 +253,38 @@ $logger->info("User {$userId} logged in from {$request->getIp()}");
 
 ```php
 <?php
+
+declare(strict_types=1);
+
 // src/config.php
 return [
-    'loggers' => [
-        'root' => [
-            'level' => 'info',
-            'log_file' => 'app.log',
+    'application' => [
+        'logging' => [
+            'path' => __DIR__.'/../logs',
+
+            'loggers' => [
+                'root' => [
+                    'level' => 'info',
+                    'log_file' => 'app.log',
+                    'error_log_file' => 'error.log',
+                ],
+                'database' => [      // 数据库专用日志器
+                    'level' => 'debug',
+                    // 非根日志器的 file 不会拼接 logging.path，必须写完整路径
+                    'file' => __DIR__.'/../logs/database.log',
+                ],
+                'api' => [           // API 访问专用日志器
+                    'level' => 'info',
+                    'file' => __DIR__.'/../logs/api.log',
+                ],
+            ],
+
+            // 将类分配到这个命名空间对应的日志器
+            'logger' => [
+                'App\\Service\\Database\\' => 'database',
+                'App\\Controller\\Api\\' => 'api',
+            ],
         ],
-        'database' => [      // 数据库专用日志器
-            'level' => 'debug',
-            'file' => 'database.log',
-        ],
-        'api' => [           // API 访问专用日志器
-            'level' => 'info',
-            'file' => 'api.log',
-        ],
-    ],
-    'logger' => [
-        'App\\Service\\Database\\' => 'database',
-        'App\\Controller\\Api\\' => 'api',
     ],
 ];
 ```

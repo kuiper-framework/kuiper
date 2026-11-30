@@ -93,8 +93,10 @@ $container->get(\kuiper\resilience\circuitbreaker\StateStore::class);
   worker 感知；但滑动窗口指标的分片轮转在各进程独立进行（共享计数器上做
   近似聚合），多进程下失败率是近似值，见
   [熔断器 · 已知行为](/modules/resilience/circuitbreaker#已知行为与限制)。
-- **重试器实例状态**：`RetryImpl` 有实例内重试计数，协程并发复用同一实例会
-  互相污染，见[重试器 · 已知行为](/modules/resilience/retry#已知行为与限制)。
+- **重试器实例状态**：重试计数保存在每次 `decorate()` 调用创建的 `RetryState` 上，
+  `RetryImpl` 实例可被协程并发复用而互不干扰（有测试
+  `testConsecutiveCallsHaveIndependentRetryState` 覆盖），见
+  [重试器 · 已知行为](/modules/resilience/retry#已知行为与限制)。
 - **Clock 替换**：默认 `SimpleClock::sleep()` 用 `usleep`，协程环境下会阻塞整个
   worker。协程场景注入协程版 `Clock`（`sleep` 实现为 `\Swoole\Coroutine::sleep`
   或通道超时）即可让重试等待不阻塞其它协程。

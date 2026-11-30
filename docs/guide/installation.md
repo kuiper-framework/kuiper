@@ -19,36 +19,66 @@ Kuiper 框架大量使用 PHP 8 的特性，包括：
 
 ### 必需扩展
 
+以下扩展在框架的 `composer.json` 中强制要求（`composer install` 时会自动检查）：
+
 | 扩展名 | 用途 | 检查命令 |
 |--------|------|----------|
 | `json` | 配置文件解析 | `php -m \| grep json` |
-| `mbstring` | 字符串处理 | `php -m \| grep mbstring` |
-| `reflection` | 依赖注入容器 | `php -m \| grep reflection` |
+| `pcntl` | 进程控制（Swoole 多进程模式） | `php -m \| grep pcntl` |
+| `pdo` | 数据库抽象层 | `php -m \| grep pdo` |
+| `posix` | 进程管理 | `php -m \| grep posix` |
+| `redis` | Redis 客户端（缓存/会话） | `php -m \| grep redis` |
 
 ### 可选扩展
 
 | 扩展名 | 用途 | 适用场景 |
 |--------|------|----------|
-| `swoole` | 高性能服务器和协程支持 | 生产环境、高并发应用 |
-| `redis` | Redis 缓存支持 | 需要使用 Redis 缓存时 |
-| `pdo_*` | 数据库连接 | 需要数据库操作时 |
+| `swoole` | Swoole 服务器模式与协程连接池（`SERVER_MODE=swoole` 必需） | 生产环境、高并发应用 |
+| `pdo_mysql` 等具体驱动 | 对应数据库的连接驱动 | 使用 MySQL 时安装 `pdo_mysql` |
 
 ## 通过 Composer 安装
 
 ### 创建新项目
 
-使用 Composer 创建全新的 Kuiper 应用：
+Kuiper 目前没有官方项目骨架包，手动初始化：
 
 ```bash
-# 创建项目
-composer create-project kuiper/app my-app
+# 创建项目目录
+mkdir my-app && cd my-app
 
-# 进入项目目录
-cd my-app
+# 创建 composer.json（含运行时入口声明）
+cat > composer.json <<'EOF'
+{
+    "require": {
+        "php": ">=8.1",
+        "kuiper/runtime": "^0.9",
+        "kuiper/web": "^0.9",
+        "nyholm/psr7": "^1"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/"
+        }
+    },
+    "extra": {
+        "runtime": {
+            "class": "kuiper\\runtime\\Runtime"
+        }
+    }
+}
+EOF
 
 # 安装依赖
 composer install
 ```
+
+> Kuiper 是 monorepo，按组件独立发包（`kuiper/runtime`、`kuiper/web`、`kuiper/rpc` 等）。
+> 子包自带各自的第三方依赖（如 `kuiper/web` 带入 slim/slim、`kuiper/logger` 带入 monolog/monolog），
+> 只需按需引入子包。上例用 `kuiper/runtime`（运行时入口 + 容器/日志等基础设施）
+> 加 `kuiper/web`（路由/控制器/中间件）组成一个最小 Web 应用。
+
+完整的目录结构与配置文件说明见 [项目结构](/guide/project-structure.md)，
+第一个应用见 [快速开始](/guide/getting-started.md)。
 
 ::: details Windows 用户注意事项
 在 Windows 上，确保：
@@ -59,35 +89,53 @@ composer install
 
 ### 添加到现有项目
 
-如果您已有项目，可以将 Kuiper 作为依赖添加：
+Kuiper 是 monorepo，每个组件都是独立包（当前版本系列为 0.9）。按需引入：
+
+| 能力 | 包 |
+|------|------|
+| 运行时入口（autoload_runtime.php、容器、配置加载） | `kuiper/runtime` |
+| 依赖注入容器 | `kuiper/di` |
+| Web 框架（路由/控制器/中间件/视图） | `kuiper/web` |
+| RPC（声明式客户端/服务端/TARS） | `kuiper/rpc` |
+| 缓存（PSR-6/16、多级缓存） | `kuiper/cache` |
+| 日志（PSR-3/Monolog） | `kuiper/logger` |
+| 数据库 | `kuiper/db` |
+| 序列化 | `kuiper/serializer` |
+| 反射与 DocBlock 类型解析 | `kuiper/reflection` |
+| Swoole 集成（协程连接池等） | `kuiper/swoole` |
+| 可观测性（OpenTelemetry） | `kuiper/otel` |
+| 弹性（熔断/重试） | `kuiper/resilience` |
+| 事件 | `kuiper/event` |
+| HTTP 客户端 | `kuiper/http-client` |
+| 控制台命令 | `kuiper/console` |
 
 ```bash
-# 使用最新稳定版
-composer require kuiper/kuiper
+# 最小 Web 应用
+composer require kuiper/runtime:^0.9 kuiper/web:^0.9 nyholm/psr7
 
-# 或指定版本
-composer require kuiper/kuiper:^1.0
+# 只需要容器能力
+composer require kuiper/di:^0.9
+
+# RPC 服务
+composer require kuiper/runtime:^0.9 kuiper/rpc:^0.9
 ```
 
-### 手动安装（不推荐）
-
-如果无法使用 Composer，可以手动下载框架文件：
+::: tip 组件依赖
+子包会自动带上各自的硬依赖（`kuiper/web` → slim/slim，`kuiper/logger` → monolog/monolog，
+`kuiper/cache` → predis/predis，`kuiper/serializer` → cuyz/valinor，`kuiper/console` → symfony/console，
+`kuiper/otel` → open-telemetry/sdk 等）。少数仍为可选、按需安装：
 
 ```bash
-# 下载框架
-git clone https://github.com/kuiper-framework/kuiper.git
-
-# 安装依赖
-cd kuiper
-composer install
-
-# 将框架文件复制到项目的 vendor 目录
-cp -r . /path/to/your-project/vendor/kuiper/kuiper
+composer require guzzlehttp/guzzle   # HTTP 传输：kuiper/http-client 与 RPC 客户端
+composer require twig/twig           # Twig 视图：kuiper/web
+composer require nyholm/psr7         # PSR-7 实现：web / OTel 组件
 ```
-
-::: warning 手动安装的风险
-手动安装可能导致依赖冲突和更新困难。强烈建议使用 Composer 进行管理。
 :::
+
+### 手动安装
+
+不支持绕过 Composer 手动复制框架文件：组件以独立包发布，手工复制会造成依赖缺失和
+autoload 失效。请始终使用 `composer require` 引入所需的子包。
 
 ## 验证安装
 
@@ -106,21 +154,22 @@ composer --version
 
 ### 方法二：创建测试文件
 
-在项目根目录创建 `test.php`：
+在项目根目录创建 `test.php`，构建一次容器验证装配链路：
 
 ```php
 <?php
 declare(strict_types=1);
 
+use kuiper\runtime\Runtime;
+
 require __DIR__ . '/vendor/autoload.php';
 
-use kuiper\di\ContainerBuilder;
-
 try {
-    $container = ContainerBuilder::build();
+    $runtime = new Runtime(['project_dir' => __DIR__]);
+    $container = $runtime->buildContainer();
     echo "✓ Kuiper Framework 安装成功！\n";
     echo "✓ 依赖注入容器正常运行\n";
-} catch (Exception $e) {
+} catch (Throwable $e) {
     echo "✗ 安装验证失败: " . $e->getMessage() . "\n";
     exit(1);
 }
@@ -178,16 +227,15 @@ composer dump-autoload --optimize
 ```bash
 # .env
 APP_NAME=my-app
-APP_ENV=development
-APP_DEBUG=true
+APP_ENV=dev
 LOGGING_PATH=logs
 ```
 
 #### 4. 启动开发服务器
 
 ```bash
-# 使用 PHP 内置服务器
-php -S localhost:8000 -t public
+# 使用 PHP 内置服务器（最后参数为运行时入口）
+php -S localhost:8000 -t public vendor/autoload_runtime.php
 
 # 访问应用
 open http://localhost:8000
@@ -208,8 +256,8 @@ composer self-update
 # 清除缓存
 composer clear-cache
 
-# 重新尝试安装
-composer require kuiper/kuiper
+# 重新尝试安装（按项目所需子包）
+composer require kuiper/runtime:^0.9 kuiper/web:^0.9
 ```
 
 ### PHP 扩展缺失
@@ -219,14 +267,15 @@ composer require kuiper/kuiper
 **解决方案**:
 
 ```bash
-# Ubuntu/Debian
-sudo apt-get install php8.2-json php8.2-mbstring
+# Ubuntu/Debian（json 默认内置，无需单独安装）
+sudo apt-get install php8.2-pcntl php8.2-redis php8.2-mysql
 
 # CentOS/RHEL
-sudo yum install php-json php-mbstring
+sudo yum install php-pcntl php-redis php-mysqlnd
 
 # macOS (Homebrew)
 brew install php
+brew tap shivammathur/php && brew install shivammathur/extensions/redis@8.2
 ```
 
 ### 权限问题
@@ -281,16 +330,21 @@ opcache.revalidate_freq=2
 # 安装 Swoole 扩展
 pecl install swoole
 
-# 启动 Swoole 服务器
-php bin/swoole-server.php
+# 启动 Swoole 常驻进程（端口由 SWOOLE_PORT 控制，默认 8080）
+SERVER_MODE=swoole php public/index.php
 ```
 
 #### 3. 配置 Redis 缓存
 
 ```php
-// config.php
+// src/config.php —— 注意必须放在 application 键下
 return [
-    'cache' => [
+    'application' => [
+        'cache' => [
+            // 逗号分隔的驱动简写，等价于开启对应驱动的 CACHE_*_ENABLED
+            'implementation' => 'memory,file,redis',
+        ],
+        // Redis 连接信息（缓存与框架其他组件共用）
         'redis' => [
             'host' => '127.0.0.1',
             'port' => 6379,

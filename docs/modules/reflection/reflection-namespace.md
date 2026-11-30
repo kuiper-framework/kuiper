@@ -34,7 +34,8 @@ $classes = $reflectionNs->getClasses(['App\\Controller']);
 foreach ($classes as $className => $metadata) {
     echo "Class: $className\n";
     echo "File: " . $metadata->getFileName() . "\n";
-    echo "Methods: " . count($metadata->getMethods()) . "\n";
+    // ClassMetadata 没有方法列表 API，方法通过 toReflectionClass() 获取
+    echo "Methods: " . count($metadata->toReflectionClass()->getMethods()) . "\n";
 }
 ```
 
@@ -85,12 +86,12 @@ foreach ($classes as $className => $metadata) {
         echo "Found component: $className\n";
     }
 
-    // 获取类的方法
-    foreach ($metadata->getMethods() as $methodName => $method) {
-        echo "  Method: $methodName\n";
+    // 获取类的方法（经 toReflectionClass() 得到 ReflectionClass）
+    foreach ($metadata->toReflectionClass()->getMethods() as $method) {
+        echo "  Method: " . $method->getName() . "\n";
 
         // 检查方法属性
-        if ($method->hasAttribute('GetMapping')) {
+        if ($method->getAttributes(GetMapping::class) !== []) {
             echo "    - Has GetMapping attribute\n";
         }
     }
@@ -208,7 +209,10 @@ function scanControllers(ClassLoader $loader): array
             $controllers[] = [
                 'class' => $className,
                 'file' => $metadata->getFileName(),
-                'methods' => array_keys($metadata->getMethods()),
+                'methods' => array_map(
+                    fn (\ReflectionMethod $method): string => $method->getName(),
+                    $metadata->toReflectionClass()->getMethods()
+                ),
             ];
         }
     }

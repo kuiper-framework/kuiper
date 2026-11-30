@@ -388,7 +388,13 @@ class ConfigurationFileTest extends PHPUnitTestCase
 
 ### 测试环境配置
 
+> `ConfigInterface` 没有 `isProduction()` 之类的方法，环境判断请用 `getString('application.env')` 读取后自行比较。
+
 ```php
+use kuiper\helper\Config;
+use kuiper\helper\ConfigInterface;
+use PHPUnit\Framework\TestCase as PHPUnitTestCase;
+
 class EnvironmentConfigurationTest extends PHPUnitTestCase
 {
     public function testDevelopmentConfiguration(): void
@@ -396,7 +402,7 @@ class EnvironmentConfigurationTest extends PHPUnitTestCase
         $_ENV['APP_ENV'] = 'dev';
 
         $config = $this->createConfiguration();
-        $this->assertFalse($config->isProduction());
+        $this->assertSame('dev', $config->getString('application.env'));
     }
 
     public function testProductionConfiguration(): void
@@ -404,13 +410,15 @@ class EnvironmentConfigurationTest extends PHPUnitTestCase
         $_ENV['APP_ENV'] = 'production';
 
         $config = $this->createConfiguration();
-        $this->assertTrue($config->isProduction());
+        $this->assertSame('production', $config->getString('application.env'));
     }
 
     private function createConfiguration(): ConfigInterface
     {
-        // 创建测试配置
-        return new TestConfig();
+        // 模拟 Runtime 加载后的配置结构
+        return Config::create([
+            'application' => ['env' => $_ENV['APP_ENV'] ?? 'dev'],
+        ]);
     }
 }
 ```

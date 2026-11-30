@@ -102,7 +102,9 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 
 ## 本地可观测性栈
 
-仓库内提供一套本地可跑的采集链路（`deploy/otel/`）：
+文档参考的本地采集链路（`deploy/otel/docker-compose.yml`：collector + VictoriaMetrics +
+VictoriaTraces，可选 `deps` profile 提供 MySQL/Redis）**当前不在本仓库中**，
+请在有该目录的部署分支/配套仓库执行；本节命令按其文件结构编写，供自行搭建时对照：
 
 - `otel/opentelemetry-collector-contrib`：接收 OTLP（4317 gRPC / 4318 HTTP）
 - `victoriametrics/victoria-metrics`（8428）：存 metrics
@@ -132,7 +134,8 @@ curl -s "http://127.0.0.1:8428/api/v1/query" --get --data-urlencode 'query=db_cl
 docker compose -f deploy/otel/docker-compose.yml logs collector
 ```
 
-端到端演示（DB + Redis + HTTP 出/入站）见 `examples/otel-demo/`（含运行与验证命令）。
+端到端演示（DB + Redis + HTTP 出/入站）见 `examples/otel-demo/`
+（**该示例目录不在本仓库**，位于配套示例仓库，含运行与验证命令）。
 真实项目（RPC 服务端 + 客户端，含业务自定义埋点）的接入案例见
 [接入案例：ip-server 与 ip-server-client](./ip-server-example)。
 
@@ -237,4 +240,4 @@ final class RequestAudit implements EventSubscriberInterface
 ## 下一步
 
 - [配置指南](./configuration)：全部环境变量与配置项
-- `examples/otel-demo/`：端到端可运行示例
+- `examples/otel-demo/`：端到端可运行示例（不在本仓库，见配套示例仓库）

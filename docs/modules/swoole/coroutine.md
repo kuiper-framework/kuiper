@@ -492,32 +492,42 @@ use kuiper\swoole\coroutine\Coroutine;
 });
 ```
 
-### Counter (计数器)
+### 计数器 (Counter)
+
+`Swoole\Coroutine\Counter` 在 Swoole 5.x 之后已移除，Kuiper 提供了基于 `\Swoole\Atomic`
+的跨协程计数器：`kuiper\swoole\concurrency\ConcurrencyFactory::createCounter()`。
+它只提供 `add()` / `get()` / `set()`，**不具备阻塞等待能力**——等待协程完成请用 `Channel`。
 
 ```php
 <?php
 
 declare(strict_types=1);
 
-use Swoole\Coroutine\Counter;
-use kuiper\swoole\coroutine\Coroutine;
+use kuiper\swoole\concurrency\ConcurrencyFactory;
+use Swoole\Coroutine;
+use Swoole\Coroutine\Channel;
 
-\Swoole\Coroutine\run(function () {
-    $counter = new Counter(3);  // 等待 3 个协程完成
+Coroutine\run(function () {
+    // 跨协程共享的计数器（Swoole 环境基于 \Swoole\Atomic，无扩展时退化为普通实现）
+    $counter = ConcurrencyFactory::createCounter(0);
+    // 用 Channel 等待 3 个协程完成
+    $done = new Channel(3);
 
-    // 启动 3 个协程
     for ($i = 1; $i <= 3; $i++) {
-        go(function () use ($i, $counter) {
+        go(function () use ($i, $counter, $done) {
             echo "协程 {$i} 开始\n";
-            \Swoole\Coroutine::sleep(0.1);
+            Coroutine::sleep(0.1);
+            $counter->add();
             echo "协程 {$i} 完成\n";
-            $counter->down();
+            $done->push(true);
         });
     }
 
-    // 等待所有协程完成
-    $counter->wait(1.0);
-    echo "所有协程已完成\n";
+    // 等待 3 个协程依次完成
+    for ($i = 0; $i < 3; $i++) {
+        $done->pop(1.0);
+    }
+    echo "所有协程已完成，计数 = ", $counter->get(), "\n";
 });
 ```
 

@@ -18,19 +18,27 @@ Valinor 是一个现代的 PHP 库，专注于将任意数据结构映射到强�
 与 Kuiper 内置的序列化器相比，Valinor 适配器具有以下优势：
 
 - **更丰富的类型支持**：支持更复杂的类型定义和边界情况处理
-- **详细错误信息**：当映射失败时，提供精确的位置和原因信息
+- **详细错误信息**：当映射失败时，抛出的 `SerializeException` 保留原始 `MappingError`（通过 `getPrevious()` 获取），其中包含精确的位置和原因
 - **编译性能**：编译缓存使得重复映射操作更加高效
-- **标准化集成**：无缝集成 Kuiper 的 Normalizer 系统
+
+::: warning 与 Kuiper 序列化器的差异
+- Valinor 适配器**不经过 Kuiper Normalizer**：DateTime 由 `NormalizerBuilder` 注册的 Transformer 处理，枚举和异常由 Valinor 内置逻辑或适配器处理
+- BackedEnum 序列化输出的是**枚举值**（如 `draft`），而 Kuiper 序列化器输出**枚举名称**（如 `DRAFT`）；反序列化时 Valinor 只接受枚举值
+:::
 
 ## 安装 Valinor
 
-要使用 Valinor 序列化适配器，首先需要安装 CuyZ/Valinor 库：
+`kuiper/serializer` 已把 `cuyz/valinor` 声明为依赖，使用该组件时通常无需单独安装。如果项目单独引用：
 
 ```bash
 composer require cuyz/valinor
 ```
 
-这个命令会在你的项目中安装 Valinor 库，然后 Kuiper 框架会自动检测并允许你切换到 Valinor 适配器。
+::: tip PHP 版本要求
+Valinor 2.x 要求 PHP 8.2+（Kuiper 本身要求 PHP 8.1+）。在 PHP 8.1 环境中无法使用 Valinor 适配器。
+:::
+
+安装后 Kuiper 框架会自动检测 Valinor，并允许通过 `SERIALIZER_TYPE=valinor` 切换到 Valinor 适配器。
 
 ## 配置 Valinor 适配器
 
@@ -74,11 +82,6 @@ return [
                 // 缓存目录路径
                 'cache_dir' => env('VALINOR_CACHE_DIR', 'cache/valinor'),
             ],
-
-            // 其他配置...
-            'metadata_cache' => [
-                'enabled' => 'true' === env('SERIALIZER_METADATA_CACHE_ENABLED', 'false'),
-            ],
         ],
     ],
 ];
@@ -86,30 +89,38 @@ return [
 
 ### 通过配置类配置
 
-你也可以通过 `SerializerConfiguration` 类进行编程式配置：
+`ValinorSerializerAdapter` 构造函数接收两个参数：`MapperBuilder` 和 `NormalizerBuilder`（后者用于注册序列化用的 Transformer，如 `DateTimeTransformer`）。自定义配置类示例：
 
 ```php
 <?php
 
 declare(strict_types=1);
 
-use kuiper\serializer\adapter\ValinorSerializerAdapter;
+use CuyZ\Valinor\Cache\FileSystemCache;
 use CuyZ\Valinor\MapperBuilder;
+use CuyZ\Valinor\NormalizerBuilder;
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
+use kuiper\serializer\adapter\ValinorSerializerAdapter;
+use kuiper\serializer\adapter\valinor\DateTimeTransformer;
 
 #[Configuration]
-class CustomSerializerConfiguration
+class CustomValinorSerializerConfiguration
 {
     #[Bean]
     public function customValinorSerializer(): ValinorSerializerAdapter
     {
-        $builder = new MapperBuilder();
+        $mapperBuilder = (new MapperBuilder())
+            ->allowPermissiveTypes();
 
         // 启用编译缓存
-        $builder = $builder->withCache(
-            new \CuyZ\Valinor\Cache\FileSystemCache('cache/valinor-compilation')
-        );
+        $mapperBuilder = $mapperBuilder->withCache(new FileSystemCache('cache/valinor'));
 
-        return new ValinorSerializerAdapter($builder);
+        // 注册 DateTime Transformer，保证 normalize() 输出 RFC3339
+        $normalizerBuilder = (new NormalizerBuilder())
+            ->registerTransformer(new DateTimeTransformer());
+
+        return new ValinorSerializerAdapter($mapperBuilder, $normalizerBuilder);
     }
 }
 ```
@@ -118,9 +129,9 @@ class CustomSerializerConfiguration
 
 | 特性 | Kuiper Serializer | Valinor 适配器 |
 |------|-------------------|----------------|
-| **性能** | 优秀（内置多级缓存） | 优秀（编译缓存支持） |
+| **性能** | 优秀（内置元数据缓存） | 优秀（编译缓存支持） |
 | **类型支持** | PHP 8 + PHPDoc 注解 | PHP 8 + 高级类型推断 |
-| **错误报告** | 标准异常信息 | 详细的树状错误信息 |
+| **错误报告** | 标准异常信息 | 映射错误包装为 `SerializeException`，原始 `MappingError` 可通过 `getPrevious()` 获取 |
 | **配置复杂度** | 简单 | 中等 |
 | **框架集成** | 深度集成 | 适配器模式 |
 | **学习曲线** | 低 | 中等 |
@@ -216,6 +227,8 @@ Valinor 在处理复杂类型方面表现出色：
 
 declare(strict_types=1);
 
+use CuyZ\Valinor\Mapper\MappingError;
+use kuiper\serializer\exception\SerializeException;
 use kuiper\serializer\SerializerInterface;
 
 class OrderService
@@ -229,9 +242,9 @@ class OrderService
     {
         try {
             return $this->serializer->fromJson($json, Order::class);
-        } catch (\CuyZ\Valinor\Mapper\MappingError $error) {
-            // Valinor 提供详细的树状错误信息
-            $messages = $error->messages();
+        } catch (SerializeException $error) {
+            // 适配器把 MappingError 包装为 SerializeException，需从 previous 取出原始错误
+            $messages = $this->getMappingMessages($error);
 
             $errors = [];
             foreach ($messages as $message) {
@@ -243,9 +256,19 @@ class OrderService
             }
 
             throw new \InvalidArgumentException(
-                'Invalid order data: ' . json_encode($errors)
+                'Invalid order data: '.json_encode($errors)
             );
         }
+    }
+
+    /**
+     * @return iterable<\CuyZ\Valinor\Mapper\Tree\Message\NodeMessage>
+     */
+    private function getMappingMessages(SerializeException $error): iterable
+    {
+        $previous = $error->getPrevious();
+
+        return $previous instanceof MappingError ? $previous->messages() : [];
     }
 }
 
@@ -316,6 +339,8 @@ class Order
 
 declare(strict_types=1);
 
+use CuyZ\Valinor\Mapper\MappingError;
+use kuiper\serializer\exception\SerializeException;
 use kuiper\serializer\SerializerInterface;
 
 class DataMigrationService
@@ -339,7 +364,7 @@ class DataMigrationService
 
             // 转换为内部数据结构
             return $this->convertToInternalFormat($externalData);
-        } catch (\CuyZ\Valinor\Mapper\MappingError $error) {
+        } catch (SerializeException $error) {
             // 详细的错误报告有助于调试数据格式问题
             $this->logDetailedMappingErrors($error);
             throw $error;
@@ -352,11 +377,16 @@ class DataMigrationService
         return new MigratedData(/* ... */);
     }
 
-    private function logDetailedMappingErrors(\CuyZ\Valinor\Mapper\MappingError $error): void
+    private function logDetailedMappingErrors(SerializeException $error): void
     {
-        $messages = $error->messages();
+        $previous = $error->getPrevious();
+        if (!$previous instanceof MappingError) {
+            error_log('Mapping failed: '.$error->getMessage());
 
-        foreach ($messages as $message) {
+            return;
+        }
+
+        foreach ($previous->messages() as $message) {
             error_log(sprintf(
                 "Mapping error at %s: %s (%s)",
                 $message->path(),
@@ -415,18 +445,24 @@ class MigratedData
 
 ### Valinor 特有的错误处理
 
-Valinor 提供了比传统序列化器更详细的错误信息。当映射失败时，你可以获得：
+适配器在 `denormalize()` 中用 `catch (\Throwable)` 统一包装错误，因此调用方**只会收到 `SerializeException`**，不会直接捕获到 `MappingError`。原始 `MappingError` 保存在 `getPrevious()` 中，从中可以获取：
 
-- **精确的错误位置**：错误发生在数据的哪个具体字段
-- **错误类型**：类型不匹配、无效值等
-- **源数据引用**：导致错误的原始数据
-- **建议修复**：可能的修复建议
+- **精确的错误位置**：`NodeMessage::path()`
+- **错误类型/期望签名**：`NodeMessage::type()`
+- **源数据引用**：`NodeMessage::sourceValue()`（已字符串化）
+- **错误描述**：`NodeMessage::body()`
+
+::: warning MappingError 没有 node()->dump()
+Valinor 2.x 的 `MappingError` 只提供 `messages()`、`type()`、`source()`；`NodeMessage` 也没有 `dump()`。调试时请遍历 `messages()` 读取 `path()`/`body()`/`sourceValue()`。
+:::
 
 ```php
 <?php
 
 declare(strict_types=1);
 
+use CuyZ\Valinor\Mapper\MappingError;
+use kuiper\serializer\exception\SerializeException;
 use kuiper\serializer\SerializerInterface;
 
 class RobustApiService
@@ -440,30 +476,38 @@ class RobustApiService
     {
         try {
             return $this->serializer->fromJson($json, $targetClass);
-        } catch (\CuyZ\Valinor\Mapper\MappingError $error) {
+        } catch (SerializeException $error) {
             // 使用 Valinor 的详细错误报告功能
             $detailedErrors = $this->extractDetailedErrors($error);
 
             // 记录错误详情用于调试
             error_log(sprintf(
-                "Serialization mapping failed: %s",
+                'Serialization mapping failed: %s',
                 json_encode($detailedErrors, JSON_UNESCAPED_UNICODE)
             ));
 
             // 返回用户友好的错误信息
             return $this->createErrorResponse($detailedErrors);
-        } catch (\Throwable $error) {
-            // 处理其他序列化错误
-            return $this->createGenericErrorResponse($error);
         }
     }
 
-    private function extractDetailedErrors(\CuyZ\Valinor\Mapper\MappingError $error): array
+    /**
+     * @return list<array{path: string, type: string, message: string, source: string}>
+     */
+    private function extractDetailedErrors(SerializeException $error): array
     {
-        $messages = $error->messages();
+        $previous = $error->getPrevious();
+        if (!$previous instanceof MappingError) {
+            return [[
+                'path' => '',
+                'type' => '',
+                'message' => $error->getMessage(),
+                'source' => '',
+            ]];
+        }
 
         $errors = [];
-        foreach ($messages as $message) {
+        foreach ($previous->messages() as $message) {
             $errors[] = [
                 'path' => $message->path(),
                 'type' => $message->type(),
@@ -487,15 +531,6 @@ class RobustApiService
                     'expected_type' => $error['type'],
                 ];
             }, $detailedErrors),
-        ];
-    }
-
-    private function createGenericErrorResponse(\Throwable $error): array
-    {
-        return [
-            'success' => false,
-            'error_code' => 'SERIALIZATION_ERROR',
-            'message' => 'Serialization failed: ' . $error->getMessage(),
         ];
     }
 }
@@ -547,6 +582,8 @@ chmod -R 755 /var/cache/kuiper
 
 declare(strict_types=1);
 
+use CuyZ\Valinor\Mapper\MappingError;
+use kuiper\serializer\exception\SerializeException;
 use kuiper\serializer\SerializerInterface;
 
 class DataProcessor
@@ -563,12 +600,12 @@ class DataProcessor
     {
         try {
             return $this->serializer->fromJson($rawData, $className);
-        } catch (\CuyZ\Valinor\Mapper\MappingError $error) {
+        } catch (SerializeException $error) {
             // 详细记录映射错误
             $this->logMappingError($error, $className, $rawData);
 
             // 在开发环境中显示详细错误
-            if ('dev' === $_ENV['APP_ENV'] ?? 'prod') {
+            if ('dev' === ($_ENV['APP_ENV'] ?? 'prod')) {
                 throw $error;
             }
 
@@ -578,70 +615,68 @@ class DataProcessor
     }
 
     private function logMappingError(
-        \CuyZ\Valinor\Mapper\MappingError $error,
+        SerializeException $error,
         string $className,
         string $rawData
     ): void {
-        $messages = $error->messages();
+        $previous = $error->getPrevious();
+        $messages = $previous instanceof MappingError
+            ? iterator_to_array($previous->messages())
+            : [];
+
+        $bodies = array_map(
+            static fn ($message) => $message->body(),
+            $messages
+        );
 
         error_log(sprintf(
-            "Serialization error in %s: %s. Raw data: %s",
+            'Serialization error in %s: %s. Raw data: %s',
             $className,
-            implode(', ', array_map(
-                static fn ($message) => $message->body(),
-                iterator_to_array($messages)
-            )),
-            substr($rawData, 0, 200) . (strlen($rawData) > 200 ? '...' : '')
+            implode(', ', $bodies ?: [$error->getMessage()]),
+            substr($rawData, 0, 200).(strlen($rawData) > 200 ? '...' : '')
         ));
     }
 }
 ```
 
-### 2. 组合使用 Kuiper Normalizer
+### 2. 自定义 NormalizerBuilder（注册 Transformer）
 
-Valinor 适配器保留了 Kuiper 的 Normalizer 集成：
+Valinor 适配器不经过 Kuiper Normalizer。序列化（`normalize()`/`toJson()`）阶段的特殊类型转换由注册到 `NormalizerBuilder` 的 Transformer 完成，例如 `DateTimeTransformer`：
 
 ```php
 <?php
 
 declare(strict_types=1);
 
-use kuiper\serializer\normalizer\DateTimeNormalizer;
-use kuiper\serializer\normalizer\PhpEnumNormalizer;
-use kuiper\serializer\adapter\ValinorSerializerAdapter;
+use CuyZ\Valinor\Cache\FileSystemCache;
 use CuyZ\Valinor\MapperBuilder;
+use CuyZ\Valinor\NormalizerBuilder;
+use kuiper\serializer\adapter\ValinorSerializerAdapter;
+use kuiper\serializer\adapter\valinor\DateTimeTransformer;
 
-// 自定义 Valinor 适配器，注册 Kuiper 的 normalizer
-class CustomValinorAdapter extends ValinorSerializerAdapter
-{
-    public function __construct(array $customNormalizers = [])
-    {
-        $normalizers = array_merge([
-            \DateTimeInterface::class => new DateTimeNormalizer(),
-            \UnitEnum::class => new PhpEnumNormalizer(),
-        ], $customNormalizers);
-
-        $builder = (new MapperBuilder())
-            ->withCache(new \CuyZ\Valinor\Cache\FileSystemCache('cache/valinor'));
-
-        parent::__construct($builder, $normalizers);
-    }
-}
+$adapter = new ValinorSerializerAdapter(
+    (new MapperBuilder())
+        ->allowPermissiveTypes()
+        ->withCache(new FileSystemCache('cache/valinor')),
+    (new NormalizerBuilder())
+        ->registerTransformer(new DateTimeTransformer())
+);
 ```
+
+::: warning 必须传实例而不是类名
+`registerTransformer()` 必须传入 Transformer 实例：类字符串不是 callable，Valinor 会把它登记成属性型 Transformer，全局转换不生效。
+:::
 
 ### 3. 渐进式迁移
 
-可以在不改变应用代码的情况下在两种序列化器之间切换：
+可以在不改变应用代码的情况下在两种序列化器之间切换。业务代码始终注入 `SerializerInterface`，只切换环境变量：
 
-```php
-// 只需更改配置即可切换实现
-// 配置为 kuiper
-$serializer = $container->get(SerializerInterface::class);
-// 使用 Kuiper Serializer
+```bash
+# 使用 Kuiper Serializer
+export SERIALIZER_TYPE=kuiper
 
-// 配置为 valinor
-$serializer = $container->get(SerializerInterface::class)
-// 使用 Valinor 适配器
+# 使用 Valinor 适配器
+export SERIALIZER_TYPE=valinor
 ```
 
 ### 4. 监控和调试
@@ -653,6 +688,8 @@ Valinor 提供了丰富的调试信息，可用于性能和错误监控：
 
 declare(strict_types=1);
 
+use CuyZ\Valinor\Mapper\MappingError;
+use kuiper\serializer\exception\SerializeException;
 use kuiper\serializer\SerializerInterface;
 use Psr\Log\LoggerInterface;
 
@@ -664,7 +701,7 @@ class MonitoredSerializer
     ) {
     }
 
-    public function safeDeserialize(string $json, string $className, float $timeout = 5.0): ?object
+    public function safeDeserialize(string $json, string $className): ?object
     {
         $start = microtime(true);
 
@@ -679,7 +716,7 @@ class MonitoredSerializer
             ));
 
             return $result;
-        } catch (\CuyZ\Valinor\Mapper\MappingError $error) {
+        } catch (SerializeException $error) {
             $duration = microtime(true) - $start;
             $this->logger->error(sprintf(
                 'Deserialization failed for %s after %.2fms: %s',
@@ -692,13 +729,16 @@ class MonitoredSerializer
         }
     }
 
-    private function formatValinorError(\CuyZ\Valinor\Mapper\MappingError $error): string
+    private function formatValinorError(SerializeException $error): string
     {
-        $messages = $error->messages();
+        $previous = $error->getPrevious();
+        if (!$previous instanceof MappingError) {
+            return $error->getMessage();
+        }
 
         return implode('; ', array_map(
             static fn ($message) => $message->body(),
-            iterator_to_array($messages)
+            iterator_to_array($previous->messages())
         ));
     }
 }
@@ -726,15 +766,29 @@ A: 定期清理缓存目录，或配置适当的 TTL 策略。
 
 ### 调试技巧
 
-要调试 Valinor 映射过程，可以启用详细的错误报告：
+要调试 Valinor 映射过程，从 `SerializeException` 中取出原始 `MappingError`，遍历消息树：
 
 ```php
-// 捕获完整的映射错误信息
+use CuyZ\Valinor\Mapper\MappingError;
+use kuiper\serializer\exception\SerializeException;
+
 try {
     $result = $serializer->fromJson($json, MyClass::class);
-} catch (\CuyZ\Valinor\Mapper\MappingError $error) {
-    // 输出完整的错误树
-    echo $error->node()->dump();
+} catch (SerializeException $error) {
+    $previous = $error->getPrevious();
+    if ($previous instanceof MappingError) {
+        foreach ($previous->messages() as $message) {
+            echo sprintf(
+                "path=%s type=%s message=%s source=%s\n",
+                $message->path(),
+                $message->type(),
+                $message->body(),
+                $message->sourceValue()
+            );
+        }
+    } else {
+        echo $error->getMessage(), "\n";
+    }
 }
 ```
 

@@ -126,7 +126,10 @@ try {
 | wait_timeout | 0 | 300 | 3.0 |
 | heartbeat | -1 | 86400 | -1 |
 | max_idle_time | -1 | 86400 | -1 |
-| aged_timeout | -1 | 86400 | -1 |
+| aged_timeout | -1 | 86400 | 300 |
+
+> `aged_timeout` 默认 **300** 秒（连接最长存活时间，超时后归还时销毁重建），`-1` 表示永不过期。
+> 注意 `heartbeat` 与 `max_idle_time` 目前仅作为 PoolConfig 的合法键存在，框架内部尚未消费（预留配置）。
 
 ## DefaultConnectionPool (默认连接池)
 
@@ -528,7 +531,7 @@ class PoolMonitor
 }
 
 // 定期监控
-\Swoole\Coroutine::run(function () {
+\Swoole\Coroutine\run(function () {
     $monitor = new PoolMonitor($pool);
 
     while (true) {

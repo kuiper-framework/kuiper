@@ -49,7 +49,7 @@ LOGGING_ERROR_LOG_FILE=error.log
 
 declare(strict_types=1);
 
-use kuiper\helper\env;
+use function kuiper\helper\env;
 
 return [
     'application' => [
@@ -95,6 +95,24 @@ return [
     ],
 ];
 ```
+
+::: warning root 日志器只支持以上 5 个键
+`loggers.root` 只会读取 `level`、`console`、`log_file`、`error_log_file`、`processors`，**其他键（包括 `handlers`）会被框架完全忽略**——root 日志器的 handlers 由框架根据上述键自动构造（stderr 控制台、`path` 下的普通/错误日志文件）。
+
+需要自定义 Monolog Handler 时，必须定义一个具名（非根）日志器并在其上配置 `handlers`，再通过 `logger` 配置或 `LoggerFactory::create(类名)` 使用它。详见 [处理器和格式化器](handlers-formatters.md)。
+:::
+
+**root 配置键一览：**
+
+| 键 | 类型 | 说明 | 对应环境变量 |
+|----|------|------|-------------|
+| `level` | string | 日志级别（debug/info/notice/warning/error/critical/alert/emergency） | `LOGGING_LEVEL` |
+| `console` | bool | 是否输出到 stderr | `LOGGING_CONSOLE` |
+| `log_file` | string | 普通日志文件名（相对 `path`，不能是绝对路径或含 `..`） | `LOGGING_LOG_FILE` |
+| `error_log_file` | string | 错误日志文件名（固定以 ERROR 级别写入） | `LOGGING_ERROR_LOG_FILE` |
+| `processors` | array | 日志处理器类名数组 | 无 |
+
+`log_file` / `error_log_file` 生效的前提是配置了 `path`；未配置 `path` 时只会写控制台（如 `console` 开启）。
 
 ## LoggerConfiguration 类
 
@@ -168,25 +186,31 @@ return [
                 // 数据库专用日志器
                 'database' => [
                     'level' => 'debug',
-                    'file' => 'database.log',
+                    // 注意：非根日志器的 file 不会拼接 logging.path，
+                    // 必须写完整路径（相对路径会落到进程工作目录）
+                    'file' => __DIR__.'/../logs/database.log',
                 ],
 
                 // API 访问日志器
                 'api' => [
                     'level' => 'info',
-                    'file' => 'api.log',
+                    'file' => __DIR__.'/../logs/api.log',
                 ],
 
                 // 性能分析日志器
                 'performance' => [
                     'level' => 'debug',
-                    'file' => 'performance.log',
+                    'file' => __DIR__.'/../logs/performance.log',
                 ],
             ],
         ],
     ],
 ];
 ```
+
+::: tip 非根日志器的 file 是完整路径
+与 root 的 `log_file`（自动拼接到 `path` 下）不同，具名日志器的 `file` 会原样传给 Monolog 的文件处理器，**不会**拼接 `logging.path`。请写完整（绝对）路径；写相对路径时文件会落在进程当前工作目录（CWD）下。
+:::
 
 ### 使用特定日志器
 
@@ -195,16 +219,26 @@ return [
 #### 方式 1: 通过 logger 配置
 
 ```php
-'logger' => [
-    // 将数据库相关的类分配到 database 日志器
-    'App\\Service\\Database\\' => 'database',
+<?php
 
-    // 将 API 控制器分配到 api 日志器
-    'App\\Controller\\Api\\' => 'api',
+declare(strict_types=1);
 
-    // 将性能追踪服务分配到 performance 日志器
-    'App\\Service\\Performance\\' => 'performance',
-],
+return [
+    'application' => [
+        'logging' => [
+            'logger' => [
+                // 将数据库相关的类分配到 database 日志器
+                'App\\Service\\Database\\' => 'database',
+
+                // 将 API 控制器分配到 api 日志器
+                'App\\Controller\\Api\\' => 'api',
+
+                // 将性能追踪服务分配到 performance 日志器
+                'App\\Service\\Performance\\' => 'performance',
+            ],
+        ],
+    ],
+];
 ```
 
 #### 方式 2: 通过日志器工厂
@@ -244,67 +278,121 @@ Kuiper 支持基于命名空间的层次化日志配置，实现细粒度的日�
 ### 日志级别层次配置
 
 ```php
-'level' => [
-    // 为整个 App 命名空间设置 info 级别
-    'App\\' => 'info',
+<?php
 
-    // Service 子命名空间使用 debug 级别
-    'App\\Service\\' => 'debug',
+declare(strict_types=1);
 
-    // Database 子命名空间使用 notice 级别（更严格的过滤）
-    'App\\Service\\Database\\' => 'notice',
+return [
+    'application' => [
+        'logging' => [
+            'level' => [
+                // 为整个 App 命名空间设置 info 级别
+                'App\\' => 'info',
 
-    // Controller 命名空间使用 warning 级别
-    'App\\Controller\\' => 'warning',
-],
+                // Service 子命名空间使用 debug 级别
+                'App\\Service\\' => 'debug',
+
+                // Database 子命名空间使用 notice 级别（更严格的过滤）
+                'App\\Service\\Database\\' => 'notice',
+
+                // Controller 命名空间使用 warning 级别
+                'App\\Controller\\' => 'warning',
+            ],
+        ],
+    ],
+];
 ```
 
 ### 配置继承规则
 
-配置按命名空间层次继承，具体规则如下：
+框架会把 `level` / `logger` 中的扁平键（如 `'App\\Service\\'`）展开成按 `\` 分段的嵌套表，查找时**沿类的命名空间逐段下钻**，并在下钻到的最深节点上取值：
 
-1. 从最具体的匹配开始查找
-2. 如果没有找到，向上查找父命名空间
-3. 最后使用根日志器的配置
+1. 从命名空间第一段开始，逐段向下查找嵌套表
+2. 遇到不存在的段就停止，取当前节点上的值
+3. **不会向上回溯**——如果停下的节点本身没有值（即没有以该前缀结尾的配置键），直接回退到根日志器
 
 **示例：**
 
 对于类 `App\Service\Database\UserRepository`：
 
 ```php
-'level' => [
-    'App\\' => 'info',                          // 第 4 选择
-    'App\\Service\\' => 'debug',                // 第 3 选择
-    'App\\Service\\Database\\' => 'notice',     // 第 1 选择 ✓
-    'App\\Service\\Cache\\' => 'warning',
-],
+return [
+    'level' => [
+        'App\\' => 'info',
+        'App\\Service\\' => 'debug',
+        'App\\Service\\Database\\' => 'notice',     // ← 命中这个（下钻最深且该节点有值）
+        'App\\Service\\Cache\\' => 'warning',
+    ],
+];
 ```
 
-查找顺序：
-1. `App\Service\Database\` → 找到，使用 `notice`
-2. 如果没找到，查找 `App\Service\` → 使用 `debug`
-3. 如果还没找到，查找 `App\` → 使用 `info`
-4. 最后使用根日志器配置
+类 `App\Service\Database\UserRepository` 依次下钻 `App` → `Service` → `Database`，停在 `Database` 节点，该节点有值 `notice`，于是使用 `notice`。
+
+::: warning 不向上回溯：中间前缀必须显式配置
+下钻停止的节点必须有值，否则上层配置不会生效。例如同时只配置这两项：
+
+```php
+return [
+    'level' => [
+        'App\\' => 'info',
+        'App\\Service\\Cache\\' => 'warning',
+    ],
+];
+```
+
+- `App\Service\Cache\Store` → 下钻 `App` → `Service` → `Cache`，命中 `warning`
+- `App\Service\Foo` → 下钻 `App` → `Service` 后停止（`Foo` 不存在），而 `Service` 节点自身没有值 → **`App\` 的 `info` 被跳过，直接回退到根日志器级别**
+
+因此，想让 `App\` 覆盖 `App` 下所有类，请把中间前缀也补上：
+
+```php
+return [
+    'level' => [
+        'App\\' => 'info',
+        'App\\Service\\' => 'info',                 // 补上中间前缀
+        'App\\Service\\Cache\\' => 'warning',
+    ],
+];
+```
+:::
 
 ### 日志器分配层次配置
 
 ```php
-'logger' => [
-    // 将整个 Service 命名空间分配到 database 日志器
-    'App\\Service\\' => 'database',
+<?php
 
-    // API 子命名空间覆盖为 api 日志器
-    'App\\Service\\Api\\' => 'api',
+declare(strict_types=1);
 
-    // Cache 子命名空间覆盖为 cache 日志器
-    'App\\Service\\Cache\\' => 'cache',
-],
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'root' => ['level' => 'info'],
+                'database' => ['file' => __DIR__.'/../logs/database.log'],
+                'api' => ['file' => __DIR__.'/../logs/api.log'],
+                'cache' => ['file' => __DIR__.'/../logs/cache.log'],
+            ],
+
+            'logger' => [
+                // 将整个 Service 命名空间分配到 database 日志器
+                'App\\Service\\' => 'database',
+
+                // API 子命名空间覆盖为 api 日志器
+                'App\\Service\\Api\\' => 'api',
+
+                // Cache 子命名空间覆盖为 cache 日志器
+                'App\\Service\\Cache\\' => 'cache',
+            ],
+        ],
+    ],
+];
 ```
 
 对于类 `App\Service\Api\UserService`：
-1. 首先匹配 `App\Service\Api\` → 使用 `api` 日志器
-2. 如果没找到，匹配 `App\Service\` → 使用 `database` 日志器
-3. 最后使用根日志器
+1. 下钻 `App` → `Service` → `Api`，`Api` 节点有值 → 使用 `api` 日志器
+2. 若 `App\Service\` 未配置，下钻到 `Service` 节点后该节点无值，就会直接回退到根日志器（不会回头使用 `App\` 的配置，规则与上面的 `level` 完全一致）
+
+> 日志器名称必须真实存在：`logger` 中引用的每个名字都必须在 `loggers` 下定义，否则启动时抛出 `Invalid log name '...'`。
 
 ## 完整配置示例
 
@@ -315,7 +403,7 @@ Kuiper 支持基于命名空间的层次化日志配置，实现细粒度的日�
 
 declare(strict_types=1);
 
-use kuiper\helper\env;
+use function kuiper\helper\env;
 use kuiper\logger\processor\CoroutineIdProcessor;
 use kuiper\swoole\coroutine\Coroutine;
 use Monolog\Processor\ProcessIdProcessor;
@@ -349,13 +437,20 @@ return [
                 // 数据库日志（用于 SQL 调试）
                 'database' => [
                     'level' => 'notice',
-                    'file' => 'database.log',
+                    // 非根日志器的 file 写完整路径，不会拼接 logging.path
+                    'file' => '/var/log/myapp/database.log',
                 ],
 
                 // API 访问日志
                 'api' => [
                     'level' => 'info',
-                    'file' => 'api.log',
+                    'file' => '/var/log/myapp/api.log',
+                ],
+
+                // 支付日志（logger 配置中引用的名字必须在这里定义）
+                'payment' => [
+                    'level' => 'notice',
+                    'file' => '/var/log/myapp/payment.log',
                 ],
             ],
 
@@ -365,8 +460,9 @@ return [
                 'GuzzleHttp\\' => 'error',
                 'Monolog\\' => 'error',
 
-                // 应用日志
+                // 应用日志（中间前缀也要显式配置，见上文"配置继承规则"）
                 'App\\' => 'info',
+                'App\\Service\\' => 'info',
 
                 // 核心业务需要详细日志
                 'App\\Service\\Payment\\' => 'notice',
@@ -393,7 +489,7 @@ return [
 
 declare(strict_types=1);
 
-use kuiper\helper\env;
+use function kuiper\helper\env;
 
 return [
     'application' => [
@@ -436,23 +532,38 @@ Kuiper 会在启动时验证日志配置：
 
 ### 配置异常
 
-如果配置无效，会抛出 `InvalidArgumentException`：
+不同位置的配置错误会抛出不同的异常：
 
 ```php
-// 路径遍历攻击
-'log_file' => '../../etc/passwd'
-// 抛出: Invalid log file path: '../../etc/passwd'. Path traversal is not allowed
+<?php
 
-// 无效的日志级别
-'level' => 'invalid'
-// 抛出: Invalid log level 'invalid'
+declare(strict_types=1);
 
-// 不存在的日志器
-'logger' => [
-    'App\\' => 'nonexistent',
-]
-// 抛出: Invalid log name 'nonexistent'
+// 1) root 日志器配置了非法级别
+$config = ['loggers' => ['root' => ['level' => 'invalid']]];
+// 抛出 \UnhandledMatchError: Unhandled log level "invalid"
+// 注意：这是 Error 而不是 InvalidArgumentException，catch 时要留意
+
+// 2) 具名（非根）日志器配置了非法级别
+$config = ['loggers' => ['database' => ['level' => 'invalid']]];
+// 抛出 \InvalidArgumentException:
+//   Invalid logger config for 'database': Invalid log level 'INVALID'
+// 级别名会被转成大写
+
+// 3) root 的 log_file 包含路径遍历
+$config = ['loggers' => ['root' => ['log_file' => '../../etc/passwd']]];
+// 抛出 \InvalidArgumentException:
+//   Invalid log file path: '../../etc/passwd'. Path traversal is not allowed
+
+// 4) 引用了不存在的日志器
+$config = ['logger' => ['App\\' => 'nonexistent']];
+// 抛出 \InvalidArgumentException:
+//   Invalid log name 'nonexistent' for 'App\.__root'
 ```
+
+::: warning root 级别错误是 Error，不是 Exception
+`loggers.root.level` 由 `Level::fromName()` 解析，非法值会抛出 `\UnhandledMatchError`（继承自 `\Error`），无法被 `catch (\InvalidArgumentException $e)` 捕获。编写容错代码时请使用 `catch (\Throwable $e)`。
+:::
 
 ## 常见问题
 
@@ -493,12 +604,30 @@ Kuiper 会在启动时验证日志配置：
 
 ### 协程 ID 不显示
 
-确保在协程环境中使用 `CoroutineIdProcessor`：
+确保在协程环境中使用 `CoroutineIdProcessor`（root 日志器支持 `processors`）：
 
 ```php
-'processors' => \kuiper\swoole\coroutine\Coroutine::isEnabled()
-    ? [\kuiper\logger\processor\CoroutineIdProcessor::class]
-    : [\Monolog\Processor\ProcessIdProcessor::class],
+<?php
+
+declare(strict_types=1);
+
+use kuiper\logger\processor\CoroutineIdProcessor;
+use kuiper\swoole\coroutine\Coroutine;
+use Monolog\Processor\ProcessIdProcessor;
+
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'root' => [
+                    'processors' => Coroutine::isEnabled()
+                        ? [CoroutineIdProcessor::class]
+                        : [ProcessIdProcessor::class],
+                ],
+            ],
+        ],
+    ],
+];
 ```
 
 ## 下一步

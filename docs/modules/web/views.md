@@ -10,6 +10,8 @@ Kuiper Web 模块支持多种模板引擎，包括 PHP 原生模板和 Twig 模�
 
 ```php
 <?php
+declare(strict_types=1);
+
 namespace kuiper\web\view;
 
 interface ViewInterface
@@ -27,11 +29,12 @@ interface ViewInterface
 
 ### 视图的注入
 
-容器配置里加上 `WebConfiguration` 后，实现了 `ViewAwareInterface` 的组件（控制器等）会自动注入视图，
+容器配置里加上 `WebConfiguration` 后，**实现了 `ViewAwareInterface` 的组件（控制器等）会自动注入视图**，
 视图按 `application.web.view` 配置创建，控制器里不需要自己 `new PhpView()`。
 
-控制器通常继承 `AbstractController` 并使用 `ControllerTrait`（它内部使用了 `ViewAwareTrait`，
-提供 `render()` 和 `renderAsString()`）：
+控制器需要同时满足三个条件：继承 `AbstractController`、使用 `ControllerTrait`
+（它内部使用了 `ViewAwareTrait`，提供 `render()` / `renderAsString()` 和 `$view` 属性）、
+**实现 `kuiper\web\view\ViewAwareInterface`**——容器靠这个接口做自动注入：
 
 ```php
 <?php
@@ -51,7 +54,7 @@ class HomeController extends AbstractController implements ViewAwareInterface
 {
     use ControllerTrait;
 
-    #[GetMapping("/")]
+    #[GetMapping('/')]
     public function index(): ResponseInterface
     {
         return $this->render('home', [
@@ -62,7 +65,8 @@ class HomeController extends AbstractController implements ViewAwareInterface
 }
 ```
 
-`render()` 返回写入了渲染结果的响应对象，可以继续调用 `withHeader()` / `withStatus()`。
+`render()` 返回写入了渲染结果的响应对象，可以继续调用 `withHeader()` / `withStatus()`；
+`renderAsString()` 只返回渲染后的字符串，不写入响应。
 也可以在构造函数里直接注入 `ViewInterface`，见[在控制器中注入视图](#在控制器中注入视图)。
 
 ### 视图引擎的选择
@@ -80,13 +84,16 @@ class HomeController extends AbstractController implements ViewAwareInterface
 模板目录由 `application.web.view.path` 指定，默认 `{application.base_path}/resources/views`
 （环境变量 `WEB_VIEW_PATH`、`WEB_VIEW_ENGINE`）。
 
+模板扩展名（`application.web.view.extension`）的默认值：`PhpView` 默认 `.php`；
+`TwigView` 默认**没有**扩展名——模板名要自带后缀，或显式配置 `extension`。
+
 ## PhpView
 
 ### 基本使用
 
 PhpView 用 PHP 文件做模板，文件名是「模板名 + `.php`」。
 
-创建视图模板 `views/home.php`：
+创建视图模板 `resources/views/home.php`：
 
 ```php
 <!DOCTYPE html>
@@ -108,7 +115,8 @@ PhpView 用 PHP 文件做模板，文件名是「模板名 + `.php`」。
 ```
 
 ::: tip 模板变量
-模板中可以直接访问传递的变量，如 `$title` 和 `$users`。转义输出用 `$__helpers::e()`。
+模板中可以直接访问传递的变量，如 `$title` 和 `$users`。转义输出用 `$__helpers::e()`
+（`$__helpers` 是渲染时自动注入的 `kuiper\web\view\ViewHelpers` 实例）。
 :::
 
 ### 自动转义
@@ -118,11 +126,15 @@ PhpView 用 PHP 文件做模板，文件名是「模板名 + `.php`」。
 
 ```php
 <?php
+declare(strict_types=1);
+
+use kuiper\web\view\PhpView;
+
 $view = new PhpView(
     __DIR__ . '/../../views',
     '.php',
     true,  // 启用自动转义
-    true
+    true   // 注入 $__helpers 视图辅助
 );
 ```
 
@@ -153,7 +165,7 @@ $view = new PhpView(
 ### 完整的 PHP 模板示例
 
 ```php
-<?php /* views/users/list.php */ ?>
+<?php /* resources/views/users/list.php */ ?>
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -217,6 +229,9 @@ composer require twig/twig
 
 ### 基本使用
 
+和 `PhpView` 一样，控制器实现 `ViewAwareInterface` 后由容器注入视图，
+不要在控制器里自己 `new TwigView()`：
+
 ```php
 <?php
 declare(strict_types=1);
@@ -225,31 +240,20 @@ namespace App\controller;
 
 use kuiper\web\attribute\Controller;
 use kuiper\web\attribute\GetMapping;
-use kuiper\web\view\TwigView;
-use kuiper\web\view\ViewAwareTrait;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use kuiper\web\view\ViewAwareInterface;
+use Psr\Http\Message\ResponseInterface;
 
 #[Controller]
-class TwigController
+class TwigController extends AbstractController implements ViewAwareInterface
 {
-    use ViewAwareTrait;
+    use ControllerTrait;
 
-    public function __construct()
+    #[GetMapping('/twig')]
+    public function index(): ResponseInterface
     {
-        // 创建 Twig 环境配置
-        $loader = new \Twig\Loader\FilesystemLoader(__DIR__ . '/../../views');
-        $twig = new \Twig\Environment($loader, [
-            'cache' => __DIR__ . '/../../cache/twig',
-            'debug' => true,
-        ]);
-
-        // 创建 TwigView
-        $this->view = new TwigView($twig, '.html');
-    }
-
-    #[GetMapping("/twig")]
-    public function index(): string
-    {
-        return $this->view->render('home', [
+        return $this->render('home.html', [
             'title' => 'Welcome',
             'users' => ['Alice', 'Bob', 'Charlie'],
         ]);
@@ -257,9 +261,12 @@ class TwigController
 }
 ```
 
+`TwigView` 的扩展名默认为 null（见[视图引擎的选择](#视图引擎的选择)），
+所以模板名写成 `home.html`，带上后缀。
+
 ### Twig 模板
 
-创建 Twig 模板 `views/home.html`：
+创建 Twig 模板 `resources/views/home.html`：
 
 ```twig
 <!DOCTYPE html>
@@ -276,19 +283,14 @@ class TwigController
             <li>{{ user }}</li>
         {% endfor %}
     </ul>
-
-    {% if flash('success') %}
-        <div class="alert alert-success">
-            {{ flash('success') }}
-        </div>
-    {% endif %}
 </body>
 </html>
 ```
 
 ### Twig 扩展
 
-添加自定义 Twig 扩展：
+框架没有内置 `url_for`、`flash` 之类的 Twig 函数，需要时自己写
+`Twig\Extension\AbstractExtension` 扩展：
 
 ```php
 <?php
@@ -309,32 +311,68 @@ class AppExtension extends AbstractExtension
         ];
     }
 
-    public function urlGenerator(string $name, array $params = []): string
+    public function urlGenerator(string $path, array $params = []): string
     {
         // 生成 URL
-        return "/{$name}?" . http_build_query($params);
+        return $path . (empty($params) ? '' : '?' . http_build_query($params));
     }
 
-    public function oldInput(string $key, $default = ''): string
+    public function oldInput(string $key, string $default = ''): string
     {
         // 获取旧输入
-        return $_SESSION['old'][$key] ?? $default;
+        return (string) ($_SESSION['old'][$key] ?? $default);
     }
 }
 ```
 
-注册扩展：
+`WebConfiguration` 按 `application.web.view` 配置创建 `TwigView` 时，
+`path`、`alias`、`globals`、`extension` 之外的配置项会原样传给
+`new Twig\Environment($loader, $options)`（如 `cache`、`debug`），
+`globals` 配置项注册全局模板变量——但**没有**注册 Twig 扩展的配置项。
+需要自定义扩展时，自己装配 `Twig\Environment` 并提供 `ViewInterface` bean：
 
 ```php
 <?php
-$twig = new \Twig\Environment($loader);
-$twig->addExtension(new \App\twig\AppExtension());
+declare(strict_types=1);
+
+namespace App\config;
+
+use App\twig\AppExtension;
+use DI\Attribute\Inject;
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
+use kuiper\web\view\TwigView;
+use kuiper\web\view\ViewInterface;
+use Twig\Environment;
+use Twig\Loader\FilesystemLoader;
+
+#[Configuration]
+class TwigConfiguration
+{
+    #[Bean]
+    public function view(
+        #[Inject('application.web.view')] array $options,
+        #[Inject('application.base_path')] string $basePath
+    ): ViewInterface {
+        $loader = new FilesystemLoader($options['path'] ?? $basePath . '/resources/views');
+        $twig = new Environment($loader, $options);
+        $twig->addExtension(new AppExtension());
+
+        foreach ((array) ($options['globals'] ?? []) as $name => $value) {
+            $twig->addGlobal((string) $name, $value);
+        }
+
+        $extension = $options['extension'] ?? null;
+
+        return new TwigView($twig, is_string($extension) ? $extension : null);
+    }
+}
 ```
 
 ### 完整的 Twig 模板示例
 
 ```twig
-{# views/users/list.html #}
+{# resources/views/users/list.html #}
 {% extends "layout.html" %}
 
 {% block title %}用户列表 - {{ parent() }}{% endblock %}
@@ -342,12 +380,6 @@ $twig->addExtension(new \App\twig\AppExtension());
 {% block content %}
     <div class="container">
         <h1>用户列表</h1>
-
-        {% if flash('success') %}
-            <div class="alert alert-success">
-                {{ flash('success') }}
-            </div>
-        {% endif %}
 
         <table class="table">
             <thead>
@@ -365,8 +397,8 @@ $twig->addExtension(new \App\twig\AppExtension());
                         <td>{{ user.name }}</td>
                         <td>{{ user.email }}</td>
                         <td>
-                            <a href="{{ url('user.show', {id: user.id}) }}">查看</a>
-                            <a href="{{ url('user.edit', {id: user.id}) }}">编辑</a>
+                            <a href="/users/{{ user.id }}">查看</a>
+                            <a href="/users/{{ user.id }}/edit">编辑</a>
                         </td>
                     </tr>
                 {% endfor %}
@@ -378,7 +410,7 @@ $twig->addExtension(new \App\twig\AppExtension());
                 <ul class="pagination">
                     {% for i in 1..totalPages %}
                         <li class="{{ i == currentPage ? 'active' : '' }}">
-                            <a href="{{ url('user.list', {page: i}) }}">
+                            <a href="/users?page={{ i }}">
                                 {{ i }}
                             </a>
                         </li>
@@ -392,7 +424,7 @@ $twig->addExtension(new \App\twig\AppExtension());
 
 ### 模板继承
 
-创建基础模板 `views/layout.html`：
+创建基础模板 `resources/views/layout.html`：
 
 ```twig
 <!DOCTYPE html>
@@ -406,8 +438,8 @@ $twig->addExtension(new \App\twig\AppExtension());
 </head>
 <body>
     <nav class="navbar">
-        <a href="{{ url('home') }}">首页</a>
-        <a href="{{ url('user.list') }}">用户</a>
+        <a href="/">首页</a>
+        <a href="/users">用户</a>
     </nav>
 
     <main>
@@ -447,27 +479,29 @@ $twig->addExtension(new \App\twig\AppExtension());
 |---|---|---|
 | `engine` | `php` | `twig` |
 | `path` | 模板目录 | 模板目录，可以是目录数组 |
-| `extension` | 模板扩展名，默认 `.php` | 模板扩展名，默认不带扩展名 |
+| `extension` | 模板扩展名，默认 `.php` | 模板扩展名，默认为 null（模板名需自带后缀） |
 | `alias` | — | 命名空间到目录的映射，模板里用 `@name/xxx` 引用 |
 | `globals` | — | 全局模板变量 |
 | 其它项 | — | 原样传给 `Twig\Environment`，如 `cache`、`debug` |
 
 ```php
 <?php
-// src/config.php
+// config/config.php
 return [
     'application' => [
         'web' => [
             'view' => [
                 'engine' => 'twig',
-                'path' => __DIR__.'/../resources/views',
+                'path' => __DIR__ . '/../resources/views',
                 'extension' => '.html',
-                'cache' => __DIR__.'/../runtime/twig',
+                'cache' => __DIR__ . '/../runtime/twig',
             ],
         ],
     ],
 ];
 ```
+
+配置了 `'extension' => '.html'` 后，模板名 `home` 会自动补全为 `home.html`。
 
 ### 在控制器中注入视图
 
@@ -479,6 +513,7 @@ declare(strict_types=1);
 
 namespace App\controller;
 
+use App\service\UserService;
 use kuiper\web\attribute\Controller;
 use kuiper\web\attribute\GetMapping;
 use kuiper\web\controller\AbstractController;
@@ -494,12 +529,12 @@ class UserController extends AbstractController
     ) {
     }
 
-    #[GetMapping("/users/{id}")]
+    #[GetMapping('/users/{id}')]
     public function show(int $id): ResponseInterface
     {
         $user = $this->userService->find($id);
         $response = $this->getResponse()->withHeader('Content-Type', 'text/html; charset=utf-8');
-        $response->getBody()->write($this->view->render('users/show', ['user' => $user]));
+        $response->getBody()->write($this->view->render('users/show.php', ['user' => $user]));
 
         return $response;
     }
@@ -514,20 +549,35 @@ class UserController extends AbstractController
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
+
 // ✅ 好的做法：控制器准备数据，视图只负责渲染
-#[GetMapping("/users")]
-public function index(): ResponseInterface
+final class UserListController extends AbstractController
 {
-    $users = $this->userService->getAll();  // 业务逻辑
+    use ControllerTrait;
 
-    return $this->render('users/list', [
-        'users' => $users,  // 只传递数据
-    ]);
+    #[GetMapping('/users')]
+    public function index(): ResponseInterface
+    {
+        $users = $this->userService->getAll();  // 业务逻辑
+
+        return $this->render('users/list.php', [
+            'users' => $users,  // 只传递数据
+        ]);
+    }
 }
+```
 
-// ❌ 不好的做法：在模板中进行业务逻辑
-{# 在模板中查询数据库 #}
-{% for user in userService.getAll() %}
+```twig
+{# 不好的做法：在模板中查询数据库 #}
+{% for user in users %}
     {{ user.name }}
 {% endfor %}
 ```
@@ -535,11 +585,13 @@ public function index(): ResponseInterface
 ### 2. 使用模板继承
 
 ```twig
-{# ✅ 好的做法：使用基础模板 #}
+{# 好的做法：使用基础模板 #}
 {% extends "layout.html" %}
 {% block content %}{% endblock %}
+```
 
-{# ❌ 不好的做法：每个模板都重复 HTML 结构 #}
+```html
+<!-- 不好的做法：每个模板都重复 HTML 结构 -->
 <!DOCTYPE html>
 <html>
 <head>...</head>
@@ -550,40 +602,74 @@ public function index(): ResponseInterface
 ### 3. 始终转义输出
 
 ```php
-// ✅ 好的做法：自动转义或手动转义
+<?php // ✅ 好的做法：手动转义 ?>
 <?= $__helpers::e($userInput) ?>
+
+<?php // ❌ 不好的做法：不转义用户输入 ?>
+<?= $userInput ?>
+```
+
+```twig
+{# ✅ 好的做法：Twig 默认自动转义，关闭时用 e 过滤器 #}
 {{ userInput | e }}
 
-// ❌ 不好的做法：不转义用户输入
-<?= $userInput ?>
-{{ userInput }}
+{# ❌ 不好的做法：关闭自动转义后原样输出用户输入 #}
+{{ userInput | raw }}
 ```
 
 ### 4. 使用视图组件
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\component;
+
+use kuiper\web\view\ViewInterface;
+
 // 创建可重用的视图组件
-class UserCardComponent
+final class UserCardComponent
 {
+    public function __construct(
+        private readonly ViewInterface $view,
+    ) {
+    }
+
     public function render(array $user): string
     {
-        return $this->view->render('components/user-card', [
+        return $this->view->render('components/user-card.php', [
             'user' => $user,
         ]);
     }
 }
+```
 
-// 在控制器中使用
-#[GetMapping("/users")]
-public function index(): string
+```php
+<?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
+
+// 在控制器中使用视图组件
+final class UserCardListController extends AbstractController
 {
-    $users = $this->userService->getAll();
-    $cards = array_map([$this->userCard, 'render'], $users);
+    use ControllerTrait;
 
-    return $this->view->render('users/index', [
-        'userCards' => implode("\n", $cards),
-    ]);
+    #[GetMapping('/users')]
+    public function index(): ResponseInterface
+    {
+        $users = $this->userService->getAll();
+        $cards = array_map(fn (array $user) => $this->userCard->render($user), $users);
+
+        return $this->render('users/index.php', [
+            'userCards' => implode("\n", $cards),
+        ]);
+    }
 }
 ```
 

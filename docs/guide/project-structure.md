@@ -12,42 +12,35 @@ Kuiper 的项目结构设计遵循以下原则：
 
 ## 标准目录结构
 
-使用 Composer 创建的 Kuiper 应用具有以下结构：
+典型的 Kuiper 应用结构如下：
 
 ```
 my-app/
+├── public/                     # 公开访问目录
+│   ├── index.php             # 前端控制器（应用入口）
+│   └── .htaccess             # Apache URL 重写规则
 ├── src/                        # 应用源代码
-│   ├── Application.php        # 应用入口类
-│   ├── config.php             # 应用配置文件
-│   ├── container.php          # 容器配置文件
-│   ├── attributes/            # 组件和配置类目录
-│   │   └── AppConfiguration.php
+│   ├── config.php             # 应用配置文件（默认路径，可用 APP_CONFIG_FILE 覆盖）
+│   ├── container.php          # 容器配置文件（默认路径，可用 APP_CONTAINER_CONFIG 覆盖）
 │   ├── controller/            # 控制器目录
 │   ├── service/               # 服务类目录
 │   ├── repository/            # 仓储/数据访问目录
 │   ├── model/                 # 数据模型目录
-│   └── dto/                   # 数据传输对象目录
-├── public/                     # 公开访问目录
-│   ├── index.php             # 前端控制器（应用入口）
-│   └── .htaccess             # Apache URL 重写规则
-├── config/                     # 配置文件目录（可选）
+│   ├── dto/                   # 数据传输对象目录
+│   └── attributes/            # 配置类目录（#[Configuration] / #[Bean]）
 ├── logs/                      # 日志文件目录
-│   ├── app.log               # 应用日志
-│   └── error.log             # 错误日志
+│   ├── default.log            # 应用日志
+│   └── error.log              # 错误日志
 ├── tests/                     # 测试目录
-│   ├── unit/                 # 单元测试
-│   ├── integration/          # 集成测试
-│   └── TestCase.php          # 测试基类
-├── runtime/                   # 运行时生成文件
-│   ├── router/               # 路由缓存
-│   └── cache/                # 缓存文件
+│   ├── unit/                  # 单元测试
+│   ├── integration/           # 集成测试
+│   └── TestCase.php           # 测试基类
+├── runtime/                   # 运行时生成文件（元数据缓存、代理类等）
 ├── vendor/                    # Composer 依赖（不要修改）
-├── bin/                       # 命令行脚本目录
-│   └── console.php           # 控制台命令入口
 ├── .env                       # 环境变量（不提交到版本控制）
 ├── .env.example              # 环境变量示例
 ├── .gitignore                # Git 忽略文件配置
-├── composer.json              # Composer 依赖配置
+├── composer.json              # Composer 依赖配置（含运行时入口声明）
 ├── composer.lock              # Composer 锁定文件
 └── phpunit.xml               # PHPUnit 测试配置
 ```
@@ -64,81 +57,117 @@ chown -R www-data:www-data logs runtime  # Linux
 
 ## 核心文件详解
 
-### Application.php
+### composer.json（运行时入口声明）
 
-应用入口类，负责初始化应用和启动服务。
+Kuiper 采用 [Symfony Runtime](https://symfony.com/doc/current/runtime.html) 风格的启动方式。
+`composer.json` 的 `extra.runtime` 声明入口类，框架据此加载运行时并生成
+`vendor/autoload_runtime.php`。Kuiper 按组件独立发包，按需引入子包：
+
+```json
+{
+    "require": {
+        "php": ">=8.1",
+        "kuiper/runtime": "^0.9",
+        "kuiper/web": "^0.9",
+        "nyholm/psr7": "^1"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/"
+        }
+    },
+    "extra": {
+        "runtime": {
+            "class": "kuiper\\runtime\\Runtime"
+        }
+    }
+}
+```
+
+### public/index.php
+
+前端控制器，所有 HTTP 请求的唯一入口。文件返回一个闭包，接收装配完成的容器，
+返回一个 PSR-15 请求处理器：
 
 ```php
 <?php
 declare(strict_types=1);
 
-use kuiper\Application;
+use kuiper\runtime\MappedRequestHandler;
+use Psr\Container\ContainerInterface;
 
-// 创建应用实例
-$app = Application::create([
-    'application' => [
-        'config_file' => __DIR__ . '/config.php',
-        'container_config' => __DIR__ . '/container.php',
-    ]
-]);
+require_once dirname(__DIR__).'/vendor/autoload_runtime.php';
 
-// 运行应用
-$app->run();
+return function (ContainerInterface $container): MappedRequestHandler {
+    return $container->get(MappedRequestHandler::class);
+};
 ```
 
-::: tip Application::create() 参数
-`Application::create()` 接受一个配置数组：
-- `config_file`: 应用配置文件路径
-- `container_config`: 容器配置文件路径
-- `base_path`: 应用基础路径（可选）
+本地开发与各运行模式的启动命令：
+
+```bash
+# PHP 内置服务器（开发）
+php -S 127.0.0.1:8000 -t public vendor/autoload_runtime.php
+
+# Swoole 常驻进程（生产）
+SERVER_MODE=swoole php public/index.php
+```
+
+::: tip 运行模式
+同一个应用无需修改代码即可运行在三种模式：内置服务器/FPM、Swoole（`SERVER_MODE=swoole`，
+端口由 `SWOOLE_PORT` 控制，默认 8080）、FrankenPHP（`SERVER_MODE=frankenphp`）。
+请求生命周期事件在三种模式下语义一致。
 :::
 
 ### config.php
 
-应用配置文件，定义应用级别的配置项。
+应用配置文件，定义应用级别的配置项。**注意：所有配置必须放在 `application` 键下**，
+框架只读取 `application.*` 子树，顶层散写的配置会被静默忽略。
+`application.env` 与 `application.name` 由运行时自动注入（分别取 `APP_ENV`（默认 `dev`）与
+`APP_NAME`），无需手写。
 
 ```php
 <?php
 declare(strict_types=1);
 
-use kuiper\hal\config\HalConfig;
+use function kuiper\helper\env;
 
 return [
-    // 应用基础配置
     'application' => [
-        'name' => env('APP_NAME', 'my-app'),
-        'debug' => env('APP_DEBUG', false),
-        'env' => env('APP_ENV', 'production'),
-    ],
-
-    // 日志配置
-    'logging' => [
-        'path' => env('LOGGING_PATH', __DIR__ . '/../logs'),
-        'level' => env('LOGGING_LEVEL', 'info'),
-    ],
-
-    // 缓存配置
-    'cache' => [
-        'default' => env('CACHE_DRIVER', 'redis'),
-        'stores' => [
-            'redis' => [
-                'host' => env('REDIS_HOST', '127.0.0.1'),
-                'port' => env('REDIS_PORT', 6379),
+        // 日志配置（application.logging）
+        'logging' => [
+            'path' => env('LOGGING_PATH', __DIR__.'/../logs'),
+            'loggers' => [
+                'root' => [
+                    'level' => env('LOGGING_LEVEL', 'info'),
+                ],
             ],
         ],
-    ],
 
-    // 数据库配置
-    'database' => [
-        'default' => env('DB_CONNECTION', 'mysql'),
-        'connections' => [
-            'mysql' => [
-                'host' => env('DB_HOST', '127.0.0.1'),
-                'port' => env('DB_PORT', 3306),
-                'database' => env('DB_DATABASE'),
-                'username' => env('DB_USERNAME'),
-                'password' => env('DB_PASSWORD'),
+        // 缓存配置（application.cache）
+        'cache' => [
+            'lifetime' => (int) env('CACHE_LIFETIME', '0'),
+            'file' => [
+                'enabled' => true,
+                'dir' => __DIR__.'/../runtime/cache',
             ],
+        ],
+
+        // Redis 连接（application.redis，缓存与框架其他组件共用）
+        'redis' => [
+            'host' => env('REDIS_HOST', '127.0.0.1'),
+            'port' => (int) env('REDIS_PORT', '6379'),
+            'password' => env('REDIS_PASSWORD'),
+        ],
+
+        // 数据库配置（application.database）
+        'database' => [
+            'driver' => env('DB_DRIVER', 'mysql'),
+            'host' => env('DB_HOST', '127.0.0.1'),
+            'port' => (int) env('DB_PORT', '3306'),
+            'name' => env('DB_NAME'),
+            'user' => env('DB_USER'),
+            'password' => env('DB_PASSWORD'),
         ],
     ],
 ];
@@ -150,69 +179,31 @@ return [
 
 ### container.php
 
-容器配置文件，定义依赖注入容器的行为。
+容器配置文件，定义组件扫描范围。框架各组件包通过 `extra.kuiper.configuration`
+自动注册配置类，因此通常**只需声明组件扫描**；`configuration` 键仅在需要覆盖或调整顺序时使用。
 
 ```php
 <?php
 declare(strict_types=1);
 
 return [
-    // 组件扫描：自动发现带有 #[Component] 的类
+    // 组件扫描：自动发现带 #[Component] / #[Service] / #[Configuration] 的类
     'component_scan' => [
-        'App\\controller',     // 扫描控制器
-        'App\\service',        // 扫描服务
-        'App\\repository',     // 扫描仓储
-        'App\\attributes',     // 扫描配置类
+        'App\\',               // 扫描整个 App 命名空间
     ],
 
-    // 配置类：使用 #[Bean] 方法定义复杂依赖
+    // 可选：显式追加或调整配置类顺序（框架内置配置类已自动装配）
     'configuration' => [
         \App\attributes\AppConfiguration::class,
-        \kuiper\web\WebConfiguration::class,
-        \kuiper\logger\LoggerConfiguration::class,
-        \kuiper\cache\CacheConfiguration::class,
-    ],
-
-    // 接口绑定（可选）
-    'interfaces' => [
-        // 将接口绑定到具体实现
-        App\service\UserServiceInterface::class => App\service\UserService::class,
     ],
 ];
 ```
 
 ::: tip 组件扫描 vs 配置类
-- **组件扫描**: 适用于简单的、使用默认构造的组件
-- **配置类**: 适用于需要复杂初始化逻辑或依赖其他服务的组件
+- **组件扫描**：适用于使用默认构造的组件，容器自动完成装配
+- **配置类**：在类上标 `#[Configuration]`，用 `#[Bean]` 方法定义复杂依赖；
+  接口到实现的绑定用 `#[Component]` 标注实现类，再由构造函数按接口类型注入
 :::
-
-### public/index.php
-
-前端控制器，所有 HTTP 请求的入口点。
-
-```php
-<?php
-declare(strict_types=1);
-
-use kuiper\Application;
-use Psr\Http\Server\RequestHandlerInterface;
-
-// 定义应用路径
-define('APP_PATH', dirname(__DIR__));
-
-// 加载 Composer 自动加载
-require_once APP_PATH . '/vendor/autoload_runtime.php';
-
-// 创建容器并获取请求处理器
-return function () {
-    return Application::create([
-        'application' => [
-            'config_file' => APP_PATH . '/src/config.php',
-            'container_config' => APP_PATH . '/src/container.php',
-        ]
-    ])->getContainer()->get(RequestHandlerInterface::class);
-};
-```
 
 ## 目录组织策略
 
@@ -347,25 +338,30 @@ src/
 
 ```bash
 # .env
+APP_ENV=dev
 APP_NAME=my-app
-APP_ENV=development
-APP_DEBUG=true
-LOGGING_PATH=logs
 
-# 数据库
-DB_CONNECTION=mysql
+# 日志（application.logging）
+LOGGING_PATH=logs
+LOGGING_LEVEL=info
+
+# 数据库（application.database）
+DB_DRIVER=mysql
 DB_HOST=127.0.0.1
 DB_PORT=3306
-DB_DATABASE=my_app
-DB_USERNAME=root
+DB_NAME=my_app
+DB_USER=root
 DB_PASSWORD=secret
 
-# Redis
+# Redis 连接（application.redis）
 REDIS_HOST=127.0.0.1
 REDIS_PORT=6379
+REDIS_PASSWORD=
 
-# 缓存
-CACHE_DRIVER=redis
+# 缓存（application.cache）
+# 逗号分隔的驱动简写：memory / file / redis，等价于开启对应驱动的 CACHE_*_ENABLED
+CACHE_IMPLEMENTATION=memory,file
+CACHE_LIFETIME=0
 ```
 
 ::: tip .env.example
@@ -393,7 +389,6 @@ CACHE_DRIVER=redis
 
     <php>
         <env name="APP_ENV" value="testing"/>
-        <env name="APP_DEBUG" value="true"/>
         <env name="LOGGING_PATH" value="tests/logs"/>
     </php>
 </phpunit>
@@ -409,8 +404,10 @@ CACHE_DRIVER=redis
     "description": "My Kuiper Application",
     "type": "project",
     "require": {
-        "php": "^8.1",
-        "kuiper/kuiper": "^1.0"
+        "php": ">=8.1",
+        "kuiper/runtime": "^0.9",
+        "kuiper/web": "^0.9",
+        "nyholm/psr7": "^1"
     },
     "require-dev": {
         "phpunit/phpunit": "^10.0",
@@ -424,6 +421,11 @@ CACHE_DRIVER=redis
     "autoload-dev": {
         "psr-4": {
             "App\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "runtime": {
+            "class": "kuiper\\runtime\\Runtime"
         }
     },
     "scripts": {

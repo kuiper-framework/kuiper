@@ -39,6 +39,10 @@
 └─────────────────────────────────────────────────────────────┘
 ```
 
+::: warning 图中 TTL 仅为示意
+`Composite` 写入时会把**同一个过期时间**写给所有驱动，因此 L2/L3 没有独立的 TTL 配置；只有 `Ephemeral` 的 `maxLifetime` 能为 L1 设置存活时间上限（FileDriver 的 `ttl` 选项当前不生效）。实际条目 TTL 由 `application.cache.lifetime` 或 `$item->expiresAfter()` 决定。详见[缓存配置](./configuration.md#ttl-配置)。
+:::
+
 ### 读取流程
 
 ```
@@ -91,9 +95,9 @@ use kuiper\cache\stash\driver\Ephemeral;
 use kuiper\cache\stash\driver\FileDriver;
 use kuiper\cache\stash\driver\RedisDriver;
 
-// 创建各级缓存
-$l1Cache = new ArrayCache(60, 1000);  // L1: 内存缓存
-$l2Cache = new ArrayCache(3600);       // L2: 文件缓存（示例）
+// 创建各级缓存（ChainedCache 接收 PSR-16 CacheInterface 列表）
+$l1Cache = new ArrayCache(60, 1000);   // L1: 内存缓存
+$l2Cache = new ArrayCache(3600);       // L2: 第二级缓存（这里同样用 ArrayCache 演示）
 
 // 组合缓存
 $chainedCache = new ChainedCache([
@@ -122,12 +126,12 @@ use kuiper\cache\stash\driver\RedisDriver;
 // 创建各级驱动
 $l1Driver = new Ephemeral([
     'maxItems' => 1000,
-    'lifetime' => 60,
+    'maxLifetime' => 60,   // L1 条目最大存活时间上限（Ephemeral 合法选项）
 ]);
 
 $l2Driver = new FileDriver([
     'dir' => '/tmp/cache',
-    'ttl' => 3600,
+    // 注意：FileDriver 没有生效的 ttl 选项
 ]);
 
 $l3Driver = new RedisDriver([
@@ -140,7 +144,7 @@ $composite = new Composite([
     'drivers' => [$l1Driver, $l2Driver, $l3Driver],
 ]);
 
-// 创建缓存池
+// 创建缓存池（默认 TTL 同时作用于所有级别，L1 还受 maxLifetime 上限约束）
 $pool = new CacheItemPool($composite);
 $pool->setDefaultTtl(7200);
 
@@ -421,15 +425,14 @@ use kuiper\cache\stash\driver\Ephemeral;
 use kuiper\cache\stash\driver\FileDriver;
 use kuiper\cache\stash\driver\RedisDriver;
 
-// 各级缓存设置不同的 TTL
+// L1 用 maxLifetime 设置存活时间上限；L2/L3 共享条目 TTL（无法按级别单独设置）
 $l1Driver = new Ephemeral([
     'maxItems' => 1000,
-    'lifetime' => 60,      // L1: 1 分钟
+    'maxLifetime' => 60,   // L1: 条目最长存活 60 秒
 ]);
 
 $l2Driver = new FileDriver([
     'dir' => '/tmp/cache',
-    'ttl' => 3600,         // L2: 1 小时
 ]);
 
 $l3Driver = new RedisDriver([
@@ -442,6 +445,7 @@ $composite = new Composite([
 ]);
 
 $pool = new CacheItemPool($composite);
+$pool->setDefaultTtl(3600); // L2/L3 的条目 TTL
 
 // 即使 L3 缓存雪崩，L1/L2 仍能提供缓存
 ```
@@ -453,6 +457,8 @@ $pool = new CacheItemPool($composite);
 
 declare(strict_types=1);
 
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
 use Psr\Cache\CacheItemPoolInterface;
 
 #[Configuration]

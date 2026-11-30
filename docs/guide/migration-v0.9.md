@@ -245,24 +245,27 @@ symfony/runtime 的 `bootEnv()` 会读取 `project_dir/.env`，文件缺失直�
 换成 v0.9 的 Symfony `#[AsCommand]` + `__invoke()`，由 `kuiper\console\ConsoleApplicationConfiguration`
 扫描注册到 Symfony Console（v0.8 没有独立的 console 组件，命令与服务器共用一个入口）。
 
-## 七、依赖按需安装
+## 七、依赖按组件安装
 
-v0.9 把组件级的可选依赖从 `require` 移到了 `suggest`，并用类级
-`#[ConditionalOnClass]` 让组件在依赖缺失时**整体不装配**（而不是抛"类不存在"）。
-应用要用哪个组件，就自己 `composer require` 对应的包：
+v0.9 起 Kuiper 按 monorepo 组件独立发包，应用按需引入子包；
+每个子包自带自己的硬依赖，装包即装依赖：
 
-| 组件 | 需要安装 | 不装时的表现 |
-|---|---|---|
-| web（`#[Controller]` 路由、视图） | `slim/slim`，PSR-7 工厂三选一：`nyholm/psr7` / `slim/psr7` / `laminas/laminas-diactoros` | web 组件不装配 |
-| http-client / RPC 客户端 | `guzzlehttp/guzzle` | 两个组件都不装配 |
-| 命令行（`#[AsCommand]`） | `symfony/console` | 命令行组件不装配 |
-| 日志 | `monolog/monolog` | 日志组件不装配 |
-| OTel 链路与指标 | `open-telemetry/sdk`（+ `exporter-otlp`、`sem-conv` 按需） | OTel 组件不装配 |
-| db | `aura/sqlquery`（日期处理另需 `nesbot/carbon`） | db 组件不装配 |
-| serializer | `cuyz/valinor` | serializer 组件不装配（v0.9 只实现了 Valinor 适配，`symfony/serializer` 不可用） |
+| 能力 | 安装子包 | 自动带入的硬依赖 | 仍需自选的可选依赖 |
+|---|---|---|---|
+| Web（路由/控制器/中间件/视图） | `kuiper/web` | `slim/slim` | PSR-7 实现（`nyholm/psr7` 等）；Twig 视图需 `twig/twig` |
+| http-client / RPC 客户端 | `kuiper/http-client` / `kuiper/rpc` | — | HTTP 传输需 `guzzlehttp/guzzle` |
+| 命令行（`#[AsCommand]`） | `kuiper/console` | `symfony/console` | — |
+| 日志 | `kuiper/logger` | `monolog/monolog` | — |
+| OTel 链路与指标 | `kuiper/otel` | `open-telemetry/sdk`、`exporter-otlp`、`sem-conv` | — |
+| db | `kuiper/db` | `aura/sqlquery`、`nesbot/carbon` | — |
+| serializer | `kuiper/serializer` | `cuyz/valinor` | — |
+| 缓存 | `kuiper/cache` | `predis/predis` | — |
+| 反射 | `kuiper/reflection` | `nikic/php-parser`、`phpstan/phpdoc-parser` | — |
 
-组件清单在应用的 `src/container.php` 的 `configuration` 数组里——不列某个配置类，
-那个组件就不会装配，与包装没装无关。
+组件的装配与否由**装了哪个子包**决定：未安装的组件不参与自动装配
+（配置类带 `#[ConditionalOnClass]`，依赖缺失时整体不装配，不会抛"类不存在"）；
+已安装的组件由运行时的自动装配清单接入，无需在 `src/container.php` 里手动列出
+（显式列出仅用于覆盖或调整顺序）。
 
 > 升级已有应用时：若升级后某个功能"静默消失"，多半是对应组件的依赖没装
 > （例如原先由框架间接带来的 `guzzlehttp/guzzle`）。两类典型症状：

@@ -78,6 +78,7 @@ export default withMermaid({
         { text: '连接池', link: '/modules/rpc/connection-pool' },
         { text: 'Swoole 集成', link: '/modules/rpc/swoole-integration' },
         { text: '配置参考', link: '/modules/rpc/configuration' },
+        { text: '最佳实践', link: '/modules/rpc/best-practices' },
         { text: '测试', link: '/modules/rpc/testing' },
       ],
       '/modules/cache/': [
@@ -104,6 +105,7 @@ export default withMermaid({
       '/modules/otel/': [
         { text: '概述', link: '/modules/otel/' },
         { text: '配置指南', link: '/modules/otel/configuration' },
+        { text: '接入案例：ip-server', link: '/modules/otel/ip-server-example' },
       ],
       '/modules/reflection/': [
         { text: '概述', link: '/modules/reflection/' },
@@ -121,6 +123,10 @@ export default withMermaid({
       ],
       '/modules/resilience/': [
         { text: '概述', link: '/modules/resilience/' },
+        { text: '熔断器', link: '/modules/resilience/circuitbreaker' },
+        { text: '重试器', link: '/modules/resilience/retry' },
+        { text: '中间件', link: '/modules/resilience/middleware' },
+        { text: '配置与装配', link: '/modules/resilience/configuration' },
       ],
       '/api/': [
         { text: 'API 参考', items: [

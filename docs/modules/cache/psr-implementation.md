@@ -2,7 +2,7 @@
 
 ## 概述
 
-Kuiper 缓存模块完全实现了 PSR-6（缓存接口）和 PSR-16（简单缓存接口）标准。这两个标准由 PHP-FIG 组织制定，为 PHP 应用提供了统一的缓存接口。
+Kuiper 缓存模块实现了 PSR-6（缓存接口）和 PSR-16（简单缓存接口）标准的接口与方法签名。需要注意：参数校验抛出的是**原生 `\InvalidArgumentException`**，而不是 PSR 定义的 `Psr\Cache\InvalidArgumentException` / `Psr\SimpleCache\InvalidArgumentException`（详见[错误处理](#错误处理)）。
 
 ## PSR-6 缓存接口
 
@@ -126,6 +126,7 @@ interface CacheItemInterface
 
 declare(strict_types=1);
 
+use kuiper\cache\CacheConfiguration;
 use kuiper\di\ContainerBuilder;
 use kuiper\helper\Config;
 use Psr\Cache\CacheItemPoolInterface;
@@ -137,6 +138,8 @@ $builder = new ContainerBuilder(
     require __DIR__.'/vendor/autoload.php',
     Config::create([])
 );
+// CacheConfiguration 没有 #[Configuration] 属性，必须显式注册
+$builder->addConfiguration(new CacheConfiguration());
 $container = $builder->build();
 $cache = $container->get(CacheItemPoolInterface::class);
 
@@ -169,6 +172,7 @@ print_r($user);
 
 declare(strict_types=1);
 
+use kuiper\cache\CacheConfiguration;
 use kuiper\di\ContainerBuilder;
 use kuiper\helper\Config;
 use Psr\Cache\CacheItemPoolInterface;
@@ -177,6 +181,7 @@ $builder = new ContainerBuilder(
     require __DIR__.'/vendor/autoload.php',
     Config::create([])
 );
+$builder->addConfiguration(new CacheConfiguration());
 $container = $builder->build();
 $cache = $container->get(CacheItemPoolInterface::class);
 
@@ -206,6 +211,7 @@ foreach ($items as $key => $item) {
 
 declare(strict_types=1);
 
+use kuiper\cache\CacheConfiguration;
 use kuiper\di\ContainerBuilder;
 use kuiper\helper\Config;
 use Psr\Cache\CacheItemPoolInterface;
@@ -214,6 +220,7 @@ $builder = new ContainerBuilder(
     require __DIR__.'/vendor/autoload.php',
     Config::create([])
 );
+$builder->addConfiguration(new CacheConfiguration());
 $container = $builder->build();
 $cache = $container->get(CacheItemPoolInterface::class);
 
@@ -240,6 +247,7 @@ $cache->commit();
 
 declare(strict_types=1);
 
+use kuiper\cache\CacheConfiguration;
 use kuiper\di\ContainerBuilder;
 use kuiper\helper\Config;
 use Psr\Cache\CacheItemPoolInterface;
@@ -248,6 +256,7 @@ $builder = new ContainerBuilder(
     require __DIR__.'/vendor/autoload.php',
     Config::create([])
 );
+$builder->addConfiguration(new CacheConfiguration());
 $container = $builder->build();
 $cache = $container->get(CacheItemPoolInterface::class);
 
@@ -471,6 +480,7 @@ interface CacheInterface
 
 declare(strict_types=1);
 
+use kuiper\cache\CacheConfiguration;
 use kuiper\di\ContainerBuilder;
 use kuiper\helper\Config;
 use Psr\SimpleCache\CacheInterface;
@@ -482,6 +492,7 @@ $builder = new ContainerBuilder(
     require __DIR__.'/vendor/autoload.php',
     Config::create([])
 );
+$builder->addConfiguration(new CacheConfiguration());
 $container = $builder->build();
 $cache = $container->get(CacheInterface::class);
 
@@ -513,6 +524,7 @@ $cache->delete('user:123');
 
 declare(strict_types=1);
 
+use kuiper\cache\CacheConfiguration;
 use kuiper\di\ContainerBuilder;
 use kuiper\helper\Config;
 use Psr\SimpleCache\CacheInterface;
@@ -521,6 +533,7 @@ $builder = new ContainerBuilder(
     require __DIR__.'/vendor/autoload.php',
     Config::create([])
 );
+$builder->addConfiguration(new CacheConfiguration());
 $container = $builder->build();
 $cache = $container->get(CacheInterface::class);
 
@@ -788,14 +801,14 @@ class CacheMiddleware
 
 ### 异常处理
 
+Kuiper 的 `SimpleCache` / `CacheItemPool` 在参数校验失败时抛出的是**原生 `\InvalidArgumentException`**，并不实现 `Psr\SimpleCache\InvalidArgumentException` 或 `Psr\Cache\InvalidArgumentException`；它们也不会主动抛出 `Psr\SimpleCache\CacheException`。因此捕获时要使用原生异常类型：
+
 ```php
 <?php
 
 declare(strict_types=1);
 
-use Psr\SimpleCache\CacheException;
 use Psr\SimpleCache\CacheInterface;
-use Psr\SimpleCache\InvalidArgumentException;
 
 class SafeCacheService
 {
@@ -808,12 +821,13 @@ class SafeCacheService
     {
         try {
             return $this->cache->get($key, $default);
-        } catch (InvalidArgumentException $e) {
-            // 缓存键无效
+        } catch (\InvalidArgumentException $e) {
+            // 缓存键无效：抛出的是原生 \InvalidArgumentException，
+            // 不是 Psr\SimpleCache\InvalidArgumentException
             error_log("Invalid cache key: {$key}");
             return $default;
-        } catch (CacheException $e) {
-            // 缓存操作失败
+        } catch (\Throwable $e) {
+            // 其他缓存操作失败（不做 PSR 异常类型的承诺）
             error_log("Cache error: {$e->getMessage()}");
             return $default;
         }
@@ -823,7 +837,7 @@ class SafeCacheService
     {
         try {
             return $this->cache->set($key, $value, $ttl);
-        } catch (CacheException $e) {
+        } catch (\Throwable $e) {
             error_log("Cache set error: {$e->getMessage()}");
             return false;
         }

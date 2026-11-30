@@ -89,6 +89,9 @@ return [
 - `RpcServer`
 - `JsonRpcHttpRequestHandler`
 - `JsonRpcHttpApplication`
+- `MappedRequestHandler`（网页与 `/rpc` 共用入口的路由分发器）
+
+服务端默认监听路径为 `/rpc`（可用环境变量 `RPC_SERVER_PATH` 覆盖）。
 
 ## 3. 通过配置注册服务
 
@@ -226,7 +229,7 @@ FrankenPHP 不需要 Swoole 扩展。
 - `mixed`、`iterable`、`callable`
 - enum
 - variadic
-- 拒绝 by-reference 参数
+- 引用参数按 TARS out 参数处理：由服务端回填、调用方无需传值，校验时跳过（不拒绝）
 - 拒绝未知命名参数和多余位置参数
 
 校验失败返回 `-32602 Invalid params`。
@@ -309,8 +312,10 @@ class LoggingMiddleware implements MiddlewareInterface
 }
 ```
 
-服务端中间件在 `RpcServerRpcRequestHandler::handle()` 中构建，业务异常会穿过中间件；
-协议级错误（方法不存在、参数错误）在 `serve()` 内直接返回错误响应。
+服务端中间件在 `RpcServerRpcRequestHandler::handle()` 中构建；**业务异常不会穿过中间件**——
+`handle()` 在中间件链外层捕获一切异常并转为错误响应（默认 `-32603`），中间件看到的是
+带 error 的响应对象。协议级错误（服务不存在、方法不存在、参数校验失败）同样在此转为
+`-32600`/`-32602` 错误响应。
 
 框架内置了访问日志、异常转换、JWT 认证、令牌桶限流、敏感字段脱敏五个服务端中间件，
 用法与配置示例见 [RPC 中间件](/modules/rpc/middleware#内置服务端中间件)。

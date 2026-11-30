@@ -46,9 +46,9 @@ $config = new PoolConfig([
 | `max_connections` | 10 | 最大连接数 |
 | `connect_timeout` | 10.0 | 建立连接超时 |
 | `wait_timeout` | 3.0 | 从池中取连接超时 |
-| `heartbeat` | -1 | 心跳间隔，-1 表示关闭 |
-| `max_idle_time` | -1 | 最大空闲时间 |
-| `aged_timeout` | -1 | 连接最大存活时间 |
+| `heartbeat` | -1 | 心跳间隔，-1 表示关闭（当前框架内部未消费，预留配置） |
+| `max_idle_time` | -1 | 最大空闲时间，-1 表示不限制（当前框架内部未消费，预留配置） |
+| `aged_timeout` | 300 | 连接最大存活时间（秒），超时后归还时销毁重建；-1 表示永不过期 |
 
 ## 3. PoolFactory
 

@@ -1,6 +1,6 @@
 # 配置参考
 
-本文档详细介绍 Kuiper Serializer 模块的配置选项，包括环境变量、多级缓存架构和安全配置。
+本文档详细介绍 Kuiper Serializer 模块的配置选项，包括环境变量、元数据缓存和安全配置。
 
 ## 配置方式概述
 
@@ -18,7 +18,7 @@ Kuiper Serializer 支持三种配置方式，适用于不同的使用场景：
 **使用方式：**
 ```bash
 export SERIALIZER_TYPE=kuiper
-export SERIALIZER_METADATA_CACHE_ENABLED=true
+export CACHE_METADATA_ENABLED=true
 ```
 
 ### 2. 配置文件配置
@@ -36,7 +36,9 @@ return [
     'application' => [
         'serializer' => [
             'type' => 'kuiper',
-            'metadata_cache' => [
+        ],
+        'cache' => [
+            'metadata' => [
                 'enabled' => true,
             ],
         ],
@@ -46,7 +48,7 @@ return [
 
 ### 3. 配置类配置
 
-适用于需要编程方式动态配置的场景，通过 `SerializerConfiguration` 类进行配置。
+适用于需要编程方式动态配置的场景，通过自定义配置类进行配置。
 
 **优点：**
 - 支持动态配置
@@ -54,17 +56,33 @@ return [
 - 适合框架扩展和插件开发
 
 **使用方式：**
+
+框架的 `SerializerConfiguration` 已经注册了 `SerializerInterface` Bean（按返回类型命名）。如需替换默认实现，可定义返回类型同为 `SerializerInterface` 的 Bean（后加载的配置会覆盖先加载的同名 Bean）：
+
 ```php
+<?php
+
+declare(strict_types=1);
+
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
 use kuiper\serializer\Serializer;
+use kuiper\serializer\SerializerInterface;
+use kuiper\serializer\normalizer\DateTimeNormalizer;
+use kuiper\serializer\normalizer\PhpEnumNormalizer;
 
 #[Configuration]
 class CustomSerializerConfiguration
 {
     #[Bean]
-    public function customSerializer(): Serializer
+    public function serializer(): SerializerInterface
     {
+        // 覆盖框架默认注册后，内置 normalizer 需要自行补齐
         return new Serializer(
-            // 自定义配置
+            normalizers: [
+                \DateTimeInterface::class => new DateTimeNormalizer(),
+                \UnitEnum::class => new PhpEnumNormalizer(),
+            ],
         );
     }
 }
@@ -72,11 +90,11 @@ class CustomSerializerConfiguration
 
 ### 配置优先级
 
-当同时使用多种配置方式时，优先级如下（高到低）：
+`SerializerConfiguration` 通过 `mergeWhenAbsent` 写入默认值，因此优先级如下（高到低）：
 
-1. **环境变量** - 最高优先级，覆盖其他配置
-2. **配置文件** - 次之
-3. **默认值** - 最低优先级
+1. **配置文件显式设置的键** - 最高优先级，`application.serializer.*` 中已有的键不会被覆盖
+2. **环境变量** - 仅在配置文件未设置该键时作为默认值（如 `SERIALIZER_TYPE`）
+3. **内置默认值** - 最低优先级
 
 ## 环境变量配置
 
@@ -85,8 +103,7 @@ class CustomSerializerConfiguration
 | 环境变量 | 默认值 | 说明 |
 |---------|-------|------|
 | `SERIALIZER_TYPE` | `kuiper` | 序列化器类型，可选 `kuiper` 或 `valinor` |
-| `SERIALIZER_SECRET_KEY` | - | 元数据签名密钥，用于验证缓存数据完整性 |
-| `SERIALIZER_COMPILATION_ENABLED` | `false` | 是否启用编译类型验证 |
+| `SERIALIZER_SECRET_KEY` | - | 内部签名密钥，传入编译类型验证器；生产环境必须设置 |
 
 ### 元数据缓存配置
 
@@ -146,12 +163,7 @@ return [
             // 序列化器类型: kuiper 或 valinor
             'type' => env('SERIALIZER_TYPE', 'kuiper'),
 
-            // 编译配置
-            'compilation' => [
-                'enabled' => 'true' === env('SERIALIZER_COMPILATION_ENABLED', 'false'),
-            ],
-
-            // 签名密钥（用于缓存数据完整性验证）
+            // 签名密钥（传入编译类型验证器）
             'secret_key' => env('SERIALIZER_SECRET_KEY'),
 
             // Valinor 适配器配置
@@ -174,21 +186,21 @@ return [
 
 ## 元数据缓存
 
-Serializer 使用文件缓存来存储类元数据，避免重复解析。
+Serializer 默认把类元数据写入文件缓存，避免重复解析。
 
 ### 缓存机制
 
-- **未启用时**：使用内存缓存（进程内共享）
-- **启用时**：使用文件缓存（持久化，跨请求共享）
+- **启用文件缓存（默认）**：元数据持久化到磁盘，跨请求共享
+- **未启用时**：回退到内存缓存（仅进程内共享）
 
-缓存配置通过 `application.cache.metadata` 配置项管理。
+缓存配置通过 `application.cache.metadata` 配置项管理，由 `cache` 模块的 `CacheConfiguration` 解析。
 
 ### 配置参数
 
 | 参数 | 类型 | 默认值 | 说明 |
 |-----|------|-------|------|
 | `enabled` | bool | `true` | 是否启用文件缓存 |
-| `dir` | string | `/tmp/kuiper-metadata-cache` | 缓存目录路径 |
+| `dir` | string | `sys_get_temp_dir()/kuiper-metadata-cache` | 缓存目录路径 |
 | `ttl` | int | 3600 | 缓存有效期（秒） |
 
 ### 配置文件示例
@@ -234,8 +246,13 @@ chmod -R 755 /var/cache/kuiper
 ```bash
 # 手动清理文件缓存
 rm -rf /var/cache/kuiper/metadata/*
+```
 
-# 或使用 PHP 代码
+也可以从容器取出 `metadataCache` Bean 清理：
+
+```php
+/** @var \Psr\Container\ContainerInterface $container */
+$cache = $container->get('metadataCache');
 $cache->clear();
 ```
 
@@ -245,7 +262,7 @@ Serializer 提供多种安全机制来保护反序列化操作，防止潜在的
 
 ### 严格模式
 
-严格模式下，只允许反序列化白名单中指定的类，有效防止反序列化漏洞攻击。
+严格模式下，只允许反序列化白名单中指定的类，有效防止反序列化漏洞攻击。白名单非空即视为启用严格模式，`strict_mode` 仅用于在启动时校验白名单是否为空。
 
 #### 启用严格模式
 
@@ -256,16 +273,17 @@ return [
         'serializer' => [
             'security' => [
                 'strict_mode' => true,
-                'allowed_classes' => [
-                    'App\Entity\User',
-                    'App\Entity\Order',
-                    'App\Entity\Product',
-                ],
+                // 必须是逗号分隔的字符串
+                'allowed_classes' => 'App\Entity\User,App\Entity\Order,App\Entity\Product',
             ],
         ],
     ],
 ];
 ```
+
+::: warning allowed_classes 必须是字符串
+`SerializerConfiguration` 只在 `allowed_classes` 为字符串时执行 `explode(',')`。写成数组会被忽略，白名单为空；此时开启 `strict_mode` 会在启动时抛出「Strict mode is enabled but no allowed classes are configured」。
+:::
 
 #### 环境变量配置
 
@@ -276,28 +294,31 @@ export SERIALIZER_ALLOWED_CLASSES="App\Entity\User,App\Entity\Order,App\Entity\P
 
 ### 白名单配置
 
-白名单支持以下格式：
+白名单是逗号分隔的类名字符串，支持以下形式：
 
-```php
-// 完整类名
-'App\Entity\User'
+```text
+# 完整类名
+App\Entity\User
 
-// 使用通配符（如果支持）
-'App\Entity\*'
+# 命名空间后缀通配符（匹配该命名空间下的所有类）
+App\Entity\*
 
-// 多个类（环境变量中使用逗号分隔）
-"App\Entity\User,App\Entity\Order"
+# 多个类（逗号分隔）
+App\Entity\User,App\Entity\Order
 ```
 
 ### 危险类黑名单
 
-Serializer 内置了危险类黑名单，以下类默认禁止反序列化：
+未启用严格模式（白名单为空）时，Serializer 会拦截以下已知危险类：
 
-- **反射类**：`ReflectionClass`, `ReflectionFunction`, `ReflectionMethod` 等
-- **文件操作**：`SplFileObject`, `SplFileInfo` 等
-- **网络操作**：`SoapClient`, `SimpleXMLElement` 等
-- **进程操作**：`ProcOpen`, `Popen` 相关类
-- **其他危险类**：可能导致代码执行或文件写入的类
+- **反射类**：`ReflectionClass`, `ReflectionFunction`, `ReflectionMethod`, `ReflectionProperty`
+- **网络/XML 类**：`SoapClient`, `SimpleXMLElement`, `DOMDocument`
+- **文件写入风险类**：`GuzzleHttp\Cookie\FileCookieJar`, `Monolog\Handler\RotatingFileHandler`, `Swift_KeyCache_DiskKeyCache`
+- **其他**：`SplObjectStorage`
+
+::: tip 严格模式优先
+配置了白名单后只检查白名单，不再检查黑名单。两者不是叠加关系。
+:::
 
 ### 安全最佳实践
 
@@ -314,27 +335,30 @@ Serializer 内置了危险类黑名单，以下类默认禁止反序列化：
    ```
 
 3. **限制 JSON 大小**
-   ```php
-   // 在应用层限制请求体大小
-   'max_body_size' => '10M',
-   ```
+   `fromJson()` 的输入上限固定为 10MB（`Serializer::MAX_JSON_SIZE`），不可配置。若需要更严格的限制，应在 Web/网关层限制请求体大小。
 
 4. **监控反序列化异常**
    ```php
    use kuiper\serializer\exception\ClassNotFoundException;
    use kuiper\serializer\exception\NotSerializableException;
+   use kuiper\serializer\exception\SerializeException;
 
    try {
        $object = $serializer->fromJson($json, $className);
    } catch (ClassNotFoundException $e) {
        // 记录安全日志
        $logger->warning('Attempt to deserialize non-existent class', [
-           'class' => $e->getClassName(),
+           'message' => $e->getMessage(),
        ]);
    } catch (NotSerializableException $e) {
        // 记录安全日志
-       $logger->warning('Attempt to deserialize non-allowed class', [
-           'class' => $e->getClassName(),
+       $logger->warning('Attempt to deserialize non-serializable class', [
+           'message' => $e->getMessage(),
+       ]);
+   } catch (SerializeException $e) {
+       // 白名单/黑名单拦截也在这里
+       $logger->warning('Deserialization rejected', [
+           'message' => $e->getMessage(),
        ]);
    }
    ```
@@ -384,9 +408,9 @@ return [
 
 | 特性 | Kuiper Serializer | Valinor Adapter |
 |-----|-------------------|-----------------|
-| **性能** | 优秀（内置多级缓存） | 优秀（编译缓存） |
+| **性能** | 优秀（内置元数据缓存） | 优秀（编译缓存） |
 | **类型支持** | PHP 8 + PHPDoc | PHP 8 + 高级类型推断 |
-| **错误报告** | 标准异常 | 详细的树形错误信息 |
+| **错误报告** | 标准异常 | 映射错误被包装为 `SerializeException`，原始 `MappingError` 可从 `getPrevious()` 获取 |
 | **配置复杂度** | 简单 | 中等 |
 | **框架集成** | 深度集成 | 适配器模式 |
 | **学习曲线** | 低 | 中等 |
@@ -409,6 +433,8 @@ return [
 ### Valinor 使用示例
 
 ```php
+use CuyZ\Valinor\Mapper\MappingError;
+use kuiper\serializer\exception\SerializeException;
 use kuiper\serializer\SerializerInterface;
 
 class OrderController
@@ -419,22 +445,22 @@ class OrderController
 
     public function createOrder(Request $request): Response
     {
-        // 使用 Valinor 进行反序列化，获得详细的错误报告
         try {
             $order = $this->serializer->fromJson(
                 $request->getBody()->getContents(),
                 Order::class
             );
-        } catch (\CuyZ\Valinor\Mapper\MappingError $error) {
-            // Valinor 提供详细的树形错误信息
-            $messages = $error->messages();
+        } catch (SerializeException $error) {
+            // 适配器统一把 Valinor 的映射错误包装成 SerializeException
+            $previous = $error->getPrevious();
+            $messages = $previous instanceof MappingError
+                ? array_map(
+                    static fn ($message) => $message->body(),
+                    iterator_to_array($previous->messages())
+                )
+                : [$error->getMessage()];
 
-            return $this->json([
-                'errors' => array_map(
-                    fn ($message) => $message->body(),
-                    iterator_to_array($messages)
-                ),
-            ], 400);
+            return $this->json(['errors' => $messages], 400);
         }
 
         // 处理订单...
@@ -443,6 +469,8 @@ class OrderController
 ```
 
 ### 安装 Valinor
+
+`kuiper/serializer` 已把 `cuyz/valinor` 声明为依赖，使用该组件时通常无需单独安装。如果项目单独引用 Valinor：
 
 ```bash
 composer require cuyz/valinor
@@ -471,11 +499,11 @@ composer require cuyz/valinor
 ### Q: 如何清理缓存？
 
 ```bash
-# 清理文件缓存
-rm -rf /var/cache/kuiper/serializer/*
+# 清理元数据文件缓存（目录取 CACHE_METADATA_FILE_DIR）
+rm -rf /var/cache/kuiper/metadata/*
 
-# 清理 Redis 缓存
-redis-cli FLUSHDB
+# 如果启用了 Valinor 缓存，同时清理其缓存目录
+rm -rf /var/cache/kuiper/valinor/*
 ```
 
 ### Q: 严格模式下反序列化失败？

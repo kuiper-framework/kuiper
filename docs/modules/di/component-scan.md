@@ -330,11 +330,11 @@ $builder->componentScan([
 ### 2. 排除非组件类
 
 ```php
-$builder->componentScanExclude([
-    'App\Tests',       // 测试类
-    'App\Fixtures',    // 测试数据
-    'App\Entity',      // 实体类（通常不需要注入）
-]);
+// componentScanExclude() 每次只接受单个命名空间（签名：string $namespace），链式调用
+$builder
+    ->componentScanExclude('App\Tests')      // 测试类
+    ->componentScanExclude('App\Fixtures')   // 测试数据
+    ->componentScanExclude('App\Entity');    // 实体类（通常不需要注入）
 ```
 
 ### 3. 按功能模块组织
@@ -386,11 +386,11 @@ $builder->componentScan([
 ### 2. 排除不需要的目录
 
 ```php
-$builder->componentScanExclude([
-    'App\\Tests',
-    'App\\Fixtures',
-    'App\\DTO',
-]);
+// componentScanExclude() 每次只接受单个命名空间，链式调用
+$builder
+    ->componentScanExclude('App\\Tests')
+    ->componentScanExclude('App\\Fixtures')
+    ->componentScanExclude('App\\DTO');
 ```
 
 ### 3. 使用缓存

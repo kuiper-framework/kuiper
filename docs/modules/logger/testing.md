@@ -266,8 +266,13 @@ class LogCaptureTest extends TestCase
         $this->logger->debug('Debug 2');
         $this->logger->info('Info 1');
 
+        // 总记录数
         $this->assertCount(3, $this->handler->getRecords());
-        $this->assertCount(2, $this->handler->getRecords());
+
+        // 按级别检查
+        $this->assertTrue($this->handler->hasRecords(Level::Debug));
+        $this->assertTrue($this->handler->hasRecords(Level::Info));
+        $this->assertFalse($this->handler->hasRecords(Level::Error));
     }
 }
 ```
@@ -366,11 +371,12 @@ class MultipleLoggerTest extends TestCase
                         ],
                         'database' => [
                             'level' => 'debug',
-                            'file' => 'database.log',
+                            // 非根日志器的 file 是完整路径，不会拼接 logging.path
+                            'file' => '/tmp/test-logs/database.log',
                         ],
                         'api' => [
                             'level' => 'info',
-                            'file' => 'api.log',
+                            'file' => '/tmp/test-logs/api.log',
                         ],
                     ],
                     'logger' => [
@@ -444,9 +450,11 @@ class LogFileTest extends TestCase
 
     protected function tearDown(): void
     {
-        // 清理测试文件
-        if (file_exists($this->logFile)) {
-            unlink($this->logFile);
+        // 清理测试文件（包括 RotatingFileHandler 生成的带日期后缀的文件）
+        foreach ((array) glob($this->logDir.'/*') as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
         }
         if (is_dir($this->logDir)) {
             rmdir($this->logDir);
@@ -492,6 +500,8 @@ class LogFileTest extends TestCase
 
     public function testLogRotation(): void
     {
+        // root 不支持 handlers，轮转需要配置在具名日志器上
+        $rotatingLog = $this->logDir.'/rotating.log';
         $config = [
             'application' => [
                 'logging' => [
@@ -499,18 +509,17 @@ class LogFileTest extends TestCase
                     'loggers' => [
                         'root' => [
                             'level' => 'info',
-                            'handlers' => [
-                                [
-                                    'handler' => [
-                                        'class' => \Monolog\Handler\RotatingFileHandler::class,
-                                        'constructor' => [
-                                            'filename' => $this->logFile,
-                                            'maxFiles' => 2,
-                                        ],
-                                    ],
-                                ],
-                            ],
+                            'console' => false,
                         ],
+                        'rotating' => [
+                            'level' => 'info',
+                            // file 是完整路径，rotate 为保留天数
+                            'file' => $rotatingLog,
+                            'rotate' => 2,
+                        ],
+                    ],
+                    'logger' => [
+                        'App\\Rotating\\' => 'rotating',
                     ],
                 ],
             ],
@@ -518,11 +527,12 @@ class LogFileTest extends TestCase
 
         $container = $this->createContainer($config);
         $loggerFactory = $container->get('kuiper\logger\LoggerFactoryInterface');
-        $logger = $loggerFactory->create();
+        $logger = $loggerFactory->create('App\\Rotating\\Service');
 
         $logger->info('Test message for rotation');
 
-        $this->assertFileExists($this->logFile);
+        // RotatingFileHandler 写入带日期后缀的文件，如 rotating-2025-03-03.log
+        $this->assertNotEmpty(glob($this->logDir.'/rotating-*.log'));
     }
 
     private function createContainer(array $config): ContainerInterface

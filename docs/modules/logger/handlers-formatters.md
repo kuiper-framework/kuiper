@@ -13,6 +13,48 @@
 - **处理器（Handler）**: 决定日志记录输出到哪里（文件、数据库、API 等）
 - **格式化器（Formatter）**: 决定日志记录的最终格式（文本、JSON、HTML 等）
 
+:::: warning root 日志器不支持 handlers 配置
+`loggers.root` 只支持以下 5 个键，其余键（包括 `handlers`）会被框架**完全忽略**：
+
+| 键 | 说明 |
+|----|------|
+| `level` | 日志级别，对应环境变量 `LOGGING_LEVEL` |
+| `console` | 是否输出到 stderr，对应 `LOGGING_CONSOLE` |
+| `log_file` | 普通日志文件名（相对 `logging.path`） |
+| `error_log_file` | 错误日志文件名（相对 `logging.path`，固定 ERROR 级别） |
+| `processors` | 日志处理器类名数组 |
+
+root 的 handlers 由框架根据上述键自动构造，无法替换或追加 Monolog Handler。**需要自定义 Handler / Formatter 时，必须定义一个具名（非根）日志器**（如 `loggers.app`），在其上配置 `handlers`，再让代码使用它：
+
+```php
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'app' => [
+                    'level' => 'info',
+                    'handlers' => [
+                        // ... 自定义 handler，见下文示例
+                    ],
+                ],
+            ],
+
+            // 方式一：把类分配到 app 日志器（按命名空间）
+            'logger' => [
+                'App\\' => 'app',
+            ],
+        ],
+    ],
+];
+```
+
+方式二：在代码中通过工厂获取：`$loggerFactory->create(SomeClass::class)`，命名空间命中 `'App\\' => 'app'` 时即使用 app 日志器。
+
+::: tip 非根日志器可用键
+具名日志器支持：`level`、`console`、`file`（**完整路径**，不会拼接 `logging.path`）、`rotate`（按日期轮转）、`handlers`、`processors`、`name`。
+:::
+::::
+
 ## Monolog 处理器
 
 ### 处理器概述
@@ -37,7 +79,32 @@ Kuiper 内置支持以下常用处理器：
 
 #### 基本配置
 
-在 `src/config.php` 中配置 StreamHandler：
+root 日志器通过 `console`、`log_file`、`error_log_file` 控制输出（框架内部使用 `StreamHandler` + `LineFormatter` 实现）：
+
+```php
+<?php
+
+declare(strict_types=1);
+
+return [
+    'application' => [
+        'logging' => [
+            'path' => __DIR__.'/../logs',
+
+            'loggers' => [
+                'root' => [
+                    'level' => 'info',
+                    'console' => true,
+                    'log_file' => 'app.log',
+                    'error_log_file' => 'error.log',
+                ],
+            ],
+        ],
+    ],
+];
+```
+
+如需在 StreamHandler 上自定义级别或格式，请定义具名日志器并在其上配置 `handlers`：
 
 ```php
 <?php
@@ -50,23 +117,29 @@ use Monolog\Level;
 return [
     'application' => [
         'logging' => [
-            'path' => basePath('/logs'),
+            'path' => __DIR__.'/../logs',
 
             'loggers' => [
-                'root' => [
+                // 具名日志器：handlers 在这里才生效
+                'app' => [
                     'level' => 'info',
                     'handlers' => [
                         [
                             'handler' => [
                                 'class' => StreamHandler::class,
                                 'constructor' => [
-                                    'stream' => basePath('/logs/app.log'),
+                                    'stream' => __DIR__.'/../logs/app.log',
                                     'level' => Level::Info,
                                 ],
                             ],
                         ],
                     ],
                 ],
+            ],
+
+            // 把 App\ 命名空间下的类交给 app 日志器
+            'logger' => [
+                'App\\' => 'app',
             ],
         ],
     ],
@@ -75,78 +148,48 @@ return [
 
 #### 输出到控制台
 
-```php
-'handlers' => [
-    [
-        'handler' => [
-            'class' => StreamHandler::class,
-            'constructor' => [
-                'stream' => 'php://stderr',
-                'level' => Level::Debug,
-            ],
-        ],
-    ],
-],
-```
-
-#### 多个流处理器
-
-```php
-'handlers' => [
-    // 所有级别的日志写入 app.log
-    [
-        'handler' => [
-            'class' => StreamHandler::class,
-            'constructor' => [
-                'stream' => basePath('/logs/app.log'),
-                'level' => Level::Info,
-            ],
-        ],
-    ],
-    // 错误级别及以上的日志写入 error.log
-    [
-        'handler' => [
-            'class' => StreamHandler::class,
-            'constructor' => [
-                'stream' => basePath('/logs/error.log'),
-                'level' => Level::Error,
-            ],
-        ],
-    ],
-],
-```
-
-### RotatingFileHandler
-
-轮转文件处理器会自动按日期分割日志文件，并自动清理旧文件。
-
-#### 基本配置
-
-在 `src/config.php` 中配置 RotatingFileHandler：
+root 日志器输出到控制台（stderr）直接使用 `console` 键：
 
 ```php
 <?php
 
 declare(strict_types=1);
 
-use Monolog\Handler\RotatingFileHandler;
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'root' => [
+                    'console' => true,
+                ],
+            ],
+        ],
+    ],
+];
+```
+
+具名日志器则可以用 `php://stderr` 的 StreamHandler：
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Monolog\Handler\StreamHandler;
 use Monolog\Level;
 
 return [
     'application' => [
         'logging' => [
-            'path' => basePath('/logs'),
-
             'loggers' => [
-                'root' => [
-                    'level' => 'info',
+                'app' => [
                     'handlers' => [
                         [
                             'handler' => [
-                                'class' => RotatingFileHandler::class,
+                                'class' => StreamHandler::class,
                                 'constructor' => [
-                                    'filename' => basePath('/logs/app.log'),
-                                    'maxFiles' => 30,  // 保留 30 天的日志
+                                    'stream' => 'php://stderr',
+                                    'level' => Level::Debug,
                                 ],
                             ],
                         ],
@@ -157,6 +200,116 @@ return [
     ],
 ];
 ```
+
+#### 多个流处理器
+
+在具名日志器上可以挂多个 handler：
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Monolog\Handler\StreamHandler;
+use Monolog\Level;
+
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'app' => [
+                    'handlers' => [
+                        // 所有级别的日志写入 app.log
+                        [
+                            'handler' => [
+                                'class' => StreamHandler::class,
+                                'constructor' => [
+                                    'stream' => __DIR__.'/../logs/app.log',
+                                    'level' => Level::Info,
+                                ],
+                            ],
+                        ],
+                        // 错误级别及以上的日志写入 error.log
+                        [
+                            'handler' => [
+                                'class' => StreamHandler::class,
+                                'constructor' => [
+                                    'stream' => __DIR__.'/../logs/error.log',
+                                    'level' => Level::Error,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ],
+];
+```
+
+### RotatingFileHandler
+
+轮转文件处理器会自动按日期分割日志文件，并自动清理旧文件。
+
+#### 基本配置
+
+在 `src/config.php` 的具名日志器上配置 RotatingFileHandler：
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Monolog\Handler\RotatingFileHandler;
+
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'app' => [
+                    'level' => 'info',
+                    'handlers' => [
+                        [
+                            'handler' => [
+                                'class' => RotatingFileHandler::class,
+                                'constructor' => [
+                                    'filename' => __DIR__.'/../logs/app.log',
+                                    'maxFiles' => 30,  // 保留 30 天的日志
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+
+            // 让 App\ 下的类使用 app 日志器
+            'logger' => [
+                'App\\' => 'app',
+            ],
+        ],
+    ],
+];
+```
+
+::: tip 内置的轮转配置
+具名日志器也可以不写 `handlers`，直接用 `file` + `rotate` 两个键达到同样效果（`rotate` 为保留天数）：
+
+```php
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'app' => [
+                    'level' => 'info',
+                    'file' => __DIR__.'/../logs/app.log',
+                    'rotate' => 30,
+                ],
+            ],
+        ],
+    ],
+];
+```
+:::
 
 #### 轮转文件命名
 
@@ -173,18 +326,35 @@ app-2025-03-03.log
 #### 按需配置
 
 ```php
-'handlers' => [
-    [
-        'handler' => [
-            'class' => RotatingFileHandler::class,
-            'constructor' => [
-                'filename' => basePath('/logs/app.log'),
-                'maxFiles' => 7,          // 保留 7 天
-                'level' => Level::Debug,  // 日志级别
+<?php
+
+declare(strict_types=1);
+
+use Monolog\Handler\RotatingFileHandler;
+use Monolog\Level;
+
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'app' => [
+                    'handlers' => [
+                        [
+                            'handler' => [
+                                'class' => RotatingFileHandler::class,
+                                'constructor' => [
+                                    'filename' => __DIR__.'/../logs/app.log',
+                                    'maxFiles' => 7,          // 保留 7 天
+                                    'level' => Level::Debug,  // 日志级别
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
             ],
         ],
     ],
-],
+];
 ```
 
 ### SyslogHandler
@@ -193,7 +363,7 @@ app-2025-03-03.log
 
 #### 配置示例
 
-在 `src/config.php` 中配置 SyslogHandler：
+在 `src/config.php` 中配置 SyslogHandler（注意配置在具名日志器上，root 不支持 `handlers`）：
 
 ```php
 <?php
@@ -207,7 +377,7 @@ return [
     'application' => [
         'logging' => [
             'loggers' => [
-                'root' => [
+                'syslog' => [
                     'handlers' => [
                         [
                             'handler' => [
@@ -221,6 +391,11 @@ return [
                         ],
                     ],
                 ],
+            ],
+
+            // 让 App\ 下的类使用 syslog 日志器
+            'logger' => [
+                'App\\' => 'syslog',
             ],
         ],
     ],
@@ -272,7 +447,7 @@ class DatabaseHandler extends AbstractHandler
 
 #### 使用自定义处理器
 
-在 `src/config.php` 中配置自定义处理器：
+在 `src/config.php` 的具名日志器上配置自定义处理器：
 
 ```php
 <?php
@@ -285,13 +460,19 @@ return [
     'application' => [
         'logging' => [
             'loggers' => [
-                'root' => [
+                // root 不支持 handlers，必须用具名日志器
+                'db' => [
                     'handlers' => [
                         [
                             'handler' => DatabaseHandler::class,
                         ],
                     ],
                 ],
+            ],
+
+            // 让 App\Repository\ 下的类使用 db 日志器
+            'logger' => [
+                'App\\Repository\\' => 'db',
             ],
         ],
     ],
@@ -308,6 +489,8 @@ declare(strict_types=1);
 namespace App;
 
 use App\Logger\DatabaseHandler;
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
 
 #[Configuration]
 class LoggerConfiguration
@@ -346,7 +529,7 @@ Kuiper 内置支持以下常用格式化器：
 
 #### 基本配置
 
-在 `src/config.php` 中配置 LineFormatter：
+在 `src/config.php` 的具名日志器上配置 LineFormatter：
 
 ```php
 <?php
@@ -360,7 +543,7 @@ return [
     'application' => [
         'logging' => [
             'loggers' => [
-                'root' => [
+                'app' => [
                     'handlers' => [
                         [
                             'handler' => [
@@ -379,6 +562,10 @@ return [
                         ],
                     ],
                 ],
+            ],
+
+            'logger' => [
+                'App\\' => 'app',
             ],
         ],
     ],
@@ -401,14 +588,41 @@ LineFormatter 支持以下变量：
 #### 自定义格式
 
 ```php
-'formatter' => [
-    'class' => LineFormatter::class,
-    'constructor' => [
-        'format' => "[%datetime%] %level_name%: %message%\n",
-        'allowInlineLineBreaks' => true,
-        'includeStacktraces' => true,
+<?php
+
+declare(strict_types=1);
+
+use Monolog\Formatter\LineFormatter;
+use Monolog\Handler\StreamHandler;
+
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'app' => [
+                    'handlers' => [
+                        [
+                            'handler' => [
+                                'class' => StreamHandler::class,
+                                'constructor' => [
+                                    'stream' => 'php://stderr',
+                                ],
+                            ],
+                            'formatter' => [
+                                'class' => LineFormatter::class,
+                                'constructor' => [
+                                    'format' => "[%datetime%] %level_name%: %message%\n",
+                                    'allowInlineLineBreaks' => true,
+                                    'includeStacktraces' => true,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
     ],
-],
+];
 ```
 
 输出示例：
@@ -423,7 +637,7 @@ JSON 格式化器将日志记录格式化为 JSON，适合日志分析工具（�
 
 #### 基本配置
 
-在 `src/config.php` 中配置 JsonFormatter：
+在 `src/config.php` 的具名日志器上配置 JsonFormatter：
 
 ```php
 <?php
@@ -437,13 +651,13 @@ return [
     'application' => [
         'logging' => [
             'loggers' => [
-                'root' => [
+                'app' => [
                     'handlers' => [
                         [
                             'handler' => [
                                 'class' => RotatingFileHandler::class,
                                 'constructor' => [
-                                    'filename' => basePath('/logs/app.log'),
+                                    'filename' => __DIR__.'/../logs/app.log',
                                     'maxFiles' => 30,
                                 ],
                             ],
@@ -453,6 +667,10 @@ return [
                         ],
                     ],
                 ],
+            ],
+
+            'logger' => [
+                'App\\' => 'app',
             ],
         ],
     ],
@@ -481,14 +699,41 @@ return [
 #### JsonFormatter 选项
 
 ```php
-'formatter' => [
-    'class' => JsonFormatter::class,
-    'constructor' => [
-        'batchMode' => JsonFormatter::BATCH_MODE_JSON,
-        'appendNewline' => true,
-        'includeStacktraces' => true,
+<?php
+
+declare(strict_types=1);
+
+use Monolog\Formatter\JsonFormatter;
+use Monolog\Handler\StreamHandler;
+
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'app' => [
+                    'handlers' => [
+                        [
+                            'handler' => [
+                                'class' => StreamHandler::class,
+                                'constructor' => [
+                                    'stream' => __DIR__.'/../logs/app.log',
+                                ],
+                            ],
+                            'formatter' => [
+                                'class' => JsonFormatter::class,
+                                'constructor' => [
+                                    'batchMode' => JsonFormatter::BATCH_MODE_JSON,
+                                    'appendNewline' => true,
+                                    'includeStacktraces' => true,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
     ],
-],
+];
 ```
 
 ### 自定义格式化器
@@ -533,7 +778,7 @@ class SimpleTextFormatter implements FormatterInterface
 
 #### 使用自定义格式化器
 
-在 `src/config.php` 中配置自定义格式化器：
+在 `src/config.php` 的具名日志器上配置自定义格式化器：
 
 ```php
 <?php
@@ -547,7 +792,7 @@ return [
     'application' => [
         'logging' => [
             'loggers' => [
-                'root' => [
+                'app' => [
                     'handlers' => [
                         [
                             'handler' => [
@@ -560,6 +805,10 @@ return [
                         ],
                     ],
                 ],
+            ],
+
+            'logger' => [
+                'App\\' => 'app',
             ],
         ],
     ],
@@ -576,6 +825,8 @@ declare(strict_types=1);
 namespace App;
 
 use App\Logger\SimpleTextFormatter;
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
 
 #[Configuration]
 class FormatterConfiguration
@@ -608,14 +859,23 @@ use Monolog\Level;
 return [
     'application' => [
         'logging' => [
-            'path' => basePath('/logs'),
+            'path' => __DIR__.'/../logs',
 
             'loggers' => [
+                // root 只支持 level/console/log_file/error_log_file/processors
                 'root' => [
+                    'level' => 'info',
+                    'console' => false,
+                    'log_file' => 'app.log',
+                    'error_log_file' => 'error.log',
+                ],
+
+                // 需要多 handler / 自定义格式时，使用具名日志器
+                'app' => [
                     'level' => 'info',
 
                     'handlers' => [
-                        // 控制台输出（仅开发环境）
+                        // 控制台输出
                         [
                             'handler' => [
                                 'class' => StreamHandler::class,
@@ -638,7 +898,7 @@ return [
                             'handler' => [
                                 'class' => RotatingFileHandler::class,
                                 'constructor' => [
-                                    'filename' => basePath('/logs/app.log'),
+                                    'filename' => __DIR__.'/../logs/app.log',
                                     'maxFiles' => 30,
                                     'level' => Level::Info,
                                 ],
@@ -656,7 +916,7 @@ return [
                             'handler' => [
                                 'class' => RotatingFileHandler::class,
                                 'constructor' => [
-                                    'filename' => basePath('/logs/error.log'),
+                                    'filename' => __DIR__.'/../logs/error.log',
                                     'maxFiles' => 90,  // 错误日志保留更久
                                     'level' => Level::Error,
                                 ],
@@ -672,6 +932,11 @@ return [
                         ],
                     ],
                 ],
+            ],
+
+            // 让 App\ 下的类使用 app 日志器
+            'logger' => [
+                'App\\' => 'app',
             ],
         ],
     ],
@@ -696,12 +961,17 @@ $isDev = env('APP_ENV') === 'dev';
 return [
     'application' => [
         'logging' => [
-            'path' => basePath('/logs'),
+            'path' => __DIR__.'/../logs',
 
             'loggers' => [
                 'root' => [
                     'level' => $isDev ? 'debug' : 'info',
                     'console' => $isDev,
+                ],
+
+                // 自定义 handler 挂在具名日志器上（root 不支持 handlers）
+                'app' => [
+                    'level' => $isDev ? 'debug' : 'info',
 
                     'handlers' => $isDev
                         ? [  // 开发环境处理器
@@ -719,7 +989,7 @@ return [
                                 'handler' => [
                                     'class' => RotatingFileHandler::class,
                                     'constructor' => [
-                                        'filename' => basePath('/logs/app.log'),
+                                        'filename' => __DIR__.'/../logs/app.log',
                                         'maxFiles' => 30,
                                     ],
                                 ],
@@ -730,6 +1000,10 @@ return [
                         ],
                 ],
             ],
+
+            'logger' => [
+                'App\\' => 'app',
+            ],
         ],
     ],
 ];
@@ -739,30 +1013,54 @@ return [
 
 ### 1. 为不同的日志级别使用不同的处理器
 
+在具名日志器上按级别拆分 handler：
+
 ```php
-'handlers' => [
-    // DEBUG 到 INFO 写入详细日志
-    [
-        'handler' => [
-            'class' => StreamHandler::class,
-            'constructor' => [
-                'stream' => basePath('/logs/detailed.log'),
-                'level' => Level::Debug,
+<?php
+
+declare(strict_types=1);
+
+use Monolog\Handler\RotatingFileHandler;
+use Monolog\Handler\StreamHandler;
+use Monolog\Level;
+
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'app' => [
+                    'handlers' => [
+                        // DEBUG 到 INFO 写入详细日志
+                        [
+                            'handler' => [
+                                'class' => StreamHandler::class,
+                                'constructor' => [
+                                    'stream' => __DIR__.'/../logs/detailed.log',
+                                    'level' => Level::Debug,
+                                ],
+                            ],
+                        ],
+                        // WARNING 及以上写入主日志
+                        [
+                            'handler' => [
+                                'class' => RotatingFileHandler::class,
+                                'constructor' => [
+                                    'filename' => __DIR__.'/../logs/app.log',
+                                    'maxFiles' => 30,
+                                    'level' => Level::Warning,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+
+            'logger' => [
+                'App\\' => 'app',
             ],
         ],
     ],
-    // WARNING 及以上写入主日志
-    [
-        'handler' => [
-            'class' => RotatingFileHandler::class,
-            'constructor' => [
-                'filename' => basePath('/logs/app.log'),
-                'maxFiles' => 30,
-                'level' => Level::Warning,
-            ],
-        ],
-    ],
-],
+];
 ```
 
 ### 2. 生产环境使用 JSON 格式
@@ -770,21 +1068,76 @@ return [
 JSON 格式的日志更容易被日志分析工具处理：
 
 ```php
-'formatter' => [
-    'class' => JsonFormatter::class,
-],
+<?php
+
+declare(strict_types=1);
+
+use Monolog\Formatter\JsonFormatter;
+use Monolog\Handler\RotatingFileHandler;
+
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'app' => [
+                    'handlers' => [
+                        [
+                            'handler' => [
+                                'class' => RotatingFileHandler::class,
+                                'constructor' => [
+                                    'filename' => __DIR__.'/../logs/app.log',
+                                    'maxFiles' => 30,
+                                ],
+                            ],
+                            'formatter' => [
+                                'class' => JsonFormatter::class,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ],
+];
 ```
 
 ### 3. 开发环境使用可读性强的格式
 
 ```php
-'formatter' => [
-    'class' => LineFormatter::class,
-    'constructor' => [
-        'format' => "[%datetime%] %level_name%: %message% %context%\n",
-        'allowInlineLineBreaks' => true,
+<?php
+
+declare(strict_types=1);
+
+use Monolog\Formatter\LineFormatter;
+use Monolog\Handler\StreamHandler;
+
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'app' => [
+                    'handlers' => [
+                        [
+                            'handler' => [
+                                'class' => StreamHandler::class,
+                                'constructor' => [
+                                    'stream' => 'php://stderr',
+                                ],
+                            ],
+                            'formatter' => [
+                                'class' => LineFormatter::class,
+                                'constructor' => [
+                                    'format' => "[%datetime%] %level_name%: %message% %context%\n",
+                                    'allowInlineLineBreaks' => true,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
     ],
-],
+];
 ```
 
 ### 4. 包含堆栈跟踪
@@ -792,12 +1145,39 @@ JSON 格式的日志更容易被日志分析工具处理：
 在错误日志中包含堆栈跟踪：
 
 ```php
-'formatter' => [
-    'class' => LineFormatter::class,
-    'constructor' => [
-        'includeStacktraces' => true,
+<?php
+
+declare(strict_types=1);
+
+use Monolog\Formatter\LineFormatter;
+use Monolog\Handler\StreamHandler;
+
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'app' => [
+                    'handlers' => [
+                        [
+                            'handler' => [
+                                'class' => StreamHandler::class,
+                                'constructor' => [
+                                    'stream' => 'php://stderr',
+                                ],
+                            ],
+                            'formatter' => [
+                                'class' => LineFormatter::class,
+                                'constructor' => [
+                                    'includeStacktraces' => true,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
     ],
-],
+];
 ```
 
 ## 下一步

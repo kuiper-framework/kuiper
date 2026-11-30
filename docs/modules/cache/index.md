@@ -71,6 +71,7 @@ flowchart TD
 
 declare(strict_types=1);
 
+use kuiper\cache\CacheConfiguration;
 use kuiper\di\ContainerBuilder;
 use kuiper\helper\Config;
 
@@ -81,6 +82,9 @@ $builder = new ContainerBuilder(
     require __DIR__.'/vendor/autoload.php',
     Config::create([])
 );
+// CacheConfiguration 没有 #[Configuration] 属性，不会被组件扫描自动发现，
+// 必须显式注册，否则缓存相关的 Bean 不存在，运行时会抛 InvalidDefinition
+$builder->addConfiguration(new CacheConfiguration());
 $container = $builder->build();
 
 // 获取 PSR-6 缓存池
@@ -107,6 +111,7 @@ $user = $item->get();
 
 declare(strict_types=1);
 
+use kuiper\cache\CacheConfiguration;
 use kuiper\di\ContainerBuilder;
 use kuiper\helper\Config;
 use Psr\SimpleCache\CacheInterface;
@@ -118,6 +123,8 @@ $builder = new ContainerBuilder(
     require __DIR__.'/vendor/autoload.php',
     Config::create([])
 );
+// 必须显式注册 CacheConfiguration（该类没有 #[Configuration] 属性，不会被扫描发现）
+$builder->addConfiguration(new CacheConfiguration());
 $container = $builder->build();
 
 // 获取 PSR-16 缓存实例
@@ -164,15 +171,18 @@ return [
 return [
     'application' => [
         'cache' => [
+            // 全局默认 TTL（秒）。0 表示使用内置默认值 300 秒，而不是永久缓存
+            'lifetime' => 3600,
             'memory' => [
                 'enabled' => true,
-                'lifetime' => 60,        // 内存缓存 1 分钟
+                // 框架会把它换算成 Ephemeral 的 maxLifetime（取 2 倍，即 120 秒），
+                // 这是 L1 条目存活时间的上限，不是逐条 TTL
+                'lifetime' => 60,
                 'max_items' => 1000,
             ],
             'file' => [
                 'enabled' => true,
                 'dir' => __DIR__.'/../cache',
-                'ttl' => 3600,           // 文件缓存 1 小时
             ],
         ],
         'redis' => [
@@ -182,6 +192,12 @@ return [
     ],
 ];
 ```
+
+::: warning 注意
+- `application.cache.file.ttl`（以及 `metadata.ttl`）当前**不会被 FileDriver 消费**，缓存条目的 TTL 由 `application.cache.lifetime` / `expiresAfter()` 决定；
+- `lifetime => 0` 不是永久缓存，而是使用 `CacheItemPool` 内置默认的 300 秒；
+- 想要接近“永久”的缓存，需要在自定义缓存池上调用 `$pool->setDefaultTtl(3153600000)`（约 100 年）。不要传 `PHP_INT_MAX`：`CacheItem::expiresAfter()` 会用 `new DateInterval("PT{$ttl}S")` 解析，过大的值会抛 `Exception: Unknown or bad format`。
+:::
 
 ## 模块文档
 
@@ -211,7 +227,7 @@ Kuiper 缓存模块的核心组件：
 
 Kuiper 缓存模块遵循以下设计原则：
 
-1. **标准兼容**：完全实现 PSR-6 和 PSR-16 标准，确保可互操作性
+1. **标准兼容**：实现 PSR-6 和 PSR-16 接口，确保可互操作性（注意：参数校验抛出的是原生 `\InvalidArgumentException`，不是 PSR 定义的异常接口）
 2. **高性能**：支持多级缓存，最大化缓存命中率
 3. **灵活性**：支持多种缓存驱动，可根据场景选择
 4. **简单易用**：提供简洁的 API，降低使用门槛
@@ -235,7 +251,7 @@ Kuiper 缓存模块遵循以下设计原则：
 
 - 使用命名空间隔离不同模块的缓存
 - 支持缓存前缀避免键冲突
-- 支持级联删除相关缓存
+- Redis 驱动仅对以 `group.` 开头的键支持级联失效；普通键只删除精确键，多段路径键会映射到同一个 Redis 键（见[缓存驱动](./cache-drivers.md)）
 
 ## 环境变量
 
@@ -244,15 +260,18 @@ Kuiper 缓存模块遵循以下设计原则：
 | 变量名 | 说明 | 默认值 |
 |--------|------|--------|
 | `CACHE_IMPLEMENTATION` | 启用的缓存驱动（逗号分隔：memory,file,redis） | - |
-| `CACHE_NAMESPACE` | 缓存命名空间 | - |
-| `CACHE_LIFETIME` | 默认缓存生命周期（秒） | 0 |
+| `CACHE_NAMESPACE` | 缓存命名空间（Redis 驱动中作为键前缀） | - |
+| `CACHE_LIFETIME` | 默认缓存生命周期（秒），`0` 表示使用内置默认 300 秒 | 0 |
 | `CACHE_MEMORY_ENABLED` | 是否启用内存缓存 | false |
-| `CACHE_MEMORY_LIFETIME` | 内存缓存生命周期（秒） | 1 |
+| `CACHE_MEMORY_LIFETIME` | L1 条目最大存活时间上限（秒），框架换算为 `maxLifetime`（2 倍） | 1 |
 | `CACHE_MEMORY_MAX_ITEMS` | 内存缓存最大项数 | 1000 |
 | `CACHE_MEMORY_SERIALIZE` | 是否序列化内存缓存 | false |
 | `CACHE_FILE_ENABLED` | 是否启用文件缓存 | false |
 | `CACHE_FILE_DIR` | 文件缓存目录 | 系统临时目录 |
-| `CACHE_FILE_TTL` | 文件缓存 TTL（秒） | 3600 |
+| `CACHE_FILE_TTL` | 文件缓存 TTL（秒）。**当前不生效**，条目 TTL 由 `lifetime`/`expiresAfter()` 决定 | 3600 |
+| `CACHE_METADATA_ENABLED` | 是否启用元数据缓存 | true |
+| `CACHE_METADATA_FILE_DIR` | 元数据缓存目录 | 系统临时目录/kuiper-metadata-cache |
+| `CACHE_METADATA_FILE_TTL` | 元数据缓存 TTL（秒）。**当前不生效** | 3600 |
 | `CACHE_REDIS_ENABLED` | 是否启用 Redis 缓存（L3） | false |
 | `REDIS_HOST` | Redis 主机 | localhost |
 | `REDIS_PORT` | Redis 端口 | 6379 |

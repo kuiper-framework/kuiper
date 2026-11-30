@@ -23,24 +23,29 @@ ip-server
 
 ### 1. 引入 OTel 模块
 
-kuiper v0.9 从本仓库（otel 分支）以 composer path repository 引入，
-`composer.json` 中加：
+kuiper v0.9 从本仓库（otel 分支）以 composer path repository 引入。Kuiper 是 monorepo，
+按组件独立发包，路径仓库用通配符指向各子包目录，`composer.json` 中加：
 
 ```json
 "repositories": [
     {
         "type": "path",
-        "url": "<kuiper-otel-worktree 路径>",
-        "options": {
-            "symlink": true,
-            "versions": { "kuiper/kuiper": "0.9.x-dev" }
-        }
+        "url": "<kuiper-worktree 路径>/*",
+        "options": { "symlink": true }
     }
-]
+],
+"require": {
+    "kuiper/runtime": "^0.9",
+    "kuiper/rpc": "^0.9",
+    "kuiper/otel": "^0.9"
+}
 ```
 
+Composer 会读取通配到的每个子包目录里的 `composer.json`，以其中的包名
+（`kuiper/runtime`、`kuiper/rpc`、`kuiper/otel` 等）和版本（`^0.9` 系列）解析依赖。
+
 OTel PHP SDK 依赖（`open-telemetry/sdk`、`open-telemetry/exporter-otlp`）
-由 kuiper 自带，应用无需显式声明。
+由 `kuiper/otel` 自带，应用无需显式声明。
 
 ### 2. 注册配置类
 
@@ -149,7 +154,7 @@ try {
 ## 本地运行与验证
 
 ```bash
-# 1. 启动观测栈（kuiper 仓库 otel 分支）
+# 1. 启动观测栈（deploy/otel/docker-compose.yml 不在本仓库，在 otel 相关分支/配套仓库）
 docker compose -f deploy/otel/docker-compose.yml up -d
 
 # 2. 启动 ip-server（OTel 变量在 .env）
@@ -205,7 +210,7 @@ ip-server-client 从 kuiper v0.8 分包升级到 v0.9 时顺带接入 OTel，
 - 生成代码用 tars-generator ≥0.9 重新生成（`#[JsonRpcClient]` → `#[RpcClient]`）；
   或按迁移文档在项目里放一个继承 `RpcClient` 的 3 行兼容 attribute
 - `kuiper\jsonrpc\config\JsonRpcClientConfiguration` → `kuiper\rpc\RpcClientConfiguration`
-  （server 侧同理）；`kuiper\resilience\ResilienceConfiguration` 已随模块删除
+  （server 侧同理）；`kuiper\resilience\ResilienceConfiguration` 在 v0.9 中**仍然保留**，可继续使用
 - RPC 单端口 `/rpc` 路径分发取代 v0.8 的双端口 listener；
   测试里 `APP_PHP_CONFIG_FILE` 换成 `APP_CONFIG_FILE`
 - v0.9 客户端把服务端业务异常还原为 `RpcResponseException`

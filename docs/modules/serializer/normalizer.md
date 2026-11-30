@@ -51,8 +51,12 @@ interface NormalizerInterface
 
 ```php
 use kuiper\serializer\Serializer;
+use kuiper\serializer\normalizer\DateTimeNormalizer;
 
-$serializer = new Serializer();
+// 显式注册内置 normalizer；通过 DI 获取的序列化器已自动注册
+$serializer = new Serializer(normalizers: [
+    \DateTimeInterface::class => new DateTimeNormalizer(),
+]);
 
 // 标准化：对象 → 数组
 $array = $serializer->normalize($user);
@@ -66,11 +70,15 @@ $json = $serializer->toJson($user);
 $user = $serializer->fromJson($json, User::class);
 ```
 
+::: warning 裸 new Serializer() 不带内置 normalizer
+不传 `normalizers` 时，DateTime 会展开成数组、枚举会展开成名称/值数组。手动创建实例时务必传入需要的 normalizer，或通过依赖注入获取框架注册好的 `SerializerInterface`。
+:::
+
 ---
 
 ## 内置标准化器
 
-Kuiper 提供了三个内置的标准化器，分别处理常见的特殊类型。
+`SerializerConfiguration` 会为依赖注入的序列化器注册四个内置 normalizer：`DateTimeNormalizer`、`PhpEnumNormalizer`、`ExceptionNormalizer` 和 `BinaryStringNormalizer`（把 `kuiper\serializer\BinaryString` 序列化为 base64）。下面介绍最常用的三个。
 
 ### DateTimeNormalizer
 
@@ -82,6 +90,7 @@ DateTime 对象被序列化为 **RFC3339** 格式字符串：
 
 ```php
 use kuiper\serializer\Serializer;
+use kuiper\serializer\normalizer\DateTimeNormalizer;
 
 class Event
 {
@@ -91,8 +100,11 @@ class Event
     ) {}
 }
 
-$serializer = new Serializer();
-$event = new Event('Conference', new \DateTimeImmutable('2024-03-15 10:00:00'));
+$serializer = new Serializer(normalizers: [
+    \DateTimeInterface::class => new DateTimeNormalizer(),
+]);
+
+$event = new Event('Conference', new \DateTimeImmutable('2024-03-15 10:00:00', new \DateTimeZone('UTC')));
 
 $json = $serializer->toJson($event);
 // 输出: {"name":"Conference","startTime":"2024-03-15T10:00:00+00:00"}
@@ -125,6 +137,13 @@ $event = $serializer->denormalize($data, Event::class);
 - 默认使用 `DateTimeImmutable`（推荐）或 `DateTime`
 
 ```php
+use kuiper\serializer\Serializer;
+use kuiper\serializer\normalizer\DateTimeNormalizer;
+
+$serializer = new Serializer(normalizers: [
+    \DateTimeInterface::class => new DateTimeNormalizer(),
+]);
+
 // 使用 DateTimeImmutable（默认）
 $dt = new \DateTimeImmutable('2024-03-15 10:00:00', new \DateTimeZone('Asia/Shanghai'));
 $json = $serializer->toJson(['time' => $dt]);
@@ -143,6 +162,7 @@ $json = $serializer->toJson(['time' => $dt]);
 
 ```php
 use kuiper\serializer\Serializer;
+use kuiper\serializer\normalizer\PhpEnumNormalizer;
 
 enum Status: string
 {
@@ -167,12 +187,18 @@ class Task
     ) {}
 }
 
-$serializer = new Serializer();
+$serializer = new Serializer(normalizers: [
+    \UnitEnum::class => new PhpEnumNormalizer(),
+]);
 $task = new Task('Review', Status::PENDING, Priority::HIGH);
 
 $json = $serializer->toJson($task);
 // 输出: {"title":"Review","status":"PENDING","priority":"HIGH"}
 ```
+
+::: tip 输出名称而非值
+`PhpEnumNormalizer` 返回 `$object->name`，因此有值枚举 `Status::PENDING`（值 `pending`）会输出 `"PENDING"`。这与 Valinor 适配器的行为不同：Valinor 对 BackedEnum 输出的是枚举值。
+:::
 
 #### BackedEnum 反序列化
 
@@ -191,6 +217,10 @@ $task2 = $serializer->fromJson($json2, Task::class);
 #### 枚举使用最佳实践
 
 ```php
+use kuiper\serializer\Serializer;
+use kuiper\serializer\normalizer\DateTimeNormalizer;
+use kuiper\serializer\normalizer\PhpEnumNormalizer;
+
 // 1. 优先使用 BackedEnum（支持数据库存储）
 enum OrderStatus: string
 {
@@ -210,8 +240,17 @@ class OrderDto
     ) {}
 }
 
+$serializer = new Serializer(normalizers: [
+    \DateTimeInterface::class => new DateTimeNormalizer(),
+    \UnitEnum::class => new PhpEnumNormalizer(),
+]);
+
 // 3. 序列化后可直接用于 API 响应
-$order = new OrderDto('ORD-001', OrderStatus::PAID, new \DateTimeImmutable());
+$order = new OrderDto(
+    'ORD-001',
+    OrderStatus::PAID,
+    new \DateTimeImmutable('2024-03-15 10:30:00', new \DateTimeZone('UTC'))
+);
 echo $serializer->toJson($order);
 // {"orderId":"ORD-001","status":"PAID","paidAt":"2024-03-15T10:30:00+00:00"}
 ```
@@ -228,8 +267,11 @@ echo $serializer->toJson($order);
 
 ```php
 use kuiper\serializer\Serializer;
+use kuiper\serializer\normalizer\ExceptionNormalizer;
 
-$serializer = new Serializer();
+$serializer = new Serializer(normalizers: [
+    \Exception::class => new ExceptionNormalizer(),
+]);
 
 try {
     throw new \RuntimeException('Something went wrong', 500);
@@ -241,21 +283,34 @@ try {
 }
 ```
 
+::: tip 不输出文件路径
+`ExceptionNormalizer` 只保留 `class`、`message`、`code`，不会输出 `file`/`line`，避免在 RPC 响应中泄露服务器绝对路径。
+:::
+
 #### 在 DTO 中使用
 
 适用于错误响应对象：
 
 ```php
+use kuiper\serializer\Serializer;
+use kuiper\serializer\normalizer\DateTimeNormalizer;
+use kuiper\serializer\normalizer\ExceptionNormalizer;
+
 class ErrorResponse
 {
     public function __construct(
         public readonly bool $success = false,
         public readonly ?\Exception $error = null,
-        public readonly ?\DateTimeImmutable $timestamp = null
+        public ?\DateTimeImmutable $timestamp = null
     ) {
         $this->timestamp ??= new \DateTimeImmutable();
     }
 }
+
+$serializer = new Serializer(normalizers: [
+    \DateTimeInterface::class => new DateTimeNormalizer(),
+    \Exception::class => new ExceptionNormalizer(),
+]);
 
 // 创建错误响应
 $error = new ErrorResponse(
@@ -263,7 +318,7 @@ $error = new ErrorResponse(
 );
 
 $json = $serializer->toJson($error);
-// 输出包含异常信息的 JSON
+// {"success":false,"error":"<base64>","timestamp":"2024-..."}
 ```
 
 #### 反序列化异常
@@ -367,6 +422,14 @@ use kuiper\serializer\Serializer;
 use App\Serializer\Money;
 use App\Serializer\MoneyNormalizer;
 
+class Product
+{
+    public function __construct(
+        public readonly string $name,
+        public readonly Money $price
+    ) {}
+}
+
 // 创建序列化器并注册自定义标准化器
 $serializer = new Serializer(
     normalizers: [
@@ -392,6 +455,27 @@ $data = $serializer->fromJson($json, Product::class);
 #### 处理敏感数据（脱敏）
 
 ```php
+use kuiper\reflection\ReflectionTypeInterface;
+use kuiper\serializer\NormalizerInterface;
+
+class Phone
+{
+    public function __construct(
+        private readonly string $number,
+        private readonly string $countryCode = '+86'
+    ) {}
+
+    public function getNumber(): string
+    {
+        return $this->number;
+    }
+
+    public function getCountryCode(): string
+    {
+        return $this->countryCode;
+    }
+}
+
 class PhoneNormalizer implements NormalizerInterface
 {
     public function normalize(mixed $object): mixed
@@ -420,6 +504,27 @@ class PhoneNormalizer implements NormalizerInterface
 #### 处理复杂嵌套对象
 
 ```php
+use kuiper\reflection\ReflectionTypeInterface;
+use kuiper\serializer\NormalizerInterface;
+
+class GeoPoint
+{
+    public function __construct(
+        private readonly float $latitude,
+        private readonly float $longitude
+    ) {}
+
+    public function getLatitude(): float
+    {
+        return $this->latitude;
+    }
+
+    public function getLongitude(): float
+    {
+        return $this->longitude;
+    }
+}
+
 class GeoPointNormalizer implements NormalizerInterface
 {
     public function normalize(mixed $object): mixed
@@ -499,27 +604,53 @@ foreach ($this->normalizers as $className => $normalizer) {
 
 ### 继承关系处理
 
-标准化器支持继承关系匹配：
+标准化器按注册顺序做 `instanceof` 匹配，因此父类 normalizer 必须先于子类注册时才安全；推荐始终先注册具体类型：
 
 ```php
-// 定义基类标准化器
-abstract class AnimalNormalizer implements NormalizerInterface {}
+use kuiper\reflection\ReflectionTypeInterface;
+use kuiper\serializer\NormalizerInterface;
 
-class DogNormalizer extends AnimalNormalizer {}
+class Animal {}
+class Dog extends Animal {}
 
-// 注册
-$serializer->addObjectNormalizer(Animal::class, new AnimalNormalizer());
+class AnimalNormalizer implements NormalizerInterface
+{
+    public function normalize(mixed $object): mixed
+    {
+        return ['kind' => 'animal'];
+    }
+
+    public function denormalize(mixed $data, string|ReflectionTypeInterface $className): mixed
+    {
+        return new Animal();
+    }
+}
+
+class DogNormalizer extends AnimalNormalizer
+{
+    public function normalize(mixed $object): mixed
+    {
+        return ['kind' => 'dog'];
+    }
+}
+
+// 先注册具体类型，再注册父类
+$serializer = new Serializer();
 $serializer->addObjectNormalizer(Dog::class, new DogNormalizer());
-
-// Dog 对象会优先使用 DogNormalizer（先注册）
-// 如果 DogNormalizer 未注册，则使用 AnimalNormalizer
+$serializer->addObjectNormalizer(Animal::class, new AnimalNormalizer());
+// Dog 匹配 DogNormalizer；其他 Animal 子类匹配 AnimalNormalizer
 ```
+
+::: warning 注册顺序决定匹配结果
+如果把 `Animal::class` 注册在 `Dog::class` 之前，`Dog` 对象会先命中 `AnimalNormalizer`（因为 `Dog instanceof Animal`）。父类 normalizer 不是兜底选项，而是按顺序参与匹配。
+:::
 
 ### 优先级最佳实践
 
 1. **具体类型优先**：先注册具体类，后注册父类
 
 ```php
+// 假设已定义 PremiumCustomer、Customer、User 及其 normalizer
 $serializer = new Serializer(
     normalizers: [
         // 具体类型在前
@@ -534,6 +665,7 @@ $serializer = new Serializer(
 2. **常用类型优先**：将频繁使用的标准化器放在前面，减少匹配次数
 
 ```php
+// 假设已定义 DateRange、ComplexEntity 及其 normalizer
 $serializer = new Serializer(
     normalizers: [
         // 高频使用
@@ -548,6 +680,7 @@ $serializer = new Serializer(
 3. **避免重复注册**：同一类只注册一个标准化器，后注册的会覆盖先注册的
 
 ```php
+$serializer = new Serializer();
 $serializer->addObjectNormalizer(Money::class, new MoneyNormalizerV1());
 $serializer->addObjectNormalizer(Money::class, new MoneyNormalizerV2());
 // 最终只有 MoneyNormalizerV2 生效
@@ -555,7 +688,7 @@ $serializer->addObjectNormalizer(Money::class, new MoneyNormalizerV2());
 
 ### 与依赖注入集成
 
-在 Kuiper 框架中，可以通过配置类注册标准化器：
+框架的 `SerializerConfiguration` 已经注册了 `SerializerInterface` Bean（按返回类型命名），并内置注册 DateTime、枚举、异常、二进制字符串 normalizer。如需替换默认实现，定义返回类型同为 `SerializerInterface` 的 Bean（后加载的配置会覆盖先加载的同名 Bean）：
 
 ```php
 <?php
@@ -564,20 +697,27 @@ declare(strict_types=1);
 
 namespace App\Config;
 
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
 use kuiper\serializer\Serializer;
-use App\Serializer\MoneyNormalizer;
+use kuiper\serializer\SerializerInterface;
+use kuiper\serializer\normalizer\DateTimeNormalizer;
+use kuiper\serializer\normalizer\PhpEnumNormalizer;
 use App\Serializer\Money;
+use App\Serializer\MoneyNormalizer;
 
 #[Configuration]
-class SerializerConfiguration
+class CustomSerializerConfiguration
 {
     #[Bean]
-    public function serializer(): Serializer
+    public function serializer(): SerializerInterface
     {
+        // 覆盖框架默认注册后，内置 normalizer 需要自行补齐
         return new Serializer(
             normalizers: [
+                \DateTimeInterface::class => new DateTimeNormalizer(),
+                \UnitEnum::class => new PhpEnumNormalizer(),
                 Money::class => new MoneyNormalizer(),
-                // 添加更多自定义标准化器...
             ]
         );
     }
@@ -590,7 +730,7 @@ class SerializerConfiguration
 
 标准化器是 Kuiper 序列化系统的核心扩展点：
 
-- **内置标准化器**：处理 DateTime、Enum、Exception 等常见类型
+- **内置标准化器**：经依赖注入的序列化器自动注册 DateTime、Enum、Exception、BinaryString 等 normalizer
 - **自定义标准化器**：通过实现 `NormalizerInterface` 处理特定业务类型
 - **注册机制**：通过数组键值对注册，支持继承关系匹配
 - **优先级控制**：注册顺序决定匹配优先级

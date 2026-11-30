@@ -5,10 +5,10 @@ Kuiper 框架的序列化模块提供了强大的对象序列化和反序列化�
 ## 特性
 
 - **类型安全**: 基于反射系统实现严格的类型检查和转换，支持 PHP 8 类型和 PHPDoc 注解
-- **高性能**: 多级元数据缓存（内存 L1、文件 L2、Redis L3），避免重复反射
+- **高性能**: 类元数据缓存（默认文件缓存，可回退内存缓存），避免重复反射
 - **灵活配置**: 支持环境变量、配置文件、配置类多种配置方式
 - **安全控制**: 反序列化白名单、严格模式、危险类黑名单，防止反序列化攻击
-- **内置支持**: 自动处理 DateTime、枚举、异常等特殊类型
+- **内置支持**: 经依赖注入获取的序列化器自动注册 DateTime、枚举、异常等 normalizer
 - **属性注解**: 支持 `#[SerializeName]` 和 `#[SerializeIgnore]` 控制序列化行为
 
 ## 快速开始
@@ -77,6 +77,10 @@ $json = $serializer->toJson($user);
 // '{"name":"Alice","age":30}'
 ```
 
+::: warning 手动创建与依赖注入的区别
+裸 `new Serializer()` 不注册任何内置 normalizer，DateTime、枚举、异常会按普通对象展开成数组。通过依赖注入获取的 `SerializerInterface` 已在 `SerializerConfiguration` 中注册 `DateTimeNormalizer`、`PhpEnumNormalizer`、`ExceptionNormalizer` 和 `BinaryStringNormalizer`；手动创建实例时需要显式传入，详见[标准化器指南](normalizer.md)。
+:::
+
 ### 对象反序列化
 
 ```php
@@ -113,6 +117,8 @@ echo $user->age;  // 25
 declare(strict_types=1);
 
 use kuiper\serializer\Serializer;
+use kuiper\serializer\normalizer\DateTimeNormalizer;
+use kuiper\serializer\normalizer\PhpEnumNormalizer;
 
 enum Status: string
 {
@@ -141,11 +147,14 @@ class Order
     }
 }
 
-$serializer = new Serializer();
+$serializer = new Serializer(normalizers: [
+    \DateTimeInterface::class => new DateTimeNormalizer(),
+    \UnitEnum::class => new PhpEnumNormalizer(),
+]);
 
 $order = new Order(
     id: 'ORD-001',
-    createdAt: new \DateTimeImmutable('2024-01-15 10:30:00'),
+    createdAt: new \DateTimeImmutable('2024-01-15 10:30:00', new \DateTimeZone('UTC')),
     status: Status::PENDING,
     items: [
         new OrderItem('PROD-1', 2, 29.99),
@@ -234,7 +243,7 @@ graph TB
 2. **序列化器层**: `Serializer` 实现完整的序列化/反序列化逻辑，包含类型验证和安全控制
 3. **标准化层**: `ObjectNormalizer` 负责对象与数组的转换，`ClassMetadataFactory` 管理类结构元数据
 4. **元数据层**: `ClassMetadata` 存储类的 getter、setter、构造函数参数等信息，`Field` 描述单个字段
-5. **Normalizer 注册表**: 内置和自定义的 Normalizer 处理特殊类型（DateTime、枚举、异常等）
+5. **Normalizer 注册表**: 内置和自定义的 Normalizer 处理特殊类型（DateTime、枚举、异常等），内置项由 `SerializerConfiguration` 通过依赖注入注册
 
 ### 序列化流程
 
@@ -354,28 +363,22 @@ class Order
 
 ### 元数据缓存
 
-类结构解析是性能敏感操作，Serializer 使用多级缓存避免重复反射：
+类结构解析是性能敏感操作，Serializer 会把解析结果缓存起来避免重复反射。
 
-```
-┌─────────────────────────────────────────────────────────┐
-│                    缓存层级架构                          │
-├─────────────────────────────────────────────────────────┤
-│  L1: 内存缓存 (ArrayCache)                              │
-│     - TTL: 60 秒                                        │
-│     - 大小: 256 项                                      │
-│     - 最快，进程内共享                                   │
-├─────────────────────────────────────────────────────────┤
-│  L2: 文件缓存 (FileDriver)                              │
-│     - TTL: 3600 秒                                      │
-│     - 持久化，跨请求共享                                 │
-├─────────────────────────────────────────────────────────┤
-│  L3: Redis 缓存 (可选)                                  │
-│     - TTL: 7200 秒                                      │
-│     - 分布式，多实例共享                                 │
-└─────────────────────────────────────────────────────────┘
-```
+通过依赖注入获取的序列化器由 `CacheConfiguration` 的 `metadataCache` Bean 提供元数据缓存：
 
-缓存内容包含类的构造函数参数、getter 方法、setter 方法、public 属性等信息，并带有 HMAC-SHA256 签名验证。
+- **文件缓存**（默认启用）：元数据持久化到磁盘，可跨请求共享
+- **内存缓存**：`application.cache.metadata.enabled` 为 `false` 时回退到进程内内存缓存
+
+| 配置键（`application.cache.metadata`） | 环境变量 | 默认值 | 说明 |
+|------|------|------|------|
+| `enabled` | `CACHE_METADATA_ENABLED` | `true` | 是否启用文件缓存 |
+| `dir` | `CACHE_METADATA_FILE_DIR` | `sys_get_temp_dir()/kuiper-metadata-cache` | 文件缓存目录 |
+| `ttl` | `CACHE_METADATA_FILE_TTL` | `3600` | 缓存有效期（秒） |
+
+::: warning 手动创建的序列化器默认没有元数据缓存
+不传 `ClassMetadataFactory` 时，`new Serializer()` 会创建一个不带缓存的默认工厂。需要缓存时请通过依赖注入获取序列化器，或自行构造并传入带缓存的 `ClassMetadataFactory`。
+:::
 
 ## 使用指南
 
@@ -411,7 +414,7 @@ $restored = $serializer->fromJson($json, User::class);
 
 ### 复杂对象
 
-支持嵌套对象和循环引用检测：
+支持嵌套对象。序列化时递归超过 256 层会抛出异常，可防止循环引用导致栈溢出：
 
 ```php
 <?php
@@ -508,6 +511,9 @@ $json = $serializer->toJson($team);
 
 declare(strict_types=1);
 
+use kuiper\serializer\Serializer;
+use kuiper\serializer\normalizer\PhpEnumNormalizer;
+
 // 纯枚举
 enum Priority
 {
@@ -534,19 +540,30 @@ class Task
     }
 }
 
+$serializer = new Serializer(normalizers: [
+    \UnitEnum::class => new PhpEnumNormalizer(),
+]);
+
 $task = new Task('Review code', Priority::HIGH, Status::DRAFT);
 $json = $serializer->toJson($task);
-// '{"title":"Review code","priority":"HIGH","status":"draft"}'
+// '{"title":"Review code","priority":"HIGH","status":"DRAFT"}'
 ```
+
+::: tip 枚举输出的是名称
+`PhpEnumNormalizer` 输出枚举的 `case` 名称（如上例的 `DRAFT`），而不是背后值 `draft`。反序列化时名称和值都接受。
+:::
 
 ### DateTime 处理
 
-自动处理 DateTimeInterface 类型，使用 RFC3339 格式：
+`DateTimeNormalizer` 把 `DateTimeInterface` 序列化为 RFC3339 格式：
 
 ```php
 <?php
 
 declare(strict_types=1);
+
+use kuiper\serializer\Serializer;
+use kuiper\serializer\normalizer\DateTimeNormalizer;
 
 class Event
 {
@@ -559,14 +576,18 @@ class Event
     }
 }
 
+$serializer = new Serializer(normalizers: [
+    \DateTimeInterface::class => new DateTimeNormalizer(),
+]);
+
 $event = new Event(
     name: 'Conference',
-    startTime: new \DateTimeImmutable('2024-06-15 09:00:00'),
-    endTime: new \DateTime('2024-06-15 17:00:00')
+    startTime: new \DateTimeImmutable('2024-06-15 09:00:00', new \DateTimeZone('UTC')),
+    endTime: new \DateTime('2024-06-15 17:00:00', new \DateTimeZone('UTC'))
 );
 
 $json = $serializer->toJson($event);
-// 日期时间以 RFC3339 格式序列化
+// {"name":"Conference","startTime":"2024-06-15T09:00:00+00:00","endTime":"2024-06-15T17:00:00+00:00",...}
 ```
 
 ## 属性注解
@@ -581,6 +602,8 @@ $json = $serializer->toJson($event);
 declare(strict_types=1);
 
 use kuiper\serializer\attribute\SerializeName;
+use kuiper\serializer\Serializer;
+use kuiper\serializer\normalizer\DateTimeNormalizer;
 
 class Product
 {
@@ -595,6 +618,10 @@ class Product
     ) {
     }
 }
+
+$serializer = new Serializer(normalizers: [
+    \DateTimeInterface::class => new DateTimeNormalizer(),
+]);
 
 $product = new Product('Laptop', 'PROD-001', new \DateTimeImmutable());
 $json = $serializer->toJson($product);
@@ -611,6 +638,7 @@ $json = $serializer->toJson($product);
 declare(strict_types=1);
 
 use kuiper\serializer\attribute\SerializeIgnore;
+use kuiper\serializer\Serializer;
 
 class User
 {
@@ -626,6 +654,8 @@ class User
     ) {
     }
 }
+
+$serializer = new Serializer();
 
 $user = new User('Alice', 'alice@example.com', 'secret_hash', 'INT-001');
 $json = $serializer->toJson($user);
@@ -672,11 +702,11 @@ class ApiResponse
 // src/config.php
 return [
     'application' => [
-        'serializer' => [
-            'metadata_cache' => [
+        'cache' => [
+            'metadata' => [
                 'enabled' => true,
-                'file_enabled' => true,
-                'dir' => sys_get_temp_dir() . '/kuiper-serializer-cache',
+                'dir' => '/var/cache/kuiper/metadata',
+                'ttl' => 3600,
             ],
         ],
     ],
@@ -722,9 +752,27 @@ class User
 
 **1. 生产环境启用严格模式**
 
+严格模式由 `allowedClasses` 非空触发，`Serializer` 构造器没有 `strictMode` 参数。推荐通过配置启用：
+
+```php
+// src/config.php
+return [
+    'application' => [
+        'serializer' => [
+            'security' => [
+                'strict_mode' => true,
+                // 必须是逗号分隔的字符串，数组会被忽略
+                'allowed_classes' => 'App\Entity\User,App\Entity\Order,App\Entity\Product',
+            ],
+        ],
+    ],
+];
+```
+
+手动创建实例时直接传入白名单：
+
 ```php
 $serializer = new Serializer(
-    strictMode: true,
     allowedClasses: [User::class, Order::class, Product::class]
 );
 ```
@@ -732,6 +780,7 @@ $serializer = new Serializer(
 **2. 配置反序列化白名单**
 
 ```php
+// 白名单非空即视为严格模式
 $serializer->addAllowedClasses([
     User::class,
     Order::class,
@@ -754,20 +803,11 @@ class User
 
 **4. 限制 JSON 大小**
 
-框架默认限制 JSON 大小为 10MB，防止内存耗尽攻击：
-
-```php
-// 如需调整，可自定义 Serializer 配置
-// 注意：增大限制会增加安全风险
-```
+`Serializer::fromJson()` 的输入限制为 10MB（`Serializer::MAX_JSON_SIZE` 常量），防止内存耗尽攻击。该限制是常量，目前不可通过配置调整；如需更小的限制，应在应用层先校验请求体大小。
 
 **5. 递归深度限制**
 
-框架默认限制递归深度为 256 层，防止循环引用导致的栈溢出：
-
-```php
-// 如需调整，注意可能的安全风险
-```
+序列化（`normalize()`/`toJson()`）递归深度上限为 256 层（`Serializer::MAX_RECURSION_DEPTH` 常量），超过后抛出 `SerializeException`，防止循环引用导致栈溢出。该限制是常量，不可通过配置调整。
 
 ## 文档导航
 
@@ -776,6 +816,7 @@ class User
 
 ## 相关资源
 
-- [PSR-3: Logger Interface](https://www.php-fig.org/psr/psr-3/)
+- [PSR-16: Common Interface for Caching Libraries](https://www.php-fig.org/psr/psr-16/)
 - [PHP 8 Attributes](https://www.php.net/manual/en/language.attributes.overview.php)
+- [PHP 8 Enums](https://www.php.net/manual/en/language.enumerations.overview.php)
 - [Kuiper Reflection 模块](../reflection/index.md)

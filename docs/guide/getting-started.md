@@ -28,54 +28,66 @@ composer -V # 应显示 Composer 2.x
 
 ## 创建项目
 
-### 步骤 1: 使用 Composer 创建项目
+### 步骤 1: 初始化项目
+
+Kuiper 目前没有官方项目骨架包，手动初始化只需四步：
 
 ```bash
-# 创建名为 my-app 的 Kuiper 应用
-composer create-project kuiper/app my-app
+# 创建项目目录
+mkdir my-app && cd my-app
 
-# 进入项目目录
-cd my-app
+# 创建 composer.json（见下方内容）
+cat > composer.json <<'EOF'
+{
+    "require": {
+        "php": ">=8.1",
+        "kuiper/runtime": "^0.9",
+        "kuiper/web": "^0.9",
+        "nyholm/psr7": "^1"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/"
+        }
+    },
+    "extra": {
+        "runtime": {
+            "class": "kuiper\\runtime\\Runtime"
+        }
+    }
+}
+EOF
+
+# 安装依赖（自动生成 vendor/autoload_runtime.php 运行时入口）
+composer install
+
+# 建立目录结构
+mkdir -p public src/controller src/service src/attributes logs
 ```
 
-::: details 项目创建过程
-Composer 将会：
-1. 下载 Kuiper 框架及其依赖
-2. 创建标准的项目目录结构
-3. 生成必要的配置文件
-4. 安装示例代码
-
-整个过程大约需要 1-2 分钟，取决于网络速度。
+::: details 关于 extra.runtime
+`extra.runtime.class` 声明 Kuiper 的运行时入口类（`kuiper\runtime\Runtime`），
+Composer 安装后会据此生成 `vendor/autoload_runtime.php`——它是所有启动方式的统一入口。
 :::
 
 ### 步骤 2: 查看项目结构
 
-```bash
-# 查看项目目录
-tree -L 2 -a
-```
-
-您的项目结构应该如下：
+您的项目结构如下：
 
 ```
 my-app/
-├── src/                        # 应用源代码
-│   ├── Application.php        # 应用入口类
-│   ├── config.php             # 应用配置文件
-│   ├── container.php          # 容器配置文件
-│   ├── attributes/            # 组件和配置类
-│   │   └── AppConfiguration.php
-│   └── controller/            # 控制器目录
 ├── public/                     # 公开目录
-│   ├── index.php             # 前端控制器
-│   └── .htaccess             # Apache 重写规则
-├── logs/                      # 日志目录
-├── tests/                     # 测试目录
-├── vendor/                    # Composer 依赖
-├── .env.example              # 环境变量示例
-├── .gitignore                # Git 忽略文件
-├── composer.json              # Composer 配置
-└── phpunit.xml               # PHPUnit 配置
+│   └── index.php             # 前端控制器（下一步创建）
+├── src/                        # 应用源代码
+│   ├── config.php             # 应用配置文件（下一步创建）
+│   ├── container.php          # 容器配置文件（下一步创建）
+│   ├── controller/            # 控制器目录
+│   ├── service/               # 服务类目录
+│   └── attributes/            # 配置类目录
+├── logs/                       # 日志目录
+├── vendor/                     # Composer 依赖
+├── .env                        # 环境变量（稍后创建）
+└── composer.json               # Composer 配置
 ```
 
 ## 创建 Hello World 应用
@@ -92,42 +104,53 @@ namespace App\controller;
 
 use kuiper\web\attribute\Controller;
 use kuiper\web\attribute\GetMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
 
 #[Controller]              // 标记为 Web 控制器（已继承 Component）
-class HelloController
+class HelloController extends AbstractController
 {
+    use ControllerTrait;
+
     #[GetMapping("/")]     // 定义路由：GET /
-    public function index(): string
+    public function index(): ResponseInterface
     {
-        return "Hello, World!";
+        // 控制器必须返回 ResponseInterface（或 null），由 ControllerTrait 构造响应
+        return $this->json(['message' => 'Hello, World!']);
     }
 
     #[GetMapping("/hello/{name}")]  // 带参数的路由
-    public function greet(string $name): string
+    public function greet(string $name): ResponseInterface
     {
-        return sprintf("Hello, %s!", $name);
+        // 路径参数按位置注入，类型为 string
+        return $this->json(['message' => sprintf('Hello, %s!', $name)]);
     }
 }
 ```
 
 ::: details 代码解释
-- `declare(strict_types=1)`: 启用严格类型模式
-- `#[Controller]`: 标记此类为 Web 控制器（已继承 Component）
-- `#[GetMapping("/")]`: 定义路由，响应 GET 请求
-- 路径参数 `{name}` 会自动注入到方法参数中
+- `declare(strict_types=1)`：启用严格类型模式
+- `#[Controller]`：标记此类为 Web 控制器（已继承 Component）
+- `extends AbstractController` + `use ControllerTrait`：获得 `json()`/`render()`/`getRequest()` 等能力
+- `#[GetMapping("/")]`：定义路由，响应 GET 请求
+- 路径参数 `{name}` 按位置注入到方法参数中，值恒为**字符串**（框架不做类型转换）
+- 动作方法返回值只能是 `null` 或 `ResponseInterface`，返回 `string`/`array` 会抛
+  `BadMethodCallException`
 :::
 
-### 步骤 4: 注册控制器
+### 步骤 4: 创建容器配置
 
-编辑 `src/container.php` 文件，添加组件扫描：
+创建 `src/container.php` 文件，声明组件扫描范围：
 
 ```php
 <?php
+declare(strict_types=1);
+
 return [
-    // 扫描控制器所在的命名空间
+    // 扫描 App 命名空间，自动发现 #[Controller] / #[Component] / #[Service] 的类
     'component_scan' => [
-        'App\\controller',
-        'App\\attributes',
+        'App\\',
     ],
     // 应用自己的配置类；框架组件（Web / RPC / 缓存等）由自动装配清单接管，
     // 无需在这里列出
@@ -138,23 +161,47 @@ return [
 ```
 
 ::: tip 组件扫描
-`component_scan` 会自动扫描指定命名空间下的带有 `#[Component]` 属性的类，并将它们注册到容器中。这样您就不需要手动注册每个组件。
+`component_scan` 会自动扫描指定命名空间下带 `#[Component]` 系列属性的类并注册到容器中，
+不需要手动注册每个组件。
 :::
 
-### 步骤 5: 配置应用
+### 步骤 5: 创建入口与配置
 
-编辑 `src/config.php` 文件：
+创建前端控制器 `public/index.php`：
 
 ```php
 <?php
+declare(strict_types=1);
+
+use kuiper\runtime\MappedRequestHandler;
+use Psr\Container\ContainerInterface;
+
+require_once dirname(__DIR__).'/vendor/autoload_runtime.php';
+
+return function (ContainerInterface $container): MappedRequestHandler {
+    return $container->get(MappedRequestHandler::class);
+};
+```
+
+创建应用配置 `src/config.php`（本教程只需日志配置）：
+
+```php
+<?php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 return [
     'application' => [
-        'name' => env('APP_NAME', 'my-app'),
-        'debug' => env('APP_DEBUG', true),
-    ],
-    // Web 框架配置
-    'web' => [
-        'router_cache_path' => env('ROUTER_CACHE_PATH', __DIR__ . '/../runtime/router'),
+        // 日志配置（注意：配置必须放在 application 键下）
+        'logging' => [
+            'path' => env('LOGGING_PATH', __DIR__.'/../logs'),
+            'loggers' => [
+                'root' => [
+                    'level' => env('LOGGING_LEVEL', 'info'),
+                ],
+            ],
+        ],
     ],
 ];
 ```
@@ -162,13 +209,13 @@ return [
 ### 步骤 6: 启动开发服务器
 
 ```bash
-# 使用 PHP 内置服务器
-php -S localhost:8000 -t public
+# 使用 PHP 内置服务器（注意最后一个参数是运行时入口）
+php -S localhost:8000 -t public vendor/autoload_runtime.php
 ```
 
 ::: details 服务器选项
-- **PHP 内置服务器**: 适合开发环境，无需额外安装
-- **Swoole 服务器**: 适合生产环境，性能更高（需要安装 Swoole 扩展）
+- **PHP 内置服务器**：适合开发环境，无需额外安装
+- **Swoole 服务器**：适合生产环境，性能更高（需要安装 Swoole 扩展，见下文）
 :::
 
 ### 步骤 7: 访问应用
@@ -178,11 +225,11 @@ php -S localhost:8000 -t public
 ```bash
 # 访问首页
 curl http://localhost:8000/
-# 输出: Hello, World!
+# 输出: {"message":"Hello, World!"}
 
 # 访问带参数的路由
 curl http://localhost:8000/hello/Kuiper
-# 输出: Hello, Kuiper!
+# 输出: {"message":"Hello, Kuiper!"}
 ```
 
 ::: tip 验证成功
@@ -197,10 +244,12 @@ curl http://localhost:8000/hello/Kuiper
 
 ```bash
 # .env
+APP_ENV=dev
 APP_NAME=my-app
-APP_ENV=development
-APP_DEBUG=true
+
+# 日志（application.logging）
 LOGGING_PATH=logs
+LOGGING_LEVEL=info
 ```
 
 ### 配置类示例
@@ -214,6 +263,8 @@ declare(strict_types=1);
 namespace App\attributes;
 
 use App\service\GreetingService;
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
 
 #[Configuration]
 class AppConfiguration
@@ -232,8 +283,7 @@ class AppConfiguration
 // src/container.php
 return [
     'component_scan' => [
-        'App\\controller',
-        'App\\attributes',
+        'App\\',
     ],
     'configuration' => [
         \App\attributes\AppConfiguration::class,
@@ -277,23 +327,30 @@ class GreetingService
 
 ```php
 <?php
+declare(strict_types=1);
+
 namespace App\controller;
 
 use App\service\GreetingService;
 use kuiper\web\attribute\Controller;
 use kuiper\web\attribute\GetMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
 
 #[Controller]
-class HelloController
+class HelloController extends AbstractController
 {
+    use ControllerTrait;
+
     public function __construct(
         private GreetingService $greetingService
     ) {}
 
     #[GetMapping("/service/{name}")]
-    public function serviceGreet(string $name): string
+    public function serviceGreet(string $name): ResponseInterface
     {
-        return $this->greetingService->greet($name);
+        return $this->json(['message' => $this->greetingService->greet($name)]);
     }
 }
 ```
@@ -312,8 +369,8 @@ class HelloController
 # 确保 Swoole 扩展已安装
 php -m | grep swoole
 
-# 启动 Swoole 服务器
-php bin/swoole-server.php
+# 启动 Swoole 常驻进程（端口由 SWOOLE_PORT 控制，默认 8080）
+SERVER_MODE=swoole php public/index.php
 ```
 
 访问 `http://localhost:8080` 查看应用。
@@ -327,7 +384,7 @@ FROM php:8.2-cli
 
 RUN apt-get update && apt-get install -y \
     git unzip \
-    && docker-php-ext-install json mbstring
+    && docker-php-ext-install pcntl
 
 WORKDIR /app
 COPY composer.json composer.lock ./
@@ -336,7 +393,7 @@ RUN composer install --no-dev --optimize-autoloader
 COPY . .
 
 EXPOSE 8080
-CMD ["php", "-S", "localhost:8080", "-t", "public"]
+CMD ["php", "-S", "0.0.0.0:8080", "-t", "public", "vendor/autoload_runtime.php"]
 ```
 
 构建并运行：

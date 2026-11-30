@@ -74,7 +74,7 @@ pecl install swoole
 
 **症状**：
 ```
-Kuiper\Di\Exception\DefinitionNotFoundException: Entry not found
+DI\NotFoundException: No entry or class found for 'App\Service\UserService'
 ```
 
 **可能原因**：
@@ -88,7 +88,7 @@ Kuiper\Di\Exception\DefinitionNotFoundException: Entry not found
 // 检查 src/container.php 配置
 return [
     'component_scan' => [
-        'App\\attributes',  // 确保路径正确
+        'App\\',  // 确保扫描命名空间正确
     ],
     'configuration' => [
         AppConfiguration::class,  // 确保配置类存在
@@ -96,6 +96,9 @@ return [
 ];
 
 // 检查配置类是否存在
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
+
 #[Configuration]
 class AppConfiguration
 {
@@ -155,27 +158,32 @@ APP_NAME=myapp
 **解决方案**：
 
 ```php
-// 确保控制器有 @Controller
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
+
+// 确保控制器标注 #[Controller]（继承 AbstractController + use ControllerTrait）
 #[Controller]
-class UserController
+class UserController extends AbstractController
 {
-    // 路由路径以 / 开头
+    use ControllerTrait;
+
+    // 路由路径以 / 开头；路由参数恒为 string，需要整数时自行转换
     #[GetMapping('/users/{id}')]
-    public function get(int $id): array
+    public function get(string $id): ResponseInterface
     {
-        return ['id' => $id];
+        return $this->json(['id' => $id]);
     }
 }
-
-// 检查路由是否注册
-// 查看日志中的路由表
 ```
 
 #### 依赖注入失败
 
 **症状**：
 ```
-Entry "kuiper\di\Container" cannot be resolved
+DI\NotFoundException: No entry or class found for 'App\Contract\UserRepositoryInterface'
 ```
 
 **可能原因**：
@@ -186,13 +194,23 @@ Entry "kuiper\di\Container" cannot be resolved
 **解决方案**：
 
 ```php
-// 确保有类型提示
-public function __construct(
-    private UserRepository $repository  // 必须有类型
-) {
-}
+use App\Contract\UserRepositoryInterface;
 
-// 为接口绑定实现
+// 确保有类型提示
+class UserService
+{
+    public function __construct(
+        private UserRepositoryInterface $repository  // 必须有类型
+    ) {
+    }
+}
+```
+
+```php
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
+
+// 为接口绑定实现（Bean 名称取返回类型 UserRepositoryInterface）
 #[Configuration]
 class AppConfiguration
 {
@@ -203,6 +221,11 @@ class AppConfiguration
     }
 }
 ```
+
+::: tip
+也可以给实现类标注 `#[Component]` / `#[Service]`，由组件扫描自动注册；
+Bean 方法的返回类型是接口时，容器会按接口类型注入该 Bean。
+:::
 
 ### 模块特定问题
 
@@ -217,10 +240,12 @@ Connection refused [tcp://127.0.0.1:6379]
 
 **解决方案**：
 
+Redis 连接参数配置在 `application.redis` 键下（所有配置必须放在 `application` 键下）：
+
 ```php
-// 检查 Redis 配置
+// src/config.php
 return [
-    'cache' => [
+    'application' => [
         'redis' => [
             'host' => '127.0.0.1',
             'port' => 6379,
@@ -229,8 +254,10 @@ return [
         ],
     ],
 ];
+```
 
-// 测试连接
+```bash
+# 测试连接
 redis-cli ping
 ```
 
@@ -241,11 +268,9 @@ redis-cli ping
 **解决方案**：
 
 ```php
-// 使用命名空间
-$cacheKey = sprintf('module:user:%d', $userId);
-
-// 或使用带命名空间的缓存
-$cache = new NamespaceCache($redisCache, 'users');
+// 方式一：配置 application.cache.namespace（Redis 驱动会用它作为 key 前缀）
+// 方式二：键中带上模块前缀，避免不同模块使用相同的 key
+$cacheKey = sprintf('user:profile:%d', $userId);
 ```
 
 #### 日志模块问题
@@ -262,32 +287,50 @@ mkdir -p logs
 
 # 设置权限
 chmod 755 logs
+```
 
-# 检查配置
+```php
+// src/config.php：日志配置位于 application.logging 下
 return [
-    'logging' => [
-        'path' => __DIR__ . '/../logs',
+    'application' => [
+        'logging' => [
+            'path' => __DIR__ . '/../logs',
+        ],
     ],
 ];
 ```
 
+::: warning
+`loggers.root.log_file` / `error_log_file` 只能是**相对 `path` 的文件名**，
+不能是绝对路径或包含 `..`，否则配置校验会失败。
+:::
+
 **协程日志上下文丢失**
 
-**症状**：日志中的协程 ID 不一致
+**症状**：日志中的进程 ID 无法区分协程，多协程日志交叉难以排查
 
 **解决方案**：
 
+框架的 `kuiper\logger\LoggerFactory` 在协程启用时会自动为日志挂载
+`kuiper\logger\processor\CoroutineIdProcessor`，无需自定义 LoggerFactory。
+如需显式指定处理器，配置 `application.logging.loggers.root.processors`：
+
 ```php
-// 使用协程感知的日志处理器
-#[Configuration]
-class LoggingConfiguration
-{
-    #[Bean]
-    public function loggerFactory(): LoggerFactoryInterface
-    {
-        return new CoroutineAwareLoggerFactory();
-    }
-}
+return [
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'root' => [
+                    'level' => 'debug',
+                    // 记录协程 ID（未开启协程时用 ProcessIdProcessor）
+                    'processors' => [
+                        \kuiper\logger\processor\CoroutineIdProcessor::class,
+                    ],
+                ],
+            ],
+        ],
+    ],
+];
 ```
 
 #### RPC 模块问题
@@ -296,43 +339,56 @@ class LoggingConfiguration
 
 **症状**：
 ```
-ServiceNotFoundException: Cannot resolve endpoint for user-service
+kuiper\rpc\exception\ResolveAddressFailedException: Cannot resolve service demo:demo.DemoService:1.0
 ```
+
+**可能原因**：
+1. `application.rpc.service_discovery.enabled` 未开启
+2. 静态地址表里没有该服务的 key（完整 key 为 `namespace:name:version`）
+3. DNS 记录解析为空
 
 **解决方案**：
 
+`ServiceDiscovery` 中间件通过 `ServiceResolverInterface`（`StaticServiceResolver` /
+`DnsServiceResolver`）解析地址，按 `application.rpc.service_discovery` 配置启用：
+
 ```php
-// 检查服务发现配置
-#[Configuration]
-class RpcConfiguration
-{
-    #[Bean]
-    public function serviceDiscovery(): ServiceDiscoveryInterface
-    {
-        // 使用固定地址
-        return new FixedAddressServiceDiscovery([
-            'user-service' => 'tcp://127.0.0.1:8080',
-        ]);
-    }
-}
+// src/config.php：静态地址表（地址固定的场景）
+return [
+    'application' => [
+        'rpc' => [
+            'service_discovery' => [
+                'enabled' => true,
+                'type' => 'static',  // 默认 static，可选 dns
+                'services' => [
+                    // 完整键为 namespace:name:version，也支持只写服务名
+                    'user-service' => ['http://127.0.0.1:8080'],
+                ],
+            ],
+        ],
+    ],
+];
 ```
 
 **连接池耗尽**
 
 **症状**：
 ```
-PoolTimeoutException: No available connections in pool
+kuiper\swoole\exception\PoolTimeoutException: Connection pool "db-pool" timeout after 3.00s.
+Active: 10, Idle: 0, Waiting: 0, Max: 10, Avg wait: 2.1300s
 ```
 
 **解决方案**：
 
 ```php
-// 增加连接池大小
-$poolConfig = new PoolConfig(
-    maxConnections: 200,  // 增加最大连接数
-    minConnections: 20,
-    waitTimeout: 10,      // 增加等待超时
-);
+use kuiper\swoole\pool\PoolConfig;
+
+// PoolConfig 只接受关联数组（snake_case 键名），不支持命名参数
+$poolConfig = new PoolConfig([
+    'max_connections' => 200,  // 增加最大连接数
+    'min_connections' => 20,
+    'wait_timeout' => 10,      // 增加获取连接的等待超时（秒）
+]);
 ```
 
 #### Swoole 模块问题
@@ -344,11 +400,11 @@ $poolConfig = new PoolConfig(
 **解决方案**：
 
 ```php
-// 检测协程死锁
-Swoole\Coroutine::stats();
+// 查看协程状态（协程数持续增长通常是死锁 / 泄漏信号）
+var_export(\Swoole\Coroutine::stats());
 
-// 避免在协程中使用同步阻塞函数
-// 使用 Swoole\Coroutine\Client 而不是 stream_socket_client
+// 避免在协程中长时间持有锁而不释放
+// 开启协程 hook 后，stream_socket_client 等常见阻塞函数会被自动协程化
 ```
 
 **内存泄漏**
@@ -358,63 +414,98 @@ Swoole\Coroutine::stats();
 **解决方案**：
 
 ```bash
-# 检查内存使用
-php swoole.php memory
-
-# 定期释放资源
-#[Scheduled('*/1 * * * *')]
-public function cleanup(): void
-{
-    gc_collect_cycles();
-    $this->connectionPool->flushIdle();
-}
+# 检查内存使用（可在 worker 定时器或诊断端点里打印）
+php -r 'echo memory_get_usage(true), PHP_EOL, memory_get_peak_usage(true), PHP_EOL;'
 ```
+
+```php
+// 在 worker 的 Timer / Stop 回调等生命周期钩子中调用（框架没有 #[Scheduled] 定时任务能力）
+gc_collect_cycles();
+```
+
+连接本身由连接池管理：`PoolConfig` 的 `aged_timeout`（默认 300 秒）会让物理连接定期重建，
+避免复用被数据库/网关断开的连接；不需要手动 flush 空闲连接。
 
 ## 调试技巧指南
 
 ### 启用调试模式
 
-**开发环境启用调试**：
+**开发环境启用调试**：框架通过日志级别区分调试信息，配置放在 `application.logging` 下：
 
 ```php
 // src/config.php
+use function kuiper\helper\env;
+
 return [
-    'app' => [
-        'debug' => ($_ENV['APP_ENV'] ?? 'dev') === 'dev',
-        'env' => $_ENV['APP_ENV'] ?? 'dev',
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'root' => [
+                    // dev 环境 debug，其余 info
+                    'level' => env('APP_ENV') === 'dev' ? 'debug' : 'info',
+                    'console' => env('APP_ENV') === 'dev',
+                ],
+            ],
+        ],
     ],
 ];
 ```
 
-**查看详细错误信息**：
+**查看详细错误信息**：自定义错误处理器是可调用类（`#[ErrorHandler]` 只能标注在类上），
+`$displayErrorDetails` 由 `application.web.error.display` 配置控制（默认 false）：
 
 ```php
-#[Controller]
-class ErrorController
+// src/config.php：开发环境显示详细错误
+return [
+    'application' => [
+        'web' => [
+            'error' => [
+                'display' => true,   // 生产环境务必关闭
+                'logging' => true,
+            ],
+        ],
+    ],
+];
+```
+
+```php
+use kuiper\web\attribute\ErrorHandler;
+use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Throwable;
+
+#[ErrorHandler([Throwable::class])]
+class DebugErrorHandler
 {
-    #[ErrorHandler]
-    public function handle(\Throwable $e): ResponseInterface
-    {
-        if ($this->isDebug()) {
-            // 开发环境：显示详细错误
-            return $this->jsonResponse([
-                'error' => get_class($e),
-                'message' => $e->getMessage(),
-                'file' => $e->getFile(),
-                'line' => $e->getLine(),
-                'trace' => $e->getTraceAsString(),
-            ], 500);
-        } else {
-            // 生产环境：隐藏详细信息
-            return $this->jsonResponse([
-                'error' => 'Internal server error',
-            ], 500);
-        }
+    public function __construct(
+        private readonly ResponseFactoryInterface $responseFactory
+    ) {
     }
 
-    private function isDebug(): bool
-    {
-        return ($_ENV['APP_ENV'] ?? 'dev') === 'dev';
+    public function __invoke(
+        ServerRequestInterface $request,
+        Throwable $exception,
+        bool $displayErrorDetails,
+        bool $logErrors,
+        bool $logErrorDetails
+    ): ResponseInterface {
+        // 开发环境显示详细错误，生产环境隐藏技术细节
+        $payload = $displayErrorDetails
+            ? [
+                'error' => get_class($exception),
+                'message' => $exception->getMessage(),
+                'file' => $exception->getFile(),
+                'line' => $exception->getLine(),
+                'trace' => $exception->getTraceAsString(),
+            ]
+            : ['error' => 'Internal server error'];
+
+        $response = $this->responseFactory->createResponse(500)
+            ->withHeader('Content-Type', 'application/json');
+        $response->getBody()->write((string) json_encode($payload, JSON_UNESCAPED_UNICODE));
+
+        return $response;
     }
 }
 ```
@@ -424,10 +515,17 @@ class ErrorController
 **启用调试日志**：
 
 ```php
+// src/config.php
 return [
-    'logging' => [
-        'level' => 'debug',  // 开发环境使用 debug
-        'path' => __DIR__ . '/../logs',
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'root' => [
+                    'level' => 'debug',  // 开发环境使用 debug
+                    'console' => true,
+                ],
+            ],
+        ],
     ],
 ];
 ```
@@ -436,6 +534,8 @@ return [
 
 ```php
 use kuiper\di\attribute\Service;
+use Psr\Log\LoggerInterface;
+
 #[Service]
 class UserService
 {
@@ -519,16 +619,23 @@ blackfire_end();
 
 ### 请求追踪
 
-**添加请求 ID**：
+**添加请求 ID**：自定义中间件实现 PSR-15 `MiddlewareInterface`，
+再把类名注册到 `application.web.middleware`（框架没有 `#[Middleware]` 属性）：
 
 ```php
 use kuiper\di\attribute\Component;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\MiddlewareInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+
 #[Component]
-class RequestIdMiddleware
+class RequestIdMiddleware implements MiddlewareInterface
 {
-    #[Middleware(priority: 100)]
-    public function addRequestId(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
-    {
+    public function process(
+        ServerRequestInterface $request,
+        RequestHandlerInterface $handler
+    ): ResponseInterface {
         $requestId = $request->getHeaderLine('X-Request-ID') ?: $this->generateRequestId();
         $request = $request->withAttribute('request_id', $requestId);
 
@@ -544,27 +651,48 @@ class RequestIdMiddleware
 }
 ```
 
-**使用分布式追踪**：
+```php
+// src/config.php
+return [
+    'application' => [
+        'web' => [
+            'middleware' => [
+                App\http\RequestIdMiddleware::class,
+            ],
+        ],
+    ],
+];
+```
+
+**使用分布式追踪**：框架基于 OpenTelemetry，通过 `kuiper\otel\Telemetry` 的
+`startSpan()` / `endSpan()` 埋点（`OTEL_ENABLED=true` 时生效，未启用时 `startSpan()` 返回 null）：
 
 ```php
 use kuiper\di\attribute\Service;
+use kuiper\otel\Telemetry;
+
 #[Service]
 class TracingService
 {
-    public function startSpan(string $name): Span
-    {
-        $span = new Span($name);
-        $span->start();
-        return $span;
+    public function __construct(
+        private readonly Telemetry $telemetry
+    ) {
     }
 
-    public function endSpan(Span $span): void
+    public function withSpan(string $name, callable $fn): mixed
     {
-        $span->finish();
-        $this->logger->info('Span completed', [
-            'name' => $span->getName(),
-            'duration' => $span->getDuration(),
-        ]);
+        $span = $this->telemetry->startSpan($name);
+
+        try {
+            $result = $fn();
+        } catch (\Throwable $e) {
+            $this->telemetry->endSpan($span, $e);
+            throw $e;
+        }
+
+        $this->telemetry->endSpan($span);
+
+        return $result;
     }
 }
 ```
@@ -577,25 +705,46 @@ class TracingService
 
 **诊断**：
 
+PSR-6 / PSR-16 接口本身没有命中率统计，需要在业务侧记录命中与未命中次数：
+
 ```php
 use kuiper\di\attribute\Component;
+use Psr\Cache\CacheItemPoolInterface;
+use Psr\Log\LoggerInterface;
+
 #[Component]
 class CacheMonitor
 {
+    private int $hits = 0;
+    private int $misses = 0;
+
     public function __construct(
         private CacheItemPoolInterface $cache,
         private LoggerInterface $logger
     ) {
     }
 
+    public function get(string $key): mixed
+    {
+        $item = $this->cache->getItem($key);
+        if ($item->isHit()) {
+            ++$this->hits;
+
+            return $item->get();
+        }
+        ++$this->misses;
+
+        return null;
+    }
+
     public function logCacheStats(): void
     {
-        $stats = $this->cache->getStats();
-        $hitRate = $stats->getHits() / ($stats->getHits() + $stats->getMisses());
+        $total = $this->hits + $this->misses;
+        $hitRate = $total > 0 ? $this->hits / $total : 0.0;
 
         $this->logger->info('Cache stats', [
-            'hits' => $stats->getHits(),
-            'misses' => $stats->getMisses(),
+            'hits' => $this->hits,
+            'misses' => $this->misses,
             'hit_rate' => sprintf('%.2f%%', $hitRate * 100),
         ]);
     }
@@ -628,6 +777,8 @@ SELECT * FROM mysql.slow_log;
 
 ```php
 use kuiper\di\attribute\Component;
+use Psr\Log\LoggerInterface;
+
 #[Component]
 class QueryLogger
 {
@@ -661,12 +812,12 @@ class QueryLogger
 
 **诊断**：
 
-```bash
-# 检查内存使用
+```php
+// 检查内存使用
 memory_get_usage(true);
 memory_get_peak_usage(true);
 
-# 使用 Xdebug 分析
+// 使用 Xdebug 分析
 xdebug_start_trace('/tmp/trace');
 // 执行代码
 xdebug_stop_trace();
@@ -682,19 +833,12 @@ xdebug_stop_trace();
 **解决方案**：
 
 ```php
-// 定期清理
-#[Scheduled('*/5 * * * *')]
-public function cleanup(): void
-{
-    gc_collect_cycles();
-
-    // 清理过期缓存
-    $this->cache->clearExpired();
-
-    // 释放空闲连接
-    $this->connectionPool->flushIdle();
-}
+// 在 worker 生命周期钩子（如 Swoole Timer / Stop 回调）中定期清理
+gc_collect_cycles();
 ```
+
+长期驻留的连接交给连接池管理：`PoolConfig` 的 `aged_timeout`（默认 300 秒）
+会让物理连接定期销毁重建，过期缓存条目由 `CacheItemPool` 在读取时惰性淘汰。
 
 ### 连接池耗尽
 
@@ -704,28 +848,32 @@ public function cleanup(): void
 
 ```php
 use kuiper\di\attribute\Component;
+use kuiper\swoole\pool\PoolStatisticsInterface;
+use Psr\Log\LoggerInterface;
+
 #[Component]
 class PoolMonitor
 {
     public function __construct(
-        private ConnectionPool $pool,
         private LoggerInterface $logger
     ) {
     }
 
-    #[Scheduled('*/1 * * * *')]
-    public function monitorPool(): void
+    // 连接池实例由创建方传入（容器不保证有现成的连接池 Bean）
+    public function monitorPool(PoolStatisticsInterface $pool): void
     {
-        $stats = $this->pool->getStats();
+        // 一次取回全部统计：pool_name / active_connections / idle_connections /
+        // total_created / total_destroyed / average_wait_time / wait_count / ...
+        $stats = $pool->getStatistics();
 
-        $this->logger->info('Pool stats', [
-            'active' => $stats->getActiveConnections(),
-            'idle' => $stats->getIdleConnections(),
-            'waiting' => $stats->getWaitingRequests(),
-        ]);
+        $this->logger->info('Pool stats', $stats);
 
-        if ($stats->getWaitingRequests() > 10) {
-            $this->logger->warning('Pool bottleneck detected');
+        if ($stats['idle_connections'] < 1 && $stats['active_connections'] >= $stats['max_connections']) {
+            $this->logger->warning('Pool bottleneck detected', [
+                'active' => $stats['active_connections'],
+                'max' => $stats['max_connections'],
+                'average_wait_time' => $stats['average_wait_time'],
+            ]);
         }
     }
 }
@@ -745,19 +893,20 @@ class PoolMonitor
 **诊断**：
 
 ```php
-// 检查协程状态
-Swoole\Coroutine::stats();
+use kuiper\swoole\coroutine\Coroutine;
 
-// 检测阻塞调用
-Swoole\Runtime::enableHook(SWOOLE_HOOK_ALL);
+// 查看协程数量等状态（coroutine_num 持续增长通常是协程泄漏）
+var_export(\Swoole\Coroutine::stats());
 
-// 记录协程切换
-swoole_set_coroutine_flags(SWOOOLE_COROUTINE_TRACE);
+// 开启一键协程化：PDO、Redis、curl、stream_socket_client 等阻塞调用
+// 会被 Swoole 自动切换为协程调度（应在进程启动阶段调用）
+Coroutine::setHookFlags(SWOOLE_HOOK_ALL);
+Coroutine::enable();
 ```
 
 **解决方案**：
 
-1. 避免使用阻塞函数
+1. 避免使用阻塞函数（开启 hook 后由 Swoole 自动协程化）
 2. 使用协程客户端
 3. 合理设置协程数量
 4. 监控协程调度
@@ -769,32 +918,43 @@ swoole_set_coroutine_flags(SWOOOLE_COROUTINE_TRACE);
 **生产环境使用 INFO 级别**：
 
 ```php
+// src/config.php
+use function kuiper\helper\env;
+
 return [
-    'logging' => [
-        'level' => $_ENV['LOG_LEVEL'] ?? 'info',
-        'handlers' => [
-            'file' => [
-                'level' => 'info',
-                'path' => __DIR__ . '/../logs/app.log',
-            ],
-            'error' => [
-                'level' => 'error',
-                'path' => __DIR__ . '/../logs/error.log',
+    'application' => [
+        'logging' => [
+            'path' => __DIR__ . '/../logs',
+            'loggers' => [
+                'root' => [
+                    // 环境变量名是 LOGGING_LEVEL
+                    'level' => env('LOGGING_LEVEL', 'info'),
+                    'log_file' => 'app.log',        // 相对 path 的文件名
+                    'error_log_file' => 'error.log',
+                ],
             ],
         ],
     ],
 ];
 ```
 
+::: warning
+`loggers.root` 只读取 `level`、`console`、`log_file`、`error_log_file`、`processors` 五个键，
+**不支持 `handlers`**；需要自定义 Monolog Handler 时，请配置具名（非 root）日志器。
+:::
+
 **开发环境使用 DEBUG 级别**：
 
 ```php
+// src/config.php
 return [
-    'logging' => [
-        'level' => 'debug',
-        'handlers' => [
-            'console' => [
-                'level' => 'debug',
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'root' => [
+                    'level' => 'debug',
+                    'console' => true,  // 输出到 stderr
+                ],
             ],
         ],
     ],
@@ -807,6 +967,8 @@ return [
 
 ```php
 use kuiper\di\attribute\Component;
+use Psr\Log\LoggerInterface;
+
 #[Component]
 class ModuleLogger
 {

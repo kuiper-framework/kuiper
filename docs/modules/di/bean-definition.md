@@ -91,20 +91,28 @@ class CacheConfiguration implements DefinitionConfiguration
 
 ### 自动命名（默认）
 
-当不指定 Bean 名称时，使用以下规则：
+当不指定 Bean 名称时，使用以下规则（源码：`ConfigurationDefinitionLoader::resolveBeanName()`）：
 
-1. **方法返回类型**：优先使用返回类型的完全限定名
-2. **方法名**：如果返回类型不是具体类，使用方法名
+1. **方法返回类型**：只要返回类型**不是内置类型**（int/string/bool 等），就使用该类型的**完全限定名**（FQN）作为 Bean 名称——即使返回的是接口
+2. **方法名**：仅当返回类型是内置类型、`void` 或没有声明返回类型时，才退化为方法名
 
 ```php
+use Psr\SimpleCache\CacheInterface;
+
 #[Bean]
-public function databaseConnection(): Connection  // Bean 名称：Connection
+public function databaseConnection(): Connection  // Bean 名称：App\...\Connection 的 FQN
 {
     return new Connection('localhost', 3306);
 }
 
 #[Bean]
-public function cache(): CacheInterface  // Bean 名称：cache
+public function cache(): CacheInterface  // Bean 名称：Psr\SimpleCache\CacheInterface（不是 "cache"）
+{
+    return new RedisCache();
+}
+
+#[Bean('cache')]                         // 显式命名才得到 "cache"
+public function cacheBean(): CacheInterface
 {
     return new RedisCache();
 }

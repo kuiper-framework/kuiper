@@ -170,8 +170,9 @@ resilience 版中间件的完整配置见[弹性组件](/modules/resilience/inde
 - `tars`（默认）：TARS 报文，需要与 v0.8 服务端互通时用它。
 - `jsonrpc`：严格 JSON-RPC 2.0，与标准 JSON-RPC 客户端互通时用它。
 
-优先级：接口上 `#[RpcClient(serialization: ...)]` > 配置里的 `serialization` >
-环境变量 `RPC_{NS}_{SERVICE}__SERIALIZATION`。**两端格式必须一致**，否则表现为
+优先级：接口上 `#[RpcClient(serialization: ...)]`（**仅当值为 `tars` 时**生效）>
+环境变量 `RPC_{NS}_{SERVICE}__SERIALIZATION`（经 envOptions 最后合并，会覆盖配置）>
+配置里的 `serialization`；都没有时默认 `tars`。**两端格式必须一致**，否则表现为
 "请求发出去了但响应解析失败"。
 
 ## 6. 容器化部署

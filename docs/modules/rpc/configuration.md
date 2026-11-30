@@ -94,7 +94,7 @@ return [
 | `ns` | 命名空间，必须匹配 |
 | `service` | 服务名，必须匹配 |
 | `version` | 版本；空值表示通配，精确版本优先 |
-| `protocol` | 覆盖默认协议 |
+| `protocol` | 覆盖默认协议（当前仅支持 `http`，配其他值会抛 `Unsupported RPC protocol`） |
 | `host` | 覆盖默认 host |
 | `port` | 覆盖默认 port |
 | `path` | 覆盖默认 path |
@@ -134,7 +134,8 @@ return [
     'application' => [
         'rpc' => [
             'server' => [
-                'codec' => 'default',
+                // 默认 tars（与 v0.8 协议一致）；改为 'default' 会切到严格 JSON-RPC 2.0
+                'codec' => 'tars',
                 'paths' => ['/', '/rpc'],
                 'services' => [
                     'demo.DemoService' => [

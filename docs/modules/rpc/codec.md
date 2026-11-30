@@ -186,15 +186,20 @@ $registry = new CodecRegistry([new MyJsonRpcCodec()]);
 
 ## 5. 序列化方式
 
-目前仅支持：
+支持的组合：
 
 ```text
-protocol:     http / tcp
-serialization: jsonrpc
+protocol:     http / https / tcp
+serialization: tars（默认） / jsonrpc
 ```
 
-`HttpJsonRpcCodec` 的 `supports()` 只在 `protocol=http` 且
-`serialization=jsonrpc` 时返回 true；TCP 同理。
+各编解码器的 `supports()`：
+
+| 编解码器 | protocol | serialization |
+|---|---|---|
+| `HttpJsonRpcCodec` | `http`、`https` | `jsonrpc` |
+| `TarsHttpJsonRpcCodec`（默认） | `http`、`https` | `tars`、`jsonrpc` |
+| `TcpJsonRpcCodec` | `tcp` | `jsonrpc` |
 
 ## 6. 错误映射
 

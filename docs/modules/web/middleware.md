@@ -37,20 +37,26 @@ declare(strict_types=1);
 namespace App\controller;
 
 use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\CsrfToken;
 use kuiper\web\attribute\PostMapping;
-use kuiper\web\middleware\CsrfToken;
 
 #[Controller]
 class FormController
 {
     #[PostMapping("/submit")]
-    #[CsrfToken]  // 启用 CSRF 保护
+    #[CsrfToken(repeatOk: false)]  // 启用 CSRF 保护（repeatOk 为必填参数）
     public function submit(): array
     {
         return ['submitted' => true];
     }
 }
 ```
+
+::: danger 导入正确的属性类
+必须使用 `kuiper\web\attribute\CsrfToken`。`kuiper\web\middleware\CsrfToken`
+是普通中间件类，作为属性标注时**会被静默忽略**（不报错，但也不生效）。
+另外 `repeatOk` 是构造函数的必填参数，不能写成 `#[CsrfToken]`。
+:::
 
 ::: warning CSRF 保护重要性
 - CSRF 攻击可以伪装用户身份执行未授权操作
@@ -62,18 +68,30 @@ class FormController
 
 ```php
 <?php
-use kuiper\web\middleware\CsrfToken;
+declare(strict_types=1);
 
-#[CsrfToken(repeatOk: false)]  // 默认：token 不能重复使用
-public function submit(): array
-{
-    return ['submitted' => true];
-}
+namespace App\controller;
 
-#[CsrfToken(repeatOk: true)]  // 允许 token 重复使用（不推荐）
-public function multiStep(): array
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\CsrfToken;
+use kuiper\web\attribute\PostMapping;
+
+#[Controller]
+class WizardController
 {
-    return ['step' => 'completed'];
+    #[PostMapping("/submit")]
+    #[CsrfToken(repeatOk: false)]  // 推荐：token 不能重复使用
+    public function submit(): array
+    {
+        return ['submitted' => true];
+    }
+
+    #[PostMapping("/wizard")]
+    #[CsrfToken(repeatOk: true)]  // 允许 token 重复使用（不推荐）
+    public function multiStep(): array
+    {
+        return ['step' => 'completed'];
+    }
 }
 ```
 
@@ -153,20 +171,27 @@ class AdminController
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\attribute\PostMapping;
 use kuiper\web\attribute\RateLimit;
 
 #[Controller]
 class ApiController
 {
     #[GetMapping("/api/data")]
-    #[RateLimit(priority: 200)]  // 限流阈值由 RateLimiter 实现决定，见下方说明
+    #[RateLimit]  // 默认优先级 512；限流阈值由 RateLimiter 实现决定，见下方说明
     public function getData(): array
     {
         return ['data' => []];
     }
 
     #[PostMapping("/api/submit")]
-    #[RateLimit(priority: 200)]
+    #[RateLimit]
     public function submit(): array
     {
         return ['submitted' => true];
@@ -174,7 +199,7 @@ class ApiController
 }
 ```
 
-> **注意**：`#[RateLimit]` 的构造参数只有 `priority`（中间件优先级），
+> **注意**：`#[RateLimit]` 的构造参数只有 `priority`（中间件优先级，默认 512），
 > **没有** `limit` / `window` 参数——写成 `#[RateLimit(limit: 100, window: 60)]`
 > 会抛 `Error: Unknown named parameter $limit`。
 >
@@ -182,6 +207,9 @@ class ApiController
 > 框架内置实现为 `SlidingWindowRateLimiter`：
 >
 > ```php
+> <?php
+> declare(strict_types=1);
+>
 > use kuiper\web\ratelimit\SlidingWindowRateLimiter;
 >
 > $limiter = new SlidingWindowRateLimiter(
@@ -199,35 +227,60 @@ class ApiController
 - `X-RateLimit-Reset`: 限制重置时间
 :::
 
-### ErrorHandler 中间件
+### ErrorHandler 错误处理器
 
-异常处理中间件，捕获和处理异常：
+`#[ErrorHandler]` 不是路由级中间件，而是把一个**类**注册为指定异常的错误处理器
+（该属性继承自 `Component`，由组件扫描自动注册）。被标注的类需要实现
+`__invoke`（Slim 的 `ErrorHandlerInterface` 签名），通常继承
+`kuiper\web\handler\AbstractErrorHandler`：
 
 ```php
 <?php
-use kuiper\web\attribute\ErrorHandler;
-use App\exception\ValidationException;
+declare(strict_types=1);
 
-#[Controller]
+namespace App\handler;
+
+use App\exception\ValidationException;
+use kuiper\web\attribute\ErrorHandler;
+use kuiper\web\handler\AbstractErrorHandler;
+use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Slim\Interfaces\ErrorHandlerInterface;
+
 #[ErrorHandler(ValidationException::class)]
-class FormController
+class ValidationErrorHandler extends AbstractErrorHandler
 {
-    public function handleValidation(\Exception $e): array
-    {
-        return [
-            'error' => 'Validation failed',
-            'messages' => $e->getErrors(),
-        ], 422;
+    public function __construct(
+        ErrorHandlerInterface $defaultErrorHandler,
+        ResponseFactoryInterface $responseFactory,
+    ) {
+        parent::__construct($defaultErrorHandler, $responseFactory);
     }
 
-    #[PostMapping("/submit")]
-    public function submit(): array
-    {
-        // 如果抛出 ValidationException，会被 handleValidation 捕获
-        throw new ValidationException(['name' => 'required']);
+    protected function respondHtml(
+        ServerRequestInterface $request,
+        \Throwable $exception,
+        bool $displayErrorDetails
+    ): ResponseInterface {
+        return $this->getResponseFactory()->createResponse(422);
+    }
+
+    protected function respondApi(
+        ServerRequestInterface $request,
+        \Throwable $exception,
+        bool $logErrors
+    ): ResponseInterface {
+        return $this->getResponseFactory()
+            ->createResponse(422)
+            ->withHeader('Content-Type', 'application/json');
     }
 }
 ```
+
+`#[ErrorHandler]` 的构造参数是被处理的异常类名（`string|string[]`）。
+也可以通过配置 `application.web.error.handlers`，以 `异常类 => 处理器类` 的映射注册，
+无需在处理器类上标注属性。
 
 ## 中间件属性使用
 
@@ -237,13 +290,23 @@ class FormController
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\attribute\LoginOnly;
+use kuiper\web\attribute\PreAuthorize;
+use kuiper\web\attribute\RateLimit;
+
 #[Controller]
 class SecureController
 {
     #[GetMapping("/secure")]
     #[LoginOnly]
     #[PreAuthorize(requiredAuthorities: ['USER'])]
-    #[RateLimit(priority: 200)]
+    #[RateLimit]
     public function secureAction(): array
     {
         return ['data' => 'secure'];
@@ -282,20 +345,33 @@ class AdminPanelController
 
 ### 中间件优先级
 
-中间件按照优先级顺序执行：
+路由级别（方法/类上标注）的中间件按优先级**升序**执行：数值越小越先执行。
+
+各中间件属性的默认优先级：
+
+| 中间件属性 | 默认优先级 |
+|-----------|-----------|
+| `#[LoginOnly]` | 101 |
+| `#[RateLimit]` | 512 |
+| 其他继承 `AbstractMiddlewareFactory` 的属性（含 `#[CsrfToken]`、`#[PreAuthorize]`、自定义属性） | 1024（工厂默认值） |
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\CsrfToken;
 use kuiper\web\attribute\GetMapping;
-use kuiper\web\middleware\CsrfToken;
-use kuiper\web\middleware\RateLimit;
+use kuiper\web\attribute\RateLimit;
 
 #[Controller]
 class PriorityController
 {
     #[GetMapping("/action")]
-    #[CsrfToken(repeatOk: false)]  // 先执行
-    #[RateLimit(priority: 200)]  // 后执行
+    #[CsrfToken(repeatOk: false)]  // 优先级 1024，后执行
+    #[RateLimit]                   // 优先级 512，先执行
     public function action(): array
     {
         return ['done' => true];
@@ -304,9 +380,10 @@ class PriorityController
 ```
 
 ::: tip 优先级规则
-- 优先级数字越小，执行越早
-- 默认优先级为 0
-- 相同优先级时按添加顺序执行
+- 优先级数值越小，执行越早（升序，`AttributeProcessor` 按 `getPriority()` 排序）
+- 工厂默认优先级为 1024（见 `kuiper\web\middleware\AbstractMiddlewareFactory` 构造函数）
+- 自定义中间件属性可通过构造参数 `$priority` 覆盖默认值
+- 尽量不要依赖相同优先级中间件之间的执行顺序
 :::
 
 ## 自定义中间件
@@ -361,7 +438,7 @@ class LoggingMiddleware implements MiddlewareInterface
 
 ### 创建中间件属性
 
-创建属性类以支持 `#[Middleware]` 语法：
+创建中间件属性类，即可在控制器类/方法上以属性语法使用自定义中间件：
 
 ```php
 <?php
@@ -369,22 +446,21 @@ declare(strict_types=1);
 
 namespace App\attribute;
 
-use kuiper\web\middleware\AbstractMiddlewareFactory;
 use App\middleware\LoggingMiddleware;
+use kuiper\web\middleware\AbstractMiddlewareFactory;
+use Psr\Container\ContainerInterface;
+use Psr\Http\Server\MiddlewareInterface;
+use Psr\Log\LoggerInterface;
 
 #[\Attribute(\Attribute::TARGET_CLASS | \Attribute::TARGET_METHOD)]
 class LogRequest extends AbstractMiddlewareFactory
 {
-    public function __construct(
-        private readonly int $priority = 0
-    ) {}
-
-    public function getPriority(): int
+    public function __construct(int $priority = 1024)
     {
-        return $this->priority;
+        parent::__construct($priority);
     }
 
-    public function create(\Psr\Container\ContainerInterface $container): MiddlewareInterface
+    public function create(ContainerInterface $container): MiddlewareInterface
     {
         return new LoggingMiddleware(
             $container->get(LoggerInterface::class)
@@ -413,47 +489,57 @@ class TrackedController
 
 ### 注册全局中间件
 
-在配置中注册全局中间件：
+在 `src/config.php` 中注册全局中间件：
 
 ```php
 <?php
-// src/container.php
+declare(strict_types=1);
+
 return [
-    'configuration' => [
-        \kuiper\web\WebConfiguration::class,
-        App\attributes\MiddlewareConfiguration::class,
+    'application' => [
+        'web' => [
+            // 扁平数组：键为优先级（升序执行）或字符串 id，
+            // 值为类名（由容器解析）或已实例化的中间件对象
+            'middleware' => [
+                100 => \App\middleware\CorsMiddleware::class,
+                200 => \App\middleware\LoggingMiddleware::class,
+            ],
+        ],
     ],
 ];
-
-// src/attributes/MiddlewareConfiguration.php
-#[Configuration]
-class MiddlewareConfiguration
-{
-    #[Bean]
-    public function webConfiguration(): array
-    {
-        return [
-            'web' => [
-                'middleware' => [
-                    'global' => [
-                        App\middleware\LoggingMiddleware::class,
-                        App\middleware\CorsMiddleware::class,
-                    ],
-                ],
-            ],
-        ];
-    }
-}
 ```
+
+::: tip 自动注入的内置中间件
+- `application.web.access_log_enabled` 为 `true`（默认）时自动注入
+  `kuiper\web\middleware\AccessLog`（不存在 `AccessLogMiddleware` 类）
+- `application.web.health_check_enabled` 为 `true` 时自动注入
+  `kuiper\web\middleware\HealthyStatus`
+- `ErrorMiddleware` 始终自动添加
+
+以上中间件无需在 `application.web.middleware` 中重复配置。
+:::
 
 ## 中间件模式
 
 ### 认证中间件
 
+> 中间件中构造 JSON 错误响应可用注入的 `ResponseFactoryInterface`（框架不存在 `JsonResponse` 类）。
+
 ```php
 <?php
+
+use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\MiddlewareInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+
 class AuthenticationMiddleware implements MiddlewareInterface
 {
+    public function __construct(
+        private readonly ResponseFactoryInterface $responseFactory
+    ) {}
+
     public function process(
         ServerRequestInterface $request,
         RequestHandlerInterface $handler
@@ -461,10 +547,12 @@ class AuthenticationMiddleware implements MiddlewareInterface
         $token = $request->getHeaderLine('Authorization');
 
         if (!$this->isValidToken($token)) {
-            return new JsonResponse(
-                ['error' => 'Unauthorized'],
-                401
+            $response = $this->responseFactory->createResponse(401)
+                ->withHeader('Content-Type', 'application/json');
+            $response->getBody()->write(
+                json_encode(['error' => 'Unauthorized'], JSON_UNESCAPED_UNICODE)
             );
+            return $response;
         }
 
         // 将用户信息添加到请求中
@@ -600,25 +688,48 @@ class EverythingMiddleware
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\middleware;
+
+use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+
 // ✅ 好的做法：快速检查
 class AuthMiddleware
 {
-    public function process($request, $handler)
-    {
-        if (!$this->hasValidToken($request)) {
-            return new JsonResponse(['error' => 'Unauthorized'], 401);
+    public function __construct(
+        private readonly ResponseFactoryInterface $responseFactory
+    ) {}
+
+    public function process(
+        ServerRequestInterface $request,
+        RequestHandlerInterface $handler
+    ): ResponseInterface {
+        if (!$this->hasValidToken($request->getHeaderLine('Authorization'))) {
+            return $this->responseFactory->createResponse(401);
         }
+
         return $handler->handle($request);
+    }
+
+    private function hasValidToken(string $token): bool
+    {
+        return str_starts_with($token, 'Bearer ');
     }
 }
 
-// ❌ 不好的做法：耗时操作
-class AuthMiddleware
+// ❌ 不好的做法：在请求路径上做数据库查询等耗时操作
+class SlowAuthMiddleware
 {
     public function process($request, $handler)
     {
-        // 数据库查询、网络请求等耗时操作
-        $user = $this->userRepository->findByToken(...); // 慢
+        $user = $this->userRepository->findByToken(
+            $request->getHeaderLine('Authorization')
+        );
+
         return $handler->handle($request);
     }
 }
@@ -653,13 +764,21 @@ class CustomMiddleware implements MiddlewareInterface
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\attribute\RateLimit;
+
 #[Controller]
 class ApiController
 {
     #[GetMapping("/api/resource")]
     #[ApiAuth]           // 自定义认证中间件
-    #[RateLimit(priority: 200)]  // 速率限制
-    #[LogApiCall]         // API 日志
+    #[RateLimit]         // 速率限制（默认优先级 512）
+    #[LogApiCall]        // API 日志
     public function getResource(): array
     {
         return ['resource' => 'data'];
@@ -686,12 +805,26 @@ class ApiController
 
 **解决方案**:
 ```php
-// 明确设置中间件优先级
-#[CsrfToken(repeatOk: false)]
-#[RateLimit(priority: 200)]
-public function action(): array
+<?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\CsrfToken;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\attribute\RateLimit;
+
+#[Controller]
+class ActionController
 {
-    return [];
+    #[GetMapping('/action')]
+    #[RateLimit(priority: 100)]     // 数值小的先执行
+    #[CsrfToken(repeatOk: false)]   // 后执行
+    public function action(): array
+    {
+        return [];
+    }
 }
 ```
 
@@ -701,10 +834,24 @@ public function action(): array
 
 **解决方案**:
 ```php
-// 在中间件中检查响应状态
-if ($response->getStatusCode() >= 400) {
-    // 不修改错误响应
-    return $response;
+<?php
+declare(strict_types=1);
+
+namespace App\middleware;
+
+use Psr\Http\Message\ResponseInterface;
+
+class HeaderMiddleware
+{
+    public function addHeader(ResponseInterface $response): ResponseInterface
+    {
+        if ($response->getStatusCode() >= 400) {
+            // 不修改错误响应
+            return $response;
+        }
+
+        return $response->withHeader('X-App', 'kuiper');
+    }
 }
 ```
 

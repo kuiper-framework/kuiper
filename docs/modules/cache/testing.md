@@ -281,13 +281,23 @@ class RedisDriverTest extends TestCase
         ]);
 
         $this->cache = new CacheItemPool($driver);
-        $this->cache->clear(); // 清空测试数据
+        // 注意：RedisDriver::clear() 是无操作，不会删除任何 Redis 键，
+        // 测试隔离需要自行清理测试前缀下的键
+        $this->flushTestKeys();
     }
 
     protected function tearDown(): void
     {
-        $this->cache->clear();
+        $this->flushTestKeys();
         $this->redis->close();
+    }
+
+    private function flushTestKeys(): void
+    {
+        $keys = $this->redis->keys('test:*');
+        if (!empty($keys)) {
+            $this->redis->del($keys);
+        }
     }
 
     public function testSetAndGet(): void
@@ -316,21 +326,38 @@ class RedisDriverTest extends TestCase
         $this->assertFalse($retrievedItem->isHit());
     }
 
-    public function testDeleteByPrefix(): void
+    public function testDeleteOnlyExactKey(): void
     {
-        $item1 = $this->cache->getItem('user:profile:123');
+        $item1 = $this->cache->getItem('user:1');
+        $item1->set('value1');
+        $this->cache->save($item1);
+
+        $item2 = $this->cache->getItem('user:2');
+        $item2->set('value2');
+        $this->cache->save($item2);
+
+        // RedisDriver 只删除精确匹配的键，不会按前缀级联删除
+        $this->assertTrue($this->cache->deleteItem('user:1'));
+
+        $this->assertFalse($this->cache->hasItem('user:1'));
+        $this->assertTrue($this->cache->hasItem('user:2'));
+    }
+
+    public function testMultiSegmentKeysShareOneRedisKey(): void
+    {
+        // RedisDriver 的普通键只取第一段（以 / 分段）生成 Redis 键：
+        // 'user/profile/123' 与 'user/settings/123' 首段同为 user，映射到同一个键
+        $item1 = $this->cache->getItem('user/profile/123');
         $item1->set('profile');
         $this->cache->save($item1);
 
-        $item2 = $this->cache->getItem('user:settings:123');
+        $item2 = $this->cache->getItem('user/settings/123');
         $item2->set('settings');
         $this->cache->save($item2);
 
-        // 删除用户相关缓存
-        $this->cache->deleteItem('user:profile');
-
-        $this->assertFalse($this->cache->hasItem('user:profile:123'));
-        $this->assertFalse($this->cache->hasItem('user:settings:123'));
+        // 'user/profile/123' 的数据已被 'user/settings/123' 覆盖
+        $this->assertFalse($this->cache->hasItem('user/profile/123'));
+        $this->assertTrue($this->cache->hasItem('user/settings/123'));
     }
 }
 ```
@@ -742,10 +769,8 @@ class ConcurrencyTest extends TestCase
 
 ### 1. 使用测试专用的缓存配置
 
-```php
-<?php
-
-// phpunit.xml
+```xml
+<!-- phpunit.xml -->
 <php>
     <env name="CACHE_NAMESPACE" value="test"/>
     <env name="CACHE_MEMORY_ENABLED" value="true"/>
@@ -781,14 +806,22 @@ abstract class CacheTestCase extends TestCase
 ```php
 <?php
 
+use kuiper\cache\stash\CacheItemPool;
+use kuiper\cache\stash\driver\Ephemeral;
+use PHPUnit\Framework\TestCase;
+use Psr\Cache\CacheItemPoolInterface;
+
 class CacheDriverTest extends TestCase
 {
     public static function cacheDriverProvider(): array
     {
         return [
-            'ephemeral' => [new Ephemeral()],
-            'array' => [new ArrayCache()],
-            // 'redis' => [new RedisDriver(...)],
+            // Ephemeral 实现的是 DriverInterface，
+            // 必须包一层 CacheItemPool 才能满足 CacheItemPoolInterface 类型参数
+            'ephemeral' => [new CacheItemPool(new Ephemeral())],
+            // 注意：ArrayCache 实现的是 PSR-16 CacheInterface，
+            // 不是 DriverInterface，不能放进这个数据提供器
+            // 'redis' => [new CacheItemPool(new RedisDriver([...]))],
         ];
     }
 
@@ -813,14 +846,17 @@ class CacheDriverTest extends TestCase
 ```php
 <?php
 
+use kuiper\cache\ArrayCache;
+use PHPUnit\Framework\TestCase;
+
 class CacheEdgeCaseTest extends TestCase
 {
     public function testEmptyKey(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
-
+        // ArrayCache 对空键不抛异常，get('') 直接返回默认值 null
         $cache = new ArrayCache();
-        $cache->get('');
+        $this->assertNull($cache->get(''));
+        $this->assertEquals('default', $cache->get('', 'default'));
     }
 
     public function testVeryLongKey(): void

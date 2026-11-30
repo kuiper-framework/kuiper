@@ -119,7 +119,7 @@ Kuiper 框架使用 PHP 8 的属性（Attributes）来声明组件和配置，�
 - 组件注册：发现和注册可注入的组件
 - 依赖解析：分析组件的依赖关系
 - 对象创建：根据依赖关系创建对象
-- 生命周期管理：管理单例、请求作用域等
+- 生命周期管理：容器中的组件统一为单例作用域，首次使用时创建、之后复用
 
 #### 2. 组件（Component）
 
@@ -175,9 +175,11 @@ declare(strict_types=1);
 
 namespace App\attributes;
 
-use App\service\UserService;
-use App\repository\UserRepository;
 use App\repository\DatabaseUserRepository;
+use App\repository\UserRepository;
+use App\service\UserService;
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
 
 #[Configuration]
 class AppConfiguration
@@ -200,8 +202,11 @@ class AppConfiguration
 }
 ```
 
-::: tip Bean 方法命名
-Bean 方法名称通常以创建的组件类型结尾，如 `userRepository()`、`userService()`。Bean 名称默认为方法名，可通过 `#[Bean('customName')]` 自定义。
+::: tip Bean 名称规则
+`#[Bean]` 未显式指定名称时，Bean 名称取**方法返回类型的完全限定名**（返回类型是类或接口时）；
+返回类型是内置类型（如 `array`、`string`）或未声明返回类型时，才回退为方法名。
+也可以用 `#[Bean('customName')]` 指定自定义名称。
+（命名逻辑见 `di/src/ConfigurationDefinitionLoader.php` 的 `resolveBeanName()`）
 :::
 
 ### 组件扫描机制
@@ -329,6 +334,11 @@ class CacheService
 
 ```php
 <?php
+declare(strict_types=1);
+
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
+
 #[Configuration]
 class HttpClientConfiguration
 {
@@ -355,15 +365,14 @@ class HttpClientConfiguration
 
 ### 作用域管理
 
-容器支持不同的作用域来管理组件的生命周期。
-
-#### 单例作用域（Singleton）
-
-默认情况下，所有组件都是单例，容器只创建一次实例。
+容器只提供**单例作用域（Singleton）**：每个 Bean 在容器中只有一个实例，首次获取时创建，之后所有注入点复用同一个实例。框架没有请求作用域、原型作用域等其他作用域机制——HTTP 请求相关的状态请通过方法参数传递，或使用 `kuiper\web\http\ServerRequestHolder::getRequest()` 获取当前请求。
 
 ```php
 <?php
+declare(strict_types=1);
+
 use kuiper\di\attribute\Component;
+
 #[Component]
 class DatabaseConnection
 {
@@ -371,12 +380,30 @@ class DatabaseConnection
 }
 ```
 
-#### 请求作用域（Request Scope）
+::: tip 需要每次新实例怎么办？
+容器中没有 prototype 作用域。若每次获取都需要新对象，把创建逻辑放进工厂：
 
-对于 Web 应用，某些组件可能需要在每个请求中重新创建。
+```php
+<?php
+declare(strict_types=1);
 
-::: details 配置请求作用域
-请求作用域通过容器的配置实现，具体配置方式请参考框架文档。
+namespace App\service;
+
+use kuiper\di\attribute\Component;
+
+#[Component]
+class ReportFactory
+{
+    public function create(): Report
+    {
+        // 每次调用都产生新实例
+        return new Report();
+    }
+}
+```
+
+将 `ReportFactory` 注册为单例 Bean，在调用处调用 `$factory->create()` 得到新对象；
+也可以把复杂初始化逻辑放进配置类的 `#[Bean]` 方法中。
 :::
 
 ### 依赖解析顺序
@@ -430,19 +457,29 @@ class B
 ```
 
 ::: warning 循环依赖会导致错误
-循环依赖会导致容器无法解析依赖关系，通常会抛出 `CircularDependencyException` 异常。
+框架没有名为 `CircularDependencyException` 的异常，实际表现分两种：
+
+- **Bean 之间相互依赖**（构造函数或 Bean 方法参数互相引用）：在真正解析 Bean 时由 PHP-DI 抛出 `DI\DependencyException`（集成测试 `tests/integration/di/AdvancedTest.php` 对此有断言）；
+- **配置类之间的循环依赖**（`#[Configuration(dependsOn: [...])]` 形成环）：在 `ContainerBuilder::addConfiguration()` 阶段抛出 `\RuntimeException`，消息形如 `Circular dependency detected in configuration classes: A -> B -> A`。
 :::
 
 #### 解决方案
 
 **方案 1: 使用 Setter 注入**
 
+Setter 注入必须显式标注 `#[Inject]` 才会生效（`#[Inject]` 来自 PHP-DI：`use DI\Attribute\Inject;`）：
+
 ```php
 <?php
+declare(strict_types=1);
+
+use DI\Attribute\Inject;
+
 class A
 {
     private ?B $b = null;
 
+    #[Inject]
     public function setB(B $b): void
     {
         $this->b = $b;
@@ -459,6 +496,8 @@ class B
 
 ```php
 <?php
+declare(strict_types=1);
+
 class A
 {
     public function __construct(
@@ -491,29 +530,42 @@ class A
 <?php
 declare(strict_types=1);
 
+namespace App;
+
+use kuiper\di\attribute\Component;
 use kuiper\di\attribute\Service;
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Log\LoggerInterface;
 
 // 1. 定义接口
 interface UserRepositoryInterface
 {
-    public function findById(int $id): array;
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function findById(int $id): ?array;
 }
 
-// 2. 实现接口
-#[Service]
+// 2. 实现接口（#[Component] 标注后由组件扫描注册，按接口类型注入）
+#[Component]
 class DatabaseUserRepository implements UserRepositoryInterface
 {
     public function __construct(
-        private DatabaseConnection $connection
+        private \PDO $connection  // 连接本身由配置类里的 #[Bean] 方法提供
     ) {}
 
-    public function findById(int $id): array
+    public function findById(int $id): ?array
     {
         $stmt = $this->connection->prepare(
             "SELECT * FROM users WHERE id = :id"
         );
         $stmt->execute(['id' => $id]);
-        return $stmt->fetch();
+
+        return $stmt->fetch(\PDO::FETCH_ASSOC) ?: null;
     }
 }
 
@@ -526,6 +578,9 @@ class UserService
         private ?LoggerInterface $logger = null
     ) {}
 
+    /**
+     * @return array<string, mixed>
+     */
     public function getUser(int $id): array
     {
         $user = $this->repository->findById($id);
@@ -534,22 +589,25 @@ class UserService
             $this->logger->info("User fetched", ['id' => $id]);
         }
 
-        return $user;
+        return $user ?? [];
     }
 }
 
 // 4. 使用服务的控制器
 #[Controller]
-class UserController
+class UserController extends AbstractController
 {
+    use ControllerTrait;
+
     public function __construct(
         private UserService $userService
     ) {}
 
+    // 路由参数恒为 string，需要整数时自行转换
     #[GetMapping("/users/{id}")]
-    public function show(int $id): array
+    public function show(string $id): ResponseInterface
     {
-        return $this->userService->getUser($id);
+        return $this->json($this->userService->getUser((int) $id));
     }
 }
 ```

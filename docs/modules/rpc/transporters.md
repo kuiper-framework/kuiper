@@ -183,6 +183,7 @@ $handler = new DefaultRpcRequestHandler(
 
 ## 10. 当前限制
 
-- `RpcClientConfiguration` 固定使用 `GuzzleHttpTransporter` + `HttpJsonRpcCodec`。
+- `RpcClientConfiguration` 固定使用 `GuzzleHttpTransporter`；编解码器按 `serialization` 装配——
+  默认 `tars` 时是 `TarsHttpJsonRpcCodec`，显式配置 `jsonrpc` 时才是 `HttpJsonRpcCodec`。
 - 使用 TCP / Swoole 传输器需要手动构造 `RpcExecutorFactory` 或代理。
 - TCP 服务端监听器不在 RPC 模块内，需要自行实现。

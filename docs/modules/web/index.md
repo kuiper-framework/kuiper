@@ -11,7 +11,7 @@ Kuiper Web 模块是一个基于 Slim 4 的现代化 Web 框架，提供 PSR-7 �
 - ✅ **视图支持**: 内置 PHP 和 Twig 模板引擎支持
 - ✅ **错误处理**: 统一的异常处理和错误响应机制
 - ✅ **RESTful 支持**: 完整支持 RESTful API 设计模式
-- ✅ **类型安全**: 利用 PHP 8.1+ 类型系统，提供编译时检查
+- ✅ **类型声明**: 利用 PHP 8.x 类型系统约束参数与返回值（路由参数恒为字符串，见[路由定义](routing.md)）
 
 ## 快速开始
 
@@ -69,9 +69,10 @@ class UserController
     ) {}
 
     #[GetMapping("/users/{id}")]
-    public function show(int $id): array
+    public function show(string $id): array
     {
-        return $this->userService->find($id);
+        // 路由参数恒为字符串，需要时自行强转
+        return $this->userService->find((int) $id);
     }
 }
 ```
@@ -101,16 +102,32 @@ return [
 
 ```php
 <?php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 return [
     'application' => [
         'name' => env('APP_NAME', 'my-app'),
         'debug' => env('APP_DEBUG', true),
-    ],
-    'web' => [
-        'router_cache_path' => env('ROUTER_CACHE_PATH', __DIR__ . '/../runtime/router'),
+        'web' => [
+            // 访问日志（默认开启，自动注入 kuiper\web\middleware\AccessLog）
+            'access_log_enabled' => env('WEB_ACCESS_LOG_ENABLED', true),
+            // 视图引擎（默认 twig，需安装 twig/twig 才生效）
+            'view' => [
+                'engine' => env('WEB_VIEW_ENGINE', 'twig'),
+                'path' => env('WEB_VIEW_PATH', __DIR__ . '/../resources/views'),
+            ],
+        ],
     ],
 ];
 ```
+
+::: warning 注意
+全局函数 `env()` 需要先导入：`use function kuiper\helper\env;`。
+Web 模块的配置键全部位于 `application.web.*` 下，不存在顶层 `web` 配置，
+也没有 `router_cache_path` 配置（路由缓存尚未实现）。
+:::
 
 ## 架构概览
 
@@ -142,15 +159,49 @@ Web 模块完全遵循 PSR-7 标准，使用接口：
 Web 模块支持所有标准 HTTP 方法：
 
 ```php
-#[GetMapping("/path")]       // GET 请求
-#[PostMapping("/path")]      // POST 请求
-#[PutMapping("/path")]       // PUT 请求
-#[DeleteMapping("/path")]    // DELETE 请求
-#[PatchMapping("/path")]     // PATCH 请求
-#[OptionsMapping("/path")]   // OPTIONS 请求
+<?php
+declare(strict_types=1);
 
-#[RequestMapping(path: "/path", methods: ["GET", "POST"])]  // 多方法
+namespace App\controller;
+
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\DeleteMapping;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\attribute\OptionsMapping;
+use kuiper\web\attribute\PatchMapping;
+use kuiper\web\attribute\PostMapping;
+use kuiper\web\attribute\PutMapping;
+use kuiper\web\attribute\RequestMapping;
+
+#[Controller]
+class HttpMethodController
+{
+    #[GetMapping('/path')]       // GET 请求
+    public function get(): string { return 'GET'; }
+
+    #[PostMapping('/path')]      // POST 请求
+    public function post(): string { return 'POST'; }
+
+    #[PutMapping('/path')]       // PUT 请求
+    public function put(): string { return 'PUT'; }
+
+    #[PatchMapping('/path')]     // PATCH 请求
+    public function patch(): string { return 'PATCH'; }
+
+    #[DeleteMapping('/path')]    // DELETE 请求
+    public function delete(): string { return 'DELETE'; }
+
+    #[OptionsMapping('/path')]   // OPTIONS 请求
+    public function options(): string { return 'OPTIONS'; }
+
+    // 同一路径响应多个方法：路径是第一个参数，HTTP 方法用 method（单数）
+    #[RequestMapping('/multi', method: ['GET', 'POST'])]
+    public function multi(): string { return 'GET or POST'; }
+}
 ```
+
+> **注意**：`RequestMapping` 的构造参数是 `mapping`（路径）、`name`（路由名）、
+> `method`（HTTP 方法，**单数**）——没有 `path:` / `methods:` 命名参数。
 
 ## 文档导航
 
@@ -166,20 +217,47 @@ Web 模块支持所有标准 HTTP 方法：
 
 ### 应用配置
 
-```php
-'web' => [
-    // 路由缓存路径（生产环境建议启用）
-    'router_cache_path' => __DIR__ . '/../runtime/router',
+Web 模块的配置键全部位于 `application.web.*` 下：
 
-    // 中间件配置
-    'middleware' => [
-        // 全局中间件
-        'global' => [
-            AccessLogMiddleware::class,
+```php
+<?php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
+return [
+    'application' => [
+        'web' => [
+            // 访问日志：开启后自动注入 kuiper\web\middleware\AccessLog（默认开启）
+            'access_log_enabled' => env('WEB_ACCESS_LOG_ENABLED', true),
+
+            // 全局中间件：扁平数组，键为优先级（数值小的先执行）或字符串 id
+            'middleware' => [
+                100 => \App\middleware\CorsMiddleware::class,
+            ],
+
+            // 视图引擎（默认 twig，需安装 twig/twig 才生效）
+            'view' => [
+                'engine' => env('WEB_VIEW_ENGINE', 'twig'),
+                'path' => env('WEB_VIEW_PATH', __DIR__ . '/../resources/views'),
+            ],
+
+            // 错误处理
+            'error' => [
+                'include_stacktrace' => env('WEB_ERROR_INCLUDE_STACKTRACE', 'on_trace_param'),
+                'handlers' => [
+                    // 异常类 => 错误处理器类
+                ],
+            ],
         ],
     ],
-],
+];
 ```
+
+::: warning 路由缓存尚未实现
+不存在 `router_cache_path` 配置键和 `ROUTER_CACHE_PATH` 环境变量。
+路由在每次容器启动时由 `AttributeProcessor` 扫描注册。
+:::
 
 ### 环境变量
 
@@ -190,8 +268,18 @@ APP_ENV=production
 # 调试模式
 APP_DEBUG=false
 
-# 路由缓存路径
-ROUTER_CACHE_PATH=/path/to/cache
+# 访问日志（默认开启）
+WEB_ACCESS_LOG_ENABLED=true
+
+# 视图引擎与模板目录
+WEB_VIEW_ENGINE=twig
+WEB_VIEW_PATH=/path/to/views
+
+# 会话
+WEB_SESSION_ENABLED=true
+
+# 健康检查端点（默认关闭）
+WEB_HEALTH_CHECK_ENABLED=false
 ```
 
 ## 下一步

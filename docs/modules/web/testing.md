@@ -1,12 +1,33 @@
 # Web 模块测试
 
-测试是确保 Web 应用质量的关键。Kuiper Web 模块与 PHPUnit 深度集成，提供简洁的测试工具和辅助方法。
+测试是确保 Web 应用质量的关键。Kuiper Web 模块的测试基于 PHPUnit，
+端到端测试通过容器装配后把请求交给 `RequestHandlerInterface` 处理。
 
 ## 测试基础
 
 ### 测试类结构
 
-Web 测试类继承 `kuiper\TestCase` 基类：
+测试类直接继承 `\PHPUnit\Framework\TestCase`。仓库根目录的 `tests/TestCase.php`
+（`kuiper\TestCase`）只是 PHPUnit 基类的空壳：
+
+```php
+<?php
+// tests/TestCase.php —— 空基类，没有 getContainer() 之类的辅助方法
+declare(strict_types=1);
+
+namespace kuiper;
+
+use PHPUnit\Framework\TestCase as BaseTestCase;
+
+abstract class TestCase extends BaseTestCase
+{
+}
+```
+
+::: warning 不要同时导入两个 TestCase
+`use kuiper\TestCase;` 和 `use PHPUnit\Framework\TestCase;` 会因为同名导入直接 fatal。
+示例统一只导入 PHPUnit 的，或者直接写全限定名。
+:::
 
 ```php
 <?php
@@ -14,7 +35,6 @@ declare(strict_types=1);
 
 namespace tests\web;
 
-use kuiper\TestCase;
 use PHPUnit\Framework\TestCase;
 
 class UserControllerTest extends TestCase
@@ -39,36 +59,83 @@ class UserControllerTest extends TestCase
 
 ### 创建测试应用
 
-创建用于测试的应用实例：
+端到端测试用 `ContainerBuilder` 装配容器（`kuiper\web\WebConfiguration` + `kuiper\logger\LoggerConfiguration`），
+再从容器取出 `RequestHandlerInterface` 处理请求：
 
 ```php
 <?php
 declare(strict_types=1);
 
-namespace tests\web;
+namespace tests\integration;
 
-use kuiper\runtime\Runtime;
+use kuiper\di\ContainerBuilder;
+use kuiper\helper\Config;
+use kuiper\logger\LoggerConfiguration;
+use kuiper\web\WebConfiguration;
+use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 
-class WebTest extends TestCase
+class ApplicationTest extends TestCase
 {
-    private Runtime $runtime;
+    private ContainerInterface $container;
 
     protected function setUp(): void
     {
-        parent::setUp();
-
-        // v0.9 不再提供 Application：入口统一是 Runtime
-        // （public/index.php 通过 vendor/autoload_runtime.php 返回容器中的 RequestHandler）
-        $this->runtime = new Runtime([
-            'project_dir' => dirname(__DIR__, 2),
-            'env' => 'test',
+        $config = Config::create([
+            'application' => [
+                'name' => 'web-test',
+                'base_path' => dirname(__DIR__, 2),
+                // 日志写到临时目录，避免测试污染项目的 logs/
+                'logging' => [
+                    'path' => sys_get_temp_dir() . '/web-test-logs',
+                ],
+                'web' => [
+                    'view' => [
+                        'engine' => 'php',
+                    ],
+                ],
+            ],
         ]);
+        $classLoader = require __DIR__ . '/../../vendor/autoload.php';
+        $builder = new ContainerBuilder($classLoader, $config);
+        // 扫描控制器所在命名空间
+        $builder->componentScan(['App\\controller']);
+        $builder->addConfiguration(new LoggerConfiguration());
+        $builder->addConfiguration(new WebConfiguration());
+        $this->container = $builder->build();
+        // 与 Runtime 一致：解析配置里的 {application.xxx} 占位符
+        $config->replacePlaceholder();
     }
 
+    public function testContainerCanBoot(): void
+    {
+        $this->assertInstanceOf(ContainerInterface::class, $this->container);
+    }
+}
+```
+
+也可以走 `kuiper\runtime\Runtime`（入口和 `public/index.php` 一致）：
+
+```php
+<?php
+declare(strict_types=1);
+
+namespace tests\integration;
+
+use kuiper\runtime\Runtime;
+use PHPUnit\Framework\TestCase;
+use Psr\Container\ContainerInterface;
+
+class RuntimeTest extends TestCase
+{
     public function testApplicationCanBoot(): void
     {
-        $container = $this->runtime->buildContainer();
+        // v0.9 不再提供 Application：入口统一是 Runtime
+        // （public/index.php 通过 vendor/autoload_runtime.php 返回容器中的 RequestHandler）
+        $runtime = new Runtime([
+            'project_dir' => dirname(__DIR__, 2),
+        ]);
+        $container = $runtime->buildContainer();
 
         $this->assertInstanceOf(ContainerInterface::class, $container);
     }
@@ -79,7 +146,60 @@ class WebTest extends TestCase
 
 ### 创建请求对象
 
-使用 `ServerRequestCreator` 创建模拟请求：
+端到端测试推荐用 Slim 的 `ServerRequestFactory` 创建请求——Slim 的
+`ServerRequest::getQueryParams()` 会从 URI 的查询字符串解析参数：
+
+```php
+<?php
+declare(strict_types=1);
+
+namespace tests\web;
+
+use PHPUnit\Framework\TestCase;
+use Slim\Psr7\Factory\ServerRequestFactory;
+
+class RequestTest extends TestCase
+{
+    public function testCreateGetRequest(): void
+    {
+        $request = (new ServerRequestFactory())->createServerRequest('GET', '/users');
+
+        $this->assertSame('GET', $request->getMethod());
+        $this->assertSame('/users', $request->getUri()->getPath());
+    }
+
+    public function testCreateRequestWithQueryParams(): void
+    {
+        // Slim 的请求会从 URI 解析查询参数
+        $request = (new ServerRequestFactory())
+            ->createServerRequest('GET', '/search?q=kuiper&page=1');
+
+        $queryParams = $request->getQueryParams();
+
+        $this->assertSame('kuiper', $queryParams['q']);
+        $this->assertSame('1', $queryParams['page']);
+    }
+
+    public function testCreatePostRequest(): void
+    {
+        $data = ['name' => 'John', 'email' => 'john@example.com'];
+
+        $request = (new ServerRequestFactory())->createServerRequest('POST', '/users')
+            ->withHeader('Content-Type', 'application/json')
+            ->withParsedBody($data);
+
+        $parsedBody = $request->getParsedBody();
+
+        $this->assertSame('John', $parsedBody['name']);
+        $this->assertSame('john@example.com', $parsedBody['email']);
+    }
+}
+```
+
+::: warning Guzzle PSR-7 的查询参数不会自动解析
+如果用 `GuzzleHttp\Psr7\ServerRequest`，构造时传入的 URI 查询字符串**不会**解析进
+`getQueryParams()`，需要手动 `withQueryParams()`。
+:::
 
 ```php
 <?php
@@ -88,55 +208,21 @@ declare(strict_types=1);
 namespace tests\web;
 
 use GuzzleHttp\Psr7\ServerRequest;
-use kuiper\TestCase;
+use PHPUnit\Framework\TestCase;
 
-class RequestTest extends TestCase
+class GuzzleRequestTest extends TestCase
 {
-    public function testCreateGetRequest(): ServerRequest
+    public function testQueryParamsNeedManualParsing(): void
     {
-        $request = new ServerRequest(
-            'GET',           // HTTP 方法
-            '/users',        // URI
-            [],              // Headers
-            null,            // Body
-            '1.1',           // Protocol version
-            $_SERVER         // Server params
-        );
+        $request = new ServerRequest('GET', '/search?q=kuiper');
 
-        $this->assertEquals('GET', $request->getMethod());
-        $this->assertEquals('/users', $request->getUri()->getPath());
+        // Guzzle 构造后 getQueryParams() 为空数组
+        $this->assertSame([], $request->getQueryParams());
 
-        return $request;
-    }
+        // 需要手动设置
+        $request = $request->withQueryParams(['q' => 'kuiper']);
 
-    public function testCreatePostRequest(): void
-    {
-        $data = ['name' => 'John', 'email' => 'john@example.com'];
-
-        $request = new ServerRequest(
-            'POST',
-            '/users',
-            ['Content-Type' => 'application/json'],
-            json_encode($data)
-        );
-
-        $parsedBody = json_decode((string) $request->getBody(), true);
-
-        $this->assertEquals('John', $parsedBody['name']);
-        $this->assertEquals('john@example.com', $parsedBody['email']);
-    }
-
-    public function testCreateRequestWithQueryParams(): void
-    {
-        $request = new ServerRequest(
-            'GET',
-            '/search?q=kuiper&page=1'
-        );
-
-        $queryParams = $request->getQueryParams();
-
-        $this->assertEquals('kuiper', $queryParams['q']);
-        $this->assertEquals('1', $queryParams['page']);
+        $this->assertSame('kuiper', $request->getQueryParams()['q']);
     }
 }
 ```
@@ -152,7 +238,6 @@ declare(strict_types=1);
 namespace tests\helpers;
 
 use GuzzleHttp\Psr7\ServerRequest;
-use GuzzleHttp\Psr7\Uri;
 
 class RequestFactory
 {
@@ -160,11 +245,14 @@ class RequestFactory
         string $uri,
         array $queryParams = []
     ): ServerRequest {
+        $request = new ServerRequest('GET', $uri);
+
+        // Guzzle 不会解析 URI 里的查询字符串，必须显式 withQueryParams
         if (!empty($queryParams)) {
-            $uri .= '?' . http_build_query($queryParams);
+            $request = $request->withQueryParams($queryParams);
         }
 
-        return new ServerRequest('GET', $uri);
+        return $request;
     }
 
     public static function post(
@@ -205,108 +293,86 @@ class RequestFactory
 }
 ```
 
-使用请求工厂：
-
-```php
-<?php
-use tests\helpers\RequestFactory;
-
-class UserControllerTest extends TestCase
-{
-    public function testListUsers(): void
-    {
-        $request = RequestFactory::get('/api/users', [
-            'page' => 1,
-            'limit' => 10,
-        ]);
-
-        // 使用请求进行测试
-        $response = $this->app->handle($request);
-
-        $this->assertEquals(200, $response->getStatusCode());
-    }
-
-    public function testCreateUser(): void
-    {
-        $request = RequestFactory::post('/api/users', [
-            'name' => 'Test User',
-            'email' => 'test@example.com',
-            'password' => 'password123',
-        ]);
-
-        $response = $this->app->handle($request);
-
-        $this->assertEquals(201, $response->getStatusCode());
-    }
-}
-```
+::: tip 端到端发请求
+请求对象创建好后，交给容器的 `RequestHandlerInterface` 处理，见下一节。
+:::
 
 ## 测试控制器
 
-### 基本控制器测试
+### 端到端测试（推荐）
+
+把请求交给应用入口 `RequestHandlerInterface`，断言响应状态码和响应体：
 
 ```php
 <?php
 declare(strict_types=1);
 
-namespace tests\web\controller;
+namespace tests\integration;
 
-use kuiper\TestCase;
+use kuiper\di\ContainerBuilder;
+use kuiper\helper\Config;
+use kuiper\logger\LoggerConfiguration;
+use kuiper\web\WebConfiguration;
+use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
-use tests\helpers\RequestFactory;
+use Psr\Http\Server\RequestHandlerInterface;
+use Slim\Psr7\Factory\ServerRequestFactory;
 
 class UserControllerTest extends TestCase
 {
-    private ContainerInterface $container;
+    private RequestHandlerInterface $handler;
 
     protected function setUp(): void
     {
-        parent::setUp();
+        $config = Config::create([
+            'application' => [
+                'name' => 'web-test',
+                'base_path' => dirname(__DIR__, 2),
+                'logging' => [
+                    'path' => sys_get_temp_dir() . '/web-test-logs',
+                ],
+                'web' => [
+                    'view' => [
+                        'engine' => 'php',
+                    ],
+                ],
+            ],
+        ]);
+        $classLoader = require __DIR__ . '/../../vendor/autoload.php';
+        $builder = new ContainerBuilder($classLoader, $config);
+        $builder->componentScan(['App\\controller']);
+        $builder->addConfiguration(new LoggerConfiguration());
+        $builder->addConfiguration(new WebConfiguration());
+        $container = $builder->build();
+        $config->replacePlaceholder();
 
-        $this->container = $this->getContainer();
+        $this->handler = $container->get(RequestHandlerInterface::class);
     }
 
     public function testListUsersReturnsOk(): void
     {
-        // 1. 创建模拟请求
-        $request = RequestFactory::get('/api/users');
+        $response = $this->handler->handle(
+            (new ServerRequestFactory())->createServerRequest('GET', '/api/users')
+        );
 
-        // 2. 获取控制器实例
-        $controller = $this->container->get(\App\controller\UserController::class);
-
-        // 3. 调用控制器方法
-        $response = $controller->index($request);
-
-        // 4. 断言响应
-        $this->assertIsArray($response);
-        $this->assertArrayHasKey('data', $response);
-        $this->assertArrayHasKey('meta', $response);
-    }
-
-    public function testShowUserReturnsUser(): void
-    {
-        $controller = $this->container->get(\App\controller\UserController::class);
-
-        $response = $controller->show(1);
-
-        $this->assertIsArray($response);
-        $this->assertEquals(1, $response['id']);
+        $this->assertSame(200, $response->getStatusCode());
     }
 
     public function testShowNonExistentUserReturnsNotFound(): void
     {
-        $controller = $this->container->get(\App\controller\UserController::class);
+        $response = $this->handler->handle(
+            (new ServerRequestFactory())->createServerRequest('GET', '/api/users/999')
+        );
 
-        $response = $controller->show(999);
-
-        $this->assertEquals(404, $response[1] ?? 200);
+        $this->assertSame(404, $response->getStatusCode());
     }
 }
 ```
 
-### 使用 Mock 对象
+### 使用 Mock 对象做单元测试
 
-使用 PHPUnit 的 Mock 功能隔离测试：
+使用 PHPUnit 的 Mock 功能隔离测试。控制器继承 `AbstractController` 时，
+调用动作方法前要先 `withRequest()` / `withResponse()` 设置请求和响应：
 
 ```php
 <?php
@@ -314,37 +380,15 @@ declare(strict_types=1);
 
 namespace tests\web\controller;
 
-use kuiper\TestCase;
-use App\service\UserService;
 use App\controller\UserController;
+use App\service\UserService;
+use PHPUnit\Framework\TestCase;
+use Slim\Psr7\Factory\ServerRequestFactory;
+use Slim\Psr7\Response;
 
 class UserControllerMockTest extends TestCase
 {
-    public function testIndexReturnsUsersFromService(): void
-    {
-        // 1. 创建 mock 服务
-        $userService = $this->createMock(UserService::class);
-
-        // 2. 设置 mock 期望
-        $userService->expects($this->once())
-            ->method('findAll')
-            ->willReturn([
-                ['id' => 1, 'name' => 'Alice'],
-                ['id' => 2, 'name' => 'Bob'],
-            ]);
-
-        // 3. 创建控制器并注入 mock 服务
-        $controller = new UserController($userService);
-
-        // 4. 调用控制器方法
-        $result = $controller->index();
-
-        // 5. 断言结果
-        $this->assertCount(2, $result);
-        $this->assertEquals('Alice', $result[0]['name']);
-    }
-
-    public function testShowReturnsUserFromService(): void
+    public function testShowReturnsUserJson(): void
     {
         $userService = $this->createMock(UserService::class);
 
@@ -353,36 +397,14 @@ class UserControllerMockTest extends TestCase
             ->with(1)
             ->willReturn(['id' => 1, 'name' => 'Alice']);
 
-        $controller = new UserController($userService);
+        $controller = (new UserController($userService))
+            ->withRequest((new ServerRequestFactory())->createServerRequest('GET', '/users/1'))
+            ->withResponse(new Response());
 
-        $result = $controller->show(1);
+        $response = $controller->show(1);
 
-        $this->assertEquals(1, $result['id']);
-        $this->assertEquals('Alice', $result['name']);
-    }
-
-    public function testCreateWithInvalidDataReturnsErrors(): void
-    {
-        $userService = $this->createMock(UserService::class);
-
-        // create 方法不应该被调用
-        $userService->expects($this->never())
-            ->method('create');
-
-        $validator = $this->createMock(ValidatorService::class);
-
-        // 验证应该失败
-        $validator->expects($this->once())
-            ->method('validate')
-            ->willReturn(['name' => 'Name is required']);
-
-        $controller = new UserController($userService, $validator);
-
-        $request = RequestFactory::post('/api/users', []);
-
-        $response = $controller->create($request);
-
-        $this->assertEquals(422, $response[1] ?? 200);
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('Alice', (string) $response->getBody());
     }
 }
 ```
@@ -397,10 +419,11 @@ declare(strict_types=1);
 
 namespace tests\web\middleware;
 
-use kuiper\TestCase;
 use App\middleware\AuthenticationMiddleware;
-use GuzzleHttp\Psr7\ServerRequest;
+use App\security\TokenValidatorInterface;
 use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\Psr7\ServerRequest;
+use PHPUnit\Framework\TestCase;
 use Psr\Http\Server\RequestHandlerInterface;
 
 class AuthenticationMiddlewareTest extends TestCase
@@ -411,7 +434,7 @@ class AuthenticationMiddlewareTest extends TestCase
         $middleware = new AuthenticationMiddleware($this->createTokenValidator());
 
         // 2. 创建带有有效 token 的请求
-        $request = new ServerRequest('GET', '/api/protected')
+        $request = (new ServerRequest('GET', '/api/protected'))
             ->withHeader('Authorization', 'Bearer valid-token');
 
         // 3. 创建 mock 请求处理器
@@ -432,7 +455,7 @@ class AuthenticationMiddlewareTest extends TestCase
     {
         $middleware = new AuthenticationMiddleware($this->createTokenValidator());
 
-        $request = new ServerRequest('GET', '/api/protected')
+        $request = (new ServerRequest('GET', '/api/protected'))
             ->withHeader('Authorization', 'Bearer invalid-token');
 
         $handler = $this->createMock(RequestHandlerInterface::class);
@@ -463,7 +486,8 @@ class AuthenticationMiddlewareTest extends TestCase
     {
         $validator = $this->createMock(TokenValidatorInterface::class);
         $validator->method('isValid')
-            ->willReturnCallback(fn($token) => $token === 'valid-token');
+            ->willReturnCallback(fn (string $token): bool => $token === 'valid-token');
+
         return $validator;
     }
 }
@@ -473,56 +497,101 @@ class AuthenticationMiddlewareTest extends TestCase
 
 ### 测试错误处理器
 
+错误处理器是一个可调用对象，直接调用 `__invoke()` 即可单元测试：
+
 ```php
 <?php
 declare(strict_types=1);
 
-namespace tests\web\exception;
+namespace tests\web\handler;
 
-use kuiper\TestCase;
-use App\exception\UserNotFoundException;
-use App\controller\UserController;
-use tests\helpers\RequestFactory;
+use App\exception\ValidationException;
+use App\handler\ApiErrorHandler;
+use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseFactoryInterface;
+use Slim\Psr7\Factory\ServerRequestFactory;
+use Slim\Psr7\ResponseFactory as SlimResponseFactory;
 
-class ExceptionHandlingTest extends TestCase
+class ApiErrorHandlerTest extends TestCase
 {
-    public function testUserNotFoundExceptionReturns404(): void
-    {
-        $controller = $this->getContainer()->get(UserController::class);
-
-        // 触发异常
-        $response = $controller->show(999);
-
-        // 验证错误响应
-        $this->assertEquals(404, $response[1] ?? 200);
-        $this->assertArrayHasKey('error', $response[0]);
-    }
-
     public function testValidationExceptionReturns422(): void
     {
-        $controller = $this->getContainer()->get(UserController::class);
+        $handler = new ApiErrorHandler($this->createResponseFactory());
 
-        $request = RequestFactory::post('/api/users', [
-            'email' => 'invalid-email',  // 缺少 name 和 password
-        ]);
+        $response = $handler(
+            (new ServerRequestFactory())->createServerRequest('POST', '/api/users'),
+            new ValidationException(['name' => 'Name is required']),
+            false,
+            true,
+            true
+        );
 
-        $response = $controller->create($request);
-
-        $this->assertEquals(422, $response[1] ?? 200);
-        $this->assertArrayHasKey('errors', $response[0]);
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString('validation_error', (string) $response->getBody());
     }
 
-    public function testUnexpectedExceptionReturns500(): void
+    private function createResponseFactory(): ResponseFactoryInterface
     {
-        $userService = $this->createMock(UserService::class);
-        $userService->method('find')
-            ->will($this->throwException(new \Exception('Database error')));
+        return new SlimResponseFactory();
+    }
+}
+```
 
-        $controller = new UserController($userService);
+### 端到端验证错误响应
 
-        $response = $controller->show(1);
+也可以通过 `RequestHandlerInterface` 触发异常，验证错误处理中间件的最终响应：
 
-        $this->assertEquals(500, $response[1] ?? 200);
+```php
+<?php
+declare(strict_types=1);
+
+namespace tests\integration;
+
+use kuiper\di\ContainerBuilder;
+use kuiper\helper\Config;
+use kuiper\logger\LoggerConfiguration;
+use kuiper\web\WebConfiguration;
+use PHPUnit\Framework\TestCase;
+use Psr\Http\Server\RequestHandlerInterface;
+use Slim\Psr7\Factory\ServerRequestFactory;
+
+class ErrorHandlingTest extends TestCase
+{
+    private RequestHandlerInterface $handler;
+
+    protected function setUp(): void
+    {
+        $config = Config::create([
+            'application' => [
+                'name' => 'web-test',
+                'base_path' => dirname(__DIR__, 2),
+                'logging' => [
+                    'path' => sys_get_temp_dir() . '/web-test-logs',
+                ],
+                'web' => [
+                    'view' => [
+                        'engine' => 'php',
+                    ],
+                ],
+            ],
+        ]);
+        $classLoader = require __DIR__ . '/../../vendor/autoload.php';
+        $builder = new ContainerBuilder($classLoader, $config);
+        $builder->componentScan(['App\\controller']);
+        $builder->addConfiguration(new LoggerConfiguration());
+        $builder->addConfiguration(new WebConfiguration());
+        $config->replacePlaceholder();
+
+        $this->handler = $builder->build()->get(RequestHandlerInterface::class);
+    }
+
+    public function testNotFoundReturns404(): void
+    {
+        $response = $this->handler->handle(
+            (new ServerRequestFactory())->createServerRequest('GET', '/no-such-route')
+        );
+
+        $this->assertSame(404, $response->getStatusCode());
     }
 }
 ```
@@ -531,26 +600,42 @@ class ExceptionHandlingTest extends TestCase
 
 ### 测试视图输出
 
+`PhpView` / `TwigView` 都可以直接实例化做单元测试：
+
 ```php
 <?php
 declare(strict_types=1);
 
 namespace tests\web\view;
 
-use kuiper\TestCase;
 use kuiper\web\view\PhpView;
+use PHPUnit\Framework\TestCase;
 
 class ViewTest extends TestCase
 {
+    private string $viewDir;
+
+    protected function setUp(): void
+    {
+        // 准备临时模板目录和模板文件
+        $this->viewDir = sys_get_temp_dir() . '/kuiper-view-test-' . uniqid();
+        mkdir($this->viewDir, 0777, true);
+        file_put_contents(
+            $this->viewDir . '/test.php',
+            '<h1><?= $__helpers::e($title) ?></h1><p><?= $__helpers::e($content) ?></p>'
+        );
+    }
+
+    protected function tearDown(): void
+    {
+        unlink($this->viewDir . '/test.php');
+        rmdir($this->viewDir);
+    }
+
     public function testPhpViewRendersTemplate(): void
     {
         // 1. 创建视图实例
-        $view = new PhpView(
-            __DIR__ . '/../../fixtures/views',
-            '.php',
-            false,
-            true
-        );
+        $view = new PhpView($this->viewDir, '.php');
 
         // 2. 渲染模板
         $output = $view->render('test', [
@@ -565,263 +650,128 @@ class ViewTest extends TestCase
 
     public function testTwigViewRendersTemplate(): void
     {
-        $loader = new \Twig\Loader\FilesystemLoader(
-            __DIR__ . '/../../fixtures/views'
-        );
+        file_put_contents($this->viewDir . '/test.html', '<h1>{{ title }}</h1>');
+
+        $loader = new \Twig\Loader\FilesystemLoader($this->viewDir);
         $twig = new \Twig\Environment($loader);
 
-        $view = new \kuiper\web\view\TwigView($twig, '.html');
+        $view = new \kuiper\web\view\TwigView($twig);
 
-        $output = $view->render('test', [
-            'title' => 'Test Page',
-            'content' => 'Test Content',
-        ]);
+        $output = $view->render('test.html', ['title' => 'Test Page']);
 
         $this->assertStringContainsString('Test Page', $output);
-        $this->assertStringContainsString('Test Content', $output);
     }
 }
 ```
 
 ## 完整的测试示例
 
-下面是一个完整的用户控制器测试示例：
+下面是一个完整的端到端测试：装配容器、创建请求、断言响应
+（对应 `tests/integration/web/ViewAwareControllerTest.php` 的写法）：
 
 ```php
 <?php
 declare(strict_types=1);
 
-namespace tests\web\controller;
+namespace tests\integration;
 
-use kuiper\TestCase;
-use App\controller\UserController;
-use App\service\UserService;
-use App\service\ValidatorService;
-use App\exception\UserNotFoundException;
-use App\exception\ValidationException;
-use tests\helpers\RequestFactory;
-use GuzzleHttp\Psr7\ServerRequest;
+use App\controller\HelloController;
+use kuiper\di\ContainerBuilder;
+use kuiper\helper\Config;
+use kuiper\logger\LoggerConfiguration;
+use kuiper\web\WebConfiguration;
+use PHPUnit\Framework\TestCase;
+use Psr\Container\ContainerInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+use Slim\Psr7\Factory\ServerRequestFactory;
 
-class UserControllerCompleteTest extends TestCase
+class HelloControllerTest extends TestCase
 {
-    private UserController $controller;
-    private UserService $userService;
-    private ValidatorService $validator;
+    private string $tmpDir;
+
+    private ContainerInterface $container;
 
     protected function setUp(): void
     {
-        parent::setUp();
+        $this->tmpDir = sys_get_temp_dir() . '/kuiper-hello-' . bin2hex(random_bytes(4));
+        mkdir($this->tmpDir . '/views', 0777, true);
+        file_put_contents($this->tmpDir . '/views/hello.php', 'Hello, <?= $__helpers::e($name) ?>');
 
-        // 获取真实的容器实例
-        $container = $this->getContainer();
+        $config = Config::create([
+            'application' => [
+                'name' => 'hello-test',
+                'base_path' => $this->tmpDir,
+                'logging' => [
+                    'path' => $this->tmpDir . '/logs',
+                ],
+                'web' => [
+                    'view' => [
+                        'engine' => 'php',
+                        'path' => $this->tmpDir . '/views',
+                    ],
+                ],
+            ],
+        ]);
+        $classLoader = require __DIR__ . '/../../vendor/autoload.php';
+        $builder = new ContainerBuilder($classLoader, $config);
+        $builder->componentScan(['App\\controller']);
+        $builder->addConfiguration(new LoggerConfiguration());
+        $builder->addConfiguration(new WebConfiguration());
+        $this->container = $builder->build();
+        $config->replacePlaceholder();
+    }
 
-        // 使用 mock 服务隔离测试
-        $this->userService = $this->createMock(UserService::class);
-        $this->validator = $this->createMock(ValidatorService::class);
+    protected function tearDown(): void
+    {
+        unlink($this->tmpDir . '/views/hello.php');
+        @rmdir($this->tmpDir . '/views');
+        @rmdir($this->tmpDir . '/logs');
+        @rmdir($this->tmpDir);
+    }
 
-        $this->controller = new UserController(
-            $this->userService,
-            $this->validator
+    public function testControllerIsViewAware(): void
+    {
+        $controller = $this->container->get(HelloController::class);
+
+        $this->assertInstanceOf(HelloController::class, $controller);
+    }
+
+    public function testHelloControllerRendersTemplate(): void
+    {
+        $response = $this->container->get(RequestHandlerInterface::class)->handle(
+            (new ServerRequestFactory())->createServerRequest('GET', '/hello')
         );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('Hello, World', (string) $response->getBody());
     }
+}
+```
 
-    /**
-     * 测试：列出用户成功
-     */
-    public function testIndexReturnsUserList(): void
+对应的控制器（`src/controller/HelloController.php`）：
+
+```php
+<?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use kuiper\web\view\ViewAwareInterface;
+use Psr\Http\Message\ResponseInterface;
+
+#[Controller]
+class HelloController extends AbstractController implements ViewAwareInterface
+{
+    use ControllerTrait;
+
+    #[GetMapping('/hello')]
+    public function index(): ResponseInterface
     {
-        // 准备测试数据
-        $expectedUsers = [
-            ['id' => 1, 'name' => 'Alice', 'email' => 'alice@example.com'],
-            ['id' => 2, 'name' => 'Bob', 'email' => 'bob@example.com'],
-        ];
-
-        // 设置 mock 期望
-        $this->userService->expects($this->once())
-            ->method('paginate')
-            ->with(1, 10, '')
-            ->willReturn([
-                'items' => $expectedUsers,
-                'total' => 2,
-            ]);
-
-        // 执行测试
-        $request = RequestFactory::get('/api/users');
-        $response = $this->controller->index($request);
-
-        // 断言结果
-        $this->assertEquals($expectedUsers, $response['data']);
-        $this->assertEquals(2, $response['meta']['total']);
-    }
-
-    /**
-     * 测试：显示存在的用户
-     */
-    public function testShowReturnsUserWhenExists(): void
-    {
-        $expectedUser = [
-            'id' => 1,
-            'name' => 'Alice',
-            'email' => 'alice@example.com',
-        ];
-
-        $this->userService->expects($this->once())
-            ->method('find')
-            ->with(1)
-            ->willReturn($expectedUser);
-
-        $response = $this->controller->show(1);
-
-        $this->assertEquals($expectedUser, $response);
-    }
-
-    /**
-     * 测试：显示不存在的用户返回 404
-     */
-    public function testShowReturns404WhenUserNotExists(): void
-    {
-        $this->userService->expects($this->once())
-            ->method('find')
-            ->with(999)
-            ->willReturn(null);
-
-        $response = $this->controller->show(999);
-
-        $this->assertEquals(['error' => 'User not found'], $response[0]);
-        $this->assertEquals(404, $response[1]);
-    }
-
-    /**
-     * 测试：创建用户成功
-     */
-    public function testCreateReturnsUserWhenValid(): void
-    {
-        $userData = [
-            'name' => 'Charlie',
-            'email' => 'charlie@example.com',
-            'password' => 'password123',
-        ];
-
-        $createdUser = [
-            'id' => 3,
-            'name' => 'Charlie',
-            'email' => 'charlie@example.com',
-        ];
-
-        $this->validator->expects($this->once())
-            ->method('validate')
-            ->with($userData, $this->anything())
-            ->willReturn([]);
-
-        $this->userService->expects($this->once())
-            ->method('create')
-            ->with($userData)
-            ->willReturn($createdUser);
-
-        $request = RequestFactory::post('/api/users', $userData);
-        $response = $this->controller->create($request);
-
-        $this->assertEquals($createdUser, $response);
-        $this->assertEquals(201, $response[1] ?? 200);
-    }
-
-    /**
-     * 测试：创建用户时验证失败返回 422
-     */
-    public function testCreateReturns422WhenValidationFails(): void
-    {
-        $invalidData = [
-            'email' => 'invalid-email',
-        ];
-
-        $errors = [
-            'name' => 'Name is required',
-            'password' => 'Password is required',
-        ];
-
-        $this->validator->expects($this->once())
-            ->method('validate')
-            ->willReturn($errors);
-
-        // create 方法不应该被调用
-        $this->userService->expects($this->never())
-            ->method('create');
-
-        $request = RequestFactory::post('/api/users', $invalidData);
-        $response = $this->controller->create($request);
-
-        $this->assertEquals(['errors' => $errors], $response[0]);
-        $this->assertEquals(422, $response[1]);
-    }
-
-    /**
-     * 测试：更新用户成功
-     */
-    public function testUpdateReturnsUserWhenValid(): void
-    {
-        $existingUser = [
-            'id' => 1,
-            'name' => 'Alice',
-            'email' => 'alice@example.com',
-        ];
-
-        $updateData = ['name' => 'Alice Updated'];
-
-        $updatedUser = [
-            'id' => 1,
-            'name' => 'Alice Updated',
-            'email' => 'alice@example.com',
-        ];
-
-        $this->userService->expects($this->once())
-            ->method('find')
-            ->with(1)
-            ->willReturn($existingUser);
-
-        $this->validator->expects($this->once())
-            ->method('validate')
-            ->willReturn([]);
-
-        $this->userService->expects($this->once())
-            ->method('update')
-            ->with($existingUser, $updateData)
-            ->willReturn($updatedUser);
-
-        $request = RequestFactory::put('/api/users/1', $updateData);
-        $response = $this->controller->update(1, $request);
-
-        $this->assertEquals($updatedUser, $response);
-    }
-
-    /**
-     * 测试：删除用户成功
-     */
-    public function testDeleteReturnsTrueWhenUserExists(): void
-    {
-        $this->userService->expects($this->once())
-            ->method('delete')
-            ->with(1)
-            ->willReturn(true);
-
-        $response = $this->controller->delete(1);
-
-        $this->assertEquals(['deleted' => true], $response);
-    }
-
-    /**
-     * 测试：删除不存在的用户返回 404
-     */
-    public function testDeleteReturns404WhenUserNotExists(): void
-    {
-        $this->userService->expects($this->once())
-            ->method('delete')
-            ->with(999)
-            ->willReturn(false);
-
-        $response = $this->controller->delete(999);
-
-        $this->assertEquals(['error' => 'User not found'], $response[0]);
-        $this->assertEquals(404, $response[1]);
+        return $this->render('hello.php', ['name' => 'World']);
     }
 }
 ```
@@ -832,30 +782,53 @@ class UserControllerCompleteTest extends TestCase
 
 ```php
 <?php
+declare(strict_types=1);
+
+use App\service\UserService;
+use PHPUnit\Framework\TestCase;
+
 // ✅ 好的做法：每个测试独立
-public function testCreateUser(): void
+final class CreateUserTest extends TestCase
 {
-    $this->userService = $this->createMock(UserService::class);
-    // 设置特定的测试条件
+    public function testCreateUser(): void
+    {
+        $userService = $this->createMock(UserService::class);
+        // 设置特定的测试条件
+    }
 }
 
-public function testUpdateUser(): void
+final class UpdateUserTest extends TestCase
 {
-    $this->userService = $this->createMock(UserService::class);
-    // 设置不同的测试条件
+    public function testUpdateUser(): void
+    {
+        $userService = $this->createMock(UserService::class);
+        // 设置不同的测试条件
+    }
 }
 
 // ❌ 不好的做法：测试相互依赖
-private ?User $testUser = null;
-
-public function test1(): void
+final class OrderTest extends TestCase
 {
-    $this->testUser = $this->createUser();
-}
+    private ?array $testUser = null;
 
-public function test2(): void
-{
-    $this->updateUser($this->testUser);  // 依赖 test1
+    public function test1(): void
+    {
+        $this->testUser = $this->createUser();
+    }
+
+    public function test2(): void
+    {
+        $this->updateUser($this->testUser);  // 依赖 test1
+    }
+
+    private function createUser(): array
+    {
+        return [];
+    }
+
+    private function updateUser(?array $user): void
+    {
+    }
 }
 ```
 
@@ -863,26 +836,38 @@ public function test2(): void
 
 ```php
 <?php
-// ✅ 好的做法：描述性名称
-public function testIndexReturnsEmptyArrayWhenNoUsers(): void
+declare(strict_types=1);
+
+namespace tests\web\controller;
+
+use PHPUnit\Framework\TestCase;
+
+final class UserListTest extends TestCase
 {
-    // ...
+    // ✅ 好的做法：描述性名称
+    public function testIndexReturnsEmptyArrayWhenNoUsers(): void
+    {
+        // ...
+    }
+
+    public function testShowReturns404WhenUserNotExists(): void
+    {
+        // ...
+    }
 }
 
-public function testShowReturns404WhenUserNotExists(): void
+final class BadlyNamedTest extends TestCase
 {
-    // ...
-}
+    // ❌ 不好的做法：模糊的名称
+    public function test1(): void
+    {
+        // ...
+    }
 
-// ❌ 不好的做法：模糊的名称
-public function test1(): void
-{
-    // ...
-}
-
-public function test2(): void
-{
-    // ...
+    public function test2(): void
+    {
+        // ...
+    }
 }
 ```
 
@@ -890,27 +875,51 @@ public function test2(): void
 
 ```php
 <?php
-// ✅ 好的做法：Arrange-Act-Assert
-public function testCreateUser(): void
+declare(strict_types=1);
+
+namespace tests\web\controller;
+
+use App\controller\UserController;
+use App\service\UserService;
+use PHPUnit\Framework\TestCase;
+use Slim\Psr7\Factory\ServerRequestFactory;
+use Slim\Psr7\Response;
+
+final class ShowUserControllerTest extends TestCase
 {
-    // Arrange（准备）
-    $userData = ['name' => 'Test', 'email' => 'test@example.com'];
-    $this->userService->method('create')->willReturn($expectedUser);
+    // ✅ 好的做法：Arrange-Act-Assert
+    public function testShowReturnsUser(): void
+    {
+        // Arrange（准备）
+        $userService = $this->createMock(UserService::class);
+        $userService->method('find')
+            ->with(1)
+            ->willReturn(['id' => 1, 'name' => 'Alice']);
 
-    // Act（执行）
-    $response = $this->controller->create($userData);
+        $controller = (new UserController($userService))
+            ->withRequest((new ServerRequestFactory())->createServerRequest('GET', '/users/1'))
+            ->withResponse(new Response());
 
-    // Assert（断言）
-    $this->assertEquals($expectedUser, $response);
-}
+        // Act（执行）
+        $response = $controller->show(1);
 
-// ❌ 不好的做法：混合 AAA
-public function testCreateUser(): void
-{
-    $userData = ['name' => 'Test'];
-    $response = $this->controller->create($userData);
-    $expectedUser = ['id' => 1, 'name' => 'Test'];  // 在执行后准备
-    $this->assertEquals($expectedUser, $response);
+        // Assert（断言）
+        $this->assertStringContainsString('Alice', (string) $response->getBody());
+    }
+
+    // ❌ 不好的做法：混合 AAA
+    public function testShowUserMixedAAA(): void
+    {
+        $userService = $this->createMock(UserService::class);
+        $controller = (new UserController($userService))
+            ->withRequest((new ServerRequestFactory())->createServerRequest('GET', '/users/1'))
+            ->withResponse(new Response());
+
+        $response = $controller->show(1);
+        $expected = '{"success":true,"data":{"id":1,"name":"Test"}}';  // 在执行后才准备期望值
+
+        $this->assertSame($expected, (string) $response->getBody());
+    }
 }
 ```
 
@@ -918,37 +927,49 @@ public function testCreateUser(): void
 
 ```php
 <?php
-/**
+declare(strict_types=1);
+
+namespace tests\web\handler;
+
+use App\exception\ValidationException;
+use App\handler\ApiErrorHandler;
+use PHPUnit\Framework\TestCase;
+use Slim\Psr7\Factory\ServerRequestFactory;
+use Slim\Psr7\ResponseFactory;
+
+final class ApiErrorHandlerValidationTest extends TestCase
+{
+    /**
      * @dataProvider userValidationProvider
      */
-public function testCreateValidatesUserData(array $data, array $expectedErrors): void
-{
-    $this->validator->method('validate')
-        ->willReturn($expectedErrors);
+    public function testApiErrorHandlerReturns422ForInvalidData(array $errors): void
+    {
+        $handler = new ApiErrorHandler(new ResponseFactory());
+        $request = (new ServerRequestFactory())->createServerRequest('POST', '/api/users');
 
-    $request = RequestFactory::post('/api/users', $data);
-    $response = $this->controller->create($request);
+        $response = $handler($request, new ValidationException($errors), false, true, true);
 
-    $this->assertEquals(['errors' => $expectedErrors], $response[0]);
-    $this->assertEquals(422, $response[1]);
-}
+        $this->assertSame(422, $response->getStatusCode());
+        $body = (string) $response->getBody();
+        foreach ($errors as $message) {
+            $this->assertStringContainsString($message, $body);
+        }
+    }
 
-public static function userValidationProvider(): array
-{
-    return [
-        '缺少 name' => [
-            ['email' => 'test@example.com'],  // 输入数据
-            ['name' => 'Name is required'],  // 期望错误
-        ],
-        '无效邮箱' => [
-            ['name' => 'Test', 'email' => 'invalid'],
-            ['email' => 'Email is invalid'],
-        ],
-        '缺少密码' => [
-            ['name' => 'Test', 'email' => 'test@example.com'],
-            ['password' => 'Password is required'],
-        ],
-    ];
+    public static function userValidationProvider(): array
+    {
+        return [
+            '缺少 name' => [
+                ['name' => 'Name is required'],  // 期望错误
+            ],
+            '无效邮箱' => [
+                ['email' => 'Email is invalid'],
+            ],
+            '缺少密码' => [
+                ['password' => 'Password is required'],
+            ],
+        ];
+    }
 }
 ```
 
@@ -956,30 +977,37 @@ public static function userValidationProvider(): array
 
 ### 运行所有 Web 测试
 
+本仓库的 Web 测试在 `web/tests/` 与 `tests/integration/web/` 两个目录（没有 `tests/web/` 目录）：
+
 ```bash
-# 运行 tests/web/ 目录下的所有测试
-./vendor/bin/phpunit tests/web/
+# 运行 web/tests/ 目录下的所有测试
+./vendor/bin/phpunit web/tests
+
+# 运行集成测试套件
+./vendor/bin/phpunit --testsuite integration
 ```
 
 ### 运行单个测试文件
 
 ```bash
 # 运行特定测试文件
-./vendor/bin/phpunit tests/web/controller/UserControllerTest.php
+./vendor/bin/phpunit web/tests/AttributeProcessorTest.php
+./vendor/bin/phpunit tests/integration/web/ViewAwareControllerTest.php
 ```
 
 ### 运行单个测试方法
 
 ```bash
 # 运行特定测试方法
-./vendor/bin/phpunit --filter testShowReturnsUserWhenExists tests/web/controller/UserControllerTest.php
+./vendor/bin/phpunit --filter testControllerRendersTemplateThroughWebHandler \
+    tests/integration/web/ViewAwareControllerTest.php
 ```
 
 ### 生成测试覆盖率报告
 
 ```bash
 # 生成 HTML 覆盖率报告
-./vendor/bin/phpunit --coverage-html coverage tests/web/
+./vendor/bin/phpunit --coverage-html coverage web/tests
 ```
 
 ## 下一步

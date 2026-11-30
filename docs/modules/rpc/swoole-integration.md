@@ -144,7 +144,7 @@ SERVER_MODE=swoole SWOOLE_WORKER_NUM=4 SWOOLE_PORT=8080 php public/index.php
 | `SWOOLE_WORKER_NUM` | `4` | worker 进程数 |
 | `SWOOLE_ENABLE_COROUTINE` | `false` | 请求回调是否运行在协程中 |
 | `SWOOLE_MAX_REQUEST` | `0` | 单 worker 请求上限，`0` 不限制 |
-| `SWOOLE_LOG_LEVEL` | `1` | Swoole 日志等级 |
+| `SWOOLE_LOG_LEVEL` | `4` | Swoole 日志等级 |
 
 `SERVER_MODE` 可选值：
 

@@ -21,17 +21,23 @@ Kuiper 框架全面采用 PHP 8 的属性（Attributes）系统进行声明式�
 | **类型安全** | ❌ 字符串，无类型检查 | ✅ 原生 PHP 对象，类型安全 |
 | **IDE 支持** | ⚠️ 需要插件支持 | ✅ 原生支持，自动补全和跳转 |
 | **性能** | ⚠️ 需要解析字符串 | ✅ 直接访问，更快 |
-| **可继承** | ❌ 不支持 | ✅ 支持属性继承 |
-| **可重复** | ❌ 手动处理重复 | ✅ 原生支持重复标记 |
+| **随类继承** | ❌ 不支持 | ❌ 不支持（属性只作用于标注它的类本身） |
+| **可重复** | ❌ 手动处理重复 | ✅ 原生支持重复标记（`IS_REPEATABLE`） |
 | **语法高亮** | ❌ 无语法高亮 | ✅ 完整的语法高亮 |
 
 ::: details DocBlock 注解示例（旧方式）
 ```php
-/**
- * @Route("/users", methods={"GET"})
- * @Cache(ttl=3600)
- */
-public function index() {}
+<?php
+declare(strict_types=1);
+
+class LegacyController
+{
+    /**
+     * @Route("/users", methods={"GET"})
+     * @Cache(ttl=3600)
+     */
+    public function index() {}
+}
 ```
 这种方式存在以下问题：
 - 字符串拼写错误无法被检测
@@ -41,12 +47,18 @@ public function index() {}
 
 ::: details PHP 8 属性示例（新方式）
 ```php
-#[GetMapping("/users")]
-#[Cache(ttl: 3600)]
-public function index() {}
+<?php
+declare(strict_types=1);
+
+class PostController
+{
+    #[GetMapping("/users")]
+    #[Cache(ttl: 3600)]
+    public function index() {}
+}
 ```
 这种方式的优势：
-- 类型安全，编译时检查
+- 类型安全，反射读取时即检查
 - IDE 原生支持
 - 无需额外解析库
 :::
@@ -56,31 +68,47 @@ public function index() {}
 **1. 类型安全**
 
 ```php
+<?php
+declare(strict_types=1);
+
 use kuiper\di\attribute\Component;
-#[Component]  // ✅ 编译时检查
+
+#[Component]  // ✅ 属性类已导入，反射读取时正常实例化
 class UserService {}
 
 // 错误示例
-#[Compnent]  // ❌ 类名拼写错误，立即报错
-class UserService {}
+#[Compnent]  // ❌ 属性类不存在，框架反射读取该属性时报错
+class UserOrderService {}
 ```
 
 **2. IDE 支持**
 
 ```php
-#[GetMapping(
-    path: "/users",  // IDE 自动提示参数名
-    name: "user_list"  // IDE 显示参数类型
-)]
+<?php
+declare(strict_types=1);
+
+use kuiper\web\attribute\GetMapping;
+
+class UserController
+{
+    #[GetMapping(
+        mapping: "/users",  // IDE 自动提示参数名（真实参数名是 mapping）
+        name: "user_list"   // IDE 显示参数类型
+    )]
+    public function index(): void {}
+}
 ```
 
 **3. 性能优势**
 
-属性在编译时就被解析为 PHP 对象，运行时无需额外的字符串解析，性能更优。
+属性由 PHP 引擎原生解析，实例化时直接构造对象，无需像 DocBlock 那样在运行时解析注释字符串，性能更优。
 
 **4. 可读性**
 
 ```php
+<?php
+declare(strict_types=1);
+
 // 属性方式：一目了然
 #[Controller]
 #[GetMapping("/users")]
@@ -91,7 +119,7 @@ class UserController {}
  * @Controller
  * @Route("/users")
  */
-class UserController {}
+class UserOrderController {}
 ```
 
 ## 框架提供的属性类型
@@ -152,6 +180,9 @@ class UserOrderCache
 
 ```php
 <?php
+declare(strict_types=1);
+
+use kuiper\di\attribute\Configuration;
 
 #[Configuration]
 class AppConfiguration
@@ -169,14 +200,19 @@ class AppConfiguration
 
 ```php
 <?php
+declare(strict_types=1);
+
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
+use PDO;
 
 #[Configuration]
 class DatabaseConfiguration
 {
     #[Bean]
-    public function connection(): Connection
+    public function connection(): PDO
     {
-        return new Connection('mysql://localhost');
+        return new PDO('mysql:host=localhost');
     }
 }
 ```
@@ -205,84 +241,194 @@ class UserController
 
 #### 路由属性
 
-定义 HTTP 路由，将 URL 映射到控制器方法。
+定义 HTTP 路由，将 URL 映射到控制器方法。路由属性也可标注在类上，作为该控制器所有路由的 URL 前缀。
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\DeleteMapping;
 use kuiper\web\attribute\GetMapping;
+use kuiper\web\attribute\PatchMapping;
 use kuiper\web\attribute\PostMapping;
 use kuiper\web\attribute\PutMapping;
-use kuiper\web\attribute\DeleteMapping;
-use kuiper\web\attribute\PatchMapping;
 use kuiper\web\attribute\RequestMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
 
 #[Controller]
-class UserController
+class UserController extends AbstractController
 {
+    use ControllerTrait;
+
     #[GetMapping("/users")]
-    public function index(): array {}
+    public function index(): ResponseInterface
+    {
+        return $this->json(['users' => []]);
+    }
 
     #[PostMapping("/users")]
-    public function create(): array {}
+    public function create(): ResponseInterface
+    {
+        return $this->json(['created' => true]);
+    }
 
     #[PutMapping("/users/{id}")]
-    public function update(int $id): array {}
+    public function update(string $id): ResponseInterface
+    {
+        return $this->json(['updated' => $id]);
+    }
 
     #[DeleteMapping("/users/{id}")]
-    public function delete(int $id): void {}
+    public function delete(string $id): void
+    {
+        // 返回 null（或声明 : void）时，框架返回控制器自带的响应对象
+    }
 
     #[PatchMapping("/users/{id}")]
-    public function patch(int $id): array {}
+    public function patch(string $id): ResponseInterface
+    {
+        return $this->json(['patched' => $id]);
+    }
 
     #[RequestMapping(
-        path: "/users/{id}",
-        methods: ["GET", "POST"]
+        mapping: "/users/{id}",
+        method: ["GET", "POST"]  // 仅 RequestMapping 支持 method 参数
     )]
-    public function mixed(int $id): array {}
+    public function mixed(string $id): ResponseInterface
+    {
+        return $this->json(['id' => $id]);
+    }
 }
 ```
 
-**参数**：
-- `path` (string|array): URL 路径，支持路径参数
-- `name` (string, optional): 路由名称
-- `methods` (array, only for RequestMapping): HTTP 方法列表
+**参数**（真实构造签名，见 `web/src/attribute/`）：
+
+| 属性 | 签名 |
+|------|------|
+| `RequestMapping` | `__construct(string\|array $mapping, string $name = '', array $method = [])` |
+| `GetMapping` / `PostMapping` / `PutMapping` / `PatchMapping` / `DeleteMapping` / `OptionsMapping` | `__construct(string\|array $mapping, string $name = '')` |
+
+- `mapping`：URL 路径，字符串或字符串数组（多条路径），支持 `{param}` 路径参数
+- `name`：路由名称，供 `urlFor()` 生成 URL 使用；多条路径时不能设置名称
+- `method`：HTTP 方法列表，仅 `RequestMapping` 有此参数
 
 #### 中间件属性
 
-为路由或控制器添加中间件。
+中间件属性可标注在方法或类上，为路由添加 PSR-15 中间件。
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\Controller;
 use kuiper\web\attribute\CsrfToken;
+use kuiper\web\attribute\DeleteMapping;
+use kuiper\web\attribute\GetMapping;
 use kuiper\web\attribute\LoginOnly;
+use kuiper\web\attribute\PostMapping;
 use kuiper\web\attribute\PreAuthorize;
 use kuiper\web\attribute\RateLimit;
-use kuiper\web\attribute\ErrorHandler;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
 
 #[Controller]
-class PaymentController
+class PaymentController extends AbstractController
 {
-    #[CsrfToken]
+    use ControllerTrait;
+
+    #[CsrfToken(repeatOk: false)]  // repeatOk 是必填参数
     #[PostMapping("/payment")]
-    public function payment(): array {}
+    public function payment(): ResponseInterface
+    {
+        return $this->json($this->getRequest()->getParsedBody());
+    }
 
     #[LoginOnly]
     #[GetMapping("/dashboard")]
-    public function dashboard(): array {}
+    public function dashboard(): ResponseInterface
+    {
+        return $this->json(['ok' => true]);
+    }
 
-    #[PreAuthorize("has_role('admin')")]
+    #[PreAuthorize(requiredAuthorities: ['ADMIN'])]
     #[DeleteMapping("/users/{id}")]
-    public function delete(int $id): void {}
+    public function delete(string $id): void
+    {
+        // ...
+    }
 
-    #[RateLimit(requests: 100, window: 60)]
+    // 限流阈值来自 application.web.rate_limit 配置（window/limit），
+    // 属性本身只接受优先级参数
+    #[RateLimit(priority: 512)]
     #[GetMapping("/api/data")]
-    public function data(): array {}
-
-    #[ErrorHandler(exception: "ValidationException", handler: "handleValidationError")]
-    #[PostMapping("/validate")]
-    public function validate(): array {}
+    public function data(): ResponseInterface
+    {
+        return $this->json([]);
+    }
 }
 ```
+
+**真实签名**：
+
+| 属性 | 签名 |
+|------|------|
+| `CsrfToken` | `__construct(bool $repeatOk)`（必填） |
+| `LoginOnly` | `__construct(int $priority = 101)` |
+| `RateLimit` | `__construct(int $priority = 512)` |
+| `PreAuthorize` | `__construct(array $requiredAuthorities, array $anyAuthorities = [])` |
+| `ErrorHandler` | `__construct(string\|array $exceptions)`（仅 `TARGET_CLASS`、不可重复） |
+
+::: warning 错误处理器不是方法级属性
+`#[ErrorHandler]` 只能标注在**类**上，且同一类只能出现一次，框架没有 `on<异常名>()` 方法分发约定。
+正确用法是写一个可调用类（`__invoke()` 签名与 `Slim\Interfaces\ErrorHandlerInterface` 一致）：
+
+```php
+<?php
+declare(strict_types=1);
+
+namespace App\handler;
+
+use App\exception\ValidationException;
+use kuiper\web\attribute\ErrorHandler;
+use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Throwable;
+
+#[ErrorHandler([ValidationException::class])]
+final class ValidationFailedHandler
+{
+    public function __construct(private readonly ResponseFactoryInterface $responseFactory)
+    {
+    }
+
+    public function __invoke(
+        ServerRequestInterface $request,
+        Throwable $exception,
+        bool $displayErrorDetails,
+        bool $logErrors,
+        bool $logErrorDetails
+    ): ResponseInterface {
+        $response = $this->responseFactory->createResponse(422)
+            ->withHeader('Content-Type', 'application/json');
+        $response->getBody()->write((string) json_encode([
+            'error' => 'validation',
+            'message' => $exception->getMessage(),
+        ]));
+
+        return $response;
+    }
+}
+```
+:::
 
 ## 如何使用属性
 
@@ -318,6 +464,8 @@ namespace App\attributes;
 
 use App\service\EmailService;
 use App\service\SmtpEmailService;
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
 
 #[Configuration]
 class EmailConfiguration
@@ -343,48 +491,54 @@ declare(strict_types=1);
 
 namespace App\controller;
 
+use App\service\UserService;
 use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\DeleteMapping;
 use kuiper\web\attribute\GetMapping;
 use kuiper\web\attribute\PostMapping;
 use kuiper\web\attribute\PutMapping;
-use kuiper\web\attribute\DeleteMapping;
-use App\service\UserService;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
 
 #[Controller]
-class UserController
+class UserController extends AbstractController
 {
+    use ControllerTrait;
+
     public function __construct(
         private UserService $userService
     ) {}
 
     #[GetMapping("/users")]
-    public function index(): array
+    public function index(): ResponseInterface
     {
-        return $this->userService->getAll();
+        return $this->json($this->userService->getAll());
     }
 
     #[GetMapping("/users/{id}")]
-    public function show(int $id): array
+    public function show(string $id): ResponseInterface
     {
-        return $this->userService->find($id);
+        return $this->json($this->userService->find((int) $id));
     }
 
     #[PostMapping("/users")]
-    public function store(): array
+    public function store(): ResponseInterface
     {
-        return $this->userService->create(request()->all());
+        // 框架没有 request() 全局助手，取请求用 $this->getRequest()
+        return $this->json($this->userService->create($this->getRequest()->getParsedBody()));
     }
 
     #[PutMapping("/users/{id}")]
-    public function update(int $id): array
+    public function update(string $id): ResponseInterface
     {
-        return $this->userService->update($id, request()->all());
+        return $this->json($this->userService->update((int) $id, $this->getRequest()->getParsedBody()));
     }
 
     #[DeleteMapping("/users/{id}")]
-    public function destroy(int $id): void
+    public function destroy(string $id): void
     {
-        $this->userService->delete($id);
+        $this->userService->delete((int) $id);
     }
 }
 ```
@@ -393,24 +547,42 @@ class UserController
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\CsrfToken;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\attribute\LoginOnly;
+use kuiper\web\attribute\PostMapping;
+use kuiper\web\attribute\PreAuthorize;
+use kuiper\web\attribute\RateLimit;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
+
+// 中间件属性可同时标注在类和方法上；类上的中间件对该控制器所有路由生效
 #[Controller]
-#[RateLimit(requests: 100, window: 60)]
-class ApiController
+#[RateLimit(priority: 512)]
+class ApiController extends AbstractController
 {
+    use ControllerTrait;
+
     #[LoginOnly]
-    #[CsrfToken(except: ["api"])]
+    #[CsrfToken(repeatOk: false)]
     #[GetMapping("/api/users")]
-    public function users(): array
+    public function users(): ResponseInterface
     {
-        // ...
+        return $this->json([]);
     }
 
-    #[PreAuthorize("has_role('admin')")]
-    #[RateLimit(requests: 10, window: 60)]
+    #[PreAuthorize(requiredAuthorities: ['ADMIN'])]
+    #[RateLimit(priority: 100)]  // 数值越小越先执行，会覆盖类上的 RateLimit
     #[PostMapping("/api/admin/users")]
-    public function createUser(): array
+    public function createUser(): ResponseInterface
     {
-        // ...
+        return $this->json([]);
     }
 }
 ```
@@ -461,19 +633,35 @@ class Log
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\controller;
+
 use App\attribute\Cache;
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
 
 #[Controller]
-class ProductController
+class ProductController extends AbstractController
 {
+    use ControllerTrait;
+
     #[Cache(ttl: 600, key: "products")]
     #[GetMapping("/products")]
-    public function index(): array
+    public function index(): ResponseInterface
     {
-        // ...
+        return $this->json([]);
     }
 }
 ```
+
+::: tip 自定义属性需要自己的处理器
+框架只会处理它认识的属性。自定义的 `#[Cache]` 不会自动生效，
+需要在配置类或组件中通过反射读取属性并实现相应逻辑。
+:::
 
 ## 属性与反射的关系
 
@@ -483,6 +671,10 @@ class ProductController
 
 ```php
 <?php
+declare(strict_types=1);
+
+use kuiper\web\attribute\Controller;
+
 $reflectionClass = new ReflectionClass(UserController::class);
 
 // 获取所有属性
@@ -502,50 +694,79 @@ foreach ($controllerAttrs as $attr) {
 
 ```php
 <?php
+declare(strict_types=1);
+
+use kuiper\web\attribute\GetMapping;
+
+$reflectionClass = new ReflectionClass(UserController::class);
 $reflectionMethod = $reflectionClass->getMethod('index');
 
 // 获取方法的 GetMapping 属性
-$mappingAttrs = $reflectionMethod->getAttributes(GetMapping::class);
+$mappingAttrs = $reflectionMethod->getAttributes(GetMapping::class, ReflectionAttribute::IS_INSTANCEOF);
 
 foreach ($mappingAttrs as $attr) {
+    /** @var GetMapping $mapping */
     $mapping = $attr->newInstance();
-    echo $mapping->path;  // 输出路由路径
+    // GetMapping 的成员是私有的，通过 getter 读取
+    echo $mapping->getMapping()[0];  // 输出路由路径
 }
 ```
 
 ## 高级内容
 
-### 属性继承
+### 属性不随类继承
 
-属性可以被子类继承。
+**类级属性只作用于标注它的类本身，不会被子类继承。** PHP 的 `ReflectionClass::getAttributes()`
+只返回当前类声明的属性，框架的组件扫描与路由处理也只查看标注类自身：
 
 ```php
 <?php
-#[Cache(ttl: 3600)]
-class BaseController
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\RequestMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+
+// ❌ 错误期待：父类上的 #[RequestMapping('/base')] 前缀会应用到子类
+#[RequestMapping("/base")]
+class BaseController extends AbstractController
 {
-    // ...
+    use ControllerTrait;
 }
 
+// BaseController 的路由前缀不会出现在子类上；
+// 子控制器需要自己的前缀/中间件/组件属性，必须在子类上各自标注
 #[Controller]
+#[RequestMapping("/users")]
 class UserController extends BaseController
 {
-    // UserController 继承了 BaseController 的 Cache 属性
 }
 ```
 
-::: tip 继承行为
-默认情况下，属性会被继承。如果不希望属性被继承，可以在定义时使用 `Attribute::TARGET_CLASS` 而不设置继承标志。
+::: tip 区分两种情况
+- **类级属性**（`#[RequestMapping]` 前缀、`#[Controller]`、`#[ErrorHandler]`、类上的中间件属性等）：
+  不继承，子控制器需各自标注；
+- **方法级属性**：跟随方法本身。子类继承到的公有方法仍带着父类里声明的
+  `#[GetMapping]` 等方法属性，控制器扫描遍历子类全部方法时同样会注册这些路由。
 :::
 
 ### 属性重复
 
-某些属性可以多次使用。
+声明为 `IS_REPEATABLE` 的属性可以在同一目标上多次使用。
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use Attribute;
+
 #[Attribute(Attribute::TARGET_METHOD | Attribute::IS_REPEATABLE)]
-class Log
+final class Log
 {
     public function __construct(
         public readonly string $level,
@@ -553,27 +774,37 @@ class Log
     ) {}
 }
 
-#[Log(level: "info", message: "Request received")]
-#[Log(level: "debug", message: "Request details")]
-public function index(): array
+class ReportController
 {
-    // ...
+    #[Log(level: "info", message: "Request received")]
+    #[Log(level: "debug", message: "Request details")]
+    public function index(): void
+    {
+        // ...
+    }
 }
 ```
 
 ### 属性参数
 
-属性可以接受各种类型的参数。
+属性参数可以是标量、数组、类常量，PHP 8.1 起也允许 `new` 表达式。
 
 ```php
 <?php
-#[Cache(
-    ttl: 600,          // 整数
-    key: "products",   // 字符串
-    tags: ["api", "v1"], // 数组
-    enabled: true      // 布尔值
-)]
-public function index(): array {}
+declare(strict_types=1);
+
+namespace App\controller;
+
+use App\attribute\Cache;
+
+class ProductController
+{
+    #[Cache(
+        ttl: 600,            // 整数
+        key: "products",     // 字符串
+    )]
+    public function index(): void {}
+}
 ```
 
 ## 完整示例
@@ -586,41 +817,47 @@ declare(strict_types=1);
 
 namespace App\controller;
 
-use kuiper\web\attribute\Controller;
-use kuiper\web\attribute\GetMapping;
-use kuiper\web\attribute\PostMapping;
-use kuiper\web\attribute\LoginOnly;
-use kuiper\web\attribute\RateLimit;
 use App\attribute\Cache;
 use App\service\UserService;
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\attribute\LoginOnly;
+use kuiper\web\attribute\PostMapping;
+use kuiper\web\attribute\RateLimit;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
 
 #[Controller]
-#[RateLimit(requests: 100, window: 60)]
-class UserController
+#[RateLimit(priority: 512)]
+class UserController extends AbstractController
 {
+    use ControllerTrait;
+
     public function __construct(
         private UserService $userService
     ) {}
 
-    #[Cache(ttl: 300, key: "users")]
+    #[Cache(ttl: 300, key: "users")]  // 自定义属性，需要应用自己实现处理器
     #[GetMapping("/users")]
-    public function index(): array
+    public function index(): ResponseInterface
     {
-        return $this->userService->getAll();
+        return $this->json($this->userService->getAll());
     }
 
     #[LoginOnly]
     #[PostMapping("/users")]
-    public function store(): array
+    public function store(): ResponseInterface
     {
-        return $this->userService->create(request()->all());
+        return $this->json($this->userService->create($this->getRequest()->getParsedBody()));
     }
 
-    #[Cache(ttl: 600, key: "user_{id}")]
+    // 路由参数恒为 string，需要整数时自行转换
+    #[Cache(ttl: 600, key: "user_list")]
     #[GetMapping("/users/{id}")]
-    public function show(int $id): array
+    public function show(string $id): ResponseInterface
     {
-        return $this->userService->find($id);
+        return $this->json($this->userService->find((int) $id));
     }
 }
 ```

@@ -207,8 +207,8 @@ export RPC_DEMO_DEMO_DEMOSERVICE__HOST=10.0.0.10
 
 | 取值 | 报文格式 |
 |---|---|
-| `jsonrpc`（默认） | 严格 JSON-RPC 2.0：`params` 按参数名、`result` 为 `[返回值]`、标准错误码 |
-| `tars` | TARS 报文：位置参数、裸 `result`、业务错误码，支持 out 参数 |
+| `tars`（默认） | TARS 报文：位置参数、裸 `result`、业务错误码，支持 out 参数 |
+| `jsonrpc` | 严格 JSON-RPC 2.0：`params` 按参数名、`result` 为 `[返回值]`、标准错误码 |
 
 ## 4. 注入代理
 
@@ -286,12 +286,13 @@ public function delete(string $id): void;               // void → null
 | 异常 | 场景 |
 |------|------|
 | `kuiper\rpc\exception\RpcResponseException` | JSON-RPC 返回 `error`（业务错误码用 `getRpcCode()` 取） |
-| `kuiper\rpc\exception\ConnectionException` | 连接失败 |
+| `kuiper\rpc\exception\ConnectionException` | 连接失败 / 请求超时（Guzzle 的超时映射为连接异常） |
 | `kuiper\rpc\exception\RequestException` | HTTP 请求失败 / 非预期响应 |
-| `kuiper\rpc\exception\TimedOutException` | 超时（具体 transporter 决定） |
 
-业务错误码保留在 `RpcResponseException::getRpcCode()` 中（`getCode()` 是 `\Exception` 的原生 code，
-默认是 0，不是业务码）。
+> 代码库中不存在会被抛出的 `TimedOutException`；超时统一表现为 `ConnectionException`。
+
+业务错误码：从报文解码出来的响应同时把业务码写入 `\Exception::getCode()`，因此解码路径下
+`getCode() === getRpcCode()`；只有手动构造 `RpcResponseException` 时 `getCode()` 默认才是 0。
 
 ## 8. 自定义 Transporter / Codec
 
@@ -323,13 +324,25 @@ $service = new ($proxy->getClassName())($executorFactory);
 
 ## 9. 中间件
 
-`RpcExecutorFactory` 构造参数支持中间件数组，但 `RpcClientConfiguration` 生成的代理默认使用空数组。
+客户端中间件通过配置 `middlewares` 挂载（类名列表，数组第一个最外层），
+`RpcClientConfiguration::resolveMiddlewares()` 会从容器解析它们。
+启用 `service_discovery.enabled` 时，服务发现中间件会被**自动加在最前面**，
+无需手动注入：
 
-如需重试、熔断、访问日志或服务发现，请手动构造 `RpcExecutorFactory`，或覆盖对应接口的代理定义。详见 [中间件](/modules/rpc/middleware)。
+```php
+// container.php / envOptions 中的客户端配置
+return [
+    'middlewares' => [
+        kuiper\rpc\client\middleware\AccessLog::class,
+        kuiper\resilience\middleware\CircuitBreaker::class,  // 需启用弹性组件配置
+    ],
+    'service_discovery' => ['enabled' => true],
+];
+```
+
+详见 [中间件](/modules/rpc/middleware)。
 
 ## 10. 当前限制
 
-- `RpcClientConfiguration` 只支持 `http` 协议。
-- 默认不加载客户端中间件。
-- 默认不启用服务发现，需要手动注入 `ServiceDiscovery` 中间件。
+- `RpcClientConfiguration` 只支持 `http` 协议（`https` 由 `tls` 配置控制，见 `configuration.md`）。
 - 代理类通过 `eval()` 加载，生产环境建议缓存生成的代理类。

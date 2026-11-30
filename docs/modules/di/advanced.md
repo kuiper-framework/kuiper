@@ -476,7 +476,7 @@ class EnvironmentAwareConfiguration
 ```php
 // config/di.php
 return [
-    CacheInterface::class => match getenv('APP_ENV') {
+    CacheInterface::class => match (getenv('APP_ENV')) {
         'production' => DI\create(RedisCache::class),
         default => DI\create(ArrayCache::class),
     },
@@ -661,7 +661,7 @@ $builder->addDefinitions([
 
 ### 5. 组织配置文件
 
-```php
+```text
 // 按环境和模块组织
 config/
 ├── di/

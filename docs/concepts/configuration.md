@@ -1,11 +1,15 @@
 # 配置系统
 
-Kuiper 框架提供了灵活的配置系统，支持应用级配置、模块配置、环境变量配置和动态配置更新。
+Kuiper 框架提供了灵活的配置系统，支持应用级配置、模块配置和环境变量配置。
 
 ::: tip 配置系统概述
 Kuiper 的配置系统分为两个层面：
-1. **应用配置（config.php）**：定义应用运行时配置（数据库、缓存、日志等）
+1. **应用配置（config.php）**：定义应用运行时配置（数据库、缓存、日志等），**所有配置必须放在 `application` 键下**
 2. **容器配置（container.php）**：定义依赖注入容器行为（组件扫描、配置类）
+
+`application.env`（环境变量 `APP_ENV`，默认 `dev`）与 `application.name`
+（环境变量 `APP_NAME`，默认 `app`）由 `kuiper\runtime\Runtime` 在构建容器前自动注入，无需手写。
+各模块的配置类统一读取 `application.*` 子树，顶层散写的配置不会生效。
 :::
 
 ## 是什么
@@ -67,8 +71,8 @@ Kuiper 的配置系统分为两个层面：
 
 | 环节 | 位置 |
 |---|---|
-| 实现 | `kuiper/runtime/src/AutoConfigurationLoader.php` |
-| 调用 | `kuiper/runtime/src/Runtime.php`（构建容器前） |
+| 实现 | `runtime/src/AutoConfigurationLoader.php`（runtime 包） |
+| 调用 | `runtime/src/Runtime.php`（构建容器前） |
 | 聚合来源 | 根 `composer.json` 的 `extra.kuiper` + `vendor/composer/installed.json` 中每个已安装包的 `extra.kuiper` |
 | 聚合缓存 | 系统临时目录下的 `kuiper-auto-configuration-<hash>.php` |
 
@@ -88,9 +92,9 @@ Kuiper 的配置系统分为两个层面：
 |------|------------|---------------|
 | **用途** | 应用运行时配置 | 容器行为配置 |
 | **内容** | 数据库、缓存、日志等 | 组件扫描、配置类 |
-| **格式** | 返回配置数组 | 返回容器配置数组 |
-| **环境变量** | 支持 env() 替换 | 不支持 |
-| **优先级** | 可被环境变量覆盖 | 固定值 |
+| **格式** | 返回配置数组（根键为 `application`） | 返回容器配置数组 |
+| **环境变量** | 按约定使用 `env()` 读取 | 同为 PHP 文件可调用 `env()`，但通常不用于运行时配置 |
+| **优先级** | 可由自动装配的配置类合并默认值 | 固定值 |
 
 ## 配置类型
 
@@ -101,56 +105,121 @@ Kuiper 的配置系统分为两个层面：
 ```php
 <?php
 // src/config.php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 return [
     'application' => [
-        'name' => env('APP_NAME', 'my-app'),
-        'debug' => env('APP_DEBUG', false),
-        'env' => env('APP_ENV', 'production'),
+        // application.name / application.env 由运行时自动注入，
+        // 分别取 APP_NAME（默认 app）与 APP_ENV（默认 dev）
+        'logging' => [
+            'path' => env('LOGGING_PATH', __DIR__.'/../logs'),
+        ],
     ],
 ];
 ```
 
 **常用应用配置项**：
 
-| 配置项 | 说明 | 默认值 |
-|--------|------|--------|
-| `name` | 应用名称 | `app` |
-| `debug` | 调试模式 | `false` |
-| `env` | 运行环境 | `production` |
+| 配置项 | 说明 | 默认值 | 环境变量 |
+|--------|------|--------|----------|
+| `application.name` | 应用名称 | `app` | `APP_NAME` |
+| `application.env` | 运行环境 | `dev` | `APP_ENV` |
+| `application.base_path` | 项目根目录 | 入口推算的 basePath | — |
+
+::: tip 关于 debug
+`application.debug` 不是框架读取的配置键。错误详情开关请使用
+`application.web.error.display`（环境变量 `WEB_ERROR_DISPLAY`），
+日志级别请配置 `application.logging.loggers.root.level`。
+:::
 
 ### 模块配置
 
-各个功能模块有独立的配置命名空间。
+各个功能模块的配置都挂在 `application` 下的模块键上，默认值由对应的 `*Configuration`
+类合并（`mergeWhenAbsent`），配置文件里只需覆盖需要改动的项。
 
 #### 日志配置
 
+配置键：`application.logging.{path,loggers}`。`loggers` 下每个 logger 支持
+`level`、`log_file`、`error_log_file`、`console`、`processors` 等字段；
+`root` 是根 logger（对应应用名）。
+
 ```php
 <?php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 return [
-    'logging' => [
-        'path' => env('LOGGING_PATH', __DIR__ . '/../logs'),
-        'level' => env('LOGGING_LEVEL', 'info'),
-        'sample_rate' => 1.0,
+    'application' => [
+        'logging' => [
+            'path' => env('LOGGING_PATH', __DIR__.'/../logs'),
+            'loggers' => [
+                'root' => [
+                    'level' => env('LOGGING_LEVEL', 'info'),
+                    'log_file' => env('LOGGING_LOG_FILE', 'default.log'),
+                    'error_log_file' => env('LOGGING_ERROR_LOG_FILE', 'error.log'),
+                ],
+            ],
+        ],
     ],
 ];
 ```
 
 #### 缓存配置
 
+配置键：`application.cache.*`。缓存是分层驱动：`memory`（内存）、`file`（文件）、
+`metadata`（元数据，默认开启）、`redis`（Redis，默认 null 表示不挂载）。
+
 ```php
 <?php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 return [
-    'cache' => [
-        'default' => env('CACHE_DRIVER', 'redis'),
-        'stores' => [
-            'redis' => [
-                'host' => env('REDIS_HOST', '127.0.0.1'),
-                'port' => env('REDIS_PORT', 6379),
-                'database' => env('REDIS_DATABASE', 0),
+    'application' => [
+        'cache' => [
+            'lifetime' => (int) env('CACHE_LIFETIME', '0'),
+            'memory' => [
+                'enabled' => true,
+                'lifetime' => (int) env('CACHE_MEMORY_LIFETIME', '1'),
+                'max_items' => (int) env('CACHE_MEMORY_MAX_ITEMS', '1000'),
             ],
-            'array' => [
-                'driver' => 'array',
+            'file' => [
+                'enabled' => true,
+                'dir' => env('CACHE_FILE_DIR', __DIR__.'/../runtime/cache'),
+                'ttl' => (int) env('CACHE_FILE_TTL', '3600'),
             ],
+            'metadata' => [
+                'enabled' => true,
+                'ttl' => (int) env('CACHE_METADATA_FILE_TTL', '3600'),
+            ],
+            // 挂载 Redis 驱动；连接信息见 application.redis
+            'redis' => [],
+        ],
+    ],
+];
+```
+
+#### Redis 连接
+
+配置键：`application.redis.{host,port,password,database}`，由缓存等组件共用。
+
+```php
+<?php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
+return [
+    'application' => [
+        'redis' => [
+            'host' => env('REDIS_HOST', '127.0.0.1'),
+            'port' => (int) env('REDIS_PORT', '6379'),
+            'password' => env('REDIS_PASSWORD'),
+            'database' => (int) env('REDIS_DATABASE', '0'),
         ],
     ],
 ];
@@ -158,40 +227,76 @@ return [
 
 #### Web 配置
 
+配置键：`application.web.*`，常用项：
+
+| 配置键 | 说明 | 环境变量 |
+|--------|------|----------|
+| `application.web.log_file` | 访问日志文件 | `WEB_LOG_FILE` |
+| `application.web.log_sample_rate` | 访问日志采样率（0.0~1.0） | `WEB_LOG_SAMPLE_RATE` |
+| `application.web.log_max_body_size` | 日志记录请求体上限（字节） | `WEB_LOG_MAX_BODY_SIZE` |
+| `application.web.access_log_enabled` | 是否启用访问日志 | `WEB_ACCESS_LOG_ENABLED` |
+| `application.web.health_check_enabled` | 是否启用健康检查 | `WEB_HEALTH_CHECK_ENABLED` |
+| `application.web.session.enabled` | 是否启用会话 | `WEB_SESSION_ENABLED` |
+| `application.web.error.display` | 是否显示错误详情 | `WEB_ERROR_DISPLAY` |
+
 ```php
 <?php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 return [
-    'web' => [
-        'router_cache_path' => env('ROUTER_CACHE_PATH', __DIR__ . '/../runtime/router'),
-        'log_sample_rate' => 0.1,
+    'application' => [
+        'web' => [
+            'log_sample_rate' => (float) env('WEB_LOG_SAMPLE_RATE', '1.0'),
+            'session' => [
+                'enabled' => true,
+                'cookie_lifetime' => (int) env('WEB_SESSION_COOKIE_LIFETIME', '1800'),
+            ],
+        ],
     ],
 ];
 ```
 
 ::: tip 模块配置规范
-每个模块的配置都以模块名为键，如 `logging`、`cache`、`web` 等。模块配置通常有对应的 `*Configuration` 类来处理。
+模块配置统一挂在 `application.<模块名>` 下，如 `application.logging`、`application.cache`、
+`application.redis`、`application.database`、`application.web`。每个模块有对应的
+`*Configuration` 类负责合并默认值并注册 Bean。
 :::
 
 ### 环境变量配置
 
-使用 `env()` 函数从环境变量读取配置。
+使用 `env()` 函数从环境变量读取配置。函数位于 `kuiper\helper` 命名空间，需要
+`use function kuiper\helper\env;`。
+
+数据库配置的键是**扁平**的 `application.database.*`（没有 `connections` 子结构）：
 
 ```php
 <?php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 return [
-    'database' => [
-        'host' => env('DB_HOST', 'localhost'),
-        'port' => env('DB_PORT', 3306),
-        'database' => env('DB_DATABASE'),
-        'username' => env('DB_USERNAME'),
-        'password' => env('DB_PASSWORD'),
+    'application' => [
+        'database' => [
+            'driver' => env('DB_DRIVER', 'mysql'),
+            'host' => env('DB_HOST', 'localhost'),
+            'port' => (int) env('DB_PORT', '3306'),
+            'user' => env('DB_USER'),
+            'password' => env('DB_PASSWORD'),
+            'name' => env('DB_NAME'),
+            'charset' => env('DB_CHARSET', 'utf8mb4'),
+            'table_prefix' => env('DB_TABLE_PREFIX'),
+            'logging' => 'true' === env('DB_LOGGING'),
+        ],
     ],
 ];
 ```
 
 ::: tip 环境变量命名规范
 - 使用大写字母和下划线
-- 使用前缀区分不同服务（如 `DB_`、`REDIS_`）
+- 使用前缀区分不同服务（如 `DB_`、`REDIS_`、`CACHE_`、`LOGGING_`）
 - 提供合理的默认值
 :::
 
@@ -203,50 +308,71 @@ return [
 
 ```php
 <?php
-$apiKey = env('API_KEY');  // 必需
-$debug = env('APP_DEBUG', false);  // 可选，默认 false
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
+$apiKey = env('API_KEY');            // 未设置时返回 null
+$debug = env('APP_DEBUG', false);    // 可选，默认 false（未设置时保持原始类型）
 ```
 
 **嵌套配置**：
 
 ```php
 <?php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 return [
-    'smtp' => [
-        'host' => env('SMTP_HOST', 'localhost'),
-        'port' => env('SMTP_PORT', 587),
-        'username' => env('SMTP_USERNAME'),
-        'password' => env('SMTP_PASSWORD'),
+    'application' => [
+        'smtp' => [
+            'host' => env('SMTP_HOST', 'localhost'),
+            'port' => (int) env('SMTP_PORT', '587'),
+            'username' => env('SMTP_USERNAME'),
+            'password' => env('SMTP_PASSWORD'),
+        ],
     ],
 ];
 ```
 
 ### .env 文件支持
 
-Kuiper 支持 `.env` 文件来管理环境变量。
+Kuiper 通过 `symfony/runtime` 读取项目根目录的 `.env` 文件。
 
 ```bash
 # .env
 APP_NAME=my-app
-APP_ENV=development
-APP_DEBUG=true
-LOGGING_PATH=logs
+APP_ENV=dev
 
-# 数据库
+# 日志（application.logging）
+LOGGING_PATH=logs
+LOGGING_LEVEL=info
+
+# 数据库（application.database）
+DB_DRIVER=mysql
 DB_HOST=localhost
 DB_PORT=3306
-DB_DATABASE=my_app
-DB_USERNAME=root
+DB_NAME=my_app
+DB_USER=root
 DB_PASSWORD=secret
 
-# Redis
+# Redis（application.redis）
 REDIS_HOST=127.0.0.1
 REDIS_PORT=6379
+REDIS_PASSWORD=
 REDIS_DATABASE=0
+
+# 缓存（application.cache）
+CACHE_LIFETIME=0
+CACHE_MEMORY_ENABLED=true
+CACHE_FILE_ENABLED=false
 ```
 
 ::: tip .env 文件位置
-`.env` 文件应该放在项目根目录，与 `src/` 目录同级。不要将 `.env` 文件提交到版本控制系统。
+`.env` 文件应该放在项目根目录，与 `vendor/`、`src/` 同级。不要将 `.env` 提交到版本控制系统。
+`symfony/runtime` 的 `bootEnv()` 会读取 `project_dir/.env`，文件缺失会直接抛 `PathException`，
+因此新项目至少要提交一份只含非敏感默认值的 `.env`（或部署时 `cp .env.example .env`）。
 :::
 
 ### 环境变量替换语法
@@ -255,25 +381,75 @@ REDIS_DATABASE=0
 
 ```php
 <?php
-'host' => env('DB_HOST', 'localhost')
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
+return [
+    'application' => [
+        'database' => [
+            'host' => env('DB_HOST', 'localhost'),
+        ],
+    ],
+];
 ```
 
 **类型转换**：
 
+`env()` 未设置环境变量时返回默认值并保留其原始类型；环境变量存在时返回**字符串**，
+因此数值配置需要显式转换：
+
 ```php
 <?php
-'debug' => env('APP_DEBUG', false),  // 布尔值
-'port' => env('DB_PORT', 3306),      // 整数
-'timeout' => env('TIMEOUT', 30.0),   // 浮点数
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
+return [
+    'application' => [
+        'debug' => env('APP_DEBUG', false),             // 未设置 -> bool false；设置 -> string
+        'database' => [
+            'port' => (int) env('DB_PORT', '3306'),      // 显式转 int
+        ],
+        'http' => [
+            'timeout' => (float) env('TIMEOUT', '30.0'), // 显式转 float
+        ],
+    ],
+];
+```
+
+布尔语义推荐使用配套的 `env_bool()`（`1/true/on/yes` 为真，`0/false/off/no/空` 为假，
+其它值抛异常）：
+
+```php
+<?php
+declare(strict_types=1);
+
+use function kuiper\helper\env_bool;
+
+return [
+    'application' => [
+        'web' => [
+            'access_log_enabled' => env_bool('WEB_ACCESS_LOG_ENABLED', true),
+        ],
+    ],
+];
 ```
 
 **数组值**：
 
 ```php
 <?php
-'allowed_hosts' => env('ALLOWED_HOSTS', 'localhost,127.0.0.1'),
-// 使用时需要拆分：
-// explode(',', $config['allowed_hosts'])
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
+return [
+    'application' => [
+        // 使用时需要自行拆分：explode(',', $config['allowed_hosts'])
+        'allowed_hosts' => env('ALLOWED_HOSTS', 'localhost,127.0.0.1'),
+    ],
+];
 ```
 
 ## 配置值来源
@@ -286,28 +462,36 @@ REDIS_DATABASE=0
 
 ```php
 <?php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 // config.php 中定义配置
 return [
     'application' => [
         // env() 函数：环境变量存在则使用，否则使用默认值 false
-        'debug' => env('APP_DEBUG', false),
+        'web' => [
+            'error' => [
+                'display' => 'true' === env('WEB_ERROR_DISPLAY'),
+            ],
+        ],
     ],
 ];
 
 // 实际行为：
-// - 有 APP_DEBUG 环境变量 → 使用环境变量的值
-// - 无 APP_DEBUG 环境变量 → 使用默认值 false
+// - 有 WEB_ERROR_DISPLAY 环境变量 → 使用环境变量的值
+// - 无 WEB_ERROR_DISPLAY 环境变量 → 使用默认值 false
 ```
 
 ::: warning 配置值的确定方式
 环境变量**不是**独立于配置文件的配置来源。所有配置值都在 `config.php` 中定义，`env()` 函数是**在配置文件中**读取环境变量的方式。
 
-```php
-// ❌ 错误理解：环境变量会覆盖配置文件
-// 环境变量不会自动覆盖任何配置
+```text
+❌ 错误理解：环境变量会覆盖配置文件
+   环境变量不会自动覆盖任何配置
 
-// ✅ 正确理解：配置文件中使用 env() 来读取环境变量
-'debug' => env('APP_DEBUG', false)  // 在配置文件中定义，通过 env() 读取环境变量
+✅ 正确理解：配置文件中使用 env() 来读取环境变量
+   'display' => 'true' === env('WEB_ERROR_DISPLAY')
 ```
 :::
 
@@ -335,27 +519,43 @@ graph TD
 
 为不同环境提供不同的配置。
 
-**方式 1: 环境变量**
+**方式 1: 真实环境变量**
+
+`.env` 只服务本地开发；生产环境应由容器编排 / CI 注入真实环境变量。
+Symfony Dotenv 不会覆盖已经存在的环境变量，因此同名变量以部署环境注入的为准：
 
 ```bash
-# .env.development
-APP_ENV=development
-APP_DEBUG=true
+# 本地 .env（不要提交含敏感值的版本）
+APP_ENV=dev
 DB_HOST=localhost
 
-# .env.production
+# 生产环境（由部署平台注入，例如 Kubernetes env）
 APP_ENV=production
-APP_DEBUG=false
 DB_HOST=prod.example.com
 ```
+
+::: warning 不要把 .env.development 当作环境切换机制
+`symfony/runtime` 的 `bootEnv()` 只加载项目根目录的 `.env`（以及可选的 `.env.local`），
+不会自动加载 `.env.development` / `.env.production`。环境差异请通过部署时注入的环境变量表达。
+:::
 
 **方式 2: 条件配置**
 
 ```php
 <?php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 return [
-    'logging' => [
-        'level' => env('APP_DEBUG') ? 'debug' : 'info',
+    'application' => [
+        'logging' => [
+            'loggers' => [
+                'root' => [
+                    'level' => env('APP_ENV') === 'dev' ? 'debug' : 'info',
+                ],
+            ],
+        ],
     ],
 ];
 ```
@@ -368,49 +568,61 @@ return [
 <?php
 declare(strict_types=1);
 
+use function kuiper\helper\env;
+
 return [
     // 应用基础配置
     'application' => [
-        'name' => env('APP_NAME', 'my-app'),
-        'debug' => env('APP_DEBUG', false),
-        'env' => env('APP_ENV', 'production'),
-    ],
+        // application.name / application.env 由运行时自动注入，这里无需重复声明
 
-    // 日志配置
-    'logging' => [
-        'path' => env('LOGGING_PATH', __DIR__ . '/../logs'),
-        'level' => env('LOGGING_LEVEL', 'info'),
-    ],
-
-    // 缓存配置
-    'cache' => [
-        'default' => env('CACHE_DRIVER', 'redis'),
-        'stores' => [
-            'redis' => [
-                'host' => env('REDIS_HOST', '127.0.0.1'),
-                'port' => env('REDIS_PORT', 6379),
-                'database' => env('REDIS_DATABASE', 0),
+        // 日志配置
+        'logging' => [
+            'path' => env('LOGGING_PATH', __DIR__.'/../logs'),
+            'loggers' => [
+                'root' => [
+                    'level' => env('LOGGING_LEVEL', 'info'),
+                ],
             ],
         ],
-    ],
 
-    // 数据库配置
-    'database' => [
-        'default' => env('DB_CONNECTION', 'mysql'),
-        'connections' => [
-            'mysql' => [
-                'host' => env('DB_HOST', '127.0.0.1'),
-                'port' => env('DB_PORT', 3306),
-                'database' => env('DB_DATABASE'),
-                'username' => env('DB_USERNAME'),
-                'password' => env('DB_PASSWORD'),
+        // 缓存配置
+        'cache' => [
+            'lifetime' => (int) env('CACHE_LIFETIME', '0'),
+            'file' => [
+                'enabled' => true,
+                'dir' => __DIR__.'/../runtime/cache',
+            ],
+            // 挂载 Redis 驱动（连接信息见 application.redis）
+            'redis' => [],
+        ],
+
+        // Redis 连接
+        'redis' => [
+            'host' => env('REDIS_HOST', '127.0.0.1'),
+            'port' => (int) env('REDIS_PORT', '6379'),
+            'password' => env('REDIS_PASSWORD'),
+            'database' => (int) env('REDIS_DATABASE', '0'),
+        ],
+
+        // 数据库配置（扁平结构，没有 connections 子键）
+        'database' => [
+            'driver' => env('DB_DRIVER', 'mysql'),
+            'host' => env('DB_HOST', '127.0.0.1'),
+            'port' => (int) env('DB_PORT', '3306'),
+            'user' => env('DB_USER'),
+            'password' => env('DB_PASSWORD'),
+            'name' => env('DB_NAME'),
+            'charset' => env('DB_CHARSET', 'utf8mb4'),
+            'table_prefix' => env('DB_TABLE_PREFIX'),
+        ],
+
+        // Web 配置
+        'web' => [
+            'log_sample_rate' => (float) env('WEB_LOG_SAMPLE_RATE', '1.0'),
+            'session' => [
+                'enabled' => 'true' === env('WEB_SESSION_ENABLED'),
             ],
         ],
-    ],
-
-    // Web 配置
-    'web' => [
-        'router_cache_path' => env('ROUTER_CACHE_PATH', __DIR__ . '/../runtime/router'),
     ],
 ];
 ```
@@ -421,13 +633,10 @@ return [
 <?php
 declare(strict_types=1);
 
-use kuiper\web\WebConfiguration;
-use kuiper\logger\LoggerConfiguration;
-use kuiper\cache\CacheConfiguration;
 use App\attributes\AppConfiguration;
 
 return [
-    // 组件扫描：自动发现带 #[Component] 的类
+    // 组件扫描：自动发现带 #[Component] / #[Service] / #[Configuration] 的类
     'component_scan' => [
         'App\\controller',
         'App\\service',
@@ -435,31 +644,32 @@ return [
         'App\\attributes',
     ],
 
-    // 配置类：使用 #[Bean] 方法定义组件
+    // 可选：应用自身的配置类。框架内置配置类（WebConfiguration、
+    // LoggerConfiguration、CacheConfiguration 等）由自动装配清单加载，
+    // 无需在此列出；只有需要覆盖默认实现或调整顺序时才显式声明。
     'configuration' => [
-        // 应用配置类
         AppConfiguration::class,
-
-        // 框架配置类
-        WebConfiguration::class,
-        LoggerConfiguration::class,
-        CacheConfiguration::class,
-    ],
-
-    // 接口绑定（可选）
-    'interfaces' => [
-        // 将接口绑定到具体实现
-        App\service\UserServiceInterface::class => App\service\UserService::class,
     ],
 ];
 ```
+
+::: tip 接口绑定
+`container.php` 没有 `interfaces` 键。接口到实现的绑定方式是：在实现类上标注
+`#[Component]` / `#[Service]`，组件扫描会自动把实现类以类名和其实现的接口名注册到容器，
+构造函数按接口类型即可注入（详见 [依赖注入](/concepts/dependency-injection.md)）。
+:::
 
 ### 读取配置的代码
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\service;
+
 use kuiper\di\attribute\Service;
 use kuiper\helper\ConfigInterface;
+use PDO;
 
 #[Service]
 class DatabaseService
@@ -468,51 +678,68 @@ class DatabaseService
         private ConfigInterface $config
     ) {}
 
-    public function getConnection(): Connection
+    public function getConnection(): PDO
     {
-        $host = $this->config->get('database.connections.mysql.host');
-        $port = $this->config->get('database.connections.mysql.port');
-        $database = $this->config->get('database.connections.mysql.database');
+        $host = $this->config->getString('application.database.host', 'localhost');
+        $port = $this->config->getInt('application.database.port', 3306);
+        $name = $this->config->getString('application.database.name');
+        $user = $this->config->getString('application.database.user');
+        $password = $this->config->getString('application.database.password');
 
-        return new Connection($host, $port, $database);
+        return new PDO(
+            "mysql:host={$host};port={$port};dbname={$name}",
+            $user,
+            $password
+        );
     }
 }
 ```
 
 ::: tip 配置读取方式
-- 通过注入 `ConfigInterface` 访问配置
-- 使用点号分隔的路径访问嵌套配置
-- 使用 `get()` 方法获取配置值，可提供默认值
+- 通过注入 `kuiper\helper\ConfigInterface` 访问配置
+- 使用点号分隔的路径访问嵌套配置，键都带 `application.` 前缀
+- `get()` 返回 `mixed`；需要具体类型时用 `getString()`、`getInt()`、`getFloat()`、`getBool()`
+- 可以用 `has()` 判断配置项是否存在
 :::
 
-### 动态配置更新
+### 运行时读取与更新配置
 
-某些情况下，需要在运行时更新配置。
+`application.*` 配置在容器构建时被各 `*Configuration` 类读取并用于创建单例 Bean。
+容器构建完成后，`ConfigInterface::set()` 只会改变配置对象本身，**不会重建已经创建的单例**：
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\service;
+
 use kuiper\di\attribute\Service;
 use kuiper\helper\ConfigInterface;
 
 #[Service]
-class CacheConfigurationService
+class FeatureFlagService
 {
     public function __construct(
         private ConfigInterface $config
     ) {}
 
-    public function updateCacheTtl(int $ttl): void
+    public function isEnabled(string $flag): bool
     {
-        // 更新缓存配置
-        $this->config->set('cache.ttl', $ttl);
+        // 每次都从配置对象读取，因此 set() 后立刻可见
+        return $this->config->getBool('application.features.'.$flag);
+    }
+
+    public function enable(string $flag): void
+    {
+        $this->config->set('application.features.'.$flag, true);
     }
 }
 ```
 
-::: warning 动态配置限制
-- 不是所有配置都支持运行时更新
-- 某些配置（如数据库连接）在启动后不能更改
-- 动态配置应该在文档中明确说明
+::: warning 运行时更新配置的限制
+- 只影响之后的 `ConfigInterface` 读取；已构建的 Bean（数据库连接、日志器、缓存池等）不会因 `set()` 重新初始化
+- 需要动态变化的业务流程，请把配置读取放在方法内部（如上例），而不是构造时缓存
+- 进程级缓存（`application.cache.*`、`application.logging.*`）应在启动前确定
 :::
 
 ## 最佳实践
@@ -523,18 +750,30 @@ class CacheConfigurationService
 
 ```php
 <?php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 return [
-    // 应用配置
-    'application' => [...],
+    'application' => [
+        // 应用配置
+        'name' => env('APP_NAME', 'my-app'),
 
-    // 日志配置
-    'logging' => [...],
+        // 日志配置（application.logging）
+        'logging' => [
+            'path' => env('LOGGING_PATH', 'logs'),
+        ],
 
-    // 缓存配置
-    'cache' => [...],
+        // 缓存配置（application.cache）
+        'cache' => [
+            'lifetime' => (int) env('CACHE_LIFETIME', '0'),
+        ],
 
-    // 数据库配置
-    'database' => [...],
+        // 数据库配置（application.database）
+        'database' => [
+            'host' => env('DB_HOST', 'localhost'),
+        ],
+    ],
 ];
 ```
 
@@ -544,17 +783,25 @@ return [
 
 ```php
 <?php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 // ❌ 错误：硬编码密码
-return [
-    'database' => [
-        'password' => 'my_secret_password',  // 不要这样做！
+$bad = [
+    'application' => [
+        'database' => [
+            'password' => 'my_secret_password',  // 不要这样做！
+        ],
     ],
 ];
 
 // ✅ 正确：使用环境变量
-return [
-    'database' => [
-        'password' => env('DB_PASSWORD'),
+$good = [
+    'application' => [
+        'database' => [
+            'password' => env('DB_PASSWORD'),
+        ],
     ],
 ];
 ```
@@ -573,25 +820,34 @@ return [
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\attributes;
+
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
+use kuiper\helper\ConfigInterface;
+use PDO;
+
 #[Configuration]
 class DatabaseConfiguration
 {
     #[Bean]
-    public function connection(ConfigInterface $config): Connection
+    public function connection(ConfigInterface $config): PDO
     {
-        $host = $config->get('database.connections.mysql.host');
-        $database = $config->get('database.connections.mysql.database');
+        $host = $config->getString('application.database.host');
+        $name = $config->getString('application.database.name');
 
         // 验证必需配置
-        if (empty($host)) {
-            throw new \InvalidArgumentException('Database host is required');
+        if ('' === $host) {
+            throw new \InvalidArgumentException('application.database.host is required');
         }
 
-        if (empty($database)) {
-            throw new \InvalidArgumentException('Database name is required');
+        if ('' === $name) {
+            throw new \InvalidArgumentException('application.database.name is required');
         }
 
-        return new Connection($host, $database);
+        return new PDO("mysql:host={$host};dbname={$name}");
     }
 }
 ```
@@ -602,24 +858,26 @@ class DatabaseConfiguration
 
 ```php
 <?php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 return [
-    /**
-     * 缓存配置
-     *
-     * - default: 默认缓存驱动 (redis, array, file)
-     * - stores: 可用的缓存存储配置
-     *   - redis: Redis 缓存配置
-     *     - host: Redis 服务器地址
-     *     - port: Redis 端口
-     *     - database: Redis 数据库编号
-     */
-    'cache' => [
-        'default' => env('CACHE_DRIVER', 'redis'),
-        'stores' => [
-            'redis' => [
-                'host' => env('REDIS_HOST', '127.0.0.1'),
-                'port' => env('REDIS_PORT', 6379),
-                'database' => env('REDIS_DATABASE', 0),
+    'application' => [
+        /**
+         * 缓存配置（application.cache）
+         *
+         * - lifetime: 缓存项默认生命周期（秒），0 表示不过期
+         * - memory: 内存层（enabled/lifetime/max_items/serialize）
+         * - file: 文件层（enabled/dir/ttl）
+         * - metadata: 元数据层（enabled/dir/ttl）
+         * - redis: Redis 层，[] 表示启用，null 表示不挂载；连接信息见 application.redis
+         */
+        'cache' => [
+            'lifetime' => (int) env('CACHE_LIFETIME', '0'),
+            'file' => [
+                'enabled' => true,
+                'dir' => __DIR__.'/../runtime/cache',
             ],
         ],
     ],
@@ -635,25 +893,29 @@ return [
 ```bash
 # .env.example
 APP_NAME=my-app
-APP_ENV=development
-APP_DEBUG=true
+APP_ENV=dev
 LOGGING_PATH=logs
+LOGGING_LEVEL=info
 
-# 数据库
-DB_CONNECTION=mysql
+# 数据库（application.database）
+DB_DRIVER=mysql
 DB_HOST=127.0.0.1
 DB_PORT=3306
-DB_DATABASE=my_app
-DB_USERNAME=root
+DB_NAME=my_app
+DB_USER=root
 DB_PASSWORD=secret
 
-# Redis
+# Redis（application.redis）
 REDIS_HOST=127.0.0.1
 REDIS_PORT=6379
+REDIS_PASSWORD=
 REDIS_DATABASE=0
 
-# 缓存
-CACHE_DRIVER=redis
+# 缓存（application.cache）
+CACHE_LIFETIME=0
+CACHE_MEMORY_ENABLED=true
+CACHE_FILE_ENABLED=false
+CACHE_REDIS_ENABLED=false
 ```
 
 ### config.php 文件
@@ -662,39 +924,44 @@ CACHE_DRIVER=redis
 <?php
 declare(strict_types=1);
 
+use function kuiper\helper\env;
+
 return [
     'application' => [
-        'name' => env('APP_NAME', 'my-app'),
-        'debug' => env('APP_DEBUG', false),
-        'env' => env('APP_ENV', 'production'),
-    ],
+        // application.name / application.env 由运行时自动注入，无需手写
 
-    'logging' => [
-        'path' => env('LOGGING_PATH', __DIR__ . '/../logs'),
-        'level' => env('LOGGING_LEVEL', 'info'),
-    ],
-
-    'database' => [
-        'default' => env('DB_CONNECTION', 'mysql'),
-        'connections' => [
-            'mysql' => [
-                'host' => env('DB_HOST', '127.0.0.1'),
-                'port' => env('DB_PORT', 3306),
-                'database' => env('DB_DATABASE'),
-                'username' => env('DB_USERNAME'),
-                'password' => env('DB_PASSWORD'),
+        'logging' => [
+            'path' => env('LOGGING_PATH', __DIR__.'/../logs'),
+            'loggers' => [
+                'root' => [
+                    'level' => env('LOGGING_LEVEL', 'info'),
+                ],
             ],
         ],
-    ],
 
-    'cache' => [
-        'default' => env('CACHE_DRIVER', 'redis'),
-        'stores' => [
-            'redis' => [
-                'host' => env('REDIS_HOST', '127.0.0.1'),
-                'port' => env('REDIS_PORT', 6379),
-                'database' => env('REDIS_DATABASE', 0),
+        'database' => [
+            'driver' => env('DB_DRIVER', 'mysql'),
+            'host' => env('DB_HOST', '127.0.0.1'),
+            'port' => (int) env('DB_PORT', '3306'),
+            'user' => env('DB_USER'),
+            'password' => env('DB_PASSWORD'),
+            'name' => env('DB_NAME'),
+        ],
+
+        'redis' => [
+            'host' => env('REDIS_HOST', '127.0.0.1'),
+            'port' => (int) env('REDIS_PORT', '6379'),
+            'password' => env('REDIS_PASSWORD'),
+            'database' => (int) env('REDIS_DATABASE', '0'),
+        ],
+
+        'cache' => [
+            'lifetime' => (int) env('CACHE_LIFETIME', '0'),
+            'memory' => [
+                'enabled' => 'true' === env('CACHE_MEMORY_ENABLED', 'true'),
             ],
+            // 挂载 Redis 驱动需要 CACHE_REDIS_ENABLED=true（或下面显式写 []）
+            'redis' => null,
         ],
     ],
 ];
@@ -707,9 +974,6 @@ return [
 declare(strict_types=1);
 
 use App\attributes\AppConfiguration;
-use kuiper\web\WebConfiguration;
-use kuiper\logger\LoggerConfiguration;
-use kuiper\cache\CacheConfiguration;
 
 return [
     'component_scan' => [
@@ -718,11 +982,9 @@ return [
         'App\\repository',
     ],
 
+    // 框架内置配置类由自动装配加载，这里只声明应用自己的配置类
     'configuration' => [
         AppConfiguration::class,
-        WebConfiguration::class,
-        LoggerConfiguration::class,
-        CacheConfiguration::class,
     ],
 ];
 ```
@@ -858,16 +1120,27 @@ PSR-7 定义了 HTTP 请求和响应的接口。
 
 ```php
 <?php
-use Psr\Http\Message\ServerRequestInterface;
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\PostMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
 use Psr\Http\Message\ResponseInterface;
-use Laminas\Diactoros\Response\JsonResponse;
 
 #[Controller]
-class UserController
+class UserController extends AbstractController
 {
+    use ControllerTrait;
+
+    // 动作方法不能注入 ServerRequestInterface 参数；用 $this->getRequest() 取请求
     #[PostMapping("/users")]
-    public function store(ServerRequestInterface $request): ResponseInterface
+    public function store(): ResponseInterface
     {
+        $request = $this->getRequest();
+
         // 解析请求体
         $body = $request->getParsedBody();
 
@@ -877,11 +1150,13 @@ class UserController
         // 获取查询参数
         $page = $request->getQueryParams()['page'] ?? 1;
 
-        // 返回 JSON 响应
-        return new JsonResponse([
+        // 返回 JSON 响应（框架没有 JsonResponse 类）
+        return $this->json([
             'success' => true,
-            'data' => $body
-        ], 201);
+            'content_type' => $contentType,
+            'page' => $page,
+            'data' => $body,
+        ]);
     }
 }
 ```

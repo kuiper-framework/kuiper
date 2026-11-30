@@ -8,9 +8,9 @@ RPC 中间件使用与 Web 中间件类似的 `process(request, handler)` 模型
 ```php
 use kuiper\rpc\message\RpcRequestInterface;
 use kuiper\rpc\message\RpcResponseInterface;
-use kuiper\rpc\middleware\MiddlewareInterface;
 use kuiper\rpc\RpcRequestHandlerInterface;
 
+// 框架接口定义（namespace kuiper\rpc\middleware）
 interface MiddlewareInterface
 {
     public function process(
@@ -212,9 +212,11 @@ $handler->addMiddleware(new LoggingMiddleware());
 
 ### 执行语义
 
-- 业务异常会穿过中间件，可被服务端中间件捕获/上报
-- 协议级错误（服务不存在、方法不存在、参数错误）在 `serve()` 内直接返回，
-  不经过外层中间件
+- 业务异常**不会**穿过中间件：`RpcServerRpcRequestHandler::handle()` 在中间件链外层
+  `catch (\Throwable)`，统一转为错误响应（默认 `-32603`）后沿链返回
+- 中间件看到的是**带 error 的响应对象**（可据此上报），拿不到异常本身；
+  原异常经 `previous` 保留
+- 服务不存在、方法不存在、参数错误等协议级错误同样走这条路径（`-32600`/`-32602`）
 
 ### 内置服务端中间件
 
@@ -355,8 +357,8 @@ class MyMiddlewareFactory extends AbstractMiddlewareFactory
 
 ## 7. 当前限制
 
-- `RpcClientConfiguration` 生成的代理默认不加载客户端中间件。
-- 需要中间件时，请手动构造 `RpcExecutorFactory`，或覆盖对应接口的代理定义。
+- 客户端中间件通过 `middlewares` 配置挂载（数组第一个最外层）；启用 `service_discovery.enabled`
+  时服务发现中间件自动置于最前。
 - 服务端中间件通过 `application.rpc.server.middleware` 配置，按数组顺序执行。
 - 服务端中间件的构造参数不从 `application.rpc.server.*` 配置读取：
   类名走容器（默认参数生效），带参数的中间件需自行注册 Bean（见第 4 节）。

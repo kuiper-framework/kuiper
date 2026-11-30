@@ -332,11 +332,11 @@ $builder->componentScan([
 ### 4. 排除不需要扫描的命名空间
 
 ```php
-$builder->componentScanExclude([
-    'App\\Tests',       // 测试类
-    'App\\Fixtures',    // 测试数据
-    'App\\Entity',      // 实体类
-]);
+// componentScanExclude() 每次只接受单个命名空间（签名：string $namespace），链式调用
+$builder
+    ->componentScanExclude('App\\Tests')     // 测试类
+    ->componentScanExclude('App\\Fixtures')  // 测试数据
+    ->componentScanExclude('App\\Entity');   // 实体类
 ```
 
 ## 配置验证

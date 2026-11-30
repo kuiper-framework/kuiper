@@ -22,13 +22,13 @@ return [
             // 缓存命名空间，用于隔离不同应用的缓存
             'namespace' => 'myapp',
 
-            // 默认缓存生命周期（秒），0 表示永久缓存
+            // 默认缓存生命周期（秒），0 表示使用内置默认的 300 秒（不是永久缓存）
             'lifetime' => 3600,
 
             // 内存缓存配置
             'memory' => [
                 'enabled' => true,        // 是否启用内存缓存
-                'lifetime' => 60,         // 内存缓存生命周期（秒）
+                'lifetime' => 60,         // L1 条目最大存活时间（框架换算为 Ephemeral 的 maxLifetime，取 2 倍）
                 'max_items' => 1000,      // 最大缓存项数
                 'serialize' => false,     // 是否序列化存储
             ],
@@ -37,15 +37,19 @@ return [
             'file' => [
                 'enabled' => false,       // 是否启用文件缓存
                 'dir' => '/tmp/kuiper-cache',  // 缓存目录
-                'ttl' => 3600,            // 默认 TTL（秒）
+                // 注意：ttl 选项当前不会被 FileDriver 消费，条目 TTL 由上面的 lifetime / expiresAfter() 决定
             ],
 
             // 元数据缓存配置
             'metadata' => [
-                'enabled' => true,   // 是否启用文件缓存
+                'enabled' => true,   // 是否启用元数据缓存
                 'dir' => '/tmp/kuiper-metadata-cache', // 缓存目录
-                'ttl' => 3600,        // 默认 TTL（秒）
+                // 注意：ttl 选项当前不会被 FileDriver 消费
             ],
+
+            // Redis 缓存（L3）：true 或数组（可为空数组）表示挂载 Redis 驱动，
+            // null 或不配置表示不启用；连接信息见下方 application.redis
+            // 'redis' => [],
         ],
 
         // Redis 配置（用于 Redis 缓存驱动）
@@ -83,7 +87,7 @@ return [
             'metadata' => [
                 'enabled' => true,  // 启用元数据缓存
                 'dir' => '/var/cache/kuiper/metadata',  // 缓存目录
-                'ttl' => 3600,  // 缓存有效期（秒）
+                // 'ttl' => 3600,   // 注意：该选项当前不会被 FileDriver 消费
             ],
         ],
     ],
@@ -95,7 +99,7 @@ return [
 ```bash
 export CACHE_METADATA_ENABLED=true
 export CACHE_METADATA_FILE_DIR=/var/cache/kuiper/metadata
-export CACHE_METADATA_FILE_TTL=3600
+export CACHE_METADATA_FILE_TTL=3600  # 当前不会被 FileDriver 消费
 ```
 
 ### 配置示例
@@ -108,7 +112,6 @@ return [
             'metadata' => [
                 'enabled' => true,
                 'dir' => '/var/cache/kuiper/metadata',
-                'ttl' => 86400, // 24小时
             ],
         ],
     ],
@@ -126,6 +129,10 @@ return [
 ];
 ```
 
+::: warning `metadata.ttl` 当前不生效
+元数据缓存由 `FileDriver` 支撑，而 `FileDriver` 并不消费 `ttl` 选项。若需要更长的元数据缓存时间，请在创建 `metadataCache` 后调用 `setDefaultTtl()`，或调整全局 `application.cache.lifetime`。
+:::
+
 ### 环境变量配置
 
 ```bash
@@ -134,7 +141,7 @@ export CACHE_METADATA_ENABLED=true
 
 # 文件缓存配置
 export CACHE_METADATA_FILE_DIR=/tmp/kuiper-metadata-cache
-export CACHE_METADATA_FILE_TTL=3600
+export CACHE_METADATA_FILE_TTL=3600  # 当前不会被 FileDriver 消费
 ```
 
 ### 内部实现
@@ -189,15 +196,36 @@ declare(strict_types=1);
 namespace kuiper\cache;
 
 use kuiper\di\DefinitionConfiguration;
-use Psr\Cache\CacheItemPoolInterface;
-use Psr\Container\ContainerInterface;
-use Psr\SimpleCache\CacheInterface;
+use kuiper\helper\ConfigAwareInterface;
+use kuiper\helper\ConfigAwareTrait;
 
-#[Configuration]
-class CacheConfiguration implements DefinitionConfiguration
+// 注意：该类没有 #[Configuration] 属性，不会被组件扫描自动发现
+class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterface
 {
+    use ConfigAwareTrait;
+
     // Bean 定义方法...
 }
+```
+
+由于缺少 `#[Configuration]` 属性，**必须显式注册** `CacheConfiguration`，否则缓存相关 Bean 不会存在，运行时抛 `InvalidDefinition`：
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use kuiper\cache\CacheConfiguration;
+use kuiper\di\ContainerBuilder;
+use kuiper\helper\Config;
+
+$builder = new ContainerBuilder(
+    require __DIR__.'/vendor/autoload.php',
+    Config::create([])
+);
+// addConfiguration(object $configuration): self
+$builder->addConfiguration(new CacheConfiguration());
+$container = $builder->build();
 ```
 
 ### 核心 Bean 方法
@@ -252,6 +280,8 @@ public function stashEphemeralDriver(
     #[Inject('application.cache.memory')] ?array $config
 ): Ephemeral {
     $config = $config ?? [];
+    // application.cache.memory.lifetime 不是 Ephemeral 的合法选项，
+    // 这里换算成 Ephemeral 的 maxLifetime（2 倍），作为 L1 条目存活时间上限
     $defaultLifetime = $config['lifetime'] ?? 1;
 
     if (!isset($config['maxLifetime'])) {
@@ -271,6 +301,7 @@ public function stashFileDriver(
 ): FileDriver {
     $config = $config ?? [];
     $config['dir'] = $config['dir'] ?? sys_get_temp_dir().'/kuiper-cache';
+    // ttl 会传给 FileDriver，但该选项当前不生效（见上文说明）
     $config['ttl'] = $config['ttl'] ?? 3600;
 
     return new FileDriver($config);
@@ -281,7 +312,7 @@ public function stashFileDriver(
 
 ```php
 #[Bean]
-public function kuiperCacheItemPool(ContainerInterface $container): CacheItemPoolInterface
+public function cacheItemPool(ContainerInterface $container): CacheItemPoolInterface
 {
     $options = $container->get('application.cache');
     $drivers = [];
@@ -311,6 +342,7 @@ public function kuiperCacheItemPool(ContainerInterface $container): CacheItemPoo
     }
 
     $cacheItemPool = new CacheItemPool(new Composite(['drivers' => $drivers]));
+    // 只有 lifetime > 0 才会覆盖默认 TTL；0 保持内置默认 300 秒
     $lifetime = (int) ($options['lifetime'] ?? 0);
     if ($lifetime > 0) {
         $cacheItemPool->setDefaultTtl($lifetime);
@@ -343,7 +375,7 @@ export CACHE_IMPLEMENTATION="redis"
 # 缓存命名空间
 export CACHE_NAMESPACE="myapp"
 
-# 默认缓存生命周期（秒）
+# 默认缓存生命周期（秒）；0 表示使用内置默认 300 秒，不是永久缓存
 export CACHE_LIFETIME="3600"
 ```
 
@@ -353,7 +385,7 @@ export CACHE_LIFETIME="3600"
 # 是否启用内存缓存
 export CACHE_MEMORY_ENABLED="true"
 
-# 内存缓存生命周期（秒）
+# L1 条目最大存活时间上限（秒）；框架会换算为 Ephemeral 的 maxLifetime（2 倍）
 export CACHE_MEMORY_LIFETIME="60"
 
 # 内存缓存最大项数
@@ -372,7 +404,7 @@ export CACHE_FILE_ENABLED="true"
 # 文件缓存目录
 export CACHE_FILE_DIR="/var/cache/kuiper"
 
-# 文件缓存 TTL（秒）
+# 文件缓存 TTL（秒）。当前不会被 FileDriver 消费，条目 TTL 由 CACHE_LIFETIME / expiresAfter() 决定
 export CACHE_FILE_TTL="3600"
 ```
 
@@ -421,15 +453,22 @@ return [
 
 ### Redis 键命名规则
 
-Redis 驱动使用以下键命名规则：
+`application.cache.namespace` 会作为 `RedisDriver` 的 `prefix`；普通键（不以 `group.` 开头）的最终 Redis 键为：
 
 ```
-{namespace}:{cache_key_hash}
+{prefix}{md5(md5(第一段))}
 ```
 
-例如：
-- `myapp:user:123` → `myapp:a1b2c3d4`
-- `myapp:config:db` → `myapp:e5f6g7h8`
+例如（`prefix = 'myapp:'`）：
+
+- `user:123` → `myapp:` + `md5(md5('user:123'))`
+- `config:db` → `myapp:` + `md5(md5('config:db'))`
+
+多段路径键（以 `/` 分段）只会取第一段，`user`、`user/profile`、`user/profile/123` 会映射到同一个 Redis 键并互相覆盖；删除 `user/profile` 也只删除这个共享键，不会级联删除子键。详细规则与规避建议见[缓存驱动](./cache-drivers.md)。
+
+::: tip 与“前缀”的关系
+`namespace` 和前缀不是两个独立的隔离层：`namespace` 就是传入 `RedisDriver` 的 `prefix`。需要物理隔离时，直接设置更具体的 `namespace`（例如 `myapp:dev:`）即可。
+:::
 
 ## TTL 配置
 
@@ -449,6 +488,20 @@ return [
 ];
 ```
 
+`lifetime` 只在大于 `0` 时覆盖 `CacheItemPool` 的默认值；设置为 `0`（或未配置）时使用内置默认的 **300 秒**，并不是永久缓存。确实需要“永不过期”的条目时，可在自定义缓存池上设置一个足够大的有限值：
+
+```php
+<?php
+
+use kuiper\cache\stash\CacheItemPool;
+
+$pool = new CacheItemPool($driver);
+// 约 100 年。不要传 PHP_INT_MAX：
+// CacheItem::expiresAfter() 会用 new DateInterval("PT{$ttl}S") 解析，过大的值会抛
+// Exception: Unknown or bad format
+$pool->setDefaultTtl(3153600000);
+```
+
 ### 驱动级 TTL
 
 ```php
@@ -458,15 +511,22 @@ return [
     'application' => [
         'cache' => [
             'memory' => [
-                'lifetime' => 60,     // 内存缓存 1 分钟
+                // 换算为 Ephemeral 的 maxLifetime（2 倍），仅限制 L1 条目最长存活时间
+                'lifetime' => 60,
             ],
             'file' => [
-                'ttl' => 3600,        // 文件缓存 1 小时
+                // FileDriver 没有可用的 ttl 选项；L2 条目 TTL 由全局 lifetime / expiresAfter() 决定
             ],
         ],
     ],
 ];
 ```
+
+::: warning 驱动级 TTL 的限制
+- `memory.lifetime` 会被换算成 `Ephemeral::maxLifetime`（`lifetime × 2`），它是**上限**而不是逐条 TTL；
+- `file.ttl`（以及 `metadata.ttl`）当前不会被 `FileDriver` 消费；
+- `Composite` 写入时会把同一个过期时间写给所有驱动，因此 L2/L3 没有独立的 TTL 配置。
+:::
 
 ### 单个缓存项 TTL
 
@@ -517,9 +577,11 @@ $redisDriver = new RedisDriver([
 
 | 特性 | 命名空间 | 前缀 |
 |------|----------|------|
-| 作用范围 | 全局 | Redis 驱动 |
-| 格式 | 作为配置传递 | 直接添加到键名 |
-| 用途 | 逻辑隔离 | 物理隔离 |
+| 作用范围 | Redis 驱动 | Redis 驱动 |
+| 格式 | 通过 `application.cache.namespace` 配置 | 直接传给 `RedisDriver` 的 `prefix` |
+| 用途 | 应用级隔离 | 缓存池级隔离 |
+
+在框架默认装配中，`application.cache.namespace` 就是作为 `RedisDriver` 的 `prefix` 使用的，两者最终效果相同。
 
 ## 完整配置示例
 
@@ -567,7 +629,6 @@ return [
             'file' => [
                 'enabled' => true,
                 'dir' => '/var/cache/kuiper',
-                'ttl' => 7200,
             ],
         ],
         'redis' => [
@@ -610,6 +671,8 @@ REDIS_DATABASE=0
 
 use kuiper\cache\stash\CacheItemPool;
 use kuiper\cache\stash\driver\RedisDriver;
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
 use Psr\Cache\CacheItemPoolInterface;
 
 #[Configuration]
@@ -649,8 +712,10 @@ class CustomCacheConfiguration
 
 ```php
 <?php
-use kuiper\di\attribute\Service;
 
+use DI\Attribute\Inject;
+use kuiper\di\attribute\Service;
+use Psr\Cache\CacheItemPoolInterface;
 
 #[Service]
 class UserRepository
@@ -683,6 +748,7 @@ class UserRepository
 ```php
 <?php
 
+use kuiper\cache\CacheConfiguration;
 use kuiper\di\ContainerBuilder;
 use kuiper\helper\Config;
 
@@ -690,6 +756,8 @@ $builder = new ContainerBuilder(
     require __DIR__.'/vendor/autoload.php',
     Config::create([])
 );
+// 显式注册缓存配置（CacheConfiguration 没有 #[Configuration] 属性）
+$builder->addConfiguration(new CacheConfiguration());
 $container = $builder->build();
 
 // 验证 PSR-6 缓存池
@@ -714,11 +782,15 @@ $cache->delete('test');
 <?php
 
 $cacheConfig = [
-    'namespace' => 'myapp',
-    'lifetime' => $isProduction ? 3600 : 300,
-    'memory' => [
-        'enabled' => true,
-        'max_items' => $isProduction ? 10000 : 500,
+    'application' => [
+        'cache' => [
+            'namespace' => 'myapp',
+            'lifetime' => $isProduction ? 3600 : 300,
+            'memory' => [
+                'enabled' => true,
+                'max_items' => $isProduction ? 10000 : 500,
+            ],
+        ],
     ],
 ];
 ```
@@ -735,7 +807,11 @@ $cacheConfig = [
 <?php
 
 $cacheConfig = [
-    'namespace' => sprintf('myapp:%s:%s', $env, $version),
+    'application' => [
+        'cache' => [
+            'namespace' => sprintf('myapp:%s:%s', $env, $version),
+        ],
+    ],
 ];
 ```
 
@@ -772,9 +848,10 @@ class CacheMonitor
 
 ### 配置未生效
 
-1. 检查配置文件是否正确加载
-2. 验证环境变量是否设置
-3. 清除应用缓存
+1. 确认容器构建时是否显式注册了 `CacheConfiguration`（`$builder->addConfiguration(new CacheConfiguration())`）；未注册时获取缓存 Bean 会抛 `InvalidDefinition`
+2. 检查配置文件是否正确加载
+3. 验证环境变量是否设置
+4. 清除应用缓存
 
 ### Redis 连接失败
 

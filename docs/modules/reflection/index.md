@@ -246,17 +246,27 @@ echo $type->sanitize('  hello  '); // "hello"
 
 declare(strict_types=1);
 
+use kuiper\reflection\parser\PhpstanTypeParser;
 use kuiper\reflection\ReflectionType;
-use kuiper\reflection\TypeParserInterface;
 use kuiper\reflection\ReflectionTypeInterface;
+use kuiper\reflection\TypeParserInterface;
 
 // 创建自定义类型解析器
+// 注意：不要在 parse() 里回调 ReflectionType::parse()——那会再次进入本解析器，
+// 造成无限递归。需要默认行为时委托给 PhpstanTypeParser。
 class CustomTypeParser implements TypeParserInterface
 {
+    private PhpstanTypeParser $default;
+
+    public function __construct()
+    {
+        $this->default = new PhpstanTypeParser();
+    }
+
     public function parse(string $typeString): ReflectionTypeInterface
     {
-        // 自定义解析逻辑
-        return ReflectionType::parse($typeString);
+        // 自定义解析逻辑（示例：先交给默认解析器）
+        return $this->default->parse($typeString);
     }
 }
 
@@ -265,6 +275,9 @@ ReflectionType::setParser(new CustomTypeParser());
 
 // 使用自定义解析器
 $type = ReflectionType::parse('string');
+
+// 恢复默认解析器（setParser 的参数不可为 null）
+ReflectionType::setParser(new PhpstanTypeParser());
 ```
 
 ## 性能优化

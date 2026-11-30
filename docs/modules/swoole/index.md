@@ -187,7 +187,7 @@ $server->on('request', function (Request $request, Response $response) {
     go(function () use ($request, $response) {
         // 并发执行多个任务
         $results = [];
-        $channel = new \Swoole\Coroutine Channel(2);
+        $channel = new \Swoole\Coroutine\Channel(2);
 
         // 任务 1
         go(function () use ($channel) {

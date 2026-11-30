@@ -145,12 +145,17 @@ use kuiper\cache\stash\driver\Ephemeral;
 
 $driver = new Ephemeral([
     'maxItems' => 1000,        // 最大缓存项数
-    'serialized' => true,      // 是否序列化
+    'serialized' => true,      // 是否序列化（兼容旧键名 serialize）
     'fillRate' => 0.6,         // 清理后保留比例
-    'maxLifetime' => 7200,     // 最大生命周期（秒）
+    'maxLifetime' => 7200,     // 条目最大生命周期（秒），0 表示不限制
+    'allowed_classes' => true, // 反序列化白名单（true/false 或类名数组）
     'timeFactory' => 'time',   // 时间函数
 ]);
 ```
+
+::: warning `lifetime` 不是 Ephemeral 的合法选项
+`new Ephemeral(['lifetime' => 60])` 中的 `lifetime` 会被**静默忽略**。如果要限制 L1 条目的最大存活时间，请使用 `maxLifetime`。通过框架配置 `application.cache.memory.lifetime` 间接设置时，`CacheConfiguration` 会把它换算成 `maxLifetime = lifetime × 2`。
+:::
 
 ### 使用示例
 
@@ -236,9 +241,12 @@ use kuiper\cache\stash\driver\FileDriver;
 
 $driver = new FileDriver([
     'dir' => '/tmp/cache',    // 缓存目录
-    'ttl' => 3600,            // 默认 TTL（秒）
 ]);
 ```
+
+::: warning `ttl` 选项当前不生效
+FileDriver 会读取 `ttl` 并保存到内部属性，但该属性**从未被消费**。缓存条目的过期时间由 `CacheItemPool` 的默认 TTL（默认 300 秒，可用 `application.cache.lifetime` 调整）以及 `$item->expiresAfter()` 决定。
+:::
 
 ### 使用示例
 
@@ -252,7 +260,6 @@ use kuiper\cache\stash\driver\FileDriver;
 
 $driver = new FileDriver([
     'dir' => __DIR__.'/../cache',
-    'ttl' => 7200,
 ]);
 
 $pool = new CacheItemPool($driver);
@@ -327,8 +334,8 @@ RedisDriver 使用 Redis 作为缓存存储，提供高性能的分布式缓存�
 - **存储介质**：Redis
 - **高性能**：基于内存的高性能缓存
 - **分布式支持**：支持 Redis 集群
-- **层级化键**：支持层级化键结构
-- **级联删除**：支持按前缀级联删除
+- **键名哈希**：最终 Redis 键为 `prefix + md5(...)`，避免键名过长
+- **级联失效**：仅对以 `group.` 开头的键生效（内部机制，见下文说明）
 
 ### 配置参数
 
@@ -356,6 +363,10 @@ declare(strict_types=1);
 
 use kuiper\cache\stash\CacheItemPool;
 use kuiper\cache\stash\driver\RedisDriver;
+use Redis;
+
+$redis = new Redis();
+$redis->connect('localhost', 6379);
 
 $driver = new RedisDriver([
     'redis' => $redis,
@@ -376,35 +387,32 @@ if (!$item->isHit()) {
 $user = $item->get();
 ```
 
-### 层级化键
+### Redis 键的映射规则
 
-RedisDriver 支持层级化键结构：
+RedisDriver 的键映射规则以源码 `RedisDriver::makeKeyString()` / `normalizeKeys()` 为准：
 
-```php
-<?php
+1. 原始键按 `/` 分段，每段先做一次 md5（`normalizeKeys()`）；
+2. **不以 `group.` 开头的普通键，直接返回 `prefix . md5(第一段的 md5)` 并提前返回**，后面的分段不会参与键名计算；
+3. 只有以 `group.` 开头的键才走多级索引（`:pathdb::` 索引键 + 递增索引），支持级联失效。
 
-// 层级化键示例
-$pool->getItem('user/profile/123');  // 用户资料
-$pool->getItem('user/settings/123'); // 用户设置
+因此普通键的实际映射是：
 
-// 删除 'user/profile' 会级联删除所有子键
-$pool->deleteItem('user/profile');
-```
+| 原始键 | 实际 Redis 键 |
+|--------|---------------|
+| `simple` | `prefix` + `md5(md5('simple'))` |
+| `user` | `prefix` + `md5(md5('user'))` |
+| `user/profile` | **与 `user` 相同**：`prefix` + `md5(md5('user'))` |
+| `user/profile/123` | **与 `user` 相同**：`prefix` + `md5(md5('user'))` |
 
-层级化键的实现：
+::: danger 多段路径键会互相覆盖
+`user`、`user/profile`、`user/profile/123` 的首段都是 `user`，会映射到**同一个 Redis 键**，后写入的覆盖先写入的。`deleteItem('user/profile')` 删除的也是这个共享键，而不是“级联删除 `user/` 下的子键”。
 
-```
-cache:::user_1:::profile_2:::123_3  # 数据键
-:pathdb::cache:::user_1              # 索引键
-:pathdb::cache:::user_1:::profile_2  # 索引键
-```
+规避建议：
 
-### 键命名规则
-
-| 原始键 | 类型 | Redis 键 |
-|--------|------|----------|
-| `simple` | 一级键 | `md5("cache:::simple")` |
-| `path/to/key` | 多级键 | `md5("cache:::path_1:::to_2:::key_3")` |
+1. 使用单段扁平键，例如 `user:123`（`:` 不是层级分隔符，不会被拆段）；
+2. 需要携带层级信息时，把它编码进首段，例如 `user_123_profile`；
+3. 不要依赖“按前缀删除子键”的行为；需要批量清理时，按业务约定维护键集合，或使用独立的 Redis DB / 前缀。
+:::
 
 ### 性能特点
 
@@ -415,6 +423,10 @@ cache:::user_1:::profile_2:::123_3  # 数据键
 | 持久化 | 可选 | Redis RDB/AOF |
 | 分布式支持 | 是 | 支持 Redis 集群 |
 | 容量限制 | 有 | 受 Redis 内存限制 |
+
+::: tip `clear()` 是无操作
+`RedisDriver::clear(null)` 与 `purge()` 只是返回 `true`，不会删除任何 Redis 键；`clear($key)` 也只删除精确匹配的键。需要整体清理时，请使用独立 DB/前缀并配合 Redis 的 `SCAN` + `DEL` 或 `FLUSHDB`。
+:::
 
 ## Composite
 
@@ -697,6 +709,10 @@ class MemcachedDriver extends AbstractDriver
 <?php
 
 use App\Cache\MemcachedDriver;
+use kuiper\cache\stash\CacheItemPool;
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
+use Psr\Cache\CacheItemPoolInterface;
 
 #[Configuration]
 class MemcachedCacheConfiguration

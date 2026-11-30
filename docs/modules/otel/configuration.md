@@ -84,9 +84,10 @@ return [
 
 1. `TraceWebRequest` 插入 `application.web.middleware` 最前（最外层）；
 2. `TraceGuzzleRequest` 追加到 `application.http_client.default.middleware`；
-3. `TraceDbQuery` 追加到 `application.listeners`；
-4. `\Redis` Bean 的连接替换为 `TracingRedis`；
-5. `TraceRpcClient` 追加到 `application.rpc.default.middlewares`。
+3. `TraceRpcClient` 追加到 `application.rpc.default.middlewares`；
+4. `TraceRpcServer` 追加到 `application.rpc.server.middleware`；
+5. `TraceDbQuery` 追加到 `application.listeners`；
+6. `\Redis` Bean 的连接替换为 `TracingRedis`。
 
 ### 请求结束时自动冲刷
 
@@ -185,9 +186,8 @@ OTEL_SAMPLER_ARG=0.1
 
 ### 接入时的注意事项（坑）
 
-- **php -S 本地调试**：内置服务器默认不把进程环境变量放进 `$_ENV`，
-  需要 `php -d variables_order=EGPCS -S ...` 或改用 `.env` 文件，否则
-  `OTEL_ENABLED` 等环境变量读不到。
+- **php -S 本地调试**：v0.9 的 `env()` 依次读取 `$_ENV`、`$_SERVER`、`getenv()`，
+  内置服务器下**无需**调整 `variables_order`；也可用 `.env`（Runtime 自动加载）提供变量。
 - **事件监听器依赖**：DB 埋点走 `application.listeners`，容器里必须有
   `EventConfiguration`（否则 StatementQueriedEvent 无人处理）。
 - **连接池**：本机加载了 swoole 扩展时，`DbConfiguration` 需要
@@ -205,6 +205,6 @@ OTEL_SAMPLER_ARG=0.1
 
 ## 验证
 
-参考 `examples/otel-demo/README.md`：启动本地栈后依次触发 DB 查询、
-Redis 读写、HTTP 出站调用，并用 VictoriaTraces / VictoriaMetrics 的
-查询接口验证 trace 与 metrics 落库。
+参考 `examples/otel-demo/README.md`（**该示例目录不在本仓库**，位于配套示例仓库）：
+启动本地栈后依次触发 DB 查询、Redis 读写、HTTP 出站调用，并用
+VictoriaTraces / VictoriaMetrics 的查询接口验证 trace 与 metrics 落库。

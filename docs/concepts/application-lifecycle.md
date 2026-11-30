@@ -65,13 +65,16 @@ return function (\Psr\Container\ContainerInterface $container) {
 ```php
 <?php
 // src/config.php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 return [
     'application' => [
-        'name' => env('APP_NAME', 'my-app'),
-        'debug' => env('APP_DEBUG', false),
-    ],
-    'logging' => [
-        'path' => env('LOGGING_PATH', 'logs'),
+        // application.env / application.name 由运行时自动注入，这里无需重复声明
+        'logging' => [
+            'path' => env('LOGGING_PATH', 'logs'),
+        ],
     ],
 ];
 ```
@@ -81,6 +84,8 @@ return [
 ```php
 <?php
 // src/container.php
+declare(strict_types=1);
+
 return [
     'component_scan' => [
         'App\\controller',
@@ -217,10 +222,22 @@ Bean 是配置类中通过 `#[Bean]` 方法定义的组件。
 
 ```php
 <?php
-#[Bean('userService')]  // 自定义名称
-public function userService(): UserService
+declare(strict_types=1);
+
+namespace App\attributes;
+
+use App\service\UserService;
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
+
+#[Configuration]
+class UserServiceConfiguration
 {
-    return new UserService();
+    #[Bean('userService')]  // 自定义名称
+    public function userService(): UserService
+    {
+        return new UserService();
+    }
 }
 ```
 
@@ -289,13 +306,27 @@ Slim 框架接收请求后，会进行路由匹配：
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
+
 #[Controller]
-class UserController
+class UserController extends AbstractController
 {
+    use ControllerTrait;
+
+    // 路由参数按位置注入，且恒为 string
     #[GetMapping("/users/{id}")]
-    public function show(int $id): array
+    public function show(string $id): ResponseInterface
     {
-        // {id} 会被自动解析并注入到 $id 参数
+        // {id} 会被自动解析并注入到 $id 参数；需要整数时自行转换
+        return $this->json(['id' => (int) $id]);
     }
 }
 ```
@@ -342,44 +373,62 @@ sequenceDiagram
     M1->>Res: 返回
 ```
 
-**常见中间件**：
+**常见中间件**（`web/src/middleware/`）：
 
-- **ErrorMiddleware**：错误处理
+- **ErrorMiddleware**：错误处理（Slim 提供，框架默认加入）
+- **AccessLog**：访问日志
 - **BodyParsingMiddleware**：请求体解析
-- **RoutingMiddleware**：路由匹配
-- **SessionMiddleware**：会话管理
-- **CsrfTokenMiddleware**：CSRF 保护
+- **HealthyStatus**：健康检查端点
+- **Session**：会话管理（`application.web.session.enabled=true` 时自动加入）
+- **CsrfToken**：CSRF 保护（通过 `#[CsrfToken(repeatOk: ...)]` 属性启用）
 
 ::: tip 中间件顺序
-中间件的执行顺序很重要。通常顺序为：
-1. 错误处理
-2. 请求体解析
-3. 路由匹配
-4. 应用中间件
+中间件的执行顺序很重要。默认顺序为：
+1. 错误处理（ErrorMiddleware）
+2. 访问日志（AccessLog）
+3. 请求体解析（BodyParsingMiddleware）
+4. 会话（Session，启用时）
 5. 控制器执行
+
+中间件清单存在容器键 `application.web.middleware` 中，键值越小越先执行；
+可以通过 `config.php` 的 `application.web.middleware` 追加全局中间件。
 :::
 
 #### 4. 控制器调用
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use App\service\UserService;
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
+
 #[Controller]
-class UserController
+class UserController extends AbstractController
 {
+    use ControllerTrait;
+
     public function __construct(
         private UserService $userService  // 依赖注入
     ) {}
 
     #[GetMapping("/users/{id}")]
-    public function show(int $id, ServerRequestInterface $request): ResponseInterface
+    public function show(string $id): ResponseInterface
     {
-        // 1. 参数已自动注入
-        // 2. 依赖已自动注入
-        // 3. 执行业务逻辑
-        $user = $this->userService->find($id);
+        // 1. 路由参数按位置注入，且类型恒为 string
+        // 2. 构造函数依赖已由容器注入
+        // 3. 取请求统一用 $this->getRequest()，动作方法不能注入 ServerRequestInterface
+        $accept = $this->getRequest()->getHeaderLine('Accept');
+        $user = $this->userService->find((int) $id);
 
-        // 4. 返回响应
-        return new JsonResponse($user);
+        // 4. 返回 ResponseInterface（也可以返回 null，框架会使用控制器自带的响应对象）
+        return $this->json($user + ['accept' => $accept]);
     }
 }
 ```
@@ -390,32 +439,53 @@ class UserController
 graph TD
     A[路由匹配成功] --> B[从容器获取控制器]
     B --> C[注入构造函数依赖]
-    C --> D[解析方法参数]
-    D --> E[注入路径参数]
+    C --> D[解析路由参数]
+    D --> E[按位置注入路由参数]
     E --> F[调用控制器方法]
     F --> G[处理业务逻辑]
-    G --> H[返回响应对象]
+    G --> H[返回响应对象或 null]
 
     style A fill:#e3f2fd
     style H fill:#c8e6c9
 ```
 
-::: tip 控制器最佳实践
-- 保持控制器精简：只处理 HTTP 相关逻辑
-- 业务逻辑放在服务层
-- 使用依赖注入获取服务
-- 返回 PSR-7 响应对象
+::: tip 控制器约定
+- 控制器需要 `extends AbstractController`（并可 `use ControllerTrait` 获得 `json()`、`getSession()` 等辅助方法）
+- 动作方法只接受路由参数（恒为 `string`，按位置传入），不能声明 `ServerRequestInterface` 参数
+- 动作方法只能返回 `null` 或 `ResponseInterface`，返回其他类型会抛 `BadMethodCallException`
+- 请求对象用 `$this->getRequest()` 获取，任意位置也可用 `kuiper\web\http\ServerRequestHolder::getRequest()`
 :::
 
 #### 5. 响应返回
 
 ```php
 <?php
-// 控制器返回响应
-return new JsonResponse([
-    'id' => $user->id,
-    'name' => $user->name,
-]);
+declare(strict_types=1);
+
+namespace App\controller;
+
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
+
+#[Controller]
+class UserController extends AbstractController
+{
+    use ControllerTrait;
+
+    #[GetMapping("/users")]
+    public function index(): ResponseInterface
+    {
+        // ControllerTrait::json() 构造 JSON 响应；框架没有 JsonResponse 类
+        return $this->json([
+            'items' => [
+                ['id' => 1, 'name' => 'Alice'],
+            ],
+        ]);
+    }
+}
 ```
 
 **响应处理流程**：
@@ -462,6 +532,14 @@ Kuiper 应用生命周期提供了多个扩展点，允许开发者插入自定�
 
 ```php
 <?php
+declare(strict_types=1);
+
+namespace App\attributes;
+
+use App\service\CustomService;
+use kuiper\di\attribute\Bean;
+use kuiper\di\attribute\Configuration;
+
 #[Configuration]
 class CustomConfiguration
 {
@@ -469,62 +547,142 @@ class CustomConfiguration
     public function customService(): CustomService
     {
         // 自定义初始化逻辑
+        return new CustomService();
     }
 }
 ```
 
-**2. 自定义中间件**
+**2. 全局中间件**
+
+自定义 PSR-15 中间件实现 `MiddlewareInterface`，并在 `config.php` 的
+`application.web.middleware` 中登记类名：
 
 ```php
 <?php
-#[Configuration]
-class MiddlewareConfiguration
-{
-    #[Bean]
-    public function customMiddleware(): MiddlewareInterface
-    {
-        return new CustomMiddleware();
-    }
-}
+// src/config.php
+declare(strict_types=1);
+
+return [
+    'application' => [
+        'web' => [
+            // 数组前面的先执行；数值键会被 ksort 排序
+            'middleware' => [
+                \App\middleware\CustomMiddleware::class,
+            ],
+        ],
+    ],
+];
 ```
+
+注意：通过 `#[Component]`/`#[Bean]` 注册到容器只是让中间件可被实例化，
+它不会自动进入应用中间件链，仍需在 `application.web.middleware` 中登记。
 
 ### 请求处理扩展
 
-**1. 全局中间件**
+**1. 路由级中间件**
+
+框架没有 `#[CustomMiddleware]` 这种通用属性。路由级中间件需要自定义一个属性类，
+继承 `kuiper\web\middleware\AbstractMiddlewareFactory`（它实现 `MiddlewareFactory`），
+标注 `#[Attribute(TARGET_CLASS | TARGET_METHOD)]`：
 
 ```php
 <?php
-// 在配置中注册全局中间件
-$app->add(new CustomMiddleware());
-```
+declare(strict_types=1);
 
-**2. 路由中间件**
+namespace App\attribute;
 
-```php
-<?php
-#[CustomMiddleware]
-#[GetMapping("/protected")]
-public function protectedRoute(): array
+use Attribute;
+use kuiper\web\middleware\AbstractMiddlewareFactory;
+use Psr\Container\ContainerInterface;
+use Psr\Http\Server\MiddlewareInterface;
+
+#[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
+class CustomMiddlewareAttribute extends AbstractMiddlewareFactory
 {
-    // ...
-}
-```
-
-**3. 事件监听器**
-
-```php
-<?php
-use kuiper\di\attribute\Component;
-#[Component]
-class RequestListener
-{
-    #[EventListener('kernel.request')]
-    public function onRequest(RequestEvent $event): void
+    public function create(ContainerInterface $container): MiddlewareInterface
     {
-        // 在请求处理前执行
+        return $container->get(CustomMiddleware::class);
     }
 }
 ```
+
+然后标注在控制器类或动作方法上：
+
+```php
+<?php
+declare(strict_types=1);
+
+namespace App\controller;
+
+use App\attribute\CustomMiddlewareAttribute;
+use kuiper\web\attribute\Controller;
+use kuiper\web\attribute\GetMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
+use Psr\Http\Message\ResponseInterface;
+
+#[Controller]
+class ProtectedController extends AbstractController
+{
+    use ControllerTrait;
+
+    #[CustomMiddlewareAttribute]
+    #[GetMapping("/protected")]
+    public function protectedRoute(): ResponseInterface
+    {
+        return $this->json(['ok' => true]);
+    }
+}
+```
+
+**2. 事件监听器**
+
+运行时在请求边界分发两个事件（`kuiper\runtime\event\`）：
+
+- `RequestStarted`：收到请求、进入应用之前，携带 `ServerRequestInterface` 与运行模式字符串；
+- `RequestFinished`：请求处理结束（成功或异常都会分发），携带请求、可空响应、可空异常、耗时与运行模式。
+
+监听器类实现 `EventListenerInterface`（`__invoke(object $event): void` 与
+`getSubscribedEvent(): string`），在类上标注 `#[EventListener]`（属性只接受可选的
+事件名参数，标在**类**上）：
+
+```php
+<?php
+declare(strict_types=1);
+
+namespace App\listener;
+
+use kuiper\event\attribute\EventListener;
+use kuiper\event\EventListenerInterface;
+use kuiper\runtime\event\RequestFinished;
+
+#[EventListener(RequestFinished::class)]
+class RequestTimingListener implements EventListenerInterface
+{
+    public function __invoke(object $event): void
+    {
+        if (!$event instanceof RequestFinished) {
+            return;
+        }
+
+        // 记录耗时等请求级收尾逻辑
+        error_log(sprintf('request finished in %.3fs', $event->getDuration()));
+    }
+
+    public function getSubscribedEvent(): string
+    {
+        return RequestFinished::class;
+    }
+}
+```
+
+也可以不实现接口，改用 `#[EventListener(RequestStarted::class)]` 显式指定事件名，
+此时只要类可调用（实现 `__invoke()`）即可。
+
+::: warning 不存在 kernel.request 事件
+框架没有 Symfony 风格的 `kernel.request` 事件，也没有 `RequestEvent` 类；
+请使用上面的 `RequestStarted` / `RequestFinished`。
+:::
 
 ## 完整示例
 
@@ -545,23 +703,33 @@ return function (\Psr\Container\ContainerInterface $container) {
 ```php
 <?php
 // demo/src/container.php
+declare(strict_types=1);
+
 return [
     'component_scan' => [
         'kuiper\\demo',
     ],
-    'configuration' => [
-        \kuiper\web\WebConfiguration::class,
-    ],
 ];
 ```
+
+::: tip 框架配置类无需手写
+`kuiper\web\WebConfiguration` 等框架配置类由 `extra.kuiper.configuration` 自动装配，
+`container.php` 通常只需声明应用自身的 `component_scan`。
+:::
 
 ```php
 <?php
 // demo/src/config.php
+declare(strict_types=1);
+
+use function kuiper\helper\env;
+
 return [
     'application' => [
-        'name' => env('APP_NAME', 'demo'),
-        'debug' => env('APP_DEBUG', false),
+        // application.env / application.name 由运行时自动注入；这里只覆盖需要自定义的项
+        'logging' => [
+            'path' => env('LOGGING_PATH', 'logs'),
+        ],
     ],
 ];
 ```
@@ -569,20 +737,25 @@ return [
 ```php
 <?php
 // demo/src/IndexController.php
+declare(strict_types=1);
+
 namespace kuiper\demo;
 
 use kuiper\web\attribute\Controller;
 use kuiper\web\attribute\GetMapping;
+use kuiper\web\controller\AbstractController;
+use kuiper\web\controller\ControllerTrait;
 use Psr\Http\Message\ResponseInterface;
-use Laminas\Diactoros\Response\JsonResponse;
 
 #[Controller]
-class IndexController
+class IndexController extends AbstractController
 {
+    use ControllerTrait;
+
     #[GetMapping("/")]
     public function index(): ResponseInterface
     {
-        return new JsonResponse(['message' => 'Hello, World!']);
+        return $this->json(['message' => 'Hello, World!']);
     }
 }
 ```
