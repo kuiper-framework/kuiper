@@ -104,9 +104,9 @@ jobs:
           echo "::add-mask::$SPLIT_TOKEN"
           git config --global user.name "kuiper release bot"
           git config --global user.email "actions@users.noreply.github.com"
-          # 脚本里写的是 git@github.com:... 形式，这里透明改写成带 token 的 HTTPS
+          # 脚本里写的是 git@github.com:owner/repo.git（冒号形式），这里透明改写成带 token 的 HTTPS
           git config --global \
-            url."https://x-access-token:${SPLIT_TOKEN}@github.com/".insteadOf "git@github.com/"
+            url."https://x-access-token:${SPLIT_TOKEN}@github.com/".insteadOf "git@github.com:"
 
       - name: Split packages
         env:
