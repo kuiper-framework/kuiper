@@ -1,51 +1,114 @@
 #!/usr/bin/env bash
-set -e
+#
+# 给各拆包仓库打版本 tag 并推送。
+#
+# 前置：monorepo 当前 HEAD 已打版本号 tag（例如 git tag v0.9.0），
+#       且已用 bin/split.sh 推送过对应分支。
+#
+# 用法：
+#   bin/release.sh [包名 ...]      # 缺省处理 composer.json repositories 里的全部 path 包
+#
+# 环境变量：
+#   BRANCH      拆包仓库上要打 tag 的分支（默认：当前分支名）
+#   REPO_OWNER  GitHub 组织/用户名（默认：kuiper-framework）
+#   RETAG       设为 1 时，若版本 tag 已存在于其它提交上，删除本地与远端旧 tag 后重打
+#               （默认跳过，不移动已发布的 tag）
+#
+# 示例：
+#   bin/release.sh                      # 全部包
+#   bin/release.sh rpc web              # 只发指定包
+#   RETAG=1 bin/release.sh rpc          # v0.9 未稳定、同一版本号重发
+set -euo pipefail
+
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$REPO_ROOT"
 
 NOW=$(date +%s)
+REPO_OWNER=${REPO_OWNER:-kuiper-framework}
+REPO_BASE=${REPO_BASE:-git@github.com:$REPO_OWNER}
 CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
-VERSION=$(git tag --points-at HEAD --sort -version:refname | head -1)
-if [[ $VERSION = "" ]]; then
-    echo "Current HEAD does not tag. Use git tag version"
-    exit -1
-fi
+BRANCH=${BRANCH:-$CURRENT_BRANCH}
+RETAG=${RETAG:-0}
 
-# Always prepend with "v"
-if [[ $VERSION != v*  ]]
-then
+VERSION=$(git tag --points-at HEAD --sort -version:refname)
+VERSION=${VERSION%%$'\n'*}
+if [[ -z $VERSION ]]; then
+    echo "错误：monorepo 当前 HEAD 没有版本号 tag，请先执行 git tag v0.9.0" >&2
+    exit 1
+fi
+# 统一加 v 前缀
+if [[ $VERSION != v* ]]; then
     VERSION="v$VERSION"
 fi
 
-if [ "$1" = "" ]; then
-    REPOS="cache db di event helper http-client jsonrpc logger reflection resilience rpc rpc-registry serializer swoole tars web tracing-client"
+if ! command -v jq >/dev/null; then
+    echo "错误：需要 jq 从 composer.json 推导包清单，或手动传入包名参数" >&2
+    exit 1
+fi
+ALL_REPOS=$(jq -r '[.repositories[] | select(.type=="path") | .url] | join(" ")' composer.json)
+
+if [ "$#" -gt 0 ]; then
+    REPOS="$*"
 else
-    REPOS="$@"
+    REPOS=$ALL_REPOS
 fi
 
-for REMOTE in $REPOS
-do
+if ! [[ $BRANCH =~ ^v?[0-9] ]]; then
+    echo "错误：要在拆包仓库打 tag 的分支 \"$BRANCH\" 不是版本分支（vN 形式）。" >&2
+    echo "请切到版本分支运行，或用 BRANCH=v0.9 显式指定" >&2
+    exit 1
+fi
+
+TMP_DIR=$(mktemp -d /tmp/kuiper-release.XXXXXX)
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+FAILED=()
+for REMOTE in $REPOS; do
     echo ""
-    echo ""
-    echo "Cloning $REMOTE";
-    TMP_DIR="/tmp/kuiper-split"
-    REMOTE_URL="git@github.com:kuiper-framework/$REMOTE.git"
+    echo "=== Releasing $REMOTE@$BRANCH (tag $VERSION)"
+    DIR="$TMP_DIR/$REMOTE"
+    if ! git clone --quiet --branch "$BRANCH" "$REPO_BASE/$REMOTE.git" "$DIR"; then
+        echo "[$REMOTE] 失败：仓库不存在或没有分支 $BRANCH" >&2
+        FAILED+=("$REMOTE")
+        continue
+    fi
 
-    rm -rf $TMP_DIR;
-    mkdir $TMP_DIR;
+    HEAD_TAGS=$(git -C "$DIR" tag --points-at HEAD)
+    # 分支头已经是目标 tag，无需处理
+    if [[ $'\n'$HEAD_TAGS$'\n' == *$'\n'"$VERSION"$'\n'* ]]; then
+        echo "[$REMOTE] 分支头已是 $VERSION，跳过"
+        continue
+    fi
+    # 分支头已被别的 tag 占用，说明这次 split 没有推送成功或目标版本不对
+    if [[ -n $HEAD_TAGS ]]; then
+        echo "[$REMOTE] 跳过：分支头已有其它 tag（$(echo "$HEAD_TAGS" | tr '\n' ' ')）" >&2
+        FAILED+=("$REMOTE")
+        continue
+    fi
 
-    (
-        cd $TMP_DIR;
-
-        git clone $REMOTE_URL .
-        git checkout "$CURRENT_BRANCH";
-
-        if [[ $(git log --pretty="%d" -n 1 | grep tag --count) -eq 0 ]]; then
-            echo "Releasing $REMOTE"
-            git tag $VERSION
-            git push origin --tags
+    if git -C "$DIR" rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+        if [ "$RETAG" != "1" ]; then
+            echo "[$REMOTE] 跳过：$VERSION 已存在于其它提交（RETAG=1 可删除重打）" >&2
+            FAILED+=("$REMOTE")
+            continue
         fi
-    )
+        echo "[$REMOTE] $VERSION 已存在，删除旧 tag 后重打"
+        git -C "$DIR" tag -d "$VERSION"
+        git -C "$DIR" push --quiet origin --delete "refs/tags/$VERSION" || true
+    fi
+
+    git -C "$DIR" tag "$VERSION"
+    if git -C "$DIR" push --quiet origin "refs/tags/$VERSION"; then
+        echo "[$REMOTE] 已推送 tag $VERSION"
+    else
+        echo "[$REMOTE] 推送 tag 失败" >&2
+        FAILED+=("$REMOTE")
+    fi
 done
 
-TIME=$(echo "$(date +%s) - $NOW" | bc)
-
-printf "Execution time: %f seconds" $TIME
+echo ""
+if (( ${#FAILED[@]} > 0 )); then
+    echo "以下仓库未成功发布：${FAILED[*]}" >&2
+    exit 1
+fi
+echo "全部发布完成（tag $VERSION），耗时 $(( $(date +%s) - NOW )) 秒"
