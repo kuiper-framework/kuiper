@@ -141,11 +141,11 @@ composer fix
 ```bash
 composer docs:dev     # 本地起 VitePress（cd docs && npm run dev）
 composer docs:build   # 构建静态站
-composer docs:api     # 生成 API 文档（依赖 scripts/generate-api-docs.php）
+composer docs:api     # 生成 API 文档（scripts/generate-api-docs.php → docs/api/）
 ```
 
-> `composer docs:api` 依赖的 `scripts/generate-api-docs.php` 目前只存在于 v0.9 源仓
-> （`../kuiper-v9/scripts/`），本仓尚未同步，同步前该命令会报文件不存在。
+> `composer docs:api` 扫描各包 `src/` 生成 `docs/api/{attributes,interfaces,exceptions}.md`，
+> 输出目录可用 `--out=<路径>` 覆盖（默认 `docs/api`）。
 
 
 ## 项目架构
