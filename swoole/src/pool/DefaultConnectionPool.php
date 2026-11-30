@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\pool;
 
-use kuiper\logger\Logger;
 use kuiper\swoole\coroutine\Channel;
 use kuiper\swoole\coroutine\ChannelInterface;
 use kuiper\swoole\coroutine\Coroutine;
@@ -24,6 +23,7 @@ use kuiper\swoole\exception\PoolInitializationException;
 use kuiper\swoole\exception\PoolTimeoutException;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
+use Psr\Log\NullLogger;
 
 class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, LoggerAwareInterface
 {
@@ -56,7 +56,7 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
         } else {
             $this->channel = new SplQueueChannel();
         }
-        $this->setLogger(Logger::nullLogger());
+        $this->setLogger(new NullLogger());
 
         // Pre-create minimum connections
         $this->initializeConnections();

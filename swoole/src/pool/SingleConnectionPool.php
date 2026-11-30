@@ -13,13 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\pool;
 
-use kuiper\logger\Logger;
 use kuiper\swoole\concurrency\ConcurrencyFactory;
 use kuiper\swoole\concurrency\CounterInterface;
 use kuiper\swoole\concurrency\LockInterface;
 use kuiper\swoole\exception\ConnectionException;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
+use Psr\Log\NullLogger;
 
 class SingleConnectionPool implements PoolInterface, LoggerAwareInterface
 {
@@ -51,7 +51,7 @@ class SingleConnectionPool implements PoolInterface, LoggerAwareInterface
         $this->connectionIdCounter = $connectionIdCounter ?? ConcurrencyFactory::createCounter(0);
         $this->lock = $lock ?? ConcurrencyFactory::createLock();
         $this->connectionFactory = $connectionFactory;
-        $this->setLogger(Logger::nullLogger());
+        $this->setLogger(new NullLogger());
     }
 
     /**

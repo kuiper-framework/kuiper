@@ -18,7 +18,7 @@ use CuyZ\Valinor\MapperBuilder;
 use CuyZ\Valinor\NormalizerBuilder;
 use DI\Attribute\Inject;
 
-use function DI\autowire;
+use function DI\factory;
 use function DI\get;
 
 use kuiper\di\attribute\Bean;
@@ -32,6 +32,7 @@ use kuiper\helper\ConfigAwareTrait;
 use function kuiper\helper\env;
 
 use kuiper\reflection\ReflectionConfiguration;
+use kuiper\reflection\ReflectionDocBlockFactoryInterface;
 use kuiper\serializer\adapter\valinor\DateTimeTransformer;
 use kuiper\serializer\adapter\ValinorSerializerAdapter;
 use kuiper\serializer\compiler\CompiledTypeValidator;
@@ -40,6 +41,7 @@ use kuiper\serializer\normalizer\BinaryStringNormalizer;
 use kuiper\serializer\normalizer\DateTimeNormalizer;
 use kuiper\serializer\normalizer\ExceptionNormalizer;
 use kuiper\serializer\normalizer\PhpEnumNormalizer;
+use Psr\Cache\CacheItemPoolInterface;
 use Psr\Container\ContainerInterface;
 
 #[Configuration(dependsOn: [ReflectionConfiguration::class])]
@@ -74,8 +76,19 @@ class SerializerConfiguration implements DefinitionConfiguration, ConfigAwareInt
         return [
             NormalizerInterface::class => get(SerializerInterface::class),
             JsonSerializerInterface::class => get(SerializerInterface::class),
-            ClassMetadataFactory::class => autowire(ClassMetadataFactory::class)
-            ->constructorParameter('cache', get('metadataCache')),
+            // metadataCache 由 kuiper/cache 提供；未安装时退化为不缓存（可选依赖）
+            ClassMetadataFactory::class => factory(static function (ContainerInterface $container): ClassMetadataFactory {
+                $cache = $container->has('metadataCache') ? $container->get('metadataCache') : null;
+                $docBlockFactory = $container->get(ReflectionDocBlockFactoryInterface::class);
+                if (!$docBlockFactory instanceof ReflectionDocBlockFactoryInterface) {
+                    throw new \RuntimeException('ReflectionDocBlockFactoryInterface is not available');
+                }
+
+                return new ClassMetadataFactory(
+                    $docBlockFactory,
+                    $cache instanceof CacheItemPoolInterface ? $cache : null
+                );
+            }),
         ];
     }
 

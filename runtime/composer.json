@@ -15,7 +15,6 @@
         "kuiper/di": "^0.9",
         "kuiper/helper": "^0.9",
         "kuiper/logger": "^0.9",
-        "kuiper/otel": "^0.9",
         "nyholm/psr7-server": "^1.1",
         "psr/cache": "^3.0",
         "psr/container": "^2.0",

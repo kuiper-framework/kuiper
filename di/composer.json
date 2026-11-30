@@ -1,6 +1,6 @@
 {
     "name": "kuiper/di",
-    "description": "PHP-DI extra feature",
+    "description": "PHP-DI extra feature；di 的组件扫描依赖 reflection 的类型解析；reflection 的配置类实现 di 的配置接口，二者互依且均为最底层包",
     "license": "MIT",
     "type": "library",
     "keywords": [],

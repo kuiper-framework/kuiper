@@ -18,7 +18,6 @@
         "ext-redis": "*",
         "kuiper/di": "^0.9",
         "kuiper/helper": "^0.9",
-        "kuiper/otel": "^0.9",
         "kuiper/swoole": "^0.9",
         "predis/predis": "^2.2",
         "psr/cache": "^3.0",

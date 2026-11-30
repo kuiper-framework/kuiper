@@ -15,7 +15,7 @@ namespace kuiper\otel\event;
 
 use kuiper\event\EventSubscriberInterface;
 use kuiper\otel\Telemetry;
-use kuiper\otel\TelemetryFlushable;
+use kuiper\runtime\event\TelemetryFlushable;
 
 /**
  * 请求结束时冲刷 OpenTelemetry 数据.

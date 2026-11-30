@@ -29,8 +29,6 @@ use kuiper\helper\ConfigAwareTrait;
 use function kuiper\helper\env;
 
 use kuiper\helper\Text;
-use kuiper\otel\redis\RedisTracer;
-use kuiper\otel\redis\TracingRedis;
 use kuiper\swoole\coroutine\Coroutine;
 use kuiper\swoole\pool\ConnectionProxyGenerator;
 use kuiper\swoole\pool\PoolFactoryInterface;
@@ -118,22 +116,25 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
         // TracingRedis::class，并把埋点器类名写进 application.redis.tracer；
         // 这里只按配置装配——不做运行时探测（探测 RedisTracer Bean 会在 OTel
         // 未启用时抛 InvalidDefinition：PHP-DI 的 has() 对可自动装配的类也返回 true）
+        // tracer 类名由 otel 包的配置写入（application.redis.tracer），
+        // 本包不感知具体埋点器接口，避免依赖 otel
         $tracerClass = $redisConfig['tracer'] ?? null;
         unset($redisConfig['tracer']);
         $redisTracer = null;
         if (is_string($tracerClass) && '' !== $tracerClass) {
             $tracer = $container->get($tracerClass);
-            if (!$tracer instanceof RedisTracer) {
-                throw new \RuntimeException(sprintf('Redis 埋点器 "%s" 不是 %s 的实例', $tracerClass, RedisTracer::class));
-            }
-            $redisTracer = $tracer;
+            $redisTracer = is_object($tracer) ? $tracer : null;
         }
         $connect = static function () use ($redisConfig, $redisTracer): \Redis {
             $connection = RedisFactory::createConnection(RedisFactory::buildDsn($redisConfig), $redisConfig);
             if (!$connection instanceof \Redis) {
                 throw new \RuntimeException('Redis cluster connection is not supported by the redis bean');
             }
-            if ($connection instanceof TracingRedis && null !== $redisTracer) {
+            if (null !== $redisTracer) {
+                // 由带埋点的连接类（如 otel 的 TracingRedis）提供 setTracer
+                if (!method_exists($connection, 'setTracer')) {
+                    throw new \RuntimeException(sprintf('Redis 连接类 "%s" 不支持设置 tracer', get_class($connection)));
+                }
                 $connection->setTracer($redisTracer);
             }
 

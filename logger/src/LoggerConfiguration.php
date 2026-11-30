@@ -29,7 +29,6 @@ use kuiper\helper\ConfigAwareTrait;
 use function kuiper\helper\env;
 
 use kuiper\logger\processor\CoroutineIdProcessor;
-use kuiper\swoole\coroutine\Coroutine;
 use Monolog\Formatter\LineFormatter;
 use Monolog\Handler\StreamHandler;
 use Monolog\Level;
@@ -79,7 +78,7 @@ class LoggerConfiguration implements DefinitionConfiguration, ConfigAwareInterfa
                             'level' => env('LOGGING_LEVEL', 'info'),
                             'log_file' => env('LOGGING_LOG_FILE', 'default.log'),
                             'error_log_file' => env('LOGGING_ERROR_LOG_FILE', 'error.log'),
-                            'processors' => Coroutine::isEnabled() ? [CoroutineIdProcessor::class] : [ProcessIdProcessor::class],
+                            'processors' => self::isCoroutineEnabled() ? [CoroutineIdProcessor::class] : [ProcessIdProcessor::class],
                         ],
                     ],
                 ],
@@ -265,7 +264,7 @@ class LoggerConfiguration implements DefinitionConfiguration, ConfigAwareInterfa
             ],
         ];
         if (!$messageOnly) {
-            $logger['processors'] = Coroutine::isEnabled() ? [CoroutineIdProcessor::class] : [ProcessIdProcessor::class];
+            $logger['processors'] = self::isCoroutineEnabled() ? [CoroutineIdProcessor::class] : [ProcessIdProcessor::class];
         }
 
         return $logger;
@@ -292,5 +291,20 @@ class LoggerConfiguration implements DefinitionConfiguration, ConfigAwareInterfa
             'emergency' => 'emergency',
             default => throw new \UnhandledMatchError(sprintf('Unhandled log level "%s"', $levelName)),
         };
+    }
+
+    /**
+     * 是否处于 Swoole 协程环境（运行时探测，不依赖 swoole 包）.
+     */
+    private static function isCoroutineEnabled(): bool
+    {
+        if (!class_exists(\Swoole\Coroutine::class)) {
+            return false;
+        }
+        try {
+            return \Swoole\Coroutine::getCid() > 0;
+        } catch (\Throwable) {
+            return false;
+        }
     }
 }

@@ -14,9 +14,8 @@ declare(strict_types=1);
 namespace kuiper\reflection;
 
 use function DI\autowire;
-use function DI\get;
+use function DI\factory;
 
-use kuiper\cache\CacheConfiguration;
 use kuiper\di\attribute\Configuration;
 use kuiper\di\DefinitionConfiguration;
 use kuiper\helper\ConfigAwareInterface;
@@ -25,11 +24,13 @@ use kuiper\helper\ConfigAwareTrait;
 use function kuiper\helper\env;
 
 use kuiper\reflection\resolution\UseStatementCache;
+use Psr\Cache\CacheItemPoolInterface;
+use Psr\Container\ContainerInterface;
 
 /**
  * 配置反射相关服务.
  */
-#[Configuration(dependsOn: [CacheConfiguration::class])]
+#[Configuration]
 class ReflectionConfiguration implements DefinitionConfiguration, ConfigAwareInterface
 {
     use ConfigAwareTrait;
@@ -51,7 +52,12 @@ class ReflectionConfiguration implements DefinitionConfiguration, ConfigAwareInt
                 ->constructor(
                     $this->config->getInt('application.reflection.doc_block_cache_size')
                 ),
-            UseStatementCache::class => autowire()->constructor(get('metadataCache')),
+            // metadataCache 由 kuiper/cache 提供；未安装时退回无缓存实现（可选依赖）
+            UseStatementCache::class => factory(static function (ContainerInterface $container): UseStatementCache {
+                $cache = $container->has('metadataCache') ? $container->get('metadataCache') : null;
+
+                return new UseStatementCache($cache instanceof CacheItemPoolInterface ? $cache : null);
+            }),
         ];
     }
 }

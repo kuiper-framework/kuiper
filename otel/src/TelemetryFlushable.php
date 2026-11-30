@@ -14,17 +14,9 @@ declare(strict_types=1);
 namespace kuiper\otel;
 
 /**
- * 标记"这是一个适合冲刷 telemetry 的边界".
- *
- * PHP 没有常驻定时线程，`BatchSpanProcessor` 的定时刷新不会自动触发，
- * span 与指标需要在业务边界主动冲刷。HTTP 请求的边界是
- * `kuiper\runtime\event\RequestFinished`；其他形态的处理单元（如消息队列
- * 消费者处理完一条消息）也可以让"处理完成"事件实现本接口，加入同一套
- * 冲刷机制。
- *
- * `FlushTelemetryOnRequest` 按本接口订阅（Symfony 事件分发器的 wildcard
- * 订阅支持 instanceof 匹配），因此新增实现类无需修改冲刷监听器。
+ * @deprecated 已迁移到 kuiper\runtime\event\TelemetryFlushable，
+ *             本接口仅为兼容保留（extends 新接口，instanceof 行为不变）
  */
-interface TelemetryFlushable
+interface TelemetryFlushable extends \kuiper\runtime\event\TelemetryFlushable
 {
 }

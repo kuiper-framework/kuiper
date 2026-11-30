@@ -137,7 +137,10 @@ class ReflectionConfigurationIntegrationTest extends TestCase
         ]);
 
         // 第一个容器：解析并缓存 use statements
+        // metadataCache 由 kuiper/cache 提供（reflection 不再强制依赖 cache，
+        // 这里显式注册以验证"有 cache 时启用持久化缓存"的集成行为）
         $builder1 = new ContainerBuilder($classLoader, $config);
+        $builder1->addConfiguration(new CacheConfiguration());
         $builder1->addConfiguration(new ReflectionConfiguration());
         $container1 = $builder1->build();
 

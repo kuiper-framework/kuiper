@@ -66,6 +66,36 @@ Kuiper 是一个现代化的 PHP 微服务框架，类似 Spring Boot 的开发�
 **代码来源**：本仓库即 v0.9 的唯一来源，不再从 `../kuiper-v9` 同步。
 
 
+## 包依赖分层与约束
+
+16 个包的 composer 依赖必须保持**无环**，否则 require 任何一个模块都会传递装上
+整个框架（历史上任一包的传递闭包都是 13/16）。当前分层（自底向上）：
+
+```
+L0 helper（无依赖）
+L1 reflection（psr/cache、php-parser、phpstan/phpdoc-parser）
+L1 event / logger（logger 不再依赖 swoole）
+L2 di（→ helper、reflection）
+L2 swoole（→ di、helper、reflection、psr/log）
+L2 serializer（→ di、helper、reflection）
+L3 cache（→ di、helper、swoole、psr/*）
+L3 db（→ di、event、helper、logger、reflection、serializer、swoole）
+L3 rpc（→ di、event、helper、reflection、serializer、swoole、web、runtime）
+L4 resilience / http-client（→ rpc 等）
+L4 otel（→ db、di、event、helper、rpc、runtime）
+L5 runtime（→ cache、di、helper、logger）
+L6 web（→ di、helper、logger、reflection、serializer、swoole）
+```
+
+规则与已知例外：
+
+- **下层不得反向依赖上层**；可选集成（如 cache 的 Redis 埋点、runtime 的 telemetry
+  冲刷）通过「上层注册 / 运行时探测」实现，不用 composer 依赖表达
+- `di ↔ reflection` 是唯一保留的双向依赖：di 的组件扫描需要 reflection 的类型解析，
+  reflection 的 `ReflectionConfiguration` 要实现 di 的 `DefinitionConfiguration`；
+  两者都是底层包，闭包各 3，不再扩散
+- 新增依赖前先跑闭包检查，确认没有把某个包的可达集合扩大一圈
+
 ## 常用开发命令
 
 根目录提供 `Justfile`，`just`（或 `just --list`）可查看全部任务，等价于下列 composer 脚本：

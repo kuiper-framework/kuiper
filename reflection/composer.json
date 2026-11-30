@@ -1,6 +1,6 @@
 {
     "name": "kuiper/reflection",
-    "description": "Php reflection utility",
+    "description": "Php reflection utility；ReflectionConfiguration 实现 di 的 DefinitionConfiguration；di 的组件扫描依赖本包的类型解析，互依但都属底层",
     "license": "MIT",
     "type": "library",
     "keywords": [
@@ -14,7 +14,6 @@
     ],
     "require": {
         "php": "^8.1",
-        "kuiper/cache": "^0.9",
         "kuiper/di": "^0.9",
         "kuiper/helper": "^0.9",
         "nikic/php-parser": "^5.3.0",

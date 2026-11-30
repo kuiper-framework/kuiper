@@ -16,6 +16,7 @@ namespace kuiper\swoole\pool;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
 use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 class PoolFactory implements PoolFactoryInterface, LoggerAwareInterface
 {
@@ -38,7 +39,7 @@ class PoolFactory implements PoolFactoryInterface, LoggerAwareInterface
         foreach ($poolConfigMap as $poolName => $config) {
             $this->setPoolConfig($poolName, $config);
         }
-        $this->setLogger(\kuiper\logger\Logger::nullLogger());
+        $this->setLogger(new NullLogger());
     }
 
     /**
