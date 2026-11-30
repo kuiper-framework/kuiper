@@ -85,9 +85,8 @@ class SqliteLogRepository extends AbstractCrudRepository
 /**
  * AbstractCrudRepository 的真实 SQL 路径：插入/批量插入/查找/统计/更新/删除（SQLite 内存库）.
  *
- * 说明：受 db/src/Statement.php 绑定缺陷（"?" 占位符被当命名参数绑定）影响，
- * 走数组条件或 Criteria 的查找/更新路径在本包中无法离线执行，相关用例以
- * markTestSkipped 标注前置条件；可执行路径统一使用命名占位符的 callable 条件。
+ * 说明：命名占位符与 "?" 位置占位符两种绑定方式都在 SQLite 上真实执行，
+ * 覆盖数组条件、Criteria 条件与批量更新的 CASE WHEN 路径。
  */
 class AbstractCrudRepositorySqliteTest extends TestCase
 {
@@ -503,44 +502,137 @@ class AbstractCrudRepositorySqliteTest extends TestCase
 
     public function testFindByIdUsesPrimaryKeyLookup(): void
     {
-        $this->markTestSkipped(
-            '前置条件：db/src/Statement.php:541-549 把绑定值统一按命名参数绑定，而 idToPrimaryKey 生成的是'
-            . '"?" 占位符条件，执行必然报 SQLSTATE[HY093]。findById/existsById/findAllById/deleteById/'
-            . 'findFirstBy(数组)/count(数组) 都走该路径，修复后本用例可执行。'
-        );
+        $repository = $this->createUserRepository();
+        $foo = self::makeUser('foo', 1);
+        $bar = self::makeUser('bar', 2);
+        $repository->insert($foo);
+        $repository->insert($bar);
+
+        $found = $repository->findById($foo->id);
+
+        $this->assertInstanceOf(SqliteUser::class, $found);
+        $this->assertSame('foo', $found->name);
+        $this->assertSame(1, $found->status);
+        $this->assertNull($repository->findById(999));
+    }
+
+    public function testFindAllByIdAndDeleteByIdUsePrimaryKeyLookup(): void
+    {
+        $repository = $this->createUserRepository();
+        $repository->insert(self::makeUser('a', 1));
+        $repository->insert(self::makeUser('b', 2));
+        $repository->insert(self::makeUser('c', 3));
+
+        $found = $repository->findAllById([1, 3]);
+
+        $this->assertCount(2, $found);
+        $this->assertSame(['a', 'c'], array_map(static fn (SqliteUser $user): string => $user->name, $found));
+
+        $repository->deleteById(2);
+
+        $this->assertSame(2, $repository->count(
+            fn (StatementInterface $stmt) => $stmt->where('1 = 1')
+        ));
+    }
+
+    public function testFindFirstByAndCountAcceptArrayConditions(): void
+    {
+        $repository = $this->createUserRepository();
+        $repository->insert(self::makeUser('a', 1));
+        $repository->insert(self::makeUser('b', 2));
+
+        $found = $repository->findFirstBy(['status' => 2]);
+
+        $this->assertInstanceOf(SqliteUser::class, $found);
+        $this->assertSame('b', $found->name);
+        $this->assertSame(1, $repository->count(['status' => 1]));
     }
 
     public function testUpdateEntityByUniqueKey(): void
     {
-        $this->markTestSkipped(
-            '前置条件：同 testFindByIdUsesPrimaryKeyLookup —— update()/delete()/save(已有实体) 用'
-            . 'getUniqueKeyValues 返回的数组条件（"?" 占位符）构造 WHERE，当前无法执行。'
+        $repository = $this->createUserRepository();
+        $user = self::makeUser('foo', 1);
+        $repository->insert($user);
+
+        $user->status = 42;
+        $user->name = 'foo2';
+        $repository->update($user);
+
+        $rows = $repository->query(
+            fn (StatementInterface $stmt) => $stmt->where('id = :id', ['id' => $user->id])
         );
+
+        $this->assertSame([['id' => $user->id, 'name' => 'foo2', 'status' => 42, 'meta' => '[]']], $rows);
     }
 
     public function testFindByNaturalId(): void
     {
-        $this->markTestSkipped(
-            '前置条件：同 testFindByIdUsesPrimaryKeyLookup（findByNaturalId/findAllByNaturalId 走数组或'
-            . 'Criteria 条件）；此外 findAllByNaturalId 还会拼 "use index (索引名)"，属 MySQL 专有语法，'
-            . 'SQLite 不支持。'
-        );
+        $repository = $this->createUserRepository();
+        $repository->insert(self::makeUser('foo', 1));
+        $repository->insert(self::makeUser('bar', 2));
+
+        $found = $repository->findByNaturalId(self::makeUser('bar'));
+
+        $this->assertInstanceOf(SqliteUser::class, $found);
+        $this->assertSame('bar', $found->name);
+        $this->assertSame(2, $found->status);
+    }
+
+    public function testFindAllByNaturalId(): void
+    {
+        $repository = $this->createUserRepository();
+        $repository->insert(self::makeUser('foo', 1));
+        $repository->insert(self::makeUser('bar', 2));
+
+        $found = $repository->findAllByNaturalId([self::makeUser('foo'), self::makeUser('bar')]);
+
+        $this->assertCount(2, $found);
+        $this->assertSame(['foo', 'bar'], array_map(static fn (SqliteUser $user): string => $user->name, $found));
     }
 
     public function testBatchUpdatePersistsEveryEntity(): void
     {
-        $this->markTestSkipped(
-            '前置条件：buildBatchUpdateStatement 用 CASE WHEN :i1 THEN :i2（命名占位符）构造 SET，'
-            . '却用 in() 生成的 "?" 占位符构造 WHERE，两类占位符混在同一语句里，PDO 必然报'
-            . ' SQLSTATE[HY093]（db/src/AbstractCrudRepository.php:615-649 调用 Statement::in）。'
+        $repository = $this->createUserRepository();
+        $a = self::makeUser('a', 1);
+        $b = self::makeUser('b', 2);
+        $untouched = self::makeUser('c', 3);
+        $repository->insert($a);
+        $repository->insert($b);
+        $repository->insert($untouched);
+
+        // SET 段是 CASE WHEN :i1 THEN :i2（命名占位符），WHERE 段是 in() 生成的 "?" 占位符
+        $a->status = 11;
+        $b->status = 22;
+        $repository->batchUpdate([$a, $b]);
+
+        $rows = $repository->query(
+            fn (StatementInterface $stmt) => $stmt->where('1 = 1')->orderBy(['id' => 'ASC'])
+        );
+
+        $this->assertSame(
+            [
+                ['id' => $a->id, 'name' => 'a', 'status' => 11, 'meta' => '[]'],
+                ['id' => $b->id, 'name' => 'b', 'status' => 22, 'meta' => '[]'],
+                ['id' => $untouched->id, 'name' => 'c', 'status' => 3, 'meta' => '[]'],
+            ],
+            $rows
         );
     }
 
     public function testSaveUpdatesExistingEntity(): void
     {
-        $this->markTestSkipped(
-            '前置条件：同 testUpdateEntityByUniqueKey —— save() 对带 id 的实体走 update()，'
-            . '而 update() 的 WHERE 由数组条件（"?" 占位符）构造，当前无法执行。'
+        $repository = $this->createUserRepository();
+        $user = self::makeUser('foo', 1);
+        $repository->insert($user);
+
+        $user->status = 7;
+        $repository->save($user);
+
+        $this->assertSame(
+            7,
+            $repository->query(
+                fn (StatementInterface $stmt) => $stmt->where('id = :id', ['id' => $user->id])
+            )[0]['status']
         );
     }
 }

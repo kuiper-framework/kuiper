@@ -40,6 +40,11 @@ class Statement implements StatementInterface
     private const OPERATOR_OR = 'OR';
     private const OPERATOR_AND = 'AND';
 
+    /**
+     * 位置占位符改写为命名占位符时使用的前缀.
+     */
+    private const POSITIONAL_PLACEHOLDER_PREFIX = 'kuiper_kw';
+
     private float $startTime;
 
     private ?\PDOStatement $pdoStatement = null;
@@ -49,6 +54,15 @@ class Statement implements StatementInterface
     private ?string $tableAlias = null;
 
     private ?string $lastInsertId = null;
+
+    /**
+     * 下一个位置绑定值的全局序号。
+     *
+     * Aura 把标量绑定值按绑定数组的键（每次 where() 调用从 0 起）保存，
+     * 多次 where()/in() 调用的键会互相覆盖；这里为每个 "?" 占位符分配
+     * 跨调用递增的全局序号，保证绑定值与 "?" 在最终 SQL 中的出现顺序一一对应。
+     */
+    private int $positionalBindIndex = 0;
 
     public function __construct(
         private readonly ConnectionPoolInterface $pool,
@@ -192,11 +206,8 @@ class Statement implements StatementInterface
     {
         if (is_string($condition)) {
             $query = $this->query;
-            // $args 元素是 bind 数组；兼容单个标量 bind 的旧调用（where($cond, $value)）
-            $bind = [];
-            if ([] !== $args) {
-                $bind = is_array($args[0]) ? $args[0] : [$args[0]];
-            }
+            // $args 元素是 bind 值；兼容单个标量 bind 的旧调用（where($cond, $value)）
+            [$condition, $bind] = $this->expandPositionalBinds($condition, $this->extractBind($args));
             /** @var WhereInterface $query */
             $query->where($condition, $bind); // @phpstan-ignore varTag.nativeType
         } elseif (is_array($condition)) {
@@ -221,12 +232,15 @@ class Statement implements StatementInterface
     /**
      * {@inheritdoc}
      *
-     * @param array<mixed> $args
+     * @param mixed ...$args
      */
     public function orWhere(mixed $condition, ...$args): static
     {
         if (is_string($condition)) {
-            call_user_func_array([$this->query, 'orWhere'], func_get_args()); // @phpstan-ignore argument.type
+            $query = $this->query;
+            [$condition, $bind] = $this->expandPositionalBinds($condition, $this->extractBind($args));
+            /** @var WhereInterface $query */
+            $query->orWhere($condition, $bind); // @phpstan-ignore varTag.nativeType
         } elseif (is_array($condition)) {
             $this->addWhere($condition, self::OPERATOR_OR);
         } else {
@@ -234,6 +248,61 @@ class Statement implements StatementInterface
         }
 
         return $this;
+    }
+
+    /**
+     * 归一化 where()/orWhere() 的绑定参数。
+     *
+     * 兼容两种调用方式：`where($cond, ['name' => $v])` 为命名绑定，
+     * `where($cond, $v1, $v2, ...)` 为标量可变参数，按序绑定到 "?" 占位符。
+     *
+     * @param array<mixed> $args
+     *
+     * @return array<mixed>
+     */
+    private function extractBind(array $args): array
+    {
+        if ([] === $args) {
+            return [];
+        }
+
+        $first = $args[0] ?? null;
+
+        return is_array($first) ? $first : $args;
+    }
+
+    /**
+     * 为 "?" 占位符的绑定值分配全局序号，并展开数组绑定值（IN 子句）。
+     *
+     * Aura 按绑定数组的键保存标量绑定值，多次 where() 调用的键会互相覆盖；
+     * 数组绑定值则按本次调用内的序号替换 "?"，多条件时同样错位。
+     * 这里改为按 Statement 内递增的全局序号保存，数组值展开为多个标量，
+     * 与 "?" 在最终 SQL 中的出现顺序保持一致。
+     *
+     * @param array<mixed> $bind
+     *
+     * @return array{0: string, 1: array<mixed>} 条件串与全局序号化的绑定值
+     */
+    private function expandPositionalBinds(string $condition, array $bind): array
+    {
+        $expanded = [];
+        foreach ($bind as $key => $value) {
+            if (is_int($key)) {
+                if (is_array($value)) {
+                    // 数组绑定值对应 IN 子句，一个 "?" 展开为多个占位符
+                    foreach ($value as $item) {
+                        $expanded[$this->positionalBindIndex++] = $item;
+                    }
+                } else {
+                    $expanded[$this->positionalBindIndex++] = $value;
+                }
+            } else {
+                // 字符串键是命名绑定，原样保留
+                $expanded[$key] = $value;
+            }
+        }
+
+        return [$condition, $expanded];
     }
 
     /**
@@ -533,18 +602,26 @@ class Statement implements StatementInterface
 
     private function doQueryOnce(ConnectionInterface $conn): bool
     {
-        $statement = $conn->prepare($this->query->getStatement());
+        [$statementString, $bindValues] = $this->buildExecutableQuery();
+        $statement = $conn->prepare($statementString);
         if (false === $statement) {
             throw new \RuntimeException('Failed to prepare statement');
         }
         $this->pdoStatement = $statement;
-        foreach ($this->query->getBindValues() as $key => $value) {
-            if (is_int($value)) {
+        foreach ($bindValues as $key => $value) {
+            if ($value instanceof \DateTimeInterface) {
+                $value = $value->format('Y-m-d H:i:s');
+            }
+            if (is_int($key)) {
+                // "?" 占位符按位置绑定，PDO 位置参数从 1 开始
+                if (is_int($value)) {
+                    $this->requirePdoStatement()->bindValue($key + 1, $value, \PDO::PARAM_INT);
+                } else {
+                    $this->requirePdoStatement()->bindValue($key + 1, $value);
+                }
+            } elseif (is_int($value)) {
                 $this->requirePdoStatement()->bindValue(':'.$key, $value, \PDO::PARAM_INT);
             } else {
-                if ($value instanceof \DateTimeInterface) {
-                    $value = $value->format('Y-m-d H:i:s');
-                }
                 $this->requirePdoStatement()->bindValue(':'.$key, $value);
             }
         }
@@ -558,6 +635,81 @@ class Statement implements StatementInterface
             } catch (\PDOException) {
                 // pass
             }
+        }
+
+        return $result;
+    }
+
+    /**
+     * 生成可执行的 SQL 与绑定值。
+     *
+     * 同一条语句混用 "?"（位置）与 ":name"（命名）占位符时，PDO 无法把两类
+     * 参数正确绑到一起（SQLite 静默错绑，MySQL 报 SQLSTATE HY093），例如
+     * UPDATE 的 SET 段来自 cols()/set() 的命名占位符，而 WHERE 段来自
+     * where()/in() 的 "?"。此时把 SQL 中的 "?" 按出现顺序改写为生成的
+     * 命名占位符，统一走命名绑定。
+     *
+     * @return array{0: string, 1: array<mixed>}
+     */
+    private function buildExecutableQuery(): array
+    {
+        $sql = $this->query->getStatement();
+        $bindValues = $this->query->getBindValues();
+        $positional = [];
+        foreach ($bindValues as $key => $value) {
+            if (is_int($key)) {
+                $positional[$key] = $value;
+            }
+        }
+        // 命名与位置占位符混用时才需要改写；纯位置语句直接按位置绑定
+        if ([] !== $positional && count($positional) !== count($bindValues)) {
+            ksort($positional);
+            $sql = $this->replacePositionalPlaceholders($sql, count($positional));
+            $named = [];
+            foreach ($bindValues as $key => $value) {
+                if (is_string($key)) {
+                    $named[$key] = $value;
+                }
+            }
+            $seq = 0;
+            foreach ($positional as $value) {
+                // ksort 后按序对应 SQL 中第 $seq 个 "?"
+                $named[self::POSITIONAL_PLACEHOLDER_PREFIX.$seq++] = $value;
+            }
+            $bindValues = $named;
+        }
+
+        return [$sql, $bindValues];
+    }
+
+    /**
+     * 把 SQL 中的 "?" 占位符按出现顺序改写为生成的命名占位符。
+     */
+    private function replacePositionalPlaceholders(string $sql, int $count): string
+    {
+        $result = '';
+        $index = 0;
+        $inLiteral = false;
+        $length = strlen($sql);
+        for ($i = 0; $i < $length; ++$i) {
+            $char = $sql[$i];
+            if ("'" === $char) {
+                // 跳过 SQL 字符串字面量（含 '' 转义），字面量里的 "?" 不能改写
+                $inLiteral = !$inLiteral;
+                $result .= $char;
+                continue;
+            }
+            if ('?' === $char && !$inLiteral) {
+                if ($index >= $count) {
+                    throw new \LogicException(sprintf('Cannot rewrite more than %d "?" placeholders for %d positional bind values in: %s', $count, $count, $sql));
+                }
+                $result .= ':'.self::POSITIONAL_PLACEHOLDER_PREFIX.($index++);
+                continue;
+            }
+            $result .= $char;
+        }
+        if ($index !== $count) {
+            throw new \LogicException(sprintf('Cannot rewrite %d "?" placeholders for %d positional bind values in: %s', $index, $count, $sql));
         }
 
         return $result;
@@ -581,8 +733,7 @@ class Statement implements StatementInterface
             $cond = '('.implode(' AND ', array_map(static function ($field) {
                 return $field.'=?';
             }, array_keys($condition))).')';
-            // bind 是整个值列表；原先的 ...$args 展开在多条件时会 TypeError
-            $args = array_values($condition);
+            [$cond, $args] = $this->expandPositionalBinds($cond, array_values($condition));
 
             /** @var WhereInterface $query */
             $query = $this->query; // @phpstan-ignore varTag.nativeType
@@ -601,13 +752,13 @@ class Statement implements StatementInterface
     {
         if (!empty($values)) {
             $condition = sprintf('%s %s (%s)', $field, $in, implode(',', array_fill(0, count($values), '?')));
+            [$condition, $bind] = $this->expandPositionalBinds($condition, array_values($values));
             /** @var WhereInterface $query */
             $query = $this->query; // @phpstan-ignore varTag.nativeType
-            // bind 是整个值列表；原先的 ...$values 展开在多元素时会 TypeError
             if (self::OPERATOR_AND === $op) {
-                $query->where($condition, $values);
+                $query->where($condition, $bind);
             } else {
-                $query->orWhere($condition, $values);
+                $query->orWhere($condition, $bind);
             }
         }
 

@@ -78,9 +78,9 @@
 
 | # | 位置 | 问题 | 复现 |
 |---|---|---|---|
-| 31 | `db/src/Statement.php:541-549`（高） | 绑定值统一加 `:` 前缀，但 `where()/like()/in()/notIn()/orIn()/orNotIn()` 与数组条件 `addWhere()` 生成的 SQL 保留 `?` 占位符（Aura 不替换）→ PDO 无法把命名参数绑到问号占位符，**执行必然报错** | `from('users')->select('id')->where('status = ?', 1)->query()` → `SQLSTATE[HY000] (25) column index out of range`（MySQL 下为 HY093）。影响 AbstractCrudRepository 全部数组/Criteria 条件路径；命名占位符写法不受影响 |
-| 32 | `db/src/Statement.php:191-209`（高） | `where(string, ...$args)` 只取 `$args[0]` 作绑定，多标量绑定被丢弃；而 `Criteria::buildStatement()`（`Criteria.php:426-428`）正是以 `where(...getQuery())` 传 `[sql, v1, v2, …]` | `Criteria::create(['a'=>1,'b'=>2])->getQuery()` → `['(a = ?) AND (b = ?)', 1, 2]`；`$stmt->where(...$q)` 后 `getBindValues()` 实测只有 `[1]` |
-| 33 | `db/src/AbstractCrudRepository.php:615-649`（高） | `buildBatchUpdateStatement` 的 SET 用命名占位符 `:i1/:i2`，WHERE 经 `Statement::in()` 生成 `?`，同一 UPDATE 混用两类占位符 → HY093 执行必错 | 对同一实体表调 `batchUpdate([$a, $b])` 实测抛 `column index out of range` |
+| ~~31~~ | `db/src/Statement.php:541-549`（高，**已修**） | 绑定值统一加 `:` 前缀，但 `where()/like()/in()/notIn()/orIn()/orNotIn()` 与数组条件 `addWhere()` 生成的 SQL 保留 `?` 占位符（Aura 不替换）→ PDO 无法把命名参数绑到问号占位符，**执行必然报错** | `from('users')->select('id')->where('status = ?', 1)->query()` → `SQLSTATE[HY000] (25) column index out of range`（MySQL 下为 HY093）。影响 AbstractCrudRepository 全部数组/Criteria 条件路径；命名占位符写法不受影响 |
+| ~~32~~ | `db/src/Statement.php:191-209`（高，**已修**） | `where(string, ...$args)` 只取 `$args[0]` 作绑定，多标量绑定被丢弃；而 `Criteria::buildStatement()`（`Criteria.php:426-428`）正是以 `where(...getQuery())` 传 `[sql, v1, v2, …]` | `Criteria::create(['a'=>1,'b'=>2])->getQuery()` → `['(a = ?) AND (b = ?)', 1, 2]`；`$stmt->where(...$q)` 后 `getBindValues()` 实测只有 `[1]` |
+| ~~33~~ | `db/src/AbstractCrudRepository.php:615-649`（高，**随 #31 的混用改写一并消除**） | `buildBatchUpdateStatement` 的 SET 用命名占位符 `:i1/:i2`，WHERE 经 `Statement::in()` 生成 `?`，同一 UPDATE 混用两类占位符 → HY093 执行必错 | 对同一实体表调 `batchUpdate([$a, $b])` 实测抛 `column index out of range` |
 | 34 | `db/src/metadata/MetaModelFactory.php:198-210` + `db/src/DbConfiguration.php:134-140`（中） | DateTimeConverter 注册在 `\DateTimeInterface::class` 名下，但 `#[Convert]` 按参数类名查找 → 取到 null，随后抛误导性的 `MetaModelException: …is not annotated with Embeddable` | 实体属性标 `#[Convert(DateTimeConverter::class)]` 建模即抛错；`#[Convert(DateConverter::class)]`（注册在自身类名下）与 `?\DateTimeInterface` 类型声明（免标注）可用 |
 | 35 | `db/src/sharding/Cluster.php:97-100`（低） | `getTableStrategy()` 未配置表时直接读数组键 → PHP warning + `TypeError: Return value must be of type StrategyInterface, null returned`；同文件 `createStatement()`（105 行）对同场景有清晰的 InvalidArgumentException，行为不一致 | `Cluster::getTableStrategy('unknown_table')` |
 | 36 | `db/src/AbstractCrudRepository.php:47-57`（低） | 仅当 id 当前值为 `null` 才回填 lastInsertId；实体写成 `public int $id = 0` 时 0 被当作已赋值 → 显式插入 id=0 且不回填真实 id | `int $id = 0` + `#[GeneratedValue('AUTO')]` 的实体 insert 后 `$entity->id` 仍为 0，库里行 id 也是 0（实测） |
@@ -89,7 +89,7 @@
 
 | 优先级 | 条目 | 理由 |
 |---|---|---|
-| **高** | ~~#1~~、~~#7~~、~~#13~~、~~#28~~（已修）；**#31、#32、#33**（db 占位符/绑定） | 前 4 条已修；新 3 条同样导致查询执行必错 |
+| **高** | ~~#1~~、~~#7~~、~~#13~~、~~#28~~、~~#31~~、~~#32~~、~~#33~~（已修） | 全部为查询执行必错/顺序反/键碰撞类，已清零 |
 | **中** | #2、#3、#10、#14、#15、#16、#17、#20、#25、#26、#29、#34 | 功能或数据正确性受影响，但有绕行方式 |
 | **低** | #4–#6、#8、#9、#11、#12、#18、#19、#21–#24、#27、#30、#35、#36 | 报错信息、可观测性、文档注释与死代码清理 |
 

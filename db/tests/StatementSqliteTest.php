@@ -27,7 +27,7 @@ use PHPUnit\Framework\TestCase;
  * Statement 的真实 SQL 执行路径：查询、写入、受影响行数、参数绑定（SQLite 内存库）.
  *
  * 说明：SQLite 通过 `sqlite::memory:` 建库，每个用例自建表、自备数据、用完即弃。
- * 条件使用命名占位符（`:name`），与 Statement::doQueryOnce 的绑定方式一致。
+ * 条件覆盖命名占位符（`:name`）与 "?" 位置占位符两种绑定方式。
  */
 class StatementSqliteTest extends TestCase
 {
@@ -408,15 +408,175 @@ class StatementSqliteTest extends TestCase
         $this->assertSame($this->pool->take(), $connection);
     }
 
-    public function testQuestionMarkPlaceholderQueriesCannotBeExecuted(): void
+    public function testQuestionMarkPlaceholderQueriesAreExecuted(): void
     {
-        $this->markTestSkipped(
-            '前置条件：db/src/Statement.php:541-549 给所有绑定值统一加 ":" 前缀，'
-            . '而 where()/in()/like() 生成的是 "?" 占位符，PDO 无法把命名参数绑到问号占位符上'
-            . '（实测 SQLSTATE[HY093] column index out of range）。修复绑定方式后本用例可执行。'
+        $this->seed();
+
+        $statement = $this->builder->from('users')
+            ->select('id', 'name')
+            ->where('status = ?', 1)
+            ->query();
+
+        $this->assertSame([['id' => 1, 'name' => 'foo']], $statement->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    public function testQuestionMarkInsideSqlLiteralIsNotRewritten(): void
+    {
+        $this->seed();
+
+        // SQL 字面量里的 "?" 不能被改写成命名占位符（否则字面量值被破坏）
+        $statement = $this->builder->from('users')
+            ->select('name')
+            ->where("name = 'ba?baz' AND id = ?", 2)
+            ->query();
+
+        // 字面量 'ba?baz' 不匹配任何行的 name，但查询必须正确执行
+        $this->assertSame([], $statement->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    public function testInWithQuestionMarkInsideLiteralValues(): void
+    {
+        $this->seed();
+
+        // Aura 把数组绑定值内联进 SQL：name IN ('a?b', 'foo')
+        // 字面量 'a?b' 里的 "?" 不能被改写
+        $statement = $this->builder->from('users')
+            ->select('name')
+            ->in('name', ['a?b', 'foo'])
+            ->query();
+
+        $this->assertSame([['name' => 'foo']], $statement->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    public function testWhereBindsEveryPositionalArgument(): void
+    {
+        $this->seed();
+
+        // where($cond, $v1, $v2) 的第二个标量曾被丢弃，只剩第一个绑定值
+        $statement = $this->builder->from('users')
+            ->select('name')
+            ->where('status = ? AND id = ?', 1, 1)
+            ->query();
+
+        $this->assertSame(['foo'], $statement->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    public function testInClauseBindsPositionalValues(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')
+            ->select('name')
+            ->in('id', [1, 3])
+            ->query();
+
+        $this->assertSame(['foo', 'baz'], $statement->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    public function testNotInClauseBindsPositionalValues(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')
+            ->select('name')
+            ->notIn('id', [1])
+            ->query();
+
+        $this->assertSame(['bar', 'baz'], $statement->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    public function testLikeClauseBindsPositionalValue(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')
+            ->select('name')
+            ->like('name', 'ba%')
+            ->query();
+
+        $this->assertSame(['bar', 'baz'], $statement->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    public function testArrayConditionBindsPositionalValues(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')
+            ->select('name')
+            ->where(['status' => 1, 'name' => 'foo'])
+            ->query();
+
+        $this->assertSame(['foo'], $statement->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    public function testArrayConditionWithInOperatorBindsValues(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')
+            ->select('name')
+            ->where(['status' => [1, 2]])
+            ->query();
+
+        $this->assertSame(['foo', 'bar'], $statement->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    public function testMultiplePositionalClausesKeepTheirBindingOrder(): void
+    {
+        $this->seed();
+
+        // 多次条件调用各自分配绑定序号，Aura 的按调用计数会互相覆盖
+        $statement = $this->builder->from('users')
+            ->select('name')
+            ->in('status', [1, 2])
+            ->where(['id' => 2])
+            ->query();
+
+        $this->assertSame(['bar'], $statement->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    public function testNamedAndPositionalConditionsCanBeMixed(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')
+            ->select('name')
+            ->where('name = :name', ['name' => 'baz'])
+            ->in('id', [2, 3])
+            ->query();
+
+        $this->assertSame(['baz'], $statement->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    public function testUpdateWithNamedColumnsAndPositionalCondition(): void
+    {
+        $this->seed();
+
+        // SET 段是命名占位符（:status），WHERE 段是 "?" 占位符，两类混用时必须都能绑对
+        $statement = $this->builder->update('users')
+            ->cols(['status' => 42])
+            ->where('name = ?', 'foo');
+
+        $this->assertTrue($statement->execute());
+        $this->assertSame(1, $statement->rowCount());
+        $this->assertSame(
+            42,
+            $this->pool->take()->getPdo()->query('SELECT status FROM users WHERE name = \'foo\'')->fetchColumn()
         );
     }
 
+    public function testDeleteWithPositionalConditionRemovesOnlyMatchingRows(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->delete('users')->where('status = ?', 3);
+
+        $this->assertTrue($statement->execute());
+        $this->assertSame(
+            2,
+            $this->pool->take()->getPdo()->query('SELECT count(*) FROM users')->fetchColumn()
+        );
+    }
 }
 
 /**
