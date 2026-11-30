@@ -1,8 +1,9 @@
 {
     "name": "kuiper/swoole",
-    "type": "library",
     "description": "Swoole server util",
     "license": "MIT",
+    "type": "library",
+    "keywords": [],
     "authors": [
         {
             "name": "Ye Wenbin",
@@ -32,6 +33,5 @@
                 "kuiper\\swoole\\PoolConfiguration"
             ]
         }
-    },
-    "keywords": []
+    }
 }

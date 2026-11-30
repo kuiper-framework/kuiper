@@ -1,8 +1,9 @@
 {
     "name": "kuiper/web",
-    "type": "library",
     "description": "kuiper web component",
     "license": "MIT",
+    "type": "library",
+    "keywords": [],
     "authors": [
         {
             "name": "Ye Wenbin",
@@ -35,6 +36,5 @@
                 "kuiper\\web\\WebConfiguration"
             ]
         }
-    },
-    "keywords": []
+    }
 }

@@ -1,8 +1,8 @@
 {
     "name": "kuiper/runtime",
-    "type": "library",
     "description": "Application runtime runners (php -S, Swoole, FrankenPHP)",
     "license": "MIT",
+    "type": "library",
     "authors": [
         {
             "name": "Ye Wenbin",

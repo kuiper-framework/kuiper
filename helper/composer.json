@@ -1,8 +1,13 @@
 {
     "name": "kuiper/helper",
-    "type": "library",
     "description": "Utility component",
     "license": "MIT",
+    "type": "library",
+    "keywords": [
+        "array",
+        "dump",
+        "enum"
+    ],
     "authors": [
         {
             "name": "Ye Wenbin",
@@ -21,10 +26,5 @@
         "psr-4": {
             "kuiper\\helper\\": "tests/"
         }
-    },
-    "keywords": [
-        "array",
-        "enum",
-        "dump"
-    ]
+    }
 }

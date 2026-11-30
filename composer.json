@@ -1,4 +1,96 @@
 {
+    "name": "kuiper/kuiper",
+    "description": "The Kuiper PHP framework",
+    "license": "MIT",
+    "type": "library",
+    "authors": [
+        {
+            "name": "Ye Wenbin",
+            "email": "wenbinye@gmail.com"
+        }
+    ],
+    "homepage": "https://github.com/wenbinye/kuiper",
+    "support": {
+        "issues": "https://github.com/wenbinye/kuiper/issues",
+        "source": "https://github.com/wenbinye/kuiper",
+        "docs": "https://github.com/wenbinye/kuiper/tree/v0.9/docs"
+    },
+    "require": {
+        "php": ">=8.1",
+        "ext-json": "*",
+        "ext-pcntl": "*",
+        "ext-pdo": "*",
+        "ext-posix": "*",
+        "ext-redis": "*",
+        "aura/sqlquery": "^3.0",
+        "laminas/laminas-code": "^4.16",
+        "monolog/monolog": "^3.0",
+        "nikic/php-parser": "^5.3.0",
+        "nyholm/psr7-server": "^1.1",
+        "php-di/php-di": "^7.1",
+        "phpdocumentor/reflection-docblock": "^5.6",
+        "phpstan/phpdoc-parser": "^2.0",
+        "predis/predis": "^2.2",
+        "psr/cache": "^3.0",
+        "psr/http-factory": "^1.0",
+        "psr/http-server-handler": "^1.0",
+        "psr/http-server-middleware": "^1.0",
+        "psr/simple-cache": "^3.0",
+        "symfony/dotenv": "^7.3",
+        "symfony/event-dispatcher": "^6.0",
+        "symfony/runtime": "^7.3",
+        "webmozart/assert": "^1.0"
+    },
+    "require-dev": {
+        "ext-redis": "*",
+        "aura/sqlquery": "*",
+        "cuyz/valinor": "^2.3",
+        "guzzlehttp/guzzle": "*",
+        "guzzlehttp/psr7": "^2.8",
+        "laminas/laminas-code": "^4.5",
+        "laminas/laminas-diactoros": "^3.8",
+        "mockery/mockery": "^1.6",
+        "monolog/monolog": "*",
+        "nesbot/carbon": "*",
+        "nyholm/psr7": "*",
+        "open-telemetry/exporter-otlp": "*",
+        "open-telemetry/sdk": "*",
+        "open-telemetry/sem-conv": "*",
+        "phpspec/prophecy-phpunit": "^2.0",
+        "phpstan/extension-installer": "^1.0",
+        "phpstan/phpstan": "^2.1",
+        "phpstan/phpstan-phpunit": "^2.0",
+        "phpunit/phpunit": "^11.0",
+        "predis/predis": "^2.0",
+        "roave/security-advisories": "dev-latest",
+        "runtime/psr-nyholm": "dev-main",
+        "runtime/swoole": "^0.4.0",
+        "slim/psr7": "^1.7",
+        "slim/slim": "*",
+        "swoole/ide-helper": "^6.0",
+        "symfony/cache": "^6.0",
+        "symfony/console": "*",
+        "symfony/serializer": "*",
+        "twig/twig": "^3.21",
+        "vlucas/phpdotenv": "^5.0",
+        "winwin/composer-phpcs-plugin": "^0.4"
+    },
+    "suggest": {
+        "ext-swoole": "Required for SERVER_MODE=swoole and Swoole coroutine connection pools",
+        "aura/sqlquery": "使用 db 组件时需要",
+        "guzzlehttp/guzzle": "使用 HTTP 客户端组件或 RPC 客户端时需要",
+        "laminas/laminas-diactoros": "使用 web 或 OTel 组件的 PSR-7 工厂时需要（nyholm/psr7、slim/psr7 亦可）",
+        "monolog/monolog": "使用日志组件时需要",
+        "nesbot/carbon": "db 组件的日期时间处理需要",
+        "nyholm/psr7": "使用 web 或 OTel 组件的 PSR-7 工厂时需要（slim/psr7、laminas/laminas-diactoros 亦可）",
+        "open-telemetry/exporter-otlp": "把 OTel 指标导出到 OTLP 时需要",
+        "open-telemetry/sdk": "使用 OTel 组件时需要",
+        "open-telemetry/sem-conv": "使用 OTel 语义约定时需要",
+        "slim/slim": "使用 web 组件时需要",
+        "symfony/console": "使用命令行组件（#[AsCommand]）时需要",
+        "symfony/serializer": "使用 serializer 组件时需要",
+        "twig/twig": "使用 Twig 视图引擎时需要（默认用 PHP 模板不需要）"
+    },
     "repositories": [
         {
             "type": "path",
@@ -113,42 +205,26 @@
             }
         }
     ],
-    "name": "kuiper/kuiper",
-    "type": "library",
-    "description": "The Kuiper PHP framework",
-    "license": "MIT",
-    "authors": [
-        {
-            "name": "Ye Wenbin",
-            "email": "wenbinye@gmail.com"
-        }
-    ],
-    "homepage": "https://github.com/wenbinye/kuiper",
-    "support": {
-        "issues": "https://github.com/wenbinye/kuiper/issues",
-        "source": "https://github.com/wenbinye/kuiper",
-        "docs": "https://github.com/wenbinye/kuiper/tree/v0.9/docs"
-    },
     "minimum-stability": "dev",
     "prefer-stable": true,
     "autoload": {
         "psr-4": {
             "kuiper\\cache\\": "cache/src/",
+            "kuiper\\console\\": "console/src/",
             "kuiper\\db\\": "db/src/",
             "kuiper\\di\\": "di/src/",
             "kuiper\\event\\": "event/src/",
             "kuiper\\helper\\": "helper/src/",
             "kuiper\\http\\client\\": "http-client/src/",
             "kuiper\\logger\\": "logger/src/",
+            "kuiper\\otel\\": "otel/src/",
             "kuiper\\reflection\\": "reflection/src/",
             "kuiper\\resilience\\": "resilience/src/",
             "kuiper\\rpc\\": "rpc/src/",
+            "kuiper\\runtime\\": "runtime/src/",
             "kuiper\\serializer\\": "serializer/src/",
             "kuiper\\swoole\\": "swoole/src/",
-            "kuiper\\web\\": "web/src/",
-            "kuiper\\console\\": "console/src/",
-            "kuiper\\otel\\": "otel/src/",
-            "kuiper\\runtime\\": "runtime/src/"
+            "kuiper\\web\\": "web/src/"
         },
         "files": [
             "helper/src/functions.php"
@@ -156,99 +232,24 @@
     },
     "autoload-dev": {
         "psr-4": {
+            "kuiper\\": "tests/",
             "kuiper\\cache\\": "cache/tests/",
+            "kuiper\\console\\": "console/tests/",
             "kuiper\\db\\": "db/tests/",
             "kuiper\\di\\": "di/tests/",
             "kuiper\\event\\": "event/tests/",
             "kuiper\\helper\\": "helper/tests/",
             "kuiper\\http\\client\\": "http-client/tests/",
             "kuiper\\logger\\": "logger/tests/",
+            "kuiper\\otel\\": "otel/tests/",
             "kuiper\\reflection\\": "reflection/tests/",
             "kuiper\\resilience\\": "resilience/tests/",
             "kuiper\\rpc\\": "rpc/tests/",
-            "kuiper\\swoole\\": "swoole/tests/",
-            "kuiper\\serializer\\": "serializer/tests/",
-            "kuiper\\web\\": "web/tests/",
-            "kuiper\\console\\": "console/tests/",
-            "kuiper\\otel\\": "otel/tests/",
             "kuiper\\runtime\\": "runtime/tests/",
-            "kuiper\\": "tests/"
+            "kuiper\\serializer\\": "serializer/tests/",
+            "kuiper\\swoole\\": "swoole/tests/",
+            "kuiper\\web\\": "web/tests/"
         }
-    },
-    "require": {
-        "laminas/laminas-code": "^4.16",
-        "nikic/php-parser": "^5.3.0",
-        "nyholm/psr7-server": "^1.1",
-        "php": ">=8.1",
-        "php-di/php-di": "^7.1",
-        "phpdocumentor/reflection-docblock": "^5.6",
-        "predis/predis": "^2.2",
-        "psr/cache": "^3.0",
-        "psr/simple-cache": "^3.0",
-        "symfony/dotenv": "^7.3",
-        "symfony/runtime": "^7.3",
-        "ext-json": "*",
-        "ext-pcntl": "*",
-        "ext-pdo": "*",
-        "ext-posix": "*",
-        "ext-redis": "*",
-        "aura/sqlquery": "^3.0",
-        "monolog/monolog": "^3.0",
-        "phpstan/phpdoc-parser": "^2.0",
-        "psr/http-factory": "^1.0",
-        "psr/http-server-handler": "^1.0",
-        "psr/http-server-middleware": "^1.0",
-        "symfony/event-dispatcher": "^6.0",
-        "webmozart/assert": "^1.0"
-    },
-    "require-dev": {
-        "ext-redis": "*",
-        "cuyz/valinor": "^2.3",
-        "guzzlehttp/psr7": "^2.8",
-        "laminas/laminas-diactoros": "^3.8",
-        "phpunit/phpunit": "^11.0",
-        "runtime/psr-nyholm": "dev-main",
-        "runtime/swoole": "^0.4.0",
-        "slim/psr7": "^1.7",
-        "swoole/ide-helper": "^6.0",
-        "twig/twig": "^3.21",
-        "winwin/composer-phpcs-plugin": "^0.4",
-        "phpspec/prophecy-phpunit": "^2.0",
-        "mockery/mockery": "^1.6",
-        "phpstan/phpstan": "^2.1",
-        "phpstan/phpstan-phpunit": "^2.0",
-        "guzzlehttp/guzzle": "*",
-        "symfony/console": "*",
-        "slim/slim": "*",
-        "monolog/monolog": "*",
-        "open-telemetry/sdk": "*",
-        "open-telemetry/exporter-otlp": "*",
-        "open-telemetry/sem-conv": "*",
-        "aura/sqlquery": "*",
-        "nesbot/carbon": "*",
-        "symfony/serializer": "*",
-        "nyholm/psr7": "*",
-        "laminas/laminas-code": "^4.5",
-        "phpstan/extension-installer": "^1.0",
-        "predis/predis": "^2.0",
-        "roave/security-advisories": "dev-latest",
-        "symfony/cache": "^6.0",
-        "vlucas/phpdotenv": "^5.0"
-    },
-    "scripts": {
-        "test": [
-            "@lint",
-            "vendor/bin/phpunit"
-        ],
-        "test:unit": "vendor/bin/phpunit --testsuite unit",
-        "test:integration": "vendor/bin/phpunit --testsuite integration",
-        "test:coverage": "XDEBUG_MODE=coverage vendor/bin/phpunit --coverage-html coverage",
-        "test:without-swoole": "php -n -c tests/fixtures/php.ini vendor/bin/phpunit --testsuite unit",
-        "lint": "vendor/bin/phpstan analyse",
-        "fix": "vendor/bin/php-cs-fixer fix",
-        "docs:api": "php scripts/generate-api-docs.php",
-        "docs:dev": "cd docs && npm run dev",
-        "docs:build": "cd docs && npm run build"
     },
     "config": {
         "allow-plugins": {
@@ -257,7 +258,8 @@
             "symfony/runtime": true,
             "php-http/discovery": true,
             "tbachert/spi": true
-        }
+        },
+        "sort-packages": true
     },
     "extra": {
         "kuiper": {
@@ -280,20 +282,19 @@
             ]
         }
     },
-    "suggest": {
-        "aura/sqlquery": "使用 db 组件时需要",
-        "ext-swoole": "Required for SERVER_MODE=swoole and Swoole coroutine connection pools",
-        "guzzlehttp/guzzle": "使用 HTTP 客户端组件或 RPC 客户端时需要",
-        "laminas/laminas-diactoros": "使用 web 或 OTel 组件的 PSR-7 工厂时需要（nyholm/psr7、slim/psr7 亦可）",
-        "monolog/monolog": "使用日志组件时需要",
-        "nesbot/carbon": "db 组件的日期时间处理需要",
-        "nyholm/psr7": "使用 web 或 OTel 组件的 PSR-7 工厂时需要（slim/psr7、laminas/laminas-diactoros 亦可）",
-        "open-telemetry/exporter-otlp": "把 OTel 指标导出到 OTLP 时需要",
-        "open-telemetry/sdk": "使用 OTel 组件时需要",
-        "open-telemetry/sem-conv": "使用 OTel 语义约定时需要",
-        "slim/slim": "使用 web 组件时需要",
-        "symfony/console": "使用命令行组件（#[AsCommand]）时需要",
-        "symfony/serializer": "使用 serializer 组件时需要",
-        "twig/twig": "使用 Twig 视图引擎时需要（默认用 PHP 模板不需要）"
+    "scripts": {
+        "test": [
+            "@lint",
+            "vendor/bin/phpunit"
+        ],
+        "test:unit": "vendor/bin/phpunit --testsuite unit",
+        "test:integration": "vendor/bin/phpunit --testsuite integration",
+        "test:coverage": "XDEBUG_MODE=coverage vendor/bin/phpunit --coverage-html coverage",
+        "test:without-swoole": "php -n -c tests/fixtures/php.ini vendor/bin/phpunit --testsuite unit",
+        "lint": "vendor/bin/phpstan analyse",
+        "fix": "vendor/bin/php-cs-fixer fix",
+        "docs:api": "php scripts/generate-api-docs.php",
+        "docs:dev": "cd docs && npm run dev",
+        "docs:build": "cd docs && npm run build"
     }
 }

@@ -1,8 +1,12 @@
 {
     "name": "kuiper/cache",
-    "type": "library",
     "description": "cache component for swoole coroutine",
     "license": "MIT",
+    "type": "library",
+    "keywords": [
+        "cache",
+        "redis"
+    ],
     "authors": [
         {
             "name": "Ye Wenbin",
@@ -32,9 +36,5 @@
                 "kuiper\\cache\\CacheConfiguration"
             ]
         }
-    },
-    "keywords": [
-        "redis",
-        "cache"
-    ]
+    }
 }

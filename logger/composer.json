@@ -1,8 +1,12 @@
 {
     "name": "kuiper/logger",
-    "type": "library",
     "description": "Logger Util",
     "license": "MIT",
+    "type": "library",
+    "keywords": [
+        "mysql",
+        "pdo"
+    ],
     "authors": [
         {
             "name": "Ye Wenbin",
@@ -31,9 +35,5 @@
                 "kuiper\\logger\\LoggerConfiguration"
             ]
         }
-    },
-    "keywords": [
-        "mysql",
-        "pdo"
-    ]
+    }
 }

@@ -1,8 +1,11 @@
 {
     "name": "kuiper/resilience",
-    "type": "library",
     "description": "Fault tolerance library for PHP ",
     "license": "MIT",
+    "type": "library",
+    "keywords": [
+        "framework"
+    ],
     "authors": [
         {
             "name": "Ye Wenbin",
@@ -32,8 +35,5 @@
                 "kuiper\\resilience\\ResilienceConfiguration"
             ]
         }
-    },
-    "keywords": [
-        "framework"
-    ]
+    }
 }

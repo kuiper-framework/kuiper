@@ -1,8 +1,9 @@
 {
     "name": "kuiper/di",
-    "type": "library",
     "description": "PHP-DI extra feature",
     "license": "MIT",
+    "type": "library",
+    "keywords": [],
     "authors": [
         {
             "name": "Ye Wenbin",
@@ -23,6 +24,5 @@
         "psr-4": {
             "kuiper\\di\\": "tests/"
         }
-    },
-    "keywords": []
+    }
 }

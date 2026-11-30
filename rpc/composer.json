@@ -1,8 +1,11 @@
 {
     "name": "kuiper/rpc",
-    "type": "library",
     "description": "RPC client library for PHP ",
     "license": "MIT",
+    "type": "library",
+    "keywords": [
+        "framework"
+    ],
     "authors": [
         {
             "name": "Ye Wenbin",
@@ -37,8 +40,5 @@
                 "kuiper\\rpc\\RpcServerConfiguration"
             ]
         }
-    },
-    "keywords": [
-        "framework"
-    ]
+    }
 }

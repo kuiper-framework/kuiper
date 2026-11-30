@@ -1,8 +1,12 @@
 {
     "name": "kuiper/db",
-    "type": "library",
     "description": "A PDO extension that provides lazy connections, auto reconnecting, and fluent query builder",
     "license": "MIT",
+    "type": "library",
+    "keywords": [
+        "mysql",
+        "pdo"
+    ],
     "authors": [
         {
             "name": "Ye Wenbin",
@@ -35,9 +39,5 @@
                 "kuiper\\db\\DbConfiguration"
             ]
         }
-    },
-    "keywords": [
-        "mysql",
-        "pdo"
-    ]
+    }
 }

@@ -1,8 +1,11 @@
 {
     "name": "kuiper/reflection",
-    "type": "library",
     "description": "Php reflection utility",
     "license": "MIT",
+    "type": "library",
+    "keywords": [
+        "reflection"
+    ],
     "authors": [
         {
             "name": "Ye Wenbin",
@@ -31,8 +34,5 @@
                 "kuiper\\reflection\\ReflectionConfiguration"
             ]
         }
-    },
-    "keywords": [
-        "reflection"
-    ]
+    }
 }

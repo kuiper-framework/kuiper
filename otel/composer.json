@@ -1,8 +1,8 @@
 {
     "name": "kuiper/otel",
-    "type": "library",
     "description": "OpenTelemetry metrics & traces integration",
     "license": "MIT",
+    "type": "library",
     "authors": [
         {
             "name": "Ye Wenbin",

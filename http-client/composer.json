@@ -1,8 +1,11 @@
 {
     "name": "kuiper/http-client",
-    "type": "library",
     "description": "Http client component for swoole coroutine",
     "license": "MIT",
+    "type": "library",
+    "keywords": [
+        "http-client"
+    ],
     "authors": [
         {
             "name": "Ye Wenbin",
@@ -34,8 +37,5 @@
                 "kuiper\\http\\client\\HttpClientConfiguration"
             ]
         }
-    },
-    "keywords": [
-        "http-client"
-    ]
+    }
 }

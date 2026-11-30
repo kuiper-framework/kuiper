@@ -1,8 +1,8 @@
 {
     "name": "kuiper/console",
-    "type": "library",
     "description": "Symfony console application integration",
     "license": "MIT",
+    "type": "library",
     "authors": [
         {
             "name": "Ye Wenbin",
