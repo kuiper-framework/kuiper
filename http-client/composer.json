@@ -19,7 +19,10 @@
         "kuiper/reflection": "^0.9",
         "kuiper/rpc": "^0.9",
         "kuiper/serializer": "^0.9",
-        "kuiper/swoole": "^0.9"
+        "kuiper/swoole": "^0.9",
+        "psr/container": "^2.0",
+        "psr/http-message": "^2.0",
+        "psr/log": "^3.0"
     },
     "autoload": {
         "psr-4": {

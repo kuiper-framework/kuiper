@@ -15,7 +15,8 @@
         "kuiper/di": "^0.9",
         "kuiper/helper": "^0.9",
         "kuiper/logger": "^0.9",
-        "kuiper/reflection": "^0.9"
+        "kuiper/reflection": "^0.9",
+        "psr/log": "^3.0"
     },
     "autoload": {
         "psr-4": {
