@@ -73,7 +73,7 @@ class RedisDriverTest extends TestCase
     }
 
     /**
-     * 非 group 键的映射规则：prefix . md5(第一段的 md5).
+     * 非 group 键的映射规则：prefix . md5(全部分段 md5 用 '_' 拼接).
      */
     public function testNonGroupKeyIsMappedToPrefixPlusMd5OfFirstSegment(): void
     {
@@ -84,6 +84,38 @@ class RedisDriverTest extends TestCase
         $call = $this->redis->lastCall('setex');
         $this->assertNotNull($call);
         $this->assertSame(md5(md5('simple')), $call['key']);
+    }
+
+    /**
+     * 兼容性：单段键的键名映射保持历史不变（prefix . md5(md5('segment'))），已有缓存不失效.
+     */
+    public function testSingleSegmentKeyMappingIsUnchanged(): void
+    {
+        $driver = $this->createDriver(['prefix' => 'app:']);
+
+        $this->assertTrue($driver->storeData('legacy', ['v' => 1], time() + 60));
+
+        $call = $this->redis->lastCall('setex');
+        $this->assertNotNull($call);
+        $this->assertSame('app:'.md5(md5('legacy')), $call['key']);
+
+        // 单段键写的数据能原样读回（键名未变，历史数据仍然命中）
+        $this->redis->store['app:'.md5(md5('legacy'))] = serialize(['data' => ['old' => 'value'], 'expiration' => time() + 60]);
+        $this->assertSame(['old' => 'value'], $driver->getData('legacy')['data'] ?? null);
+    }
+
+    /**
+     * 多段路径键的映射规则：prefix . md5(全部分段的 md5 用 '_' 拼接).
+     */
+    public function testMultiSegmentKeyIncludesEverySegmentInMapping(): void
+    {
+        $driver = $this->createDriver();
+
+        $this->assertTrue($driver->storeData('a/b/c', ['v' => 1], time() + 60));
+
+        $call = $this->redis->lastCall('setex');
+        $this->assertNotNull($call);
+        $this->assertSame(md5(md5('a').'_'.md5('b').'_'.md5('c')), $call['key']);
     }
 
     public function testPrefixIsPrependedToTheMappedKey(): void
@@ -109,11 +141,9 @@ class RedisDriverTest extends TestCase
     }
 
     /**
-     * 已知行为：多段路径键只取第一段参与映射，因此与同首段的一级键落在同一个 Redis 键上.
-     *
-     * 这里把该行为固定下来，避免无意中改变键映射规则。
+     * 多段路径键与同首段的一级键必须落到不同的 Redis 键，互不覆盖.
      */
-    public function testMultiSegmentKeyCollidesWithKeySharingTheSameFirstSegment(): void
+    public function testMultiSegmentKeyDoesNotCollideWithKeySharingTheSameFirstSegment(): void
     {
         $driver = $this->createDriver();
 
@@ -123,9 +153,12 @@ class RedisDriverTest extends TestCase
         $this->assertTrue($driver->storeData('a', ['v' => 'single'], time() + 60));
         $singleKey = $this->redis->lastCall('setex')['key'] ?? null;
 
-        $this->assertSame($singleKey, $multiKey);
-        // 后写入的一级键覆盖了多段路径键的数据
-        $this->assertSame(['v' => 'single'], $driver->getData('a/b/c')['data'] ?? null);
+        $this->assertNotSame($singleKey, $multiKey);
+        // 一级键的键名保持历史映射不变
+        $this->assertSame(md5(md5('a')), $singleKey);
+        // 两者互不覆盖
+        $this->assertSame(['v' => 'multi'], $driver->getData('a/b/c')['data'] ?? null);
+        $this->assertSame(['v' => 'single'], $driver->getData('a')['data'] ?? null);
     }
 
     public function testNormalizeKeysHashesEachSegmentAndSkipsEmptyOnes(): void

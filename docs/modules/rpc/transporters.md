@@ -113,6 +113,18 @@ $transporter = new SwooleTcpTransporter(
 - 直接 `send()` / `recv()`，不添加长度前缀
 - 服务端需要自行约定分帧方式（EOF、长度前缀或固定包长）
 
+::: tip Swoole 5 / Swoole 6 兼容
+`Swoole\Coroutine\Socket` 的构造签名在 Swoole 6 发生了变化，传输器内部按扩展版本自动适配：
+
+| Swoole 版本 | 建连方式 |
+|------------|---------|
+| <= 5.x | `new Socket(host, port, timeout)`，构造时即建立连接 |
+| >= 6.0 | `new Socket(AF_INET, SOCK_STREAM)` + 显式 `connect(host, port, timeout)` |
+
+Swoole 6 上若仍按旧签名构造，会抛 `TypeError: Argument #1 ($domain) must be of type int, string given`。
+连接失败时 `send()` 会抛出 `RuntimeException`（消息形如 `Swoole socket connect host:port failed: ...`）。
+:::
+
 `SwooleCoroutineTcpTransporter` 与 `SwooleTcpTransporter` 当前实现相同，
 保留用于兼容不同命名/使用习惯。
 

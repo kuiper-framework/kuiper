@@ -150,16 +150,16 @@ class RouteMiddlewareAttachmentTest extends TestCase
         $this->assertSame(['method-level'], RouteMiddlewareRecorder::trace());
     }
 
-    public function testMiddlewareWithLargerPriorityNumberRunsFirst(): void
+    public function testMiddlewareWithSmallerPriorityNumberRunsFirst(): void
     {
         $app = $this->createApp(RouteMiddlewarePriorityController::class);
 
         $this->dispatch($app, 'GET', '/api/priority/priority');
 
-        // AttributeProcessor 按 priority 升序挂载，而 Slim 的路由中间件栈是后进先出，
-        // 因此 priority 数值更大的中间件实际先执行（与 MiddlewareFactory 注释里
-        // "the smaller one run first" 的描述相反，此处固定当前实际行为）。
-        $this->assertSame(['high(20)', 'low(10)'], RouteMiddlewareRecorder::trace());
+        // AttributeProcessor 按 priority 升序排序后反转再压栈，Slim 的路由中间件栈是后进先出，
+        // 因此 priority 数值小的中间件先执行（与 MiddlewareFactory 注释里
+        // "the smaller one run first" 的描述一致）。
+        $this->assertSame(['low(10)', 'high(20)'], RouteMiddlewareRecorder::trace());
     }
 
     public function testRateLimitMiddlewareAddsRateLimitHeaders(): void

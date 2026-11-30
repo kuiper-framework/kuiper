@@ -193,6 +193,72 @@ class SwooleTcpTransporterTest extends TestCase
     }
 
     /**
+     * send() 自行建连的回环测试（Swoole 6 兼容性修复后 send() 必须可用）.
+     *
+     * Swoole >= 6 的 `Swoole\Coroutine\Socket` 构造签名改为 domain/type/protocol 并要求显式 connect()，
+     * 旧行为直接用 host/port/timeout 构造会抛 TypeError。此处走 transporter 内部的 connect() 路径。
+     *
+     * @param class-string<TransporterInterface> $transporterClass
+     */
+    #[DataProvider('transporterClassProvider')]
+    public function testSendRoundTripsOverLoopbackSocket(string $transporterClass): void
+    {
+        if (!extension_loaded('swoole')) {
+            $this->markTestSkipped('Swoole extension is not loaded');
+        }
+
+        $server = $this->startEchoServer();
+        try {
+            $roundTrip = null;
+            $emptyContent = null;
+
+            // 单协程、单通道，不用 Channel/sleep（Swoole 6.2.3 在多协程共享 Channel
+            // 或嵌套挂起时进程退出会崩溃）
+            \Swoole\Coroutine\run(function () use ($server, $transporterClass, &$roundTrip, &$emptyContent): void {
+                $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', $server['port']));
+                $roundTrip = $transporter->send(new TcpTransportRequest('ping'))->getContent();
+                $transporter->close();
+
+                // 第二条连接：服务端不回写直接关闭 -> recv() 返回 false -> 空内容
+                $other = new $transporterClass(new Endpoint('tcp', '127.0.0.1', $server['port']));
+                $emptyContent = $other->send(new TcpTransportRequest('ping'))->getContent();
+                $other->close();
+            });
+
+            $this->assertSame('echo:ping', $roundTrip);
+            $this->assertSame('', $emptyContent);
+        } finally {
+            $server['stop']();
+        }
+    }
+
+    /**
+     * send() 建连失败必须抛出明确的异常，而不是静默返回空响应.
+     *
+     * @param class-string<TransporterInterface> $transporterClass
+     */
+    #[DataProvider('transporterClassProvider')]
+    public function testSendThrowsWhenConnectFails(string $transporterClass): void
+    {
+        if (!extension_loaded('swoole')) {
+            $this->markTestSkipped('Swoole extension is not loaded');
+        }
+
+        $exception = null;
+        \Swoole\Coroutine\run(function () use ($transporterClass, &$exception): void {
+            $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', 1));
+            try {
+                $transporter->send(new TcpTransportRequest('ping'));
+            } catch (\RuntimeException $e) {
+                $exception = $e;
+            }
+        });
+
+        $this->assertInstanceOf(\RuntimeException::class, $exception);
+        $this->assertStringContainsString('connect 127.0.0.1:1 failed', (string) $exception->getMessage());
+    }
+
+    /**
      * 启动一个短生命周期的回环回显服务端（独立子进程），返回端口与停止回调.
      *
      * 服务端：第一条连接回写 "echo:" + 请求体，第二条连接直接关闭（模拟对端断开）。

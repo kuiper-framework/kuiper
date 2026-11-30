@@ -138,7 +138,10 @@ class AttributeProcessor implements AttributeProcessorInterface
             usort($filters, static function (MiddlewareFactory $a, MiddlewareFactory $b): int {
                 return $a->getPriority() - $b->getPriority();
             });
-            foreach ($filters as $filter) {
+            // Slim 的路由中间件栈是后进先出：后 add 的先执行。
+            // 与 WebConfiguration 处理全局中间件一致，反转后压栈，保证 priority 数值小的先执行
+            // （见 MiddlewareFactory::getPriority() 的约定 "the smaller one run first"）。
+            foreach (array_reverse($filters) as $filter) {
                 $route->add($filter->create($this->container));
             }
         }

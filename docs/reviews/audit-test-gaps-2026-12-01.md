@@ -1,8 +1,21 @@
 # 补测过程中发现的源码缺陷清单（2026-12-01）
 
 > 来源：为发布文档补齐能力级测试时，由测试用例实测暴露的 `src/` 行为问题。
-> **本次未修改任何 `src/` 代码**——这些是待决策项，不是已修复项。
-> 每条都附了可复现的证据；标注「实测」的均已由测试断言固定。共 30 条（补测新增 527 个用例）。
+> **本清单建立时未修改任何 `src/` 代码**——这些是待决策项，不是已修复项。
+> 每条都附了可复现的证据；标注「实测」的均已由测试断言固定。共 36 条（补测新增 606 个用例；其中 4 条高优先已修复）。
+
+## 修复进展（2026-12-01）
+
+以下 4 条高优先缺陷已修复，对应测试同步改为断言修复后的行为：
+
+| # | 位置 | 修复内容 | 同步改动 |
+|---|------|---------|---------|
+| 1 | `db/src/Criteria.php` NotClause 分支 | 保留子句的**全部**绑定值 | `db/tests/CriteriaCompositionTest.php` |
+| 7 | `web/src/AttributeProcessor.php` 路由级中间件 | priority 数值小的先执行（与 `MiddlewareFactory` 注释一致，与全局中间件方向统一） | `web/tests/routing/RouteMiddlewareAttachmentTest.php`、`docs/modules/web/middleware.md` |
+| 13 | `cache/src/stash/driver/RedisDriver.php` 普通键映射 | 全部分段参与键名计算；单段键键名保持不变（已有缓存不失效） | `cache/tests/stash/driver/RedisDriverTest.php`、`docs/modules/cache/cache-drivers.md`、`docs/modules/cache/configuration.md`、`docs/modules/cache/index.md` |
+| 28 | `rpc/src/transporter/SwooleTcpTransporter.php`、`SwooleCoroutineTcpTransporter.php` | 按 Swoole 版本分支建连：Swoole 6 用 `Socket(domain, type)` + `connect()`，Swoole 5 用旧签名 | `rpc/tests/transporter/SwooleTcpTransporterTest.php`（补 `send()` 路径）、`docs/modules/rpc/transporters.md` |
+
+其余 26 条仍待决策。
 
 ## 一、db 包（6 条）
 
@@ -59,12 +72,25 @@
 | 29 | `rpc/src/message/RpcRequest.php:77` | **`withAttribute()` 无法覆盖已有属性**：`$this->attributes + [$name => $value]` 用数组 union（左操作数键值优先），实测 `withAttribute('a', 2)` 在已有 `a=1` 时仍返回 1 | 与 `with*` 的不可变替换语义不符；影响 `NamespaceAsHost`（预置的 `rpc.host` 不会被替换）。现有调用方恰好都「先读后写」未触发线上问题 |
 | 30 | `swoole/src/pool/PoolStatisticsTrait.php:148` + `PrometheusMetricsExporter.php:49` | `waiting_coroutines` 键被注释掉，而导出器读 `$stats['waiting_coroutines'] ?? 0` → `connection_pool_waiting_coroutines` 指标恒为 0 | trait 内 `getWaitingCoroutines()` 本身也恒返 0（源码有注释，属半已知问题） |
 
-## 六、覆盖与建议优先级
+## 六、db（SQLite 真实 SQL 路径补测新增，6 条）
+
+> 用 SQLite `:memory:` 跑真实 SQL 时暴露；前 4 条高优先缺陷修复后，这批用例可从 skip 改回真实断言。
+
+| # | 位置 | 问题 | 复现 |
+|---|---|---|---|
+| 31 | `db/src/Statement.php:541-549`（高） | 绑定值统一加 `:` 前缀，但 `where()/like()/in()/notIn()/orIn()/orNotIn()` 与数组条件 `addWhere()` 生成的 SQL 保留 `?` 占位符（Aura 不替换）→ PDO 无法把命名参数绑到问号占位符，**执行必然报错** | `from('users')->select('id')->where('status = ?', 1)->query()` → `SQLSTATE[HY000] (25) column index out of range`（MySQL 下为 HY093）。影响 AbstractCrudRepository 全部数组/Criteria 条件路径；命名占位符写法不受影响 |
+| 32 | `db/src/Statement.php:191-209`（高） | `where(string, ...$args)` 只取 `$args[0]` 作绑定，多标量绑定被丢弃；而 `Criteria::buildStatement()`（`Criteria.php:426-428`）正是以 `where(...getQuery())` 传 `[sql, v1, v2, …]` | `Criteria::create(['a'=>1,'b'=>2])->getQuery()` → `['(a = ?) AND (b = ?)', 1, 2]`；`$stmt->where(...$q)` 后 `getBindValues()` 实测只有 `[1]` |
+| 33 | `db/src/AbstractCrudRepository.php:615-649`（高） | `buildBatchUpdateStatement` 的 SET 用命名占位符 `:i1/:i2`，WHERE 经 `Statement::in()` 生成 `?`，同一 UPDATE 混用两类占位符 → HY093 执行必错 | 对同一实体表调 `batchUpdate([$a, $b])` 实测抛 `column index out of range` |
+| 34 | `db/src/metadata/MetaModelFactory.php:198-210` + `db/src/DbConfiguration.php:134-140`（中） | DateTimeConverter 注册在 `\DateTimeInterface::class` 名下，但 `#[Convert]` 按参数类名查找 → 取到 null，随后抛误导性的 `MetaModelException: …is not annotated with Embeddable` | 实体属性标 `#[Convert(DateTimeConverter::class)]` 建模即抛错；`#[Convert(DateConverter::class)]`（注册在自身类名下）与 `?\DateTimeInterface` 类型声明（免标注）可用 |
+| 35 | `db/src/sharding/Cluster.php:97-100`（低） | `getTableStrategy()` 未配置表时直接读数组键 → PHP warning + `TypeError: Return value must be of type StrategyInterface, null returned`；同文件 `createStatement()`（105 行）对同场景有清晰的 InvalidArgumentException，行为不一致 | `Cluster::getTableStrategy('unknown_table')` |
+| 36 | `db/src/AbstractCrudRepository.php:47-57`（低） | 仅当 id 当前值为 `null` 才回填 lastInsertId；实体写成 `public int $id = 0` 时 0 被当作已赋值 → 显式插入 id=0 且不回填真实 id | `int $id = 0` + `#[GeneratedValue('AUTO')]` 的实体 insert 后 `$entity->id` 仍为 0，库里行 id 也是 0（实测） |
+
+## 七、覆盖与建议优先级
 
 | 优先级 | 条目 | 理由 |
 |---|---|---|
-| **高** | #1（绑定值丢失）、#7（priority 方向）、#13（键碰撞）、#28（Swoole 6 上 TCP send 必崩） | 直接导致查询报错 / 执行顺序与文档相反 / 数据互相覆盖 / 传输器不可用 |
-| **中** | #2、#3、#10、#14、#15、#16、#17、#20、#25、#26、#29 | 功能或数据正确性受影响，但有绕行方式 |
-| **低** | #4–#6、#8、#9、#11、#12、#18、#19、#21–#24、#27、#30 | 报错信息、可观测性、文档注释与死代码清理 |
+| **高** | ~~#1~~、~~#7~~、~~#13~~、~~#28~~（已修）；**#31、#32、#33**（db 占位符/绑定） | 前 4 条已修；新 3 条同样导致查询执行必错 |
+| **中** | #2、#3、#10、#14、#15、#16、#17、#20、#25、#26、#29、#34 | 功能或数据正确性受影响，但有绕行方式 |
+| **低** | #4–#6、#8、#9、#11、#12、#18、#19、#21–#24、#27、#30、#35、#36 | 报错信息、可观测性、文档注释与死代码清理 |
 
 其中 #19、#26、#27 已在 `docs/reviews/audit-undocumented.md` 有历史记录，属未闭环项。

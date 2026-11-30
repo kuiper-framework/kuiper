@@ -497,8 +497,10 @@ class Criteria
         }
         if ($clause instanceof NotClause) {
             $stmt = $this->buildQuery($clause->getClause());
+            $sql = array_shift($stmt);
 
-            return [sprintf('!(%s)', is_scalar($stmt[0]) ? (string) $stmt[0] : ''), $stmt[1]];
+            // 保留子句的全部绑定值（And/Or 分支返回 [sql, v1, v2, ...]），否则占位符与绑定数不匹配
+            return array_merge([sprintf('!(%s)', is_scalar($sql) ? (string) $sql : '')], $stmt);
         }
         if ($clause instanceof RawClause) {
             return array_merge([$clause->getExpression()], $clause->getBindValues());

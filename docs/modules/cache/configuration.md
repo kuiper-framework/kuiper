@@ -456,7 +456,7 @@ return [
 `application.cache.namespace` 会作为 `RedisDriver` 的 `prefix`；普通键（不以 `group.` 开头）的最终 Redis 键为：
 
 ```
-{prefix}{md5(md5(第一段))}
+{prefix}{md5(md5('段1')_md5('段2')_...)}
 ```
 
 例如（`prefix = 'myapp:'`）：
@@ -464,7 +464,7 @@ return [
 - `user:123` → `myapp:` + `md5(md5('user:123'))`
 - `config:db` → `myapp:` + `md5(md5('config:db'))`
 
-多段路径键（以 `/` 分段）只会取第一段，`user`、`user/profile`、`user/profile/123` 会映射到同一个 Redis 键并互相覆盖；删除 `user/profile` 也只删除这个共享键，不会级联删除子键。详细规则与规避建议见[缓存驱动](./cache-drivers.md)。
+单段键的键名与历史版本一致，升级不会使已有缓存失效；多段路径键（以 `/` 分段）会把所有分段都算进键名，`user`、`user/profile`、`user/profile/123` 映射到不同的 Redis 键，互不覆盖。但普通键的删除仍是精确删除，不会级联删除子键，需要级联失效请使用 `group.` 前缀键。详细规则见[缓存驱动](./cache-drivers.md)。
 
 ::: tip 与“前缀”的关系
 `namespace` 和前缀不是两个独立的隔离层：`namespace` 就是传入 `RedisDriver` 的 `prefix`。需要物理隔离时，直接设置更具体的 `namespace`（例如 `myapp:dev:`）即可。

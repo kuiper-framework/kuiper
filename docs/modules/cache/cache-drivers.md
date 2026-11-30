@@ -392,7 +392,7 @@ $user = $item->get();
 RedisDriver 的键映射规则以源码 `RedisDriver::makeKeyString()` / `normalizeKeys()` 为准：
 
 1. 原始键按 `/` 分段，每段先做一次 md5（`normalizeKeys()`）；
-2. **不以 `group.` 开头的普通键，直接返回 `prefix . md5(第一段的 md5)` 并提前返回**，后面的分段不会参与键名计算；
+2. **不以 `group.` 开头的普通键，返回 `prefix . md5(全部分段的 md5 用 '_' 拼接)` 并提前返回**，每一段都参与键名计算；
 3. 只有以 `group.` 开头的键才走多级索引（`:pathdb::` 索引键 + 递增索引），支持级联失效。
 
 因此普通键的实际映射是：
@@ -401,17 +401,17 @@ RedisDriver 的键映射规则以源码 `RedisDriver::makeKeyString()` / `normal
 |--------|---------------|
 | `simple` | `prefix` + `md5(md5('simple'))` |
 | `user` | `prefix` + `md5(md5('user'))` |
-| `user/profile` | **与 `user` 相同**：`prefix` + `md5(md5('user'))` |
-| `user/profile/123` | **与 `user` 相同**：`prefix` + `md5(md5('user'))` |
+| `user/profile` | `prefix` + `md5(md5('user').'_'.md5('profile'))` |
+| `user/profile/123` | `prefix` + `md5(md5('user').'_'.md5('profile').'_'.md5('123'))` |
 
-::: danger 多段路径键会互相覆盖
-`user`、`user/profile`、`user/profile/123` 的首段都是 `user`，会映射到**同一个 Redis 键**，后写入的覆盖先写入的。`deleteItem('user/profile')` 删除的也是这个共享键，而不是“级联删除 `user/` 下的子键”。
+单段键的键名与历史版本完全一致（分段拼接对单段键就是该段本身），升级不会使已有缓存失效；
+多段路径键把所有分段都算进键名，与同首段的一级键（如 `user` 与 `user/profile`）映射到不同的 Redis 键。
 
-规避建议：
+::: note 多段路径键不支持级联删除
+普通键（含多段路径键）的 `deleteItem()` 只删除精确键，不会级联失效 `user/` 下的子键；
+需要级联失效请使用 `group.` 前缀键。另外分段以 `/` 分隔，`:` 不是分隔符（`user:123` 仍是单段键）。
 
-1. 使用单段扁平键，例如 `user:123`（`:` 不是层级分隔符，不会被拆段）；
-2. 需要携带层级信息时，把它编码进首段，例如 `user_123_profile`；
-3. 不要依赖“按前缀删除子键”的行为；需要批量清理时，按业务约定维护键集合，或使用独立的 Redis DB / 前缀。
+批量清理时按业务约定维护键集合，或使用独立的 Redis DB / 前缀。
 :::
 
 ### 性能特点

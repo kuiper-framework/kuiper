@@ -348,11 +348,11 @@ class AdminPanelController
 
 ### 中间件优先级
 
-路由级别（方法/类上标注）的中间件按优先级**降序**执行：数值**越大越先执行**。
-（`AttributeProcessor` 先按 `getPriority()` 升序排序，再依次 `Route::add()` 压入 Slim 的
-LIFO 栈，因此压入顺序的反面——即优先级从大到小——才是实际执行顺序。）
+路由级别（方法/类上标注）的中间件按优先级**升序**执行：数值**越小越先执行**。
+（`AttributeProcessor` 先按 `getPriority()` 升序排序，再反转后依次 `Route::add()` 压入 Slim 的
+LIFO 栈，反转即补偿了后进先出的压栈顺序，使数值小的中间件落在栈顶、先被执行。）
 
-与之相反，**全局中间件**（`application.web.middleware`）按优先级**升序**执行：数值越小越先执行。
+**全局中间件**（`application.web.middleware`）同样按优先级**升序**执行：数值越小越先执行。
 
 各中间件属性的默认优先级：
 
@@ -379,8 +379,8 @@ class PriorityController extends AbstractController
     use ControllerTrait;
 
     #[GetMapping("/action")]
-    #[CsrfToken(repeatOk: false)]  // 优先级 1024，先执行（数值大的先跑）
-    #[RateLimit]                   // 优先级 512，后执行
+    #[CsrfToken(repeatOk: false)]  // 优先级 1024，后执行（数值大的后跑）
+    #[RateLimit]                   // 优先级 512，先执行
     public function action(): ResponseInterface
     {
         return $this->json(['done' => true]);
@@ -389,8 +389,9 @@ class PriorityController extends AbstractController
 ```
 
 ::: tip 优先级规则
-- **路由级**中间件：优先级数值**越大越先执行**（降序）；**全局**中间件：数值越小越先执行（升序）
-- `AttributeProcessor` 内部按 `getPriority()` 升序排序后依次 `Route::add()`，而 Slim 的路由中间件栈是 LIFO
+- **路由级**与**全局**中间件一致：优先级数值**越小越先执行**（升序）
+- `AttributeProcessor` 内部按 `getPriority()` 升序排序后反转，再依次 `Route::add()`；
+  Slim 的路由中间件栈是 LIFO，反转即补偿压栈顺序，使数值小的落在栈顶先执行
 - 工厂默认优先级为 1024（见 `kuiper\web\middleware\AbstractMiddlewareFactory` 构造函数）
 - 自定义中间件属性可通过构造参数 `$priority` 覆盖默认值
 - 尽量不要依赖相同优先级中间件之间的执行顺序

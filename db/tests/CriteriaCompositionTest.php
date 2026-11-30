@@ -45,11 +45,23 @@ class CriteriaCompositionTest extends TestCase
         $criteria = Criteria::create()
             ->not(Criteria::create()->where('a', 1)->and(Criteria::create()->where('b', 2)));
 
-        $query = $criteria->getQuery();
+        $this->assertSame(['!((a = ?) AND (b = ?))', 1, 2], $criteria->getQuery());
+    }
 
-        $this->assertSame('!((a = ?) AND (b = ?))', $query[0]);
-        // 注意：NOT 包裹复合条件时只会保留第一个绑定值，其余绑定值被丢弃（见报告）
-        $this->assertSame([1], array_slice($query, 1));
+    public function testNotKeepsAllBindValuesOfNestedOrClause(): void
+    {
+        $criteria = Criteria::create()
+            ->not(Criteria::create()->where('a', 1)->or(Criteria::create()->where('b', 2)->or(Criteria::create()->where('c', 3))));
+
+        $this->assertSame(['!((a = ?) OR ((b = ?) OR (c = ?)))', 1, 2, 3], $criteria->getQuery());
+    }
+
+    public function testNotOfConditionWithoutBindValuesProducesNoExtraBindValue(): void
+    {
+        $criteria = Criteria::create()
+            ->not(Criteria::create()->expression('NOW() > NOW()'));
+
+        $this->assertSame(['!(NOW() > NOW())'], $criteria->getQuery());
     }
 
     public function testNotOfEmptyCriteriaKeepsQueryUnchanged(): void

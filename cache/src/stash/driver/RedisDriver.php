@@ -137,9 +137,10 @@ class RedisDriver extends AbstractDriver
      * @return string 最终的 Redis 键
      *
      * 示例：
-     * - makeKeyString('simple') → md5('cache:::simple')
-     * - makeKeyString('path/to/key') → md5('cache:::path_1:::to_2:::key_3')
-     * - makeKeyString('path/to/key', true) → md5(':pathdb::cache:::path')
+     * - makeKeyString('simple') → prefix . md5(md5('simple'))
+     * - makeKeyString('path/to/key') → prefix . md5(md5('path')_md5('to')_md5('key'))
+     * - makeKeyString('group.path/to/key') → md5('cache:::path_1:::to_2:::key_3')
+     * - makeKeyString('group.path/to/key', true) → md5(':pathdb::cache:::path')
      */
     protected function makeKeyString(string $key, bool $path = false): string
     {
@@ -147,7 +148,10 @@ class RedisDriver extends AbstractDriver
         $pathKey = ':pathdb::';
         $nodeList = self::normalizeKeys($key);
         if (!$path && !$this->isGroupKey($key)) {
-            return $this->prefix.md5($nodeList[0]);
+            // 普通键：全部分段都参与键名计算，避免 'a/b' 与 'a'（同首段键）映射到同一个 Redis 键。
+            // 分段是定长的 md5 十六进制串（段首可能带 '@' 标记），用 '_' 拼接不会产生歧义；
+            // 单段键的拼接结果就是该段本身，键名与历史完全一致，已有缓存不会失效。
+            return $this->prefix.md5(implode('_', $nodeList));
         }
 
         $redis = $this->redis;
