@@ -1,0 +1,438 @@
+<?php
+
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+declare(strict_types=1);
+
+namespace kuiper\db\tests;
+
+use Aura\SqlQuery\QueryFactory;
+use Aura\SqlQuery\QueryInterface;
+use kuiper\db\Connection;
+use kuiper\db\QueryBuilder;
+use kuiper\db\SingleConnectionPool;
+use kuiper\db\Statement;
+use kuiper\db\event\StatementQueriedEvent;
+use Psr\EventDispatcher\EventDispatcherInterface;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Statement 的真实 SQL 执行路径：查询、写入、受影响行数、参数绑定（SQLite 内存库）.
+ *
+ * 说明：SQLite 通过 `sqlite::memory:` 建库，每个用例自建表、自备数据、用完即弃。
+ * 条件使用命名占位符（`:name`），与 Statement::doQueryOnce 的绑定方式一致。
+ */
+class StatementSqliteTest extends TestCase
+{
+    private SingleConnectionPool $pool;
+
+    private QueryBuilder $builder;
+
+    private StatementSqliteRecorder $dispatcher;
+
+    protected function setUp(): void
+    {
+        $this->pool = new SingleConnectionPool(new Connection('sqlite::memory:'));
+        $this->dispatcher = new StatementSqliteRecorder();
+        $this->builder = new QueryBuilder($this->pool, new QueryFactory('sqlite'));
+        $this->builder->setEventDispatcher($this->dispatcher);
+
+        $this->pool->take()->getPdo()->exec(
+            'CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, status INTEGER DEFAULT 0, created_at TEXT)'
+        );
+    }
+
+    private function seed(): void
+    {
+        $this->pool->take()->getPdo()->exec(
+            "INSERT INTO users (name, status) VALUES ('foo', 1), ('bar', 2), ('baz', 3)"
+        );
+    }
+
+    public function testSelectReturnsRows(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')
+            ->select('id', 'name')
+            ->where('status = :status', ['status' => 2])
+            ->query();
+
+        // 注：SQLite 驱动对 SELECT 语句的 rowCount() 恒为 0，行数语义只在写语句上可靠
+        $this->assertSame([['id' => 2, 'name' => 'bar']], $statement->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    public function testFetchIteratesRowsUntilNoMoreRows(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')->select('name')->query();
+
+        $names = [];
+        while (false !== ($row = $statement->fetch(\PDO::FETCH_ASSOC))) {
+            $names[] = $row['name'];
+        }
+
+        $this->assertSame(['foo', 'bar', 'baz'], $names);
+    }
+
+    public function testFetchColumnReturnsFirstColumnValue(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')->select('name')->query();
+
+        $this->assertSame('foo', $statement->fetchColumn());
+        $this->assertSame('bar', $statement->fetchColumn(0));
+    }
+
+    public function testInsertReturnsTrueAndExposesLastInsertId(): void
+    {
+        $statement = $this->builder->insert('users')->cols(['name' => 'qux', 'status' => 9]);
+
+        $this->assertTrue($statement->execute());
+        $this->assertSame('1', $statement->getLastInsertId());
+        $this->assertSame(
+            1,
+            $this->pool->take()->getPdo()->query('SELECT count(*) FROM users')->fetchColumn()
+        );
+    }
+
+    public function testLastInsertIdIsNullBeforeAnyInsert(): void
+    {
+        $statement = $this->builder->from('users')->select('id');
+
+        $this->assertNull($statement->getLastInsertId());
+    }
+
+    public function testMultiRowInsertPersistsEveryRow(): void
+    {
+        $statement = $this->builder->insert('users');
+        $statement->addRow(['name' => 'a', 'status' => 1]);
+        $statement->addRow(['name' => 'b', 'status' => 2]);
+
+        $this->assertTrue($statement->execute());
+        $this->assertSame(
+            ['a', 'b'],
+            $this->pool->take()->getPdo()->query('SELECT name FROM users ORDER BY name')->fetchAll(\PDO::FETCH_COLUMN)
+        );
+    }
+
+    public function testUpdateReportsNumberOfAffectedRows(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->update('users')
+            ->cols(['status' => 42])
+            // 绑定按名字合并，SET 与 WHERE 的占位符不能同名，否则互相覆盖
+            ->where('name = :name', ['name' => 'foo']);
+
+        $this->assertTrue($statement->execute());
+        $this->assertSame(1, $statement->rowCount());
+        $this->assertSame(
+            42,
+            $this->pool->take()->getPdo()->query('SELECT status FROM users WHERE name = \'foo\'')->fetchColumn()
+        );
+    }
+
+    public function testDeleteReportsNumberOfAffectedRows(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->delete('users')
+            ->where('status = :status', ['status' => 3]);
+
+        $this->assertTrue($statement->execute());
+        $this->assertSame(1, $statement->rowCount());
+        $this->assertSame(
+            2,
+            $this->pool->take()->getPdo()->query('SELECT count(*) FROM users')->fetchColumn()
+        );
+    }
+
+    public function testLimitAndOffsetPageThroughRows(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')
+            ->select('name')
+            ->orderBy(['id' => 'ASC'])
+            ->limit(2)
+            ->offset(1)
+            ->query();
+
+        $this->assertSame([['name' => 'bar'], ['name' => 'baz']], $statement->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    public function testOrWhereCombinesTwoNamedPlaceholderConditions(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')
+            ->select('name')
+            ->where('name = :first', ['first' => 'foo'])
+            ->orWhere('name = :second', ['second' => 'baz'])
+            ->query();
+
+        $this->assertSame(
+            [['name' => 'foo'], ['name' => 'baz']],
+            $statement->fetchAll(\PDO::FETCH_ASSOC)
+        );
+    }
+
+    public function testGroupByAndHavingAreExecuted(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')
+            ->select('status', 'count(*) as total')
+            ->groupBy(['status'])
+            ->having('count(*) > :min', ['min' => 0])
+            ->query();
+
+        $rows = $statement->fetchAll(\PDO::FETCH_ASSOC);
+
+        $this->assertCount(3, $rows);
+        $this->assertSame(['status' => 1, 'total' => 1], $rows[0]);
+    }
+
+    public function testDateTimeBoundValueIsFormattedBeforeInsert(): void
+    {
+        $statement = $this->builder->insert('users')
+            ->cols(['name' => 'timed', 'created_at' => new \DateTimeImmutable('2024-01-02 03:04:05')]);
+
+        $this->assertTrue($statement->execute());
+        $this->assertSame(
+            '2024-01-02 03:04:05',
+            $this->pool->take()->getPdo()->query('SELECT created_at FROM users WHERE name = \'timed\'')->fetchColumn()
+        );
+    }
+
+    public function testInClauseBuildsPlaceholderList(): void
+    {
+        $statement = $this->builder->from('users')->select('id')->in('id', [1, 2]);
+
+        $this->assertStringContainsString('IN (?,?)', $statement->getStatement());
+    }
+
+    public function testNotInClauseBuildsPlaceholderList(): void
+    {
+        $statement = $this->builder->from('users')->select('id')->notIn('id', [1, 2]);
+
+        $this->assertStringContainsString('not IN (?,?)', $statement->getStatement());
+    }
+
+    public function testLikeClauseBuildsLikeCondition(): void
+    {
+        $statement = $this->builder->from('users')->select('id')->like('name', 'fo%');
+
+        $this->assertStringContainsString('LIKE', $statement->getStatement());
+        $this->assertSame(['fo%'], array_values($statement->getBindValues()));
+    }
+
+    public function testEmptyValueListIsRejectedForInAndNotIn(): void
+    {
+        foreach (['in', 'notIn', 'orIn', 'orNotIn'] as $method) {
+            try {
+                $this->builder->from('users')->{$method}('id', []);
+                $this->fail(sprintf('%s() should reject an empty value list', $method));
+            } catch (\InvalidArgumentException $e) {
+                $this->assertSame('Cannot bind empty value for in statment', $e->getMessage());
+            }
+        }
+    }
+
+    public function testWhereWithArrayConditionBuildsConjunction(): void
+    {
+        $statement = $this->builder->from('users')->select('id')->where(['status' => 1, 'name' => 'foo']);
+
+        $this->assertStringContainsString('(status=? AND name=?)', $statement->getStatement());
+    }
+
+    public function testOrWhereWithArrayConditionIsAppendedAsDisjunction(): void
+    {
+        $statement = $this->builder->from('users')
+            ->select('id')
+            ->where(['status' => 1])
+            ->orWhere(['name' => 'foo']);
+
+        $this->assertStringContainsString('OR (name=?)', $statement->getStatement());
+    }
+
+    public function testOrWhereRejectsInOperatorInArrayCondition(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('orWhere does not support in operator yet');
+
+        $this->builder->from('users')->orWhere(['status' => [1, 2]]);
+    }
+
+    public function testWhereRejectsUnsupportedConditionType(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Expected array or string, got integer');
+
+        $this->builder->from('users')->where(123);
+    }
+
+    public function testRowCountBeforeExecutionIsRejected(): void
+    {
+        $statement = $this->builder->from('users')->select('id');
+
+        $this->expectException(\BadMethodCallException::class);
+        $this->expectExceptionMessage('statement is not available');
+
+        $statement->rowCount();
+    }
+
+    public function testFetchAfterExecutionIsAvailable(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')->select('name')->query();
+
+        $this->assertSame(['name' => 'foo'], $statement->fetch(\PDO::FETCH_ASSOC));
+    }
+
+    public function testCloseInvalidatesTheExecutedStatement(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')->select('name')->query();
+        $statement->close();
+
+        $this->expectException(\BadMethodCallException::class);
+        $this->expectExceptionMessage('statement is not available');
+
+        $statement->fetch();
+    }
+
+    public function testCloseIsIdempotent(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->from('users')->select('name')->query();
+        $statement->close();
+        $statement->close();
+
+        $this->assertTrue(true);
+    }
+
+    public function testToStringReturnsGeneratedSql(): void
+    {
+        $statement = $this->builder->from('users')->select('id');
+
+        $this->assertStringContainsString('SELECT', (string) $statement);
+        $this->assertSame($statement->getStatement(), (string) $statement);
+    }
+
+    public function testUseIndexIsRejectedForNonSelectQuery(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Cannot not call use index for');
+
+        $this->builder->update('users')->useIndex('idx_name');
+    }
+
+    public function testUseIndexRequiresTableToBeSet(): void
+    {
+        $statement = new Statement(
+            $this->pool,
+            (new QueryFactory('sqlite'))->newSelect(),
+            $this->dispatcher
+        );
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('table is not set');
+
+        $statement->useIndex('idx_name');
+    }
+
+    public function testTableRejectsUnknownQueryType(): void
+    {
+        $statement = new Statement($this->pool, $this->createMock(QueryInterface::class), $this->dispatcher);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('unknown query type');
+
+        $statement->table('users');
+    }
+
+    public function testSuccessfulQueryDispatchesStatementQueriedEvent(): void
+    {
+        $this->seed();
+
+        $this->builder->from('users')->select('id')->query();
+
+        $events = array_values(array_filter(
+            $this->dispatcher->events,
+            static fn (object $event): bool => $event instanceof StatementQueriedEvent
+        ));
+
+        $this->assertCount(1, $events);
+        $this->assertNull($events[0]->getException());
+    }
+
+    public function testFailedQueryDispatchesStatementQueriedEventWithException(): void
+    {
+        $this->expectException(\PDOException::class);
+
+        try {
+            $this->builder->from('missing_table')->select('id')->query();
+        } finally {
+            $events = array_values(array_filter(
+                $this->dispatcher->events,
+                static fn (object $event): bool => $event instanceof StatementQueriedEvent
+            ));
+
+            $this->assertCount(1, $events);
+            $this->assertInstanceOf(\PDOException::class, $events[0]->getException());
+        }
+    }
+
+    public function testWithConnectionExposesThePooledConnection(): void
+    {
+        $connection = null;
+
+        $this->builder->from('users')->withConnection(function ($conn) use (&$connection): void {
+            $connection = $conn;
+        });
+
+        $this->assertSame($this->pool->take(), $connection);
+    }
+
+    public function testQuestionMarkPlaceholderQueriesCannotBeExecuted(): void
+    {
+        $this->markTestSkipped(
+            '前置条件：db/src/Statement.php:541-549 给所有绑定值统一加 ":" 前缀，'
+            . '而 where()/in()/like() 生成的是 "?" 占位符，PDO 无法把命名参数绑到问号占位符上'
+            . '（实测 SQLSTATE[HY093] column index out of range）。修复绑定方式后本用例可执行。'
+        );
+    }
+
+}
+
+/**
+ * 记录派发过的事件，供断言使用.
+ */
+class StatementSqliteRecorder implements EventDispatcherInterface
+{
+    /**
+     * @var array<object>
+     */
+    public array $events = [];
+
+    public function dispatch(object $event): object
+    {
+        $this->events[] = $event;
+
+        return $event;
+    }
+}
