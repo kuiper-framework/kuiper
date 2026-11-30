@@ -10,44 +10,53 @@ Kuiper 应用的生命周期分为两个主要阶段：
 
 ## 应用启动流程
 
-应用启动是指从调用 `Application::create()` 到容器完全构建完成的过程。
+应用启动是指从入口文件加载 `vendor/autoload_runtime.php` 到容器完全构建完成的过程。
+v0.9 起入口不再显式创建应用——Symfony Runtime 体系会自动完成容器构建。
 
 ### 启动流程图
 
 ```mermaid
 graph TD
-    A[Application::create] --> B[加载配置文件]
-    B --> C[创建容器构建器]
-    C --> D[扫描组件]
-    D --> E[处理配置类]
-    E --> F[注册 Bean]
-    F --> G[构建容器]
-    G --> H[应用就绪]
+    A[public/index.php] --> B[加载 vendor/autoload_runtime.php]
+    B --> C[Runtime 启动]
+    C --> D[加载配置文件]
+    D --> E[创建容器构建器]
+    E --> F[扫描组件]
+    F --> G[处理配置类]
+    G --> H[注册 Bean]
+    H --> I[构建容器]
+    I --> J[应用就绪]
 
     style A fill:#e1f5ff
-    style H fill:#c8e6c9
+    style J fill:#c8e6c9
 ```
 
 ### 详细启动步骤
 
-#### 1. Application::create() 调用
+#### 1. 入口文件加载
 
 ```php
 <?php
-use kuiper\Application;
+// public/index.php
+use Psr\Http\Server\RequestHandlerInterface;
 
-$app = Application::create([
-    'application' => [
-        'config_file' => APP_PATH . '/src/config.php',
-        'container_config' => APP_PATH . '/src/container.php',
-    ]
-]);
+require_once dirname(__DIR__, 1).'/vendor/autoload_runtime.php';
+
+return function (\Psr\Container\ContainerInterface $container) {
+    return $container->get(RequestHandlerInterface::class);
+};
 ```
 
 **作用**：
-- 初始化应用配置
-- 设置配置文件路径
-- 创建容器构建器
+- 加载 Symfony Runtime 的自动加载入口
+- 由 `kuiper\runtime\Runtime` 接管后续的容器构建
+- 从容器中取出 `RequestHandlerInterface` 交给 Runtime 驱动
+
+::: warning 根目录必须有 `.env`
+`symfony/runtime` 的 `bootEnv()` 会读取 `project_dir/.env`，文件缺失直接抛
+`PathException` 导致 500（只有 `.env.local` 不够）。新项目请至少提交一份
+只含非敏感默认值的 `.env`（或部署流程里 `cp .env.example .env`）。
+:::
 
 #### 2. 配置文件加载
 
@@ -83,6 +92,15 @@ return [
     ],
 ];
 ```
+
+::: tip 配置文件路径的来源
+`config.php` 与 `container.php` 的路径不再由入口代码传入，而是由
+`kuiper\runtime\Runtime` 解析，优先级为：
+
+1. `composer.json` 的 `extra.kuiper.config-file`（指向容器配置文件）
+2. 环境变量 `APP_CONFIG_FILE`（应用配置）、`APP_CONTAINER_CONFIG`（容器配置）
+3. 缺省值 `{basePath}/src/config.php` 与 `{basePath}/src/container.php`
+:::
 
 ::: tip 配置类的自动装配
 框架与各库包的配置类由自动装配清单接管（kuiper 与库包在 composer.json 的
@@ -247,30 +265,20 @@ graph TD
 ```php
 <?php
 // public/index.php
-use kuiper\Application;
 use Psr\Http\Server\RequestHandlerInterface;
 
-// 定义应用路径
-define('APP_PATH', dirname(__DIR__));
-
 // 加载 Composer 自动加载
-require_once APP_PATH . '/vendor/autoload_runtime.php';
+require_once dirname(__DIR__, 1).'/vendor/autoload_runtime.php';
 
-// 创建容器并获取请求处理器
-return function () {
-    return Application::create([
-        'application' => [
-            'config_file' => APP_PATH . '/demo/src/config.php',
-            'container_config' => APP_PATH . '/demo/src/container.php',
-        ]
-    ])->getContainer()->get(RequestHandlerInterface::class);
+// 从容器中获取请求处理器
+return function (\Psr\Container\ContainerInterface $container) {
+    return $container->get(RequestHandlerInterface::class);
 };
 ```
 
 ::: details 入口文件的作用
-- 定义应用常量
-- 加载自动加载器
-- 创建应用容器
+- 加载 Symfony Runtime 的自动加载入口
+- 容器由 `kuiper\runtime\Runtime` 构建，入口无需关心配置文件路径
 - 返回请求处理器
 - 每个请求都会经过这个文件
 :::
@@ -307,7 +315,9 @@ graph LR
 ```
 
 ::: tip 路由缓存
-生产环境中，路由会被缓存以提高性能。缓存文件通常位于 `runtime/router/` 目录。
+v0.9 未启用路由缓存：路由表在每次请求时由属性处理器重新扫描并注册
+（`WebConfiguration` 用 `AppFactory::createFromContainer()` 创建 Slim 应用，
+容器中注册的是 `Slim\App` 本身，未提供自定义的 `RouteCollector`）。
 :::
 
 #### 3. 中间件链执行
@@ -523,21 +533,12 @@ class RequestListener
 ```php
 <?php
 // public/index.php
-define('APP_PATH', dirname(__DIR__));
-require_once APP_PATH . '/vendor/autoload_runtime.php';
-
-use kuiper\Application;
 use Psr\Http\Server\RequestHandlerInterface;
 
-return function () {
-    $app = Application::create([
-        'application' => [
-            'config_file' => APP_PATH . '/demo/src/config.php',
-            'container_config' => APP_PATH . '/demo/src/container.php',
-        ]
-    ]);
+require_once dirname(__DIR__, 1).'/vendor/autoload_runtime.php';
 
-    return $app->getContainer()->get(RequestHandlerInterface::class);
+return function (\Psr\Container\ContainerInterface $container) {
+    return $container->get(RequestHandlerInterface::class);
 };
 ```
 

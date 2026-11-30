@@ -78,7 +78,7 @@ APP_SECRET=your-app-secret
 框架已经提供了 `SerializerConfiguration` 类,已经实现了正确的密钥管理:
 
 ```php
-// src/serializer/config/SerializerConfiguration.php
+// serializer/src/SerializerConfiguration.php
 #[Configuration]
 class SerializerConfiguration
 {
@@ -293,5 +293,5 @@ WARNING: KUIPER_SERIALIZER_SECRET must be set in production.
 
 ## 参考文档
 
-- [SerializerConfiguration.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/serializer/src/config/SerializerConfiguration.php)
+- [SerializerConfiguration.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/serializer/src/SerializerConfiguration.php)
 - [OWASP Key Management](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html)

@@ -3,7 +3,7 @@
 ## 📋 审查概述
 
 **审查目标**: 对 Kuiper 框架的 Helper Component 进行全面的代码审查
-**审查范围**: `src/helper/` 目录及 `tests/helper/` 测试目录
+**审查范围**: `helper/src/` 目录及 `helper/tests/` 测试目录
 **审查标准**: OWASP Top 10 (2025)、SOLID 原则、PSR-12、PHP 8.1+ 最佳实践
 **参考文档**: `docs/reviews/audit-di-reflection.md`（已有的 di / reflection 模块审核报告）
 
@@ -48,13 +48,13 @@
 **审查方法**:
 ```bash
 # 1. 检查类型安全问题
-grep -n "@phpstan-ignore-next-line" src/helper/Arrays.php
+grep -n "@phpstan-ignore-next-line" helper/src/Arrays.php
 
 # 2. 检查异常处理
-grep -n "json_decode\|JSON_THROW_ON_ERROR" src/helper/ComposerJson.php
+grep -n "json_decode\|JSON_THROW_ON_ERROR" helper/src/ComposerJson.php
 
 # 3. 检查循环结构
-sed -n '277,283p' src/helper/Config.php
+sed -n '277,283p' helper/src/Config.php
 
 # 4. 运行静态分析（如果可用）
 vendor/bin/phpstan analyse src/helper --level=8
@@ -165,13 +165,13 @@ php /tmp/helper_perf_test.php
 **架构分析命令**:
 ```bash
 # 检查继承关系
-grep -n "class.*extends" src/helper/*.php
+grep -n "class.*extends" helper/src/*.php
 
 # 统计静态方法
-grep -c "public static function" src/helper/Arrays.php
+grep -c "public static function" helper/src/Arrays.php
 
 # 查找 deprecated 标记
-grep -B2 -A5 "@deprecated" src/helper/Text.php
+grep -B2 -A5 "@deprecated" helper/src/Text.php
 ```
 
 ---
@@ -193,12 +193,12 @@ grep -B2 -A5 "@deprecated" src/helper/Text.php
 ```bash
 # 统计 PHPDoc 覆盖率
 echo "Config.php:"
-grep -c "\/\*\*" src/helper/Config.php
-grep -c "public function\|public static function\|private function" src/helper/Config.php
+grep -c "\/\*\*" helper/src/Config.php
+grep -c "public function\|public static function\|private function" helper/src/Config.php
 
 echo "Arrays.php:"
-grep -c "\/\*\*" src/helper/Arrays.php
-grep -c "public function\|public static function" src/helper/Arrays.php
+grep -c "\/\*\*" helper/src/Arrays.php
+grep -c "public function\|public static function" helper/src/Arrays.php
 ```
 
 **错误处理不一致示例**:
@@ -217,7 +217,7 @@ grep -c "public function\|public static function" src/helper/Arrays.php
 
 | 文件 | 代码行数 | 测试覆盖 | 状态 |
 |------|---------|---------|------|
-| [Config.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/src/Config.php) | 318 | ✅ 完整 | [ConfigTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/tests/helper/ConfigTest.php) (349行) |
+| [Config.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/src/Config.php) | 318 | ✅ 完整 | [ConfigTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/tests/ConfigTest.php) (349行) |
 | [Arrays.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/src/Arrays.php) | 401 | ❌ 缺失 | 需创建 ArraysTest.php |
 | [Text.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/src/Text.php) | 214 | ❌ 缺失 | 需创建 TextTest.php |
 | [EnumHelper.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/src/EnumHelper.php) | 92 | ❌ 缺失 | 需创建 EnumHelperTest.php |
@@ -226,14 +226,14 @@ grep -c "public function\|public static function" src/helper/Arrays.php
 **测试覆盖分析命令**:
 ```bash
 # 运行现有测试
-./vendor/bin/phpunit tests/helper/ConfigTest.php
+./vendor/bin/phpunit helper/tests/ConfigTest.php
 
 # 查看测试覆盖率（需要 xdebug）
-./vendor/bin/phpunit --coverage-text tests/helper/
+./vendor/bin/phpunit --coverage-text helper/tests/
 
 # 统计测试用例数量
 echo "ConfigTest 用例数:"
-grep -c "function test" tests/helper/ConfigTest.php
+grep -c "function test" helper/tests/ConfigTest.php
 ```
 
 **缺失测试场景**:
@@ -323,7 +323,7 @@ vendor/bin/phploc src/helper
 # Kuiper Helper 模块代码审查报告
 
 **审查日期**: [DATE]
-**审查范围**: `src/helper/` 目录
+**审查范围**: `helper/src/` 目录
 **审查标准**: OWASP Top 10, SOLID 原则, PSR-12, PHP 最佳实践
 
 ---
@@ -355,7 +355,7 @@ vendor/bin/phploc src/helper
 
 ### 1. [问题标题] ⚠️
 
-**文件**: `src/helper/[FileName.php]:[Line]`
+**文件**: `helper/src/[FileName.php]:[Line]`
 **严重程度**: HIGH
 **类别**: [安全/性能/架构/可维护性]
 
@@ -469,10 +469,10 @@ vendor/bin/phpstan analyse src/helper --error-format=table
 ./vendor/bin/php-cs-fixer fix --dry-run --diff src/helper
 
 # 3. 单元测试
-./vendor/bin/phpunit tests/helper/
+./vendor/bin/phpunit helper/tests/
 
 # 4. 测试覆盖率
-./vendor/bin/phpunit --coverage-text --coverage-html=coverage/ tests/helper/
+./vendor/bin/phpunit --coverage-text --coverage-html=coverage/ helper/tests/
 
 # 5. 代码度量
 vendor/bin/phploc src/helper
@@ -492,25 +492,25 @@ vendor/bin/phploc src/helper
 
 在实施此审查计划时，以下 5 个文件最为关键：
 
-1. **[src/helper/Config.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/src/Config.php)** - 配置管理核心类
+1. **[helper/src/Config.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/src/Config.php)** - 配置管理核心类
    - 最复杂的类（318 行）
    - 包含安全、性能、架构问题
    - 测试覆盖完整
 
-2. **[src/helper/Arrays.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/src/Arrays.php)** - 数组工具类
+2. **[helper/src/Arrays.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/src/Arrays.php)** - 数组工具类
    - 最大文件（401 行）
    - 大量类型安全问题
    - 完全缺失测试
 
-3. **[src/helper/Text.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/src/Text.php)** - 文本处理类
+3. **[helper/src/Text.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/src/Text.php)** - 文本处理类
    - 多字节字符处理问题
    - 包含 deprecated 方法
 
-4. **[src/helper/EnumHelper.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/src/EnumHelper.php)** - 枚举辅助类
+4. **[helper/src/EnumHelper.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/src/EnumHelper.php)** - 枚举辅助类
    - 需要缓存优化
    - 测试缺失
 
-5. **[tests/helper/ConfigTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/tests/helper/ConfigTest.php)** - 测试参考模板
+5. **[helper/tests/ConfigTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/helper/tests/ConfigTest.php)** - 测试参考模板
    - 完整的测试覆盖示例
    - 用于编写新测试的参考
 
@@ -542,10 +542,10 @@ vendor/bin/phploc src/helper
 1. **主报告**: `docs/reviews/audit-di-reflection.md`
 2. **修复建议**: 见主报告的整改建议章节
 3. **测试套件**:
-   - `tests/helper/ArraysTest.php`
-   - `tests/helper/TextTest.php`
-   - `tests/helper/EnumHelperTest.php`
-   - `tests/helper/ComposerJsonTest.php`
+   - `helper/tests/ArraysTest.php`
+   - `helper/tests/TextTest.php`
+   - `helper/tests/EnumHelperTest.php`
+   - `helper/tests/ComposerJsonTest.php`
 4. **静态分析配置**:
    - `phpstan.neon`
    - `phpmd.xml`

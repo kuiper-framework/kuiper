@@ -2,7 +2,7 @@
 
 ## 📋 审查概览
 
-**审查范围**: `src/logger/` 组件
+**审查范围**: `logger/src/` 组件
 **审查日期**: 2026-01-14
 **代码规模**: 5 个类文件,约 600 行代码
 **审查方法**: 静态分析 + AI 辅助审查
@@ -354,7 +354,7 @@ private function parseBoolEnv(?string $value): bool
 
 ### 10. PHPDoc 注释不完整
 
-**文件**: [多个文件](https://github.com/kuiper-framework/kuiper/blob/v0.9/src/logger/)
+**文件**: [多个文件](https://github.com/kuiper-framework/kuiper/blob/v0.9/logger/src/)
 
 **严重度**: LOW
 **类别**: Documentation
@@ -698,7 +698,7 @@ composer audit
 
 ### 需要添加的文档
 
-1. **README.md** (src/logger/):
+1. **README.md** (logger/src/):
    - 组件概述
    - 快速开始
    - 配置示例
@@ -741,8 +741,8 @@ composer audit
 ```bash
 # 使用 Qodo 生成测试
 npx @qodo/cli generate-test \
-  --source src/logger/LoggerFactory.php \
-  --output tests/logger/LoggerFactoryTest.php
+  --source logger/src/LoggerFactory.php \
+  --output logger/tests/LoggerFactoryTest.php
 ```
 
 ---

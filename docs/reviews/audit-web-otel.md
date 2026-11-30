@@ -1,9 +1,10 @@
 # web / otel 模块审核报告
 
 > 审核基线：kuiper-v9 分支 `v0.9`（commit `9758e2e`，2026-11-29）
-> 审核范围：`docs/modules/web/*.md`（8 篇）↔ `src/web/**`（93 文件）、`tests/web/**` + `tests/integration/web/**`（22 个测试类）；
-> `docs/modules/otel/*.md`（3 篇）↔ `src/otel/**`（17 文件）、`tests/otel/**`（9 个测试类）
+> 审核范围：`docs/modules/web/*.md`（8 篇）↔ `web/src/**`（93 文件）、`web/tests/**` + `tests/integration/web/**`（22 个测试类）；
+> `docs/modules/otel/*.md`（3 篇）↔ `otel/src/**`（17 文件）、`otel/tests/**`（9 个测试类）
 > 审核人：Orca worker（agent claude）  日期：2026-11-29
+> **快照说明**：本报告为 2026-11-29 的只读审核快照，正文中的测试数量、文件数、行号引用均为当时的实测值。仓库迁入 monorepo 布局后，代码路径统一为 `<包>/src/…`、`<包>/tests/…`（本文已批量改写）。当前实际全量测试为 2701 tests / 7372 assertions，与正文记录的数字有出入属正常。
 
 ## 一、结论速览
 
@@ -39,7 +40,7 @@
 
 ##### [blocker] OTel 未启用（默认）时，配置了 Redis 的应用解析 `\Redis` Bean 直接抛异常
 - 文档：docs/modules/otel/configuration.md:49（"`OTEL_ENABLED` | 默认 `false` | 关闭时所有 OTel Bean 不注册、零开销"）；index.md:11-12 同
-- 代码：src/cache/CacheConfiguration.php:117-125（`if ($container->has(RedisTracer::class)) { $tracer = $container->get(RedisTracer::class); ... }`）；src/otel/OtelConfiguration.php:182-197（`redisTracer` Bean 带 `#[ConditionalOnProperty('application.otel.enabled', hasValue: true)]`）
+- 代码：cache/src/CacheConfiguration.php:117-125（`if ($container->has(RedisTracer::class)) { $tracer = $container->get(RedisTracer::class); ... }`）；otel/src/OtelConfiguration.php:182-197（`redisTracer` Bean 带 `#[ConditionalOnProperty('application.otel.enabled', hasValue: true)]`）
 - 事实：PHP-DI 的 `has()` 对"可被 autowiring 解析的类"也返回 true（vendor/php-di/php-di/src/Container.php:193-205）。
   `RedisTracer` 构造器含两个无默认值的标量参数（`$serverAddress`、`$serverPort`，RedisTracer.php:36-42），
   于是 `has()` 为 true 而 `get()` 抛 `DI\Definition\Exception\InvalidDefinition`。
@@ -60,7 +61,7 @@
 - 代码：composer.json `require` 段没有 open-telemetry/*；三个包只在 `require-dev`（composer.json:93-95）与 `suggest`（composer.json:130-132）
 - 事实：应用以普通 composer 依赖安装 kuiper 时不会得到 OTel SDK；此时
   `#[ConditionalOnClass(TraceContextPropagator::class)]`（OtelConfiguration.php:44）触发
-  `ConfigurationDefinitionLoader::isConfigurationEnabled()`（src/di/ConfigurationDefinitionLoader.php:98-105），
+  `ConfigurationDefinitionLoader::isConfigurationEnabled()`（di/src/ConfigurationDefinitionLoader.php:98-105），
   **整个 OtelConfiguration 被跳过**：设了 `OTEL_ENABLED=true` 也不报错、不打日志、静默无效。
 - 影响：按文档操作的用户会得到"一切配置了但没有任何 trace"的静默失败。
 - 建议：三选一并写入文档：a) 把 open-telemetry/* 移入 `require`（简单但加重默认依赖）；
@@ -68,21 +69,21 @@
 
 ##### [major] "ResilienceConfiguration 已随模块删除"与事实不符
 - 文档：docs/modules/otel/ip-server-example.md:206（"`kuiper\resilience\ResilienceConfiguration` 已随模块删除"）
-- 代码：src/resilience/ResilienceConfiguration.php 存在，且仍登记在 composer.json `extra.kuiper.configuration` 自动装配清单中
+- 代码：resilience/src/ResilienceConfiguration.php 存在，且仍登记在 composer.json `extra.kuiper.configuration` 自动装配清单中
 - 影响：按迁移说明删除该配置类的用户会失去 resilience 自动装配。
 - 建议：删除该句或改为"已并入 `kuiper\rpc\RpcClientConfiguration`/由 `#[ConditionalOnClass]` 控制"（以实际机制为准）。
 
 ##### [major] "`\Redis` Bean 自动替换为 TracingRedis"的归属写错，且掩盖了 blocker
 - 文档：docs/modules/otel/configuration.md:83-89（把"`\Redis` Bean 的连接替换为 `TracingRedis`"列为 `OtelConfiguration` 自动完成的第 4 条）
-- 代码：替换逻辑在 src/cache/CacheConfiguration.php:117-136，`OtelConfiguration` 里没有任何相关代码
+- 代码：替换逻辑在 cache/src/CacheConfiguration.php:117-136，`OtelConfiguration` 里没有任何相关代码
 - 影响：读者无法从 OtelConfiguration 源码里找到这条行为，排查时（如上面的 blocker）会走错方向；
   cache 模块反向依赖 otel 模块这一耦合点也没有在文档中出现。
 - 建议：在配置指南中写明该行为由 `CacheConfiguration::redis()` 实现，并说明 cache→otel 的依赖方向。
 
 ##### [major] 埋点挂载依赖 `getDefinitions()` 的执行顺序，机制上没有保证
 - 文档：docs/modules/otel/ip-server-example.md:47-61（要求 `OtelConfiguration` 排在消费方配置类之前）
-- 代码：src/otel/OtelConfiguration.php:250-326（`prependWebMiddleware`/`pushHttpClientMiddleware`/`pushRpcMiddleware`/`pushRpcServerMiddleware` 在 `getDefinitions()` 里直接改写共享配置节）；
-  src/runtime/Runtime.php:286-307 + AutoConfigurationLoader::mergeExplicit（应用显式列出的配置类被**统一追加**到自动清单之后）
+- 代码：otel/src/OtelConfiguration.php:250-326（`prependWebMiddleware`/`pushHttpClientMiddleware`/`pushRpcMiddleware`/`pushRpcServerMiddleware` 在 `getDefinitions()` 里直接改写共享配置节）；
+  runtime/src/Runtime.php:286-307 + AutoConfigurationLoader::mergeExplicit（应用显式列出的配置类被**统一追加**到自动清单之后）
 - 事实：`WebConfiguration::addMiddleware()`（WebConfiguration.php:214, 560-593）在**自己的 getDefinitions 阶段**读 `application.web.middleware`；
   `HttpClientConfiguration::createHttpClientProxy()`（HttpClientConfiguration.php:161-176）同样在 getDefinitions 阶段快照 `application.http_client`。
   当前能正常工作是因为 composer.json `extra.kuiper.configuration` 里 OtelConfiguration 恰好排在 WebConfiguration/RpcClientConfiguration 之前；
@@ -92,12 +93,12 @@
 
 ##### [minor] 环境变量表个别描述与实现有出入
 - 文档：docs/modules/otel/configuration.md:64（`OTEL_INSTRUMENTATION_RPC_ENABLED` | "RPC 客户端埋点"）
-- 代码：src/otel/OtelConfiguration.php:92-95（同一开关同时挂 `TraceRpcClient` **和** `TraceRpcServer`）
+- 代码：otel/src/OtelConfiguration.php:92-95（同一开关同时挂 `TraceRpcClient` **和** `TraceRpcServer`）
 - 建议：表内改为"RPC 客户端/服务端埋点"。
 
 ##### [nit] Redis 埋点覆盖范围未说明
 - 文档：docs/modules/otel/index.md:56（"`redis\TracingRedis`（`\Redis` 子类……）| CLIENT span（含命令名）"）暗示全命令覆盖
-- 代码：src/otel/redis/TracingRedis.php 仅覆写约 30 个常用命令（get/set/del/incr/hash/list/set/zset 等），`mget`、`scan`、`rawCommand`、`expireAt`、`publish` 等都不会产生 span
+- 代码：otel/src/redis/TracingRedis.php 仅覆写约 30 个常用命令（get/set/del/incr/hash/list/set/zset 等），`mget`、`scan`、`rawCommand`、`expireAt`、`publish` 等都不会产生 span
 - 建议：文档列出覆盖范围并说明"未覆写命令直通父类"。
 
 #### web
@@ -118,19 +119,19 @@
 
 ##### [major] 异常→状态码映射表与实现不符
 - 文档：docs/modules/web/error-handling.md:19-26
-- 代码：src/web/handler/ErrorHandler.php:174-182（`determineStatusCode`：OPTIONS→200；`Slim\Exception\HttpException`→getCode()；其余→500）
+- 代码：web/src/handler/ErrorHandler.php:143-154（`determineStatusCode`：OPTIONS→200；`Slim\Exception\HttpException`→getCode()；其余→500）
 - 差异：表中 `HttpRequestException` 不存在（Slim 是 `HttpBadRequestException`）；`HttpRateLimitExceededException`、`UnauthorizedException` 是 `kuiper\web\exception\` 下的类（后者并非 HttpException，状态码取决于 handlers 配置而非表格）；文档未写全限定名，`kuiper\exception\` 命名空间不存在（仓库无 src/exception 目录）。
 - 建议：表格按"类全名 → 状态码来源"重写，并说明 `application.web.error.handlers` 的映射优先。
 
 ##### [major] 控制器方法注入 `ServerRequestInterface` 的承诺不成立
 - 文档：controller.md:248-269、294-321、383-403；request-response.md:12-28、70-99 等（大量 `public function search(ServerRequestInterface $request)`、`update(int $id, ServerRequestInterface $request)` 示例）
-- 代码：src/web/ControllerInvocationStrategy.php:30-35、61——实现 `ControllerInterface` 的控制器只把 **routeArguments 按位置**传给方法，Request 不注入；Request 的真实获取方式是 `AbstractController::getRequest()` 与 `ServerRequestHolder::getRequest()`（src/web/http/ServerRequestHolder.php:37-44）。
+- 代码：web/src/ControllerInvocationStrategy.php:30-35、61——实现 `ControllerInterface` 的控制器只把 **routeArguments 按位置**传给方法，Request 不注入；Request 的真实获取方式是 `AbstractController::getRequest()` 与 `ServerRequestHolder::getRequest()`（web/src/http/ServerRequestHolder.php:37-44）。
 - 实测：`show(int $id)`（非 ControllerInterface 类）收到的是 `Slim\Psr7\Request` → TypeError。
 - 建议：文档示例统一改用 `extends AbstractController` + `$this->getRequest()`，并把 `ServerRequestHolder` 写进 request-response.md。
 
 ##### [major] `#[ErrorHandler]` 的真实机制与文档完全不同（详见 2.2 W5）
 - 文档：error-handling.md:32（"为控制器**或方法**添加错误处理"）、53/78/100/298/331/535/612（`onXxxException(...): array` 约定）
-- 代码：src/web/attribute/ErrorHandler.php（`TARGET_CLASS`，不可重复，继承 `Component`）；
+- 代码：web/src/attribute/ErrorHandler.php（`TARGET_CLASS`，不可重复，继承 `Component`）；
   WebConfiguration.php:355-363（把**被标注类整个实例**注册为 Slim 的 error handler，`is_callable` 不成立时静默跳过）
 - 事实：文档描述的"控制器方法 `on + 异常类名` 自动接异常"这一约定在代码里不存在；
   `#[ErrorHandler]` 的正确用法是标注在一个**可调用（含 `__invoke`，签名为 Slim `ErrorHandlerInterface`）的专用 handler 组件类**上。
@@ -145,7 +146,7 @@
 - `application.web.session.*`（WebConfiguration.php:190-195、533-549）与 `CacheStoreSession` 的签名/加密密钥要求（WebConfiguration.php:135-148）；
 - `RedirectException` + `HttpRedirectHandler` 的重定向机制与 `ControllerTrait::redirect()`（ControllerTrait.php:61-64）；
 - `WEB_LOG_*` / `WEB_SESSION_*` / `WEB_RATE_LIMIT_*` 等全部环境变量（WebConfiguration.php:165-201）；
-- `RemoteAddress`、`HealthyStatus` 中间件（src/web/middleware/）。
+- `RemoteAddress`、`HealthyStatus` 中间件（web/src/middleware/）。
 
 ##### [minor] 中间件数组的键语义未说明
 - 代码：WebConfiguration.php:256-258 `ksort($middlewares); array_reverse(...)`——数字键之间保持书写顺序，
@@ -165,7 +166,7 @@
 
 | # | 文档:行 | 状态 | 说明 |
 |---|---|---|---|
-| W1 | routing.md:66,73; index.md:152 | **发现问题（blocker）** | `#[RequestMapping(path: "/contact", methods: ["GET","POST"])]`。实际构造器是 `(string|array $mapping, string $name = '', array $method = [])`（attribute/RequestMapping.php:29-34）。实测 `Error: Unknown named parameter $path`。正确写法 `#[RequestMapping("/contact", method: ["GET","POST"])]`。注意 tests/Documentation/WebRoutingTest.php:31 里也固化了这个错误签名 |
+| W1 | routing.md:66,73; index.md:152 | **发现问题（blocker）** | `#[RequestMapping(path: "/contact", methods: ["GET","POST"])]`。实际构造器是 `(string\|array $mapping, string $name = '', array $method = [])`（attribute/RequestMapping.php:29-34）。实测 `Error: Unknown named parameter $path`。正确写法 `#[RequestMapping("/contact", method: ["GET","POST"])]`。注意 tests/Documentation/WebRoutingTest.php:31 里也固化了这个错误签名 |
 | W2 | routing.md:118-127（`/posts/{category?}/{id?}`） | **发现问题（blocker）** | FastRoute 不支持 `{param?}` 可选段语法，实测 `GET /posts`、`/posts/tech`、`/posts/tech/5` 全部 404。正确写法 `"/posts[/{category}[/{id}]]"` |
 | W3 | routing.md:137-171; controller.md:225-241; request-response.md:149-174 | **发现问题（blocker）** | "路径参数会自动转换为方法参数声明的类型（int/float/string/bool）"不成立。实测 `#[Controller] class X extends AbstractController { #[GetMapping('/w2/{id}')] show(int $id) }` 请求 `/w2/123` → `TypeError: Argument #1 ($id) must be of type int, string given`（ControllerInvocationStrategy.php:61 是调用点，其文件 `declare(strict_types=1)` 决定不做类型强转；控制器文件是否 strict_types 无关）。文档的"支持 int/float/bool 转换"整节需要重写或删掉 |
 | W4 | index.md:22-46; controller.md:11-37、146-213、687-701; request-response.md:全文示例 | **发现问题（blocker）** | "返回 array/string 自动转 JSON"不成立。实测两类失败：非 `ControllerInterface` 控制器（文档示例全部如此）→ `TypeError: Return value must be of type Psr\Http\Message\ResponseInterface, array returned`；即使 extends AbstractController，返回数组同样 TypeError（invokeAction 只接受 null/ResponseInterface，ControllerInvocationStrategy.php:63-70）。仓库真实用法见 examples/src/IndexController.php（extends AbstractController、返回 void、写 `$this->getResponse()`）。文档约 60% 的示例属于此模式 |
@@ -177,7 +178,7 @@
 | W10 | testing.md:11-38 | **发现问题（blocker）** | `use kuiper\TestCase;` + `use PHPUnit\Framework\TestCase;` 同名导入，实测 `Fatal error: Cannot use PHPUnit\Framework\TestCase as TestCase because the name is already in use`。全文 `extends TestCase` 时命名空间会歧义；`testing.md:255` 的 `use kuiper\di\ContainerInterface` 指向不存在的类（应为 `Psr\Container\ContainerInterface`） |
 | W11 | testing.md:69-75、211-305、477-527、590-827 | **发现问题（blocker）** | 全篇 `$this->getContainer()` —— `kuiper\TestCase` 是空基类（tests/TestCase.php），没有 `getContainer()` 方法；`testing.md:53-67` 的 Runtime 示例里 `class WebTest extends TestCase` 未导入任何 TestCase（php -l 通过但运行期 `Class 'tests\web\TestCase' not found`）；`assertEquals(404, $response[1] ?? 200)` 这类"数组元组响应"断言依赖 W6 的错误语法 |
 | W12 | routing.md:269-295（嵌套控制器分组） | **发现问题（blocker）** | 两层都错：① `#[Controller] abstract class AdminController` 使应用启动即抛实测 `InvalidAttribute: Cannot use kuiper\di\Component attribute on ...: it is an abstract class`（ComponentDefinitionSource.php:45）；② 改成非 abstract 后，父类上的 `#[RequestMapping('/admin')]` **不会**被子类继承（`ReflectionClass::getAttributes()` 不含父类属性，AttributeProcessor.php:58），实测 `/admin/members` 404、`/members` 200。文档的"通过继承实现路由分组"整节应删除 |
-| W13 | routing.md:214-224; views.md:280-286、346-350、368-410 | **发现问题（major）** | Twig 函数 `url_for`、`flash`、`url` 未在框架中注册（`grep -rn "addExtension\|TwigFunction" src/web/` 零命中，TwigView 只是薄封装）。照抄模板会抛 `Unknown function`。`url()` 一节（views.md:293-332）恰好演示了自定义扩展的做法，但前文没有说明"必须先注册" |
+| W13 | routing.md:214-224; views.md:280-286、346-350、368-410 | **发现问题（major）** | Twig 函数 `url_for`、`flash`、`url` 未在框架中注册（`grep -rn "addExtension\|TwigFunction" web/src/` 零命中，TwigView 只是薄封装）。照抄模板会抛 `Unknown function`。`url()` 一节（views.md:293-332）恰好演示了自定义扩展的做法，但前文没有说明"必须先注册" |
 | W14 | index.md:31-48（快速开始） | **发现问题（major）** | 与 W4 同源：`index(): string` / `greet(string $name): string` 两个方法都会 TypeError；`"访问 http://localhost:8000/ 将显示 Hello, Kuiper!"` 没有对应任何可运行入口（仓库无 src/Application.php，入口是 runtime） |
 | W15 | error-handling.md:35-85、119-143 | **发现问题（major）** | `UserNotFoundException extends HttpException` 构造器写 `parent::__construct(404, "msg")`（error-handling.md:133-143）——Slim `HttpException::__construct(ServerRequestInterface $request, string $message = '', ...)` 第一个参数是 **request 对象**。tests/integration/web/fixtures/UserNotFoundException.php 为迁就文档把 fixture 写成了 `RuntimeException`+code 404（见 2.3），说明集成测试也是按错误文档写的 |
 | W16 | error-handling.md:217-287 | **发现问题（major）** | "注册全局错误处理器"示例用 `#[Bean] public function errorMiddleware(): array` 返回配置数组——这会以数组**覆盖框架的 `errorMiddleware` Bean**（同名校验在 ConfigurationDefinitionLoader 中不存在），容器取 ErrorMiddleware 时直接崩。真实机制是 `application.web.error.handlers`（WebConfiguration.php:180-184, 344-354）或 `#[ErrorHandler]` 组件 |
@@ -196,7 +197,7 @@
 #### otel 覆盖缺口
 
 ##### [major] `OtelConfiguration` 的装配链路零测试
-- 现有测试：tests/otel/ 共 9 个文件，覆盖 TelemetryOptions（校验/默认值/env 解析）、4 个埋点中间件、RedisTracer、TraceDbQuery、flush、metrics——**没有**任何测试覆盖"环境变量 → Bean 注册 → middleware/listeners 挂载 → `application.web.middleware` / `application.rpc.*` 改写"这条主链路。
+- 现有测试：otel/tests/ 共 9 个文件，覆盖 TelemetryOptions（校验/默认值/env 解析）、4 个埋点中间件、RedisTracer、TraceDbQuery、flush、metrics——**没有**任何测试覆盖"环境变量 → Bean 注册 → middleware/listeners 挂载 → `application.web.middleware` / `application.rpc.*` 改写"这条主链路。
 - 后果：2.1 的 blocker（`\Redis` Bean 在 OTel 关闭时崩）正是发生在这条链路上，现有测试无法发现。
 - 建议：补一个容器级测试（参照本次审核用的探针：`CacheConfiguration`+`OtelConfiguration` 组装后断言 `\Redis` 可解析、middleware 列表正确），至少覆盖 enabled/disabled × instrumentation 开关 4 种组合。
 
@@ -239,7 +240,7 @@
 - `MiddlewareTest` 的中间件列表同模式（WebConfiguration.php:259-264）。
 
 ##### [minor] 直接使用 `error_log()`，绕过框架日志体系
-- src/otel/MetricScheduler.php:75、src/otel/event/TraceDbQuery.php:57（实测运行 TraceDbQueryTest 时即可在 stdout 看到该 error_log 输出）。框架已有 `LoggerFactoryInterface`/`LoggerAwareInterface`（src/web/handler/ErrorHandler.php 就用了），这两处应注入 logger 并落到 `application.logging`。
+- otel/src/MetricScheduler.php:75、otel/src/event/TraceDbQuery.php:57（实测运行 TraceDbQueryTest 时即可在 stdout 看到该 error_log 输出）。框架已有 `LoggerFactoryInterface`/`LoggerAwareInterface`（web/src/handler/ErrorHandler.php 就用了），这两处应注入 logger 并落到 `application.logging`。
 
 ##### [minor] 硬编码
 - `ProviderFactory::TRACE_SCHEDULE_DELAY_MS = 5000`（ProviderFactory.php:37）不可配，文档也没有提；
@@ -252,7 +253,7 @@
 - `TelemetryOptions::boolValue/intValue/floatValue` 的宽松解析是刻意的 env 兼容设计（有测试），不算问题。
 
 ##### [minor] web 模块
-- `ErrorHandler::determineContentType()`（ErrorHandler.php:186-215）是从 Slim 4 ErrorHandler 拷贝的 bare-bones 内容协商——与 Slim 自身实现重复，Slim 升级时不会跟随；建议标注来源或直接依赖 Slim 的实现。
+- `ErrorHandler::determineContentType()`（ErrorHandler.php:165-201）是从 Slim 4 ErrorHandler 拷贝的 bare-bones 内容协商——与 Slim 自身实现重复，Slim 升级时不会跟随；建议标注来源或直接依赖 Slim 的实现。
 - `WebConfiguration.php` 600 行、`getDefinitions()` 约 82 行（WebConfiguration.php:151-233）、`addMiddleware()` 的 AccessLog 插入分支（WebConfiguration.php:568-584）嵌套较深；未超 800 行红线，但按 owner 全局规范属于应拆分的边缘。
 
 ##### [nit] 命名
@@ -299,7 +300,7 @@
 
 ## 三、值得肯定的做法
 
-1. **otel 的测试范式**：用 `InMemoryExporter` + `SimpleSpanProcessor` 断言真实导出的 span（tests/otel/TraceWebRequestTest.php:36-45 等），而不是 mock 自己；`TraceRpcServerTest` 覆盖了 upstream traceparent 接续、response error、handler 抛异常、disabled 直通四条路径。
+1. **otel 的测试范式**：用 `InMemoryExporter` + `SimpleSpanProcessor` 断言真实导出的 span（otel/tests/TraceWebRequestTest.php:36-45 等），而不是 mock 自己；`TraceRpcServerTest` 覆盖了 upstream traceparent 接续、response error、handler 抛异常、disabled 直通四条路径。
 2. **`TelemetryOptions`** 的不可变 + 构造期校验 + 中文可读异常（含出错的环境变量名提示），以及对应的负路径测试（TelemetryOptionsTest 5 个 throws 用例）。
 3. **部署即文档**：deploy/otel/docker-compose.yml 的注释、端口、VictoriaTraces 的 `-httpListenAddr=:9428` 与文档/collector-config.yaml 三方一致，configuration.md「接入时的注意事项（坑）」一节（php -S 的 variables_order、EventConfiguration 依赖、连接池）都是真实踩坑记录，价值很高。
 4. **web 的 views.md 与 otel 的 configuration.md** 明显经过修订（vs 其余 web 文档），描述与代码逐条可对上——说明仓库有能力把文档写准，问题文档属于历史遗留未同步。

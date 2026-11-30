@@ -25,7 +25,7 @@
 
 ### 🔴 CRITICAL - [StaticClassAnalyzer.php:140](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/analysis/StaticClassAnalyzer.php#L140) - 潜在的路径遍历漏洞
 
-**位置**: `src/reflection/analysis/StaticClassAnalyzer.php:140`
+**位置**: `reflection/src/analysis/StaticClassAnalyzer.php:140`
 
 **问题描述**:
 ```php
@@ -75,7 +75,7 @@ public function analyzeFile(string $filePath): array
 
 ### 🔴 HIGH - [ArrayTypeFilter.php:82](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/filter/ArrayTypeFilter.php#L82) - 类型转换可能导致信息泄露
 
-**位置**: `src/reflection/filter/ArrayTypeFilter.php:82`
+**位置**: `reflection/src/filter/ArrayTypeFilter.php:82`
 
 **问题描述**:
 ```php
@@ -135,7 +135,7 @@ private function sanitizeArray(mixed $value, ReflectionTypeInterface $valueType,
 
 ### 🟡 MEDIUM - [PhpstanTypeParser.php:106](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/parser/PhpstanTypeParser.php#L106) - 异常处理过于宽泛
 
-**位置**: `src/reflection/parser/PhpstanTypeParser.php:106`
+**位置**: `reflection/src/parser/PhpstanTypeParser.php:106`
 
 **问题描述**:
 ```php
@@ -191,7 +191,7 @@ private function sanitizeArray(mixed $value, ReflectionTypeInterface $valueType,
 
 ### 🟡 MEDIUM - [LRUCache.php:139](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/cache/LRUCache.php#L139) - 缓存驱逐效率低
 
-**位置**: `src/reflection/cache/LRUCache.php:139`
+**位置**: `reflection/src/cache/LRUCache.php:139`
 
 **问题描述**:
 ```php
@@ -265,7 +265,7 @@ class LRUCache {
 
 ### 🟢 LOW - [ReflectionType.php:240](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionType.php#L240) - equals() 方法使用 instanceof
 
-**位置**: `src/reflection/ReflectionType.php:240`
+**位置**: `reflection/src/ReflectionType.php:240`
 
 **问题描述**:
 ```php
@@ -299,7 +299,7 @@ public function equals(ReflectionTypeInterface $other): bool
 
 ### 🟢 INFO - [DefaultTypeFilterRegistry.php:119](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/DefaultTypeFilterRegistry.php#L119) - 缺少过滤器实例缓存
 
-**位置**: `src/reflection/DefaultTypeFilterRegistry.php:119`
+**位置**: `reflection/src/DefaultTypeFilterRegistry.php:119`
 
 **当前实现**:
 ```php
@@ -365,7 +365,7 @@ private function isStatelessFilter(string $filterClass): bool
 
 ### 🟢 INFO - [CompositeType.php:79](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/type/CompositeType.php#L79) - 缺少类型去重
 
-**位置**: `src/reflection/type/CompositeType.php:79`
+**位置**: `reflection/src/type/CompositeType.php:79`
 
 **问题**:
 ```php
@@ -417,8 +417,8 @@ public static function create(array $types): ReflectionTypeInterface
 ### 🟢 INFO - 缺少 PHPDoc 注释
 
 **受影响的文件**:
-- `src/reflection/type/` 下的所有具体类型类
-- `src/reflection/filter/` 下的所有具体过滤器类
+- `reflection/src/type/` 下的所有具体类型类
+- `reflection/src/filter/` 下的所有具体过滤器类
 
 **问题**:
 - 大多数具体类型类缺少类级别的 PHPDoc
@@ -463,7 +463,7 @@ class StringType extends ReflectionType
 **建议**:
 为每个具体类型添加基本的单元测试:
 ```php
-// tests/reflection/type/StringTypeTest.php
+// reflection/tests/type/StringTypeTest.php
 class StringTypeTest extends TestCase
 {
     public function testName(): void
@@ -634,16 +634,16 @@ return [
 ### 安全测试
 ```bash
 # 1. 路径遍历测试
-./vendor/bin/phpunit tests/reflection/StaticClassAnalysisSecurityTest.php
+./vendor/bin/phpunit reflection/tests/StaticClassAnalysisSecurityTest.php
 
 # 2. 类型转换安全测试
-./vendor/bin/phpunit --filter testObjectTypeConversion tests/reflection/ArrayTypeFilterTest.php
+./vendor/bin/phpunit --filter testObjectTypeConversion reflection/tests/ArrayTypeFilterTest.php
 ```
 
 ### 性能测试
 ```bash
 # 运行基准测试
-./vendor/bin/phpunit tests/reflection/benchmark/TypeValidationBenchmark.php
+./vendor/bin/phpunit reflection/tests/benchmark/TypeValidationBenchmark.php
 
 # 预期结果:
 # - 类型解析 < 30 μs/op
@@ -654,7 +654,7 @@ return [
 ### 代码覆盖率
 ```bash
 # 生成覆盖率报告
-./vendor/bin/phpunit --coverage-html coverage/ tests/reflection/
+./vendor/bin/phpunit --coverage-html coverage/ reflection/tests/
 
 # 目标:
 # - 行覆盖率 > 90%

@@ -8,7 +8,7 @@
 
 ### 1. 新增文件
 
-#### [src/cache/stash/driver/FileDriver.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/stash/driver/FileDriver.php)
+#### [cache/src/stash/driver/FileDriver.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/stash/driver/FileDriver.php)
 - 实现了基于文件的缓存驱动
 - 支持 Swoole 协程环境的文件操作
 - 使用 JSON 格式存储缓存数据
@@ -21,7 +21,7 @@
 - ✅ 版本控制: 缓存数据包含版本号,便于未来升级
 - ✅ 自动过期: 读取时检查过期时间,自动清理过期数据
 
-#### [tests/cache/FileDriverTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/tests/cache/FileDriverTest.php)
+#### [cache/tests/FileDriverTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/tests/FileDriverTest.php)
 - 14 个单元测试,全面覆盖 FileDriver 功能
 - 测试场景:
   - 基本读写操作
@@ -36,11 +36,11 @@
 
 **测试结果**: ✅ 14/14 通过
 
-#### [tests/reflection/file_cache_demo.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/tests/reflection/file_cache_demo.php)
+#### `reflection/tests/file_cache_demo.php`（演示脚本，**未入库**）
 - 演示脚本,展示文件缓存的各种使用场景
 - 可独立运行验证功能
 
-#### [tests/reflection/ReflectionNamespaceCacheTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/tests/reflection/ReflectionNamespaceCacheTest.php)
+#### [reflection/tests/ReflectionNamespaceFileCacheTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/tests/ReflectionNamespaceFileCacheTest.php)
 - 13 个集成测试,验证 ReflectionNamespace 与文件缓存的集成
 - 测试场景:
   - 文件缓存基本功能
@@ -53,7 +53,7 @@
 
 ### 2. 修改文件
 
-#### [src/reflection/ReflectionNamespace.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionNamespace.php)
+#### [reflection/src/ReflectionNamespace.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionNamespace.php)
 **改动**:
 1. 添加静态文件缓存池属性:
 ```php
@@ -78,7 +78,7 @@ private static ?CacheItemPoolInterface $fileCache = null;
 - 文件变更时自动失效缓存
 - 支持过期时间(TTL)
 
-#### [src/cache/CacheConfiguration.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/CacheConfiguration.php)
+#### [cache/src/CacheConfiguration.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/CacheConfiguration.php)
 **改动**:
 1. 添加 FileDriver 导入:
 ```php
@@ -247,21 +247,21 @@ L4: 文件系统扫描 (最慢)
 ## 文件结构
 
 ```
-src/cache/stash/driver/
+cache/src/stash/driver/
 └── FileDriver.php                    # 文件缓存驱动
 
-src/reflection/
+reflection/src/
 └── ReflectionNamespace.php           # 添加文件缓存支持
 
-src/cache/
+cache/src/
 └── CacheConfiguration.php            # 添加 FileDriver Bean
 
-tests/cache/
+cache/tests/
 └── FileDriverTest.php                # FileDriver 单元测试 (14 个测试)
 
-tests/reflection/
+reflection/tests/
 ├── ReflectionNamespaceCacheTest.php  # 集成测试 (13 个测试)
-└── file_cache_demo.php               # 演示脚本
+└── file_cache_demo.php               # 演示脚本（未入库）
 ```
 
 ## 总结

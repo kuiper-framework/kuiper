@@ -2,11 +2,13 @@
 
 ## ✅ 任务完成情况
 
+> **快照说明**：本文档是 v0.8→v0.9 迁移期的历史审查/实施记录。其中提到的 `swoole/src/pool/SimplePool.php` 在 v0.9 中**已不存在**——v0.9 的连接池实现是 `swoole/src/pool/DefaultConnectionPool.php`（默认）与 `SingleConnectionPool.php`（单连接）。正文中的类名与文件链接保留原样，仅作历史记录，不指向当前代码。
+
 所有 3 个 CRITICAL 问题已成功修复!
 
 ### 1. 🔴 资源泄漏 - 连接池管理缺陷 ✅
 
-**文件**: [src/swoole/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php)
+**文件**: [swoole/src/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php)
 
 #### 修复内容
 
@@ -68,7 +70,7 @@ private function getNextConnectionId(): int
 
 ### 2. 🔴 并发安全 - SingleConnectionPool 竞态条件 ✅
 
-**文件**: [src/swoole/pool/SingleConnectionPool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SingleConnectionPool.php)
+**文件**: [swoole/src/pool/SingleConnectionPool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SingleConnectionPool.php)
 
 #### 修复内容
 
@@ -127,7 +129,7 @@ try {
 
 ### 3. 🔴 异常处理 - 异常吞没问题 ✅
 
-**文件**: [src/swoole/pool/Connection.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/Connection.php)
+**文件**: [swoole/src/pool/Connection.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/Connection.php)
 
 #### 修复内容
 
@@ -179,15 +181,15 @@ if (!$closed && !empty($errors)) {
 ## 📁 新增文件
 
 ### 异常类
-- [src/swoole/exception/PoolException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/exception/PoolException.php) - 基础异常类
-- [src/swoole/exception/ConnectionException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/exception/ConnectionException.php) - 连接异常
-- [src/swoole/exception/PoolClosedException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/exception/PoolClosedException.php) - 连接池关闭异常
-- [src/swoole/exception/PoolTimeoutException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/exception/PoolTimeoutException.php) - 连接池超时异常
+- [swoole/src/exception/PoolException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/exception/PoolException.php) - 基础异常类
+- [swoole/src/exception/ConnectionException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/exception/ConnectionException.php) - 连接异常
+- [swoole/src/exception/PoolClosedException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/exception/PoolClosedException.php) - 连接池关闭异常
+- [swoole/src/exception/PoolTimeoutException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/exception/PoolTimeoutException.php) - 连接池超时异常
 
 ### 测试文件
-- [tests/swoole/pool/SimplePoolTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/tests/swoole/pool/SimplePoolTest.php) - SimplePool 单元测试
-- [tests/swoole/pool/ConnectionTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/tests/swoole/pool/ConnectionTest.php) - Connection 单元测试
-- [tests/swoole/pool/SingleConnectionPoolConcurrencyTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/tests/swoole/pool/SingleConnectionPoolConcurrencyTest.php) - SingleConnectionPool 并发测试
+- [swoole/tests/pool/SimplePoolTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/tests/pool/SimplePoolTest.php) - SimplePool 单元测试
+- [swoole/tests/pool/ConnectionTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/tests/pool/ConnectionTest.php) - Connection 单元测试
+- [swoole/tests/pool/SingleConnectionPoolConcurrencyTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/tests/pool/SingleConnectionPoolConcurrencyTest.php) - SingleConnectionPool 并发测试
 
 ---
 
@@ -222,13 +224,13 @@ if (!$closed && !empty($errors)) {
 
 ### 语法检查
 ```bash
-✅ php -l src/swoole/exception/PoolException.php
-✅ php -l src/swoole/exception/ConnectionException.php
-✅ php -l src/swoole/exception/PoolClosedException.php
-✅ php -l src/swoole/exception/PoolTimeoutException.php
-✅ php -l src/swoole/pool/SimplePool.php
-✅ php -l src/swoole/pool/SingleConnectionPool.php
-✅ php -l src/swoole/pool/Connection.php
+✅ php -l swoole/src/exception/PoolException.php
+✅ php -l swoole/src/exception/ConnectionException.php
+✅ php -l swoole/src/exception/PoolClosedException.php
+✅ php -l swoole/src/exception/PoolTimeoutException.php
+✅ php -l swoole/src/pool/SimplePool.php
+✅ php -l swoole/src/pool/SingleConnectionPool.php
+✅ php -l swoole/src/pool/Connection.php
 ```
 
 所有文件语法正确!

@@ -3,7 +3,7 @@
 ## 执行概览
 
 **优化日期**: 2026-01-09
-**优化范围**: kuiper-v9/src/cache/ 模块
+**优化范围**: kuiper-v9/cache/src/ 模块
 **优化内容**: 完成代码审查报告中的剩余优化任务
 
 ---
@@ -20,9 +20,9 @@
 - 修改 `CacheItemPool` 实现该接口
 
 **修改文件**:
-- ✅ [src/cache/stash/CacheConstants.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/stash/CacheConstants.php) (新建)
-- ✅ [src/cache/stash/CacheItem.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/stash/CacheItem.php)
-- ✅ [src/cache/stash/CacheItemPool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/stash/CacheItemPool.php)
+- ✅ [cache/src/stash/CacheConstants.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/stash/CacheConstants.php) (新建)
+- ✅ [cache/src/stash/CacheItem.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/stash/CacheItem.php)
+- ✅ [cache/src/stash/CacheItemPool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/stash/CacheItemPool.php)
 
 **效果**:
 - 消除了魔术数字重复
@@ -62,7 +62,7 @@
    ```
 
 **修改文件**:
-- ✅ [src/cache/stash/driver/RedisDriver.php:99-126](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/stash/driver/RedisDriver.php#L99-L126)
+- ✅ [cache/src/stash/driver/RedisDriver.php:99-126](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/stash/driver/RedisDriver.php#L99-L126)
 
 **效果**:
 - 提高了代码可读性
@@ -199,9 +199,9 @@ public function deleteMultiple($keys): bool
 3. ✅ 消除了不必要的函数调用开销
 
 **修改文件**:
-- ✅ [src/cache/ArrayCache.php:118-144](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/ArrayCache.php#L118-L144) (getMultiple)
-- ✅ [src/cache/ArrayCache.php:149-168](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/ArrayCache.php#L149-L168) (setMultiple)
-- ✅ [src/cache/ArrayCache.php:173-181](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/ArrayCache.php#L173-L181) (deleteMultiple)
+- ✅ [cache/src/ArrayCache.php:118-144](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/ArrayCache.php#L118-L144) (getMultiple)
+- ✅ [cache/src/ArrayCache.php:149-168](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/ArrayCache.php#L149-L168) (setMultiple)
+- ✅ [cache/src/ArrayCache.php:173-181](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/ArrayCache.php#L173-L181) (deleteMultiple)
 
 **性能提升**:
 - ✅ 减少了函数调用开销（`currentTime()`、`count()`、`purge()` 等）
@@ -210,7 +210,7 @@ public function deleteMultiple($keys): bool
 
 **测试验证**:
 ```bash
-./vendor/bin/phpunit tests/cache/CacheFixesTest.php
+./vendor/bin/phpunit cache/tests/CacheFixesTest.php
 # 结果: OK (9 tests, 16 assertions)
 ```
 

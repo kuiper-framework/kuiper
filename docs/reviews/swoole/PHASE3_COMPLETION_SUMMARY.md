@@ -2,13 +2,15 @@
 
 ## ✅ 任务完成情况
 
+> **快照说明**：本文档是 v0.8→v0.9 迁移期的历史审查/实施记录。其中提到的 `swoole/src/pool/SimplePool.php` 在 v0.9 中**已不存在**——v0.9 的连接池实现是 `swoole/src/pool/DefaultConnectionPool.php`（默认）与 `SingleConnectionPool.php`（单连接）。正文中的类名与文件链接保留原样，仅作历史记录，不指向当前代码。
+
 所有 5 个 MEDIUM 优先级问题已成功修复!
 
 ---
 
 ## 1. 🟡 连接预创建机制 ✅
 
-**文件**: [src/swoole/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php), [src/swoole/pool/PoolConfig.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolConfig.php)
+**文件**: [swoole/src/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php), [swoole/src/pool/PoolConfig.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolConfig.php)
 
 ### 修复内容
 
@@ -49,8 +51,8 @@ $pool = new SimplePool('db', $factory, $config, $dispatcher);
 ## 2. 🟡 连接池统计信息 ✅
 
 **文件**:
-- [src/swoole/pool/PoolStatisticsInterface.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolStatisticsInterface.php) - 新建接口
-- [src/swoole/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php) - 实现统计功能
+- [swoole/src/pool/PoolStatisticsInterface.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolStatisticsInterface.php) - 新建接口
+- [swoole/src/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php) - 实现统计功能
 
 ### 修复内容
 
@@ -107,7 +109,7 @@ $pool = new SimplePool('db', $factory, $config, $dispatcher);
 
 ## 3. 🟡 改进日志记录 ✅
 
-**文件**: [src/swoole/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php)
+**文件**: [swoole/src/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php)
 
 ### 修复内容
 
@@ -155,7 +157,7 @@ $pool = new SimplePool('db', $factory, $config, $dispatcher);
 
 ## 4. 🟡 改进错误消息 ✅
 
-**文件**: [src/swoole/exception/PoolTimeoutException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/exception/PoolTimeoutException.php)
+**文件**: [swoole/src/exception/PoolTimeoutException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/exception/PoolTimeoutException.php)
 
 ### 修复内容
 
@@ -184,8 +186,8 @@ $pool = new SimplePool('db', $factory, $config, $dispatcher);
 ## 5. 🟡 生命周期回调 ✅
 
 **文件**:
-- [src/swoole/pool/PoolLifecycleListenerInterface.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolLifecycleListenerInterface.php) - 新建接口
-- [src/swoole/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php) - 集成生命周期
+- [swoole/src/pool/PoolLifecycleListenerInterface.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolLifecycleListenerInterface.php) - 新建接口
+- [swoole/src/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php) - 集成生命周期
 
 ### 修复内容
 
@@ -278,12 +280,12 @@ $pool->addLifecycleListener(new MetricsListener($metrics));
 
 ### 语法检查
 ```bash
-✅ php -l src/swoole/pool/PoolConfig.php
-✅ php -l src/swoole/pool/SimplePool.php
-✅ php -l src/swoole/pool/PoolStatisticsInterface.php
-✅ php -l src/swoole/pool/PoolLifecycleListenerInterface.php
-✅ php -l src/swoole/exception/PoolInitializationException.php
-✅ php -l src/swoole/exception/PoolTimeoutException.php
+✅ php -l swoole/src/pool/PoolConfig.php
+✅ php -l swoole/src/pool/SimplePool.php
+✅ php -l swoole/src/pool/PoolStatisticsInterface.php
+✅ php -l swoole/src/pool/PoolLifecycleListenerInterface.php
+✅ php -l swoole/src/exception/PoolInitializationException.php
+✅ php -l swoole/src/exception/PoolTimeoutException.php
 ```
 
 所有文件语法正确!
@@ -303,14 +305,14 @@ $pool->addLifecycleListener(new MetricsListener($metrics));
 ## 📁 新增/修改文件
 
 ### 新增文件 (3 个)
-1. [src/swoole/pool/PoolStatisticsInterface.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolStatisticsInterface.php) - 统计接口
-2. [src/swoole/pool/PoolLifecycleListenerInterface.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolLifecycleListenerInterface.php) - 生命周期接口
-3. [src/swoole/exception/PoolInitializationException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/exception/PoolInitializationException.php) - 初始化异常
+1. [swoole/src/pool/PoolStatisticsInterface.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolStatisticsInterface.php) - 统计接口
+2. [swoole/src/pool/PoolLifecycleListenerInterface.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolLifecycleListenerInterface.php) - 生命周期接口
+3. [swoole/src/exception/PoolInitializationException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/exception/PoolInitializationException.php) - 初始化异常
 
 ### 修改文件 (3 个)
-1. [src/swoole/pool/PoolConfig.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolConfig.php) - 修改 minConnections 默认值
-2. [src/swoole/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php) - 实现所有 5 个功能
-3. [src/swoole/exception/PoolTimeoutException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/exception/PoolTimeoutException.php) - 改进错误消息
+1. [swoole/src/pool/PoolConfig.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolConfig.php) - 修改 minConnections 默认值
+2. [swoole/src/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php) - 实现所有 5 个功能
+3. [swoole/src/exception/PoolTimeoutException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/exception/PoolTimeoutException.php) - 改进错误消息
 
 ---
 

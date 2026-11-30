@@ -3,6 +3,7 @@
 > 审核基线：kuiper-v9 分支 `v0.9`（commit `9758e2e08f9e27bbfa95594533a33355a8b5a7da`）
 > 审核范围：docs/modules/{rpc,resilience,swoole}/*.md（共 22 篇）↔ src/{rpc,resilience,swoole}/**、tests/{rpc,resilience,swoole}/**、tests/integration/swoole/**
 > 审核人：Orca worker（agent claude）  日期：2026-11-29
+> **快照说明**：本报告为 2026-11-29 的只读审核快照，正文中的测试数量、文件数、行号引用均为当时的实测值。仓库迁入 monorepo 布局后，代码路径统一为 `<包>/src/…`、`<包>/tests/…`（本文已批量改写）。当前实际全量测试为 2701 tests / 7372 assertions，与正文记录的数字有出入属正常。
 
 ## 一、结论速览
 
@@ -35,22 +36,22 @@
 
 #### [major] client.md / middleware.md「客户端默认不加载中间件、默认不启用服务发现」与实现相反
 - 文档：docs/modules/rpc/client.md:326、client.md:333-334、client.md:335-336（§9/§10）、docs/modules/rpc/middleware.md:356-359（§7 前两条）
-- 代码：src/rpc/RpcClientConfiguration.php:224-241（`resolveMiddlewares()` 读取 `application.rpc.*.middlewares`）、252-272（`service_discovery.enabled` 自动把 `ServiceDiscovery` 挂链首）
-- 测试：tests/rpc/RpcClientConfigurationTest.php:264（`testServiceDiscoveryMiddlewareAddedWhenEnabled`）
+- 代码：rpc/src/RpcClientConfiguration.php:224-241（`resolveMiddlewares()` 读取 `application.rpc.*.middlewares`）、252-272（`service_discovery.enabled` 自动把 `ServiceDiscovery` 挂链首）
+- 测试：rpc/tests/RpcClientConfigurationTest.php:264（`testServiceDiscoveryMiddlewareAddedWhenEnabled`）
 - 事实：文档两处说「生成的代理默认使用空数组 / 需手动构造 `RpcExecutorFactory`」，但实现按配置解析中间件并自动挂服务发现；index.md:217 与 service-discovery.md §4 描述的才是正确行为，同一组文档内部互相矛盾。
 - 影响：读者按 client.md 的说法手动组装重复代码，或误以为配置 `middlewares` 无效。
 - 建议：更新 client.md §9/§10 与 middleware.md §7，与 index.md、service-discovery.md 保持一致。
 
 #### [major] client.md 报文格式表把 `jsonrpc` 标成默认值，实际生效默认是 `tars`
 - 文档：docs/modules/rpc/client.md:210（`| jsonrpc（默认） | 严格 JSON-RPC 2.0 …`）
-- 代码：src/rpc/RpcClientConfiguration.php:57-58（`'serialization' => 'tars'` 默认）+ 362-373（`resolveSerialization()`：attribute 为 tars 时用 attribute，否则配置里是 tars 就用 tars）
+- 代码：rpc/src/RpcClientConfiguration.php:57-58（`'serialization' => 'tars'` 默认）+ 362-373（`resolveSerialization()`：attribute 为 tars 时用 attribute，否则配置里是 tars 就用 tars）
 - 事实：attribute 默认 `'jsonrpc'`，但配置默认 `'tars'`，两者合并后**生效默认是 tars**（`TarsHttpJsonRpcCodec`）。同文档 :36 已写明「`application.rpc` 里的配置（默认 `tars`）」，此处表格自相矛盾；configuration.md:61 与 best-practices.md:27 均正确写为 tars。
 - 影响：对默认协议的理解直接影响与 v0.8 / 标准 JSON-RPC 服务端的互通排查。
 - 建议：改为 `tars`（默认）。
 
 #### [major] best-practices.md 声明的 serialization 优先级与实现不符
 - 文档：docs/modules/rpc/best-practices.md:174「优先级：接口上 `#[RpcClient(serialization: ...)]` > 配置里的 `serialization` > 环境变量 `RPC_{NS}_{SERVICE}__SERIALIZATION`」
-- 代码：src/rpc/RpcClientConfiguration.php:362-373
+- 代码：rpc/src/RpcClientConfiguration.php:362-373
 - 事实：
   1. 环境变量在同一层合并里**覆盖配置**（`array_merge(default, serviceConfig, attributeOptions, envOptions)`，:144-149），不是最低优先级——与 best-practices.md §1（:9-16）自己给出的「env 最高」表格矛盾；
   2. attribute 只有在填了 `tars` 时才优先（`isTarsSerialization` 判断），attribute 是默认 `jsonrpc` 时配置/环境变量可覆盖它。
@@ -59,27 +60,27 @@
 
 #### [major] server.md / middleware.md「业务异常会穿过服务端中间件」与实现不符（实测）
 - 文档：docs/modules/rpc/server.md:312「业务异常会穿过中间件，可被服务端中间件捕获/上报」、docs/modules/rpc/middleware.md:215 同句
-- 代码：src/rpc/server/RpcServerRpcRequestHandler.php:115-121 —— `serve()` 内 `catch (\Throwable)` 把业务异常就地转成 `-32603` 错误响应；中间件包裹的正是 `serve()`（:56、:68-73），因此收不到异常。
+- 代码：rpc/src/server/RpcServerRpcRequestHandler.php:115-121 —— `serve()` 内 `catch (\Throwable)` 把业务异常就地转成 `-32603` 错误响应；中间件包裹的正是 `serve()`（:56、:68-73），因此收不到异常。
 - 实测：注册一个抛 `RuntimeException` 的服务 + 记录型中间件，响应为错误 JSON，中间件 `seen` 为空（「业务异常未穿过中间件」）。
 - 影响：按文档写的上报/审计中间件对业务异常永远不会触发；内置 `Error` 中间件在默认装配下也只对中间件自身抛出的异常生效。
 - 建议：要么改文档，要么把异常转换从 `serve()` 上移到中间件链外层（与 `Error` 中间件的定位对齐）。
 
 #### [major] 业务异常的 message 与序列化异常信息直接返回给远程调用方
-- 代码：src/rpc/server/RpcServerRpcRequestHandler.php:119-121（`errorResponse(..., $e->getMessage(), $e)`）、src/rpc/codec/TarsHttpJsonRpcCodec.php:137-145（`error.data` 为 base64 的 `class/message/code`）
+- 代码：rpc/src/server/RpcServerRpcRequestHandler.php:119-121（`errorResponse(..., $e->getMessage(), $e)`）、rpc/src/codec/TarsHttpJsonRpcCodec.php:137-145（`error.data` 为 base64 的 `class/message/code`）
 - 实测响应：`{"error":{"code":-32603,"message":"business boom","data":"eyJjbGFzcyI6…"}}`，data 解码后含异常类名与完整消息。
 - 影响：默认配置下内部异常细节（可能含 SQL、文件路径）会通过 RPC 暴露给外部客户端；同时这是上一条「Error 中间件无效」的根源。
 - 建议：默认对外隐藏 message/data（或仅对 `JsonRpcServerException` 透传），内部细节进日志。
 
 #### [major] `aged_timeout` 默认值文档写 `-1`，代码为 `300`，且文档验证测试实测失败
 - 文档：docs/modules/swoole/connection-pool.md:51 与 :71（`默认: -1，不启用`）、:129 配置范围表；docs/modules/rpc/connection-pool.md:39、:51
-- 代码：src/swoole/pool/PoolConfig.php:72-77（默认 300，注释明确「默认 300s」）
-- 测试：tests/integration/swoole/coroutine_enabled/ConnectionPoolTest.php:361 断言 `-1` → 协程模式实测 `Failed asserting that 300.0 matches expected -1`；而 tests/swoole/pool/PoolConfigTest.php:31 已断言 300——两个测试对同一默认值各执一词。
+- 代码：swoole/src/pool/PoolConfig.php:72-77（默认 300，注释明确「默认 300s」）
+- 测试：tests/integration/swoole/coroutine_enabled/ConnectionPoolTest.php:361 断言 `-1` → 协程模式实测 `Failed asserting that 300.0 matches expected -1`；而 swoole/tests/pool/PoolConfigTest.php:31 已断言 300——两个测试对同一默认值各执一词。
 - 影响：按文档假设「连接永不过期」的部署，长驻 worker 下的连接会被默认 300s 替换（这通常反而是对的行为，但与文档相反）。
 - 建议：文档改为 300 并说明动机（防复用被服务端断开的连接）；同步修正 `coroutine_enabled/ConnectionPoolTest`。
 
 #### [major] resilience/configuration.md「重试实例协程并发会互相污染」已过时，与 retry.md 矛盾
 - 文档：docs/modules/resilience/configuration.md:96-97「`RetryImpl` 有实例内重试计数，协程并发复用同一实例会互相污染」
-- 代码：src/resilience/retry/RetryImpl.php:81-82（每次 `decorate()` 新建 `RetryState`）、:33-35（类注释明确「同一 Retry 实例可以被并发调用（协程）复用而不互相干扰」）
+- 代码：resilience/src/retry/RetryImpl.php:81-82（每次 `decorate()` 新建 `RetryState`）、:33-35（类注释明确「同一 Retry 实例可以被并发调用（协程）复用而不互相干扰」）
 - 对照：docs/modules/resilience/retry.md:133-134 写的是正确语义（3ba46ff 之后的行为）。
 - 影响：configuration.md 未随 3ba46ff 同步更新，读者会做出不必要的「每协程新建实例」设计。
 - 建议：删除该条，指向 retry.md 的「已知行为与限制」。
@@ -88,55 +89,55 @@
 - 文档：docs/modules/swoole/testing.md:830-835「`php -d swoole.enable_coroutine=on ./vendor/bin/phpunit tests/swoole`」
 - 事实：
   1. `swoole.enable_coroutine` 不是让 PHPUnit 跑在协程里的开关；仓库实际入口是 tests/run-with-coroutine.php；
-  2. 用该 runner 实测：`tests/swoole/CoroutineTest.php`（:145、:157、:172、:194 嵌套 `\Swoole\Coroutine\run`）与 `tests/swoole/concurrency/ConcurrencyFactoryTest.php`（:247）在协程内再次 `Coroutine\run` → `Fatal error: Swoole\Coroutine\Scheduler::start(): Unable to call Event::wait() in coroutine`，全量协程跑不完；runner 先 `Coroutine::enable()` 还导致 `CoroutineTest` 前 5 个「非协程」断言失败；
+  2. 用该 runner 实测：`swoole/tests/CoroutineTest.php`（:145、:157、:172、:194 嵌套 `\Swoole\Coroutine\run`）与 `swoole/tests/concurrency/ConcurrencyFactoryTest.php`（:247）在协程内再次 `Coroutine\run` → `Fatal error: Swoole\Coroutine\Scheduler::start(): Unable to call Event::wait() in coroutine`，全量协程跑不完；runner 先 `Coroutine::enable()` 还导致 `CoroutineTest` 前 5 个「非协程」断言失败；
   3. 默认（非协程）跑法下，协程测试全部被 setUp 静默跳过：`tests/integration/swoole` 77 个测试 skip 36 个——文档验证测试实际长期不运行。
 - 影响：swoole 文档示例的「安全网」（integration 测试）形同虚设，且 aged_timeout 回归已经漏网（上一条）。
 - 建议：runner 里区分「需要非协程上下文」的用例（改为独立进程或 skip 标记），并在 CI 中显式跑协程批次。
 
 #### [major] `ServiceDiscovery` 缓存 key 违反 PSR-16 保留字符规范
 - 文档：docs/modules/rpc/service-discovery.md:186-200（「可以使用…任意 PSR-16 实现」「缓存 key 是 `namespace:name:version`」）
-- 代码：src/rpc/client/middleware/ServiceDiscovery.php:67、:80（`$this->cache->set($key, …)`，key 即 `(string) ServiceLocator`）；src/rpc/message/ServiceLocatorImpl.php:47-50（格式 `ns:name:version`）
+- 代码：rpc/src/client/middleware/ServiceDiscovery.php:67、:80（`$this->cache->set($key, …)`，key 即 `(string) ServiceLocator`）；rpc/src/message/ServiceLocatorImpl.php:47-50（格式 `ns:name:version`）
 - 事实：PSR-16 规定 key 不得含 `{}()/\@:`，`:` 是保留字符。kuiper 自己的 `SimpleCache` 不校验所以能跑，但换成 Symfony Cache 等严格实现会抛 `InvalidArgumentException`。
 - 建议：对 key 做 md5/替换处理后再写入缓存（文档与实现一起改）。
 
 #### [minor] 服务端配置文档缺少 `path`、`MappedRequestHandler` 相关行为
 - 文档：docs/modules/rpc/configuration.md:157-163（服务端配置项表无 `path`）；docs/modules/rpc/index.md:84-91 与 server.md:84-91（`RpcServerConfiguration` 注册清单缺 `MappedRequestHandler`）
-- 代码：src/rpc/RpcServerConfiguration.php:62（`'path' => env('RPC_SERVER_PATH', '/rpc')`）、:79 与 :205-233（`createMappedRequestHandler`：按 `application.http.rpc_path` / `application.http.rpc_port` 分流网页与 RPC）
+- 代码：rpc/src/RpcServerConfiguration.php:62（`'path' => env('RPC_SERVER_PATH', '/rpc')`）、:79 与 :205-233（`createMappedRequestHandler`：按 `application.http.rpc_path` / `application.http.rpc_port` 分流网页与 RPC）
 - 建议：补两行表格 + 一段「单端口同时提供网页与 /rpc」的说明（best-practices.md:180 已提到该行为但没有出处）。
 
 #### [minor] codec.md §5「目前仅支持 jsonrpc」与其余内容矛盾
 - 文档：docs/modules/rpc/codec.md:187-197（「目前仅支持 …serialization: jsonrpc」「`HttpJsonRpcCodec` 的 `supports()` 只在 protocol=http 且 serialization=jsonrpc」）
-- 代码：src/rpc/codec/TarsHttpJsonRpcCodec.php:68-72（支持 `http/https` × `tars/jsonrpc`）、src/rpc/codec/HttpJsonRpcCodec.php:31-35（含 `https`）
+- 代码：rpc/src/codec/TarsHttpJsonRpcCodec.php:68-72（支持 `http/https` × `tars/jsonrpc`）、rpc/src/codec/HttpJsonRpcCodec.php:31-35（含 `https`）
 - 建议：删除该节或改为「serialization 取值：tars / jsonrpc；HttpJsonRpcCodec 支持 http 与 https」。
 
 #### [minor] client.md 错误表列出从未被抛出的 `TimedOutException`
 - 文档：docs/modules/rpc/client.md:291
-- 代码：全仓 `grep -rn "throw new.*TimedOutException"` 无结果（src/rpc/exception/TimedOutException.php 存在但零引用）；超时实际路径：Guzzle `CURLE_OPERATION_TIMEOUTED` → `ConnectException` → src/rpc/transporter/GuzzleHttpTransporter.php:72-73 → `ConnectionException`（best-practices.md:107 的描述是对的）。
+- 代码：全仓 `grep -rn "throw new.*TimedOutException"` 无结果（rpc/src/exception/TimedOutException.php 存在但零引用）；超时实际路径：Guzzle `CURLE_OPERATION_TIMEOUTED` → `ConnectException` → rpc/src/transporter/GuzzleHttpTransporter.php:72-73 → `ConnectionException`（best-practices.md:107 的描述是对的）。
 - 建议：从错误表移除，或注明「当前实现不抛出」；`TimedOutException` 本身属死代码。
 
 #### [minor] middleware.md 服务端 `AccessLog` 构造参数标为「无」
 - 文档：docs/modules/rpc/middleware.md:225
-- 代码：src/rpc/server/middleware/AccessLog.php:51-56（`?callable $requestFilter, float $sampleRate = 1.0`）
+- 代码：rpc/src/server/middleware/AccessLog.php:51-56（`?callable $requestFilter, float $sampleRate = 1.0`）
 - 建议：更新表格（`AuthenticationMiddleware`/`RateLimitMiddleware`/`SensitiveDataMaskingMiddleware` 三行的参数列表与代码一致，已核对）。
 
 #### [minor] `NamespaceAsHost` 文档描述的功能实际无人消费；best-practices 的说法与实现不符
 - 文档：docs/modules/rpc/middleware.md:179-181（「写入 `rpc.host` 用于 host 路由扩展」）、docs/modules/rpc/best-practices.md:159（「以 namespace 作为 Host 头」）
-- 代码：src/rpc/client/middleware/NamespaceAsHost.php:24-26（只写 attribute）；全仓 grep `rpc.host` 无读取方；`HttpJsonRpcCodec` 透传头仅 `traceparent/tracestate/baggage`（HttpJsonRpcCodec.php:29）
+- 代码：rpc/src/client/middleware/NamespaceAsHost.php:24-26（只写 attribute）；全仓 grep `rpc.host` 无读取方；`HttpJsonRpcCodec` 透传头仅 `traceparent/tracestate/baggage`（HttpJsonRpcCodec.php:29）
 - 影响：该中间件当前是 no-op；「作为 Host 头」的说法不成立。
 - 建议：要么实现消费端（codec 读取 `rpc.host` 换 Host 头），要么文档标注「预留、当前无效果」。
 
 #### [minor] client.md 的 `#[RpcClient(protocol: ...)]` 写「保留但不再使用」
 - 文档：docs/modules/rpc/client.md:38
-- 代码：src/rpc/RpcClientConfiguration.php:474-477 —— attribute 的 `protocol` 仍会写入合并配置并参与校验（非 `http` 直接抛异常）。
+- 代码：rpc/src/RpcClientConfiguration.php:474-477 —— attribute 的 `protocol` 仍会写入合并配置并参与校验（非 `http` 直接抛异常）。
 - 建议：改为「仍参与配置合并，仅支持 http」。
 
 #### [minor] rpc/connection-pool.md「`coroutineEnabled=true` 使用 DefaultConnectionPool（Swoole 协程）」表述不严谨
 - 文档：docs/modules/rpc/connection-pool.md:64-65
-- 代码：src/swoole/pool/PoolFactory.php:58-62 + src/swoole/pool/DefaultConnectionPool.php:54-58 —— 工厂的 `coroutineEnabled` 只决定池类型；`DefaultConnectionPool` 内部的通道与自动释放仍按**当时的 `Coroutine::isEnabled()`** 选择，非协程进程里 `PoolFactory(true)` 得到的是「SplQueueChannel + shutdown 释放」的池。
+- 代码：swoole/src/pool/PoolFactory.php:58-62 + swoole/src/pool/DefaultConnectionPool.php:54-58 —— 工厂的 `coroutineEnabled` 只决定池类型；`DefaultConnectionPool` 内部的通道与自动释放仍按**当时的 `Coroutine::isEnabled()`** 选择，非协程进程里 `PoolFactory(true)` 得到的是「SplQueueChannel + shutdown 释放」的池。
 - 建议：补一句「true 仅在 Swoole 协程运行时创建/取用时才是协程语义」。
 
 #### [minor] rpc/testing.md 引用不存在的测试路径
-- 文档：docs/modules/rpc/testing.md:821 `./vendor/bin/phpunit tests/swoole/ConnectionPoolTest.php`
+- 文档：docs/modules/rpc/testing.md:821 `./vendor/bin/phpunit swoole/tests/ConnectionPoolTest.php`
 - 事实：该文件不存在；连接池文档验证测试位于 tests/integration/swoole/coroutine_enabled/ConnectionPoolTest.php 与 coroutine_disabled/。
 - 建议：修正路径。
 
@@ -170,47 +171,47 @@
 - `SwooleTableStateStore`（需要 Table 在协程前创建，可用与 DefaultConnectionPoolTest 相同的方式单测）与 `RedisStateStore`（可用 predis/fake 或 ext-redis 存在时才跑）均无任何测试；`getOpenAt` 的「状态非 OPEN 返回 0」分支（RedisStateStore.php:87、SwooleTableStateStore.php:84）是文档承诺行为（circuitbreaker.md:178-180 依赖它），未验证。
 
 #### [minor] resilience 中间件包装层无测试
-- `kuiper\resilience\middleware\{CircuitBreaker,Retry}`（src/resilience/middleware/）是 best-practices.md:160-162 推荐的生产用法，但 tests/resilience/ 下无对应测试；`Retry::process` 里 `!$result instanceof RpcResponseInterface` 的异常分支（Retry.php:56-58）完全未覆盖。
+- `kuiper\resilience\middleware\{CircuitBreaker,Retry}`（resilience/src/middleware/）是 best-practices.md:160-162 推荐的生产用法，但 resilience/tests/ 下无对应测试；`Retry::process` 里 `!$result instanceof RpcResponseInterface` 的异常分支（Retry.php:56-58）完全未覆盖。
 
 #### [minor] 熔断器慢调用率路径无测试
-- `docs/modules/resilience/circuitbreaker.md:48-51` 承诺「慢调用率达到阈值即转 OPEN」；tests/resilience/ 下 grep "slow" 无结果，`SLOW_CALL_RATE_ABOVE_THRESHOLDS`、`CircuitBreakerOnSlowCallRateExceeded` 事件无任何测试触及。
+- `docs/modules/resilience/circuitbreaker.md:48-51` 承诺「慢调用率达到阈值即转 OPEN」；resilience/tests/ 下 grep "slow" 无结果，`SLOW_CALL_RATE_ABOVE_THRESHOLDS`、`CircuitBreakerOnSlowCallRateExceeded` 事件无任何测试触及。
 
 #### [minor] rpc 客户端三个中间件无测试
-- `NamespaceAsHost`、`AddRequestReferer`、client 侧 `AccessLog`（tests/rpc/client/middleware/ 只有 CircuitBreaker/NormalizeArguments/Retry/ServiceDiscovery）。其中 `NamespaceAsHost` 本身是 no-op（见 2.1），不测也罢但应先决断去留。
+- `NamespaceAsHost`、`AddRequestReferer`、client 侧 `AccessLog`（rpc/tests/client/middleware/ 只有 CircuitBreaker/NormalizeArguments/Retry/ServiceDiscovery）。其中 `NamespaceAsHost` 本身是 no-op（见 2.1），不测也罢但应先决断去留。
 
 #### [minor] 其余缺口
-- `PooledSession`（src/rpc/transporter/PooledSession.php）无测试（连接自动 release/discard 语义）；
+- `PooledSession`（rpc/src/transporter/PooledSession.php）无测试（连接自动 release/discard 语义）；
 - `SwooleTcpTransporter` / `SwooleCoroutineTcpTransporter` 无测试（可起本地 socket 做回环测试，SocketTcpTransporter 已有先例）；
 - `RpcClientConfiguration` 对用户自定义 `middlewares` 类名的容器解析（含类名不可解析时的行为）无测试，仅测了 `ServiceDiscovery` 自动置顶；
 - `getWaitingCoroutines()` 恒返 0（PoolStatisticsTrait.php:104-111）但文档把它当真实指标展示（swoole/connection-pool.md:401-402、index.md:36-37），既无测试断言也无文档说明。
 
 **测试质量问题**：
-- `tests/integration/swoole/coroutine_enabled/ConnectionPoolTest.php:361` 与 `tests/swoole/pool/PoolConfigTest.php:31` 对同一默认值断言相反（前者失败）——文档验证测试未随代码更新；
-- `tests/swoole/pool/DefaultConnectionPoolEnhancedTest.php.bak` 备份文件被提交进仓库（nit，建议删除）。
+- `tests/integration/swoole/coroutine_enabled/ConnectionPoolTest.php:361` 与 `swoole/tests/pool/PoolConfigTest.php:31` 对同一默认值断言相反（前者失败）——文档验证测试未随代码更新；
+- `swoole/tests/pool/DefaultConnectionPoolEnhancedTest.php.bak` 备份文件被提交进仓库（nit，建议删除）。
 
 ### 2.4 Clean Code
 
 - **静态检查实测**：`phpstan analyse`（仓库配置 level 9）0 错误；`php-cs-fixer --dry-run` 对 src/rpc、src/resilience、src/swoole 均 0 问题。用 `--level=max` 另跑出 16 个类型层面问题（如 `CircuitBreakerConfig.php:120` mixed→int、`SingleConnectionPool.php:76` mixed 拼接），属于超出仓库标准的可选改进，未计入下面的问题数。
-- 文件规模全部 <800 行（最大 src/swoole/pool/DefaultConnectionPool.php 706 行）；未发现深层嵌套（>4 层）函数。
+- 文件规模全部 <800 行（最大 swoole/src/pool/DefaultConnectionPool.php 706 行）；未发现深层嵌套（>4 层）函数。
 - 未发现裸吞异常：各处 catch 均有日志或 rethrow（如 DefaultConnectionPool.php:675-677）。
 
 #### [minor] `RpcExecutor` 返回值反序列化逻辑重复约 40 行
-- 位置：src/rpc/client/RpcExecutor.php:219-259（`denormalizeResult`）与 :178-217（`denormalizeValue`），仅开头 `isUnknown` 一行差异。
+- 位置：rpc/src/client/RpcExecutor.php:219-259（`denormalizeResult`）与 :178-217（`denormalizeValue`），仅开头 `isUnknown` 一行差异。
 - 建议：`denormalizeResult` 复用 `denormalizeValue`。
 
 #### [minor] 轻量版熔断/重试与 resilience 版长期并存，且自我标记为临时实现
-- 位置：src/rpc/client/middleware/Retry.php:23-26、CircuitBreaker.php:21-24 均带 `@todo implement with kuiper/resilience …`；resilience 版已落地并被 best-practices.md:162 定位为「推荐」。两套实现行为不同（失败计数语义、异常分类），文档 middleware.md §3 与 resilience/middleware.md §4 各写一套。
+- 位置：rpc/src/client/middleware/Retry.php:23-26、CircuitBreaker.php:21-24 均带 `@todo implement with kuiper/resilience …`；resilience 版已落地并被 best-practices.md:162 定位为「推荐」。两套实现行为不同（失败计数语义、异常分类），文档 middleware.md §3 与 resilience/middleware.md §4 各写一套。
 - 建议：明确去留时间表；保留则去掉 `@todo` 并互相加 `@see`。
 
 #### [minor] 用 `unset($this->connectionFactory)` 表示池已关闭
-- 位置：src/swoole/pool/DefaultConnectionPool.php:104 与 :131-136（`ensurePoolOpen` 依赖 `isset`）；属性声明为非 readonly 的 `private $connectionFactory`（:36-38）。
+- 位置：swoole/src/pool/DefaultConnectionPool.php:104 与 :131-136（`ensurePoolOpen` 依赖 `isset`）；属性声明为非 readonly 的 `private $connectionFactory`（:36-38）。
 - 建议：显式 `private bool $closed` 标志，语义更清晰。
 
 #### [nit] client `Retry` 的注释说 exponential，实现是线性
-- 位置：src/rpc/client/middleware/Retry.php:31（`exponential backoff: waitMs * attempt`）vs :55（`usleep($this->waitMs * 1000 * $attempt)`）。文档（middleware.md:114）写的是正确的「线性退避」，代码注释应同步。
+- 位置：rpc/src/client/middleware/Retry.php:31（`exponential backoff: waitMs * attempt`）vs :55（`usleep($this->waitMs * 1000 * $attempt)`）。文档（middleware.md:114）写的是正确的「线性退避」，代码注释应同步。
 
 #### [nit] 测试目录命名混乱
-- tests/rpc/client/tests/fixtures/ 出现 `tests/tests` 嵌套；`tests/swoole/pool/DefaultConnectionPoolEnhancedTest.php.bak` 备份文件入库。
+- rpc/tests/client/tests/fixtures/ 出现 `tests/tests` 嵌套；`swoole/tests/pool/DefaultConnectionPoolEnhancedTest.php.bak` 备份文件入库。
 
 #### [nit] `PoolStatisticsTrait` 名不副实
 - 该 trait 除统计外还承载连接注册表与协程占用关系（`$connections`/`$coroutineConnections`，PoolStatisticsTrait.php:35-54），是 `DefaultConnectionPool` 的核心状态而不仅是统计。建议改名 `PoolStateTrait` 或拆分。
@@ -222,7 +223,7 @@
 - 建议：引入可配置的 error presenter（默认只回码与通用文案），把「异常→响应」的转换点从 `serve()` 上移，同时让 `Error` 中间件回归有效。
 
 #### [minor] `CircuitBreakerFactoryImpl` 硬编码时钟，Clock 可插拔承诺只兑现一半
-- 位置：src/resilience/circuitbreaker/CircuitBreakerFactoryImpl.php:66（`$this->clock = new SimpleClock()`）；ResilienceConfiguration.php:83 装配的 `Clock` Bean 只流到了 StateStore 与 RetryFactoryImpl。
+- 位置：resilience/src/circuitbreaker/CircuitBreakerFactoryImpl.php:66（`$this->clock = new SimpleClock()`）；ResilienceConfiguration.php:83 装配的 `Clock` Bean 只流到了 StateStore 与 RetryFactoryImpl。
 - 对照文档：resilience/index.md:17「可插拔时钟：等待与计时全部走 `Clock` 接口，Swoole 协程环境可替换为协程 sleep」——熔断器侧实际不可替换（configuration.md:98-100 只敢说「重试等待」）。
 - 建议：给工厂构造函数加 `?Clock` 参数并 autowire。
 

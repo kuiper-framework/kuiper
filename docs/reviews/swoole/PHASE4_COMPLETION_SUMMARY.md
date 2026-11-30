@@ -2,6 +2,8 @@
 
 ## ✅ 任务完成情况
 
+> **快照说明**：本文档是 v0.8→v0.9 迁移期的历史审查/实施记录。其中提到的 `swoole/src/pool/SimplePool.php` 在 v0.9 中**已不存在**——v0.9 的连接池实现是 `swoole/src/pool/DefaultConnectionPool.php`（默认）与 `SingleConnectionPool.php`（单连接）。正文中的类名与文件链接保留原样，仅作历史记录，不指向当前代码。
+
 所有 2 个 LOW 优先级优化已成功完成!
 
 ---
@@ -9,9 +11,9 @@
 ## 1. 🟢 连接预热机制 ✅
 
 **文件**:
-- [src/swoole/pool/ConnectionWarmupInterface.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/ConnectionWarmupInterface.php) - 新建接口
-- [src/swoole/pool/PoolConfig.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolConfig.php) - 添加预热配置
-- [src/swoole/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php) - 集成预热功能
+- [swoole/src/pool/ConnectionWarmupInterface.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/ConnectionWarmupInterface.php) - 新建接口
+- [swoole/src/pool/PoolConfig.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolConfig.php) - 添加预热配置
+- [swoole/src/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php) - 集成预热功能
 
 ### 实现内容
 
@@ -86,7 +88,7 @@ $pool = new SimplePool('db', $factory, $config, $dispatcher);
 ## 2. 🟢 监控指标导出 ✅
 
 **文件**:
-- [src/swoole/pool/PrometheusMetricsExporter.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PrometheusMetricsExporter.php) - 新建导出器
+- [swoole/src/pool/PrometheusMetricsExporter.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PrometheusMetricsExporter.php) - 新建导出器
 
 ### 实现内容
 
@@ -222,10 +224,10 @@ rate(connection_pool_created_total{pool="db"}[5m])
 
 ### 语法检查
 ```bash
-✅ php -l src/swoole/pool/ConnectionWarmupInterface.php
-✅ php -l src/swoole/pool/PrometheusMetricsExporter.php
-✅ php -l src/swoole/pool/PoolConfig.php
-✅ php -l src/swoole/pool/SimplePool.php
+✅ php -l swoole/src/pool/ConnectionWarmupInterface.php
+✅ php -l swoole/src/pool/PrometheusMetricsExporter.php
+✅ php -l swoole/src/pool/PoolConfig.php
+✅ php -l swoole/src/pool/SimplePool.php
 ```
 
 所有文件语法正确!
@@ -244,12 +246,12 @@ rate(connection_pool_created_total{pool="db"}[5m])
 ## 📁 新增/修改文件
 
 ### 新增文件 (2 个)
-1. [src/swoole/pool/ConnectionWarmupInterface.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/ConnectionWarmupInterface.php) - 预热接口
-2. [src/swoole/pool/PrometheusMetricsExporter.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PrometheusMetricsExporter.php) - Prometheus 导出器
+1. [swoole/src/pool/ConnectionWarmupInterface.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/ConnectionWarmupInterface.php) - 预热接口
+2. [swoole/src/pool/PrometheusMetricsExporter.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PrometheusMetricsExporter.php) - Prometheus 导出器
 
 ### 修改文件 (2 个)
-1. [src/swoole/pool/PoolConfig.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolConfig.php) - 添加 warmup 配置
-2. [src/swoole/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php) - 集成预热功能
+1. [swoole/src/pool/PoolConfig.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolConfig.php) - 添加 warmup 配置
+2. [swoole/src/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php) - 集成预热功能
 
 ---
 

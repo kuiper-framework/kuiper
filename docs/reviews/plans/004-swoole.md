@@ -2,6 +2,8 @@
 
 ## 执行摘要
 
+> **快照说明**：本文档是 v0.8→v0.9 迁移期的历史审查/实施记录。其中提到的 `swoole/src/pool/SimplePool.php` 在 v0.9 中**已不存在**——v0.9 的连接池实现是 `swoole/src/pool/DefaultConnectionPool.php`（默认）与 `SingleConnectionPool.php`（单连接）。正文中的类名与文件链接保留原样，仅作历史记录，不指向当前代码。
+
 本次审查对 Kuiper 框架的 Swoole 组件进行了全面分析,涵盖 **14 个文件**,包括连接池、协程支持、RPC 传输器和缓存系统。
 
 **总体评分**: ⚠️ **C+ (需要改进)**
@@ -18,7 +20,7 @@
 
 ### 1.1 资源泄漏 - 连接池管理缺陷
 
-**文件**: [src/swoole/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php)
+**文件**: [swoole/src/pool/SimplePool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SimplePool.php)
 
 **位置**: 第 151-171 行 (`createConnection()` 方法)
 
@@ -139,7 +141,7 @@ private function cleanupConnection(ConnectionInterface $connection): void
 #### 测试策略
 
 ```php
-// tests/swoole/pool/SimplePoolConnectionLeakTest.php
+// swoole/tests/pool/SimplePoolConnectionLeakTest.php
 public function test_connection_leak_when_creation_fails(): void
 {
     $pool = $this->createPool(function() {
@@ -188,7 +190,7 @@ public function test_connection_id_uniqueness(): void
 
 ### 1.2 并发安全 - SingleConnectionPool 竞态条件
 
-**文件**: [src/swoole/pool/SingleConnectionPool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SingleConnectionPool.php)
+**文件**: [swoole/src/pool/SingleConnectionPool.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/SingleConnectionPool.php)
 
 **位置**: 第 33, 50-69 行
 
@@ -289,7 +291,7 @@ class SingleConnectionPool implements PoolInterface
 #### 测试策略
 
 ```php
-// tests/swoole/pool/SingleConnectionPoolConcurrencyTest.php
+// swoole/tests/pool/SingleConnectionPoolConcurrencyTest.php
 public function test_concurrent_connection_creation(): void
 {
     $pool = new SingleConnectionPool('test', $this->factory, $this->config);
@@ -338,7 +340,7 @@ public function test_connection_id_uniqueness_across_coroutines(): void
 
 ### 1.3 异常处理 - 异常吞没问题
 
-**文件**: [src/swoole/pool/Connection.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/Connection.php)
+**文件**: [swoole/src/pool/Connection.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/Connection.php)
 
 **位置**: 第 45-59 行 (`close()` 方法)
 
@@ -381,7 +383,7 @@ public function close(): void
 
 ```php
 // ✅ 创建自定义异常类
-// src/swoole/exception/ConnectionException.php
+// swoole/src/exception/ConnectionException.php
 namespace kuiper\swoole\exception;
 
 class ConnectionException extends \RuntimeException
@@ -472,7 +474,7 @@ class Connection implements ConnectionInterface, LoggerAwareInterface
 #### 测试策略
 
 ```php
-// tests/swoole/pool/ConnectionCloseTest.php
+// swoole/tests/pool/ConnectionCloseTest.php
 public function test_close_failure_logs_warning(): void
 {
     $resource = $this->createMock(ResourceInterface::class);
@@ -531,7 +533,7 @@ public function test_close_failure_logs_warning(): void
 创建完整的测试套件,目标覆盖率 **80%+**:
 
 ```
-tests/swoole/
+swoole/tests/
 ├── CoroutineTest.php
 ├── pool/
 │   ├── SimplePoolTest.php
@@ -573,7 +575,7 @@ tests/swoole/
 
 ### 2.2 配置验证缺失
 
-**文件**: [src/swoole/pool/PoolConfig.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolConfig.php)
+**文件**: [swoole/src/pool/PoolConfig.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/swoole/src/pool/PoolConfig.php)
 
 **严重程度**: 🟠 HIGH
 
@@ -624,7 +626,7 @@ class PoolConfig
 
 ### 2.3 性能问题 - SwooleTableCache::clear()
 
-**文件**: [src/cache/SwooleTableCache.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/SwooleTableCache.php)
+**文件**: [cache/src/SwooleTableCache.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/SwooleTableCache.php)
 
 **位置**: 第 107-116 行
 
@@ -1119,7 +1121,7 @@ class PrometheusMetricsExporter
 
 ### 5.1 对象注入风险
 
-**文件**: [src/cache/SwooleTableCache.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/SwooleTableCache.php)
+**文件**: [cache/src/SwooleTableCache.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/cache/src/SwooleTableCache.php)
 
 **位置**: 第 89-92 行
 
@@ -1169,7 +1171,7 @@ protected function unserialize(string $data): mixed
 | 修复资源泄漏 | SimplePool.php | 4h |
 | 修复并发安全 | SingleConnectionPool.php | 4h |
 | 改进异常处理 | Connection.php + 新建 exception/ | 4h |
-| 添加单元测试 | tests/swoole/pool/ | 4h |
+| 添加单元测试 | swoole/tests/pool/ | 4h |
 
 ### 阶段 2: 修复 HIGH 问题 (2-3 周)
 
@@ -1293,7 +1295,7 @@ Kuiper 框架的 Swoole 组件整体架构设计良好,但在资源管理、并�
 ### A. 关键文件清单
 
 ```
-src/swoole/
+swoole/src/
 ├── Coroutine.php                          # 协程支持
 ├── pool/
 │   ├── SimplePool.php                    # [关键] 连接池实现
@@ -1305,11 +1307,11 @@ src/swoole/
 └── exception/
     └── (需新建)                           # 异常类
 
-src/rpc/transporter/
+rpc/src/transporter/
 ├── SwooleTcpTransporter.php              # Swoole TCP 传输器
 └── SwooleCoroutineTcpTransporter.php     # Swoole 协程 TCP 传输器
 
-src/cache/
+cache/src/
 └── SwooleTableCache.php                  # [关键] Swoole Table 缓存
 ```
 

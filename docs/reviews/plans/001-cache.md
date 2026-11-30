@@ -9,7 +9,7 @@ filename: 001-cache.md
 
 ## 审查概览
 
-**审查范围**: kuiper-v9/src/cache/ 模块
+**审查范围**: kuiper-v9/cache/src/ 模块
 **审查日期**: 2026-01-09
 **严重性等级**:
 - 🔴 [blocking] - 必须修复的关键问题

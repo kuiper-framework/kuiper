@@ -1,7 +1,7 @@
 # Kuiper Web 模块代码审查报告
 
 **审查日期**: 2026-02-06
-**审查范围**: src/web/ 模块
+**审查范围**: web/src/ 模块
 **审查标准**: 高级 PHP 程序员视角，关注安全性、性能、架构和可维护性
 
 ---
@@ -64,7 +64,7 @@ Kuiper Web 模块整体展现了**高质量的代码实现**，采用现代 PHP 
 
 ### 1.2 配置系统 ⭐⭐⭐⭐☆
 
-**文件**: [src/web/WebConfiguration.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/WebConfiguration.php)
+**文件**: [web/src/WebConfiguration.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/WebConfiguration.php)
 
 **优点**:
 - 使用 PHP 8 Attribute 进行声明式配置
@@ -127,7 +127,7 @@ if (!in_array(ErrorMiddleware::class, $middlewares, true)) {
     ↓
 RateLimit (Middleware)
     ↓
-SlidingWindowRateLimiter + KeyResolver
+SlidingWindowRateLimiter + RequestKeyResolver
     ↓
 RateLimitStorageInterface (CacheRateLimitStorage)
 ```
@@ -143,7 +143,7 @@ RateLimitStorageInterface (CacheRateLimitStorage)
 
 ### 2.1 会话管理 ⭐⭐⭐⭐☆
 
-**文件**: [src/web/session/CacheStoreSession.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/session/CacheStoreSession.php)
+**文件**: [web/src/session/CacheStoreSession.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/session/CacheStoreSession.php)
 
 #### ✅ 优点
 
@@ -261,7 +261,7 @@ if (!empty($sameSite)) {
 
 ### 2.2 CSRF 保护 ⭐⭐⭐⭐⭐
 
-**文件**: [src/web/middleware/CsrfToken.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/middleware/CsrfToken.php)
+**文件**: [web/src/middleware/CsrfToken.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/middleware/CsrfToken.php)
 
 #### ✅ 优点
 
@@ -303,7 +303,7 @@ public function __construct(bool $repeatOk = false) {
 
 ### 2.3 速率限制 ⭐⭐⭐☆☆
 
-**文件**: [src/web/middleware/RateLimit.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/middleware/RateLimit.php)
+**文件**: [web/src/middleware/RateLimit.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/middleware/RateLimit.php)
 
 #### ✅ 优点
 
@@ -317,7 +317,7 @@ public function __construct(bool $repeatOk = false) {
 
 #### 🔴 HIGH - IP 欺骗风险
 
-**位置**: [src/web/ratelimit/KeyResolver.php:59-74](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/ratelimit/KeyResolver.php#L59-L74)
+**位置**: [web/src/ratelimit/RequestKeyResolver.php:59-74](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/ratelimit/RequestKeyResolver.php#L59-L74)
 
 **问题代码**:
 ```php
@@ -412,7 +412,7 @@ private function matchIp(string $ip, string $cidr): bool
 
 **建议测试**:
 ```php
-// tests/web/ratelimit/RateLimitTest.php
+// web/tests/ratelimit/RateLimitTest.php
 public function testConcurrentRequests(): void
 {
     $limit = 10;
@@ -437,7 +437,7 @@ public function testConcurrentRequests(): void
 
 ### 2.4 XSS 防护 ⭐⭐⭐⭐☆
 
-**文件**: [src/web/view/ViewHelpers.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/view/ViewHelpers.php)
+**文件**: [web/src/view/ViewHelpers.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/view/ViewHelpers.php)
 
 #### ✅ 优点
 
@@ -496,7 +496,7 @@ public static function js(\Stringable|string|int|float|bool|null $value): string
 
 **建议**:
 ```php
-// 新建 src/web/validation/ValidatorInterface.php
+// 新建 web/src/validation/ValidatorInterface.php
 interface ValidatorInterface
 {
     public function validate(mixed $value, array $rules): array;
@@ -662,7 +662,7 @@ class PhpView
 ```php
 public function __construct(
     private readonly RateLimiterInterface $limiter,
-    private readonly KeyResolverInterface $keyResolver,
+    private readonly RequestKeyResolverInterface $keyResolver,
     private readonly int $limit = 100,
     private readonly int $window = 60,
 ) {
@@ -730,9 +730,9 @@ class RateLimitExceededException extends HttpException
 ### 5.1 现有测试 ⭐⭐⭐⭐☆
 
 **测试文件**:
-1. [tests/web/ratelimit/RateLimitTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/tests/web/ratelimit/RateLimitTest.php) (291 行)
-2. [tests/web/session/CacheStoreSessionSecurityTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/tests/web/session/CacheStoreSessionSecurityTest.php) (385 行)
-3. [tests/web/security/CsrfTokenTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/tests/web/security/CsrfTokenTest.php) (217 行)
+1. [web/tests/ratelimit/RateLimitTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/tests/ratelimit/RateLimitTest.php) (291 行)
+2. [web/tests/session/CacheStoreSessionSecurityTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/tests/session/CacheStoreSessionSecurityTest.php) (385 行)
+3. [web/tests/security/CsrfTokenTest.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/tests/security/CsrfTokenTest.php) (217 行)
 
 **覆盖场景**:
 - ✅ 基本功能测试
@@ -747,7 +747,7 @@ class RateLimitExceededException extends HttpException
 
 1. **XSS 攻击测试**
 ```php
-// tests/web/view/XssTest.php
+// web/tests/view/XssTest.php
 public function testXssAttackPrevention(): void
 {
     $maliciousInputs = [
@@ -818,7 +818,7 @@ public function testRateLimitBypassAttempts(): void
 
 **建议**:
 ```php
-// tests/web/PerformanceTest.php
+// web/tests/PerformanceTest.php
 public function testRateLimitPerformance(): void
 {
     $start = microtime(true);
@@ -923,7 +923,7 @@ return [
 ### 🔴 HIGH - 高优先级
 
 2. **添加可信代理配置**
-   - 文件: [KeyResolver.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/ratelimit/KeyResolver.php)
+   - 文件: [RequestKeyResolver.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/ratelimit/RequestKeyResolver.php)
    - 修复: 验证代理可信度
    - 工作量: 2-3 小时
 
@@ -933,7 +933,7 @@ return [
    - 工作量: 1 小时
 
 4. **添加安全测试**
-   - 文件: tests/web/security/
+   - 文件: web/tests/security/
    - 新增: XSS、CSRF、SQL 注入测试
    - 工作量: 1 天
 
@@ -945,7 +945,7 @@ return [
    - 工作量: 1 小时
 
 6. **添加输入验证框架**
-   - 文件: src/web/validation/
+   - 文件: web/src/validation/
    - 新增: 统一验证接口
    - 工作量: 2-3 天
 
@@ -1461,7 +1461,7 @@ new TextFormatter(
 
 #### 5.1 清晰的目录结构
 ```
-src/web/
+web/src/
 ├── controller/     # 控制器
 ├── middleware/     # 中间件
 ├── security/       # 安全
@@ -1727,35 +1727,35 @@ Kuiper Web 模块是一个**设计优秀、实现规范、安全可靠**的 PHP 
 ## 附录 A: 关键文件清单
 
 ### 核心配置文件
-- [src/web/WebConfiguration.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/WebConfiguration.php) - Web 模块主配置
+- [web/src/WebConfiguration.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/WebConfiguration.php) - Web 模块主配置
 
 ### 控制器
-- [src/web/controller/AbstractController.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/controller/AbstractController.php)
-- [src/web/controller/ControllerTrait.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/controller/ControllerTrait.php)
+- [web/src/controller/AbstractController.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/controller/AbstractController.php)
+- [web/src/controller/ControllerTrait.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/controller/ControllerTrait.php)
 
 ### 中间件
-- [src/web/middleware/CsrfToken.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/middleware/CsrfToken.php)
-- [src/web/middleware/PreAuthorize.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/middleware/PreAuthorize.php)
-- [src/web/middleware/LoginOnly.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/middleware/LoginOnly.php)
-- [src/web/middleware/Session.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/middleware/Session.php)
-- [src/web/middleware/AccessLog.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/middleware/AccessLog.php)
+- [web/src/middleware/CsrfToken.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/middleware/CsrfToken.php)
+- [web/src/middleware/PreAuthorize.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/middleware/PreAuthorize.php)
+- [web/src/middleware/LoginOnly.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/middleware/LoginOnly.php)
+- [web/src/middleware/Session.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/middleware/Session.php)
+- [web/src/middleware/AccessLog.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/middleware/AccessLog.php)
 
 ### 安全
-- [src/web/security/SecurityContext.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/security/SecurityContext.php)
-- [src/web/security/CsrfToken.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/security/CsrfToken.php)
+- [web/src/security/SecurityContext.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/security/SecurityContext.php)
+- [web/src/security/CsrfToken.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/security/CsrfToken.php)
 
 ### 会话
-- [src/web/session/PhpSession.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/session/PhpSession.php)
-- [src/web/session/CacheStoreSession.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/session/CacheStoreSession.php)
+- [web/src/session/PhpSession.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/session/PhpSession.php)
+- [web/src/session/CacheStoreSession.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/session/CacheStoreSession.php)
 
 ### 视图
-- [src/web/view/PhpView.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/view/PhpView.php)
-- [src/web/view/TwigView.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/view/TwigView.php)
-- [src/web/view/ViewHelpers.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/view/ViewHelpers.php)
+- [web/src/view/PhpView.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/view/PhpView.php)
+- [web/src/view/TwigView.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/view/TwigView.php)
+- [web/src/view/ViewHelpers.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/view/ViewHelpers.php)
 
 ### 异常
-- [src/web/exception/RedirectException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/exception/RedirectException.php)
-- [src/web/exception/HttpCsrfTokenException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/exception/HttpCsrfTokenException.php)
+- [web/src/exception/RedirectException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/exception/RedirectException.php)
+- [web/src/exception/HttpCsrfTokenException.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/web/src/exception/HttpCsrfTokenException.php)
 
 ---
 

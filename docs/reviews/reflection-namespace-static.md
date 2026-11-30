@@ -9,6 +9,22 @@
 
 ---
 
+## 落地状态（2026-11-30 核对）
+
+本文档是**实施计划**，核心目标已实现，但计划中的文件路径与当前代码有出入：
+
+| 计划条目 | 状态 | 当前实现 |
+|---------|------|---------|
+| `src/reflection/StaticClassAnalyzer.php`（静态分析器） | 已实现，**路径不同** | 实际是 `reflection/src/analysis/StaticClassAnalyzer.php`；`ReflectionNamespace` 已注入并使用它，`require_once` 动态执行已移除 |
+| `src/reflection/visitor/ClassNodeVisitor.php`（AST 访问器） | 已实现，**路径不同** | 实际是 `reflection/src/analysis/ClassNodeVisitor.php`（无 `visitor/` 子目录） |
+| `src/reflection/visitor/AttributeNodeVisitor.php`（属性访问器） | **未落地** | 没有独立的 `AttributeNodeVisitor`；属性解析能力已并入 `reflection/src/analysis/ClassNodeVisitor.php`（该类同时跟踪 namespace、use 语句与属性） |
+| `src/reflection/LRUCache.php` | 已实现，**路径不同** | 实际是 `reflection/src/cache/LRUCache.php` |
+
+> 下文正文保留了计划原文（含 `src/reflection/…` 等未采用的路径），
+> 仅作设计思路记录，不代表当前代码结构。
+
+---
+
 ## 问题分析
 
 ### 当前实现的问题
@@ -40,7 +56,7 @@
 
 ### 阶段 1: 创建静态分析器
 
-**文件**: `src/reflection/StaticClassAnalyzer.php`
+**文件**: `reflection/src/analysis/StaticClassAnalyzer.php`
 
 **功能**:
 ```php
@@ -62,7 +78,7 @@ class StaticClassAnalyzer
 
 ### 阶段 2: 创建 AST 访问器
 
-**文件**: `src/reflection/visitor/ClassNodeVisitor.php`
+**文件**: `reflection/src/analysis/ClassNodeVisitor.php`
 
 **功能**:
 - 遍历 AST 节点
@@ -72,7 +88,7 @@ class StaticClassAnalyzer
 
 ### 阶段 3: 改进 ReflectionNamespace
 
-**文件**: `src/reflection/ReflectionNamespace.php`
+**文件**: `reflection/src/ReflectionNamespace.php`
 
 **改动**:
 1. 添加 `StaticClassAnalyzer` 依赖
@@ -82,7 +98,7 @@ class StaticClassAnalyzer
 
 ### 阶段 4: 创建测试
 
-**文件**: `tests/reflection/StaticClassAnalyzerTest.php`
+**文件**: `reflection/tests/StaticClassAnalyzerTest.php`
 
 **测试覆盖**:
 - 解析基本类
@@ -100,7 +116,7 @@ class StaticClassAnalyzer
 ### Step 1: 创建 StaticClassAnalyzer
 
 ```php
-// src/reflection/StaticClassAnalyzer.php
+// reflection/src/analysis/StaticClassAnalyzer.php
 namespace kuiper\reflection;
 
 use PhpParser\Error;
@@ -140,7 +156,7 @@ class StaticClassAnalyzer
 ### Step 2: 创建 ClassNodeVisitor
 
 ```php
-// src/reflection/visitor/ClassNodeVisitor.php
+// reflection/src/analysis/ClassNodeVisitor.php
 namespace kuiper\reflection\visitor;
 
 use PhpParser\NodeVisitorAbstract;
@@ -289,13 +305,13 @@ private function getClassesStatic(array $namespaces): array
 ## 关键文件
 
 ### 新增文件
-1. `src/reflection/StaticClassAnalyzer.php`
-2. `src/reflection/visitor/ClassNodeVisitor.php`
-3. `src/reflection/visitor/AttributeNodeVisitor.php`
-4. `tests/reflection/StaticClassAnalyzerTest.php`
+1. `reflection/src/analysis/StaticClassAnalyzer.php`
+2. `reflection/src/analysis/ClassNodeVisitor.php`
+3. `reflection/src/visitor/AttributeNodeVisitor.php`
+4. `reflection/tests/StaticClassAnalyzerTest.php`
 
 ### 修改文件
-1. `src/reflection/ReflectionNamespace.php`
+1. `reflection/src/ReflectionNamespace.php`
 2. `composer.json` (显式声明 nikic/php-parser)
 
 ---
@@ -307,8 +323,6 @@ private function getClassesStatic(array $namespaces): array
 - 测试和优化: 2-3 天
 
 **总计**: 8-11 天
-$namespace->getClasses(['App']); // 触发代码执行
-```
 
 **修复建议**:
 ```php
@@ -349,7 +363,7 @@ foreach ($iterator as $file) {
 ---
 
 ### 2. 性能问题: ReflectionDocBlockFactory 缺少缓存上限
-**文件**: [src/reflection/ReflectionDocBlockFactory.php:31](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionDocBlockFactory.php#L31)
+**文件**: [reflection/src/ReflectionDocBlockFactory.php:31](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionDocBlockFactory.php#L31)
 
 **严重性**: HIGH
 **类别**: Performance (内存泄漏风险)
@@ -415,7 +429,7 @@ class ReflectionDocBlockFactory implements ReflectionDocBlockFactoryInterface
 ---
 
 ### 3. 架构设计: ReflectionType 与过滤器硬编码耦合
-**文件**: [src/reflection/ReflectionType.php:23](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionType.php#L23)
+**文件**: [reflection/src/ReflectionType.php:23](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionType.php#L23)
 
 **严重性**: HIGH
 **类别**: Maintainability (违反开闭原则)
@@ -521,7 +535,7 @@ $registry->register(MyCustomType::class, MyCustomFilter::class);
 ---
 
 ### 4. 错误处理: PhpstanTypeParser 静默降级掩盖错误
-**文件**: [src/reflection/PhpstanTypeParser.php:86](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/PhpstanTypeParser.php#L86)
+**文件**: [reflection/src/parser/PhpstanTypeParser.php:86](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/parser/PhpstanTypeParser.php#L86)
 
 **严重性**: HIGH
 **类别**: Bug (数据完整性风险)
@@ -620,7 +634,7 @@ $parser = new PhpstanTypeParser(
 ## 🟡 中优先级问题 (MEDIUM)
 
 ### 5. 不一致的 null 检查逻辑
-**文件**: [src/reflection/ReflectionType.php:123](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionType.php#L123)
+**文件**: [reflection/src/ReflectionType.php:123](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionType.php#L123)
 
 **严重性**: MEDIUM
 **类别**: Bug (逻辑错误)
@@ -668,7 +682,7 @@ public function isValid(mixed $value): bool
 ---
 
 ### 6. ArrayTypeFilter 递归验证缺少深度限制
-**文件**: [src/reflection/filter/ArrayTypeFilter.php:42](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/filter/ArrayTypeFilter.php#L42)
+**文件**: [reflection/src/filter/ArrayTypeFilter.php:42](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/filter/ArrayTypeFilter.php#L42)
 
 **严重性**: MEDIUM
 **类别**: Security (DoS 风险)
@@ -741,7 +755,7 @@ class ArrayTypeFilter implements TypeFilterInterface
 ---
 
 ### 7. ReflectionNamespace 缓存键哈希冲突风险
-**文件**: [src/reflection/ReflectionNamespace.php:73](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionNamespace.php#L73)
+**文件**: [reflection/src/ReflectionNamespace.php:73](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionNamespace.php#L73)
 
 **严重性**: MEDIUM
 **类别**: Bug (哈希碰撞)
@@ -786,7 +800,7 @@ public function getClasses(array $namespaces): array
 ---
 
 ### 8. ReflectionDocBlockFactory 正则表达式 ReDoS 风险
-**文件**: [src/reflection/ReflectionDocBlockFactory.php:26](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionDocBlockFactory.php#L26)
+**文件**: [reflection/src/ReflectionDocBlockFactory.php:26](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionDocBlockFactory.php#L26)
 
 **严重性**: MEDIUM
 **类别**: Security (ReDoS 攻击)
@@ -821,7 +835,7 @@ private const METHOD_PARAM_REGEX = '/@param\s+([^\n]+?)\s+\$([a-zA-Z_\x7f-\xff][
 ---
 
 ### 9. 缺少类型安全的混合数组处理
-**文件**: [src/reflection/filter/ArrayTypeFilter.php:64](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/filter/ArrayTypeFilter.php#L64)
+**文件**: [reflection/src/filter/ArrayTypeFilter.php:64](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/filter/ArrayTypeFilter.php#L64)
 
 **严重性**: MEDIUM
 **类别**: Bug (数据丢失)
@@ -865,7 +879,7 @@ public function sanitize(mixed $value): array
 ---
 
 ### 10. 缺少 ReflectionTypeInterface 的 equals() 方法
-**文件**: [src/reflection/ReflectionTypeInterface.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionTypeInterface.php)
+**文件**: [reflection/src/ReflectionTypeInterface.php](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionTypeInterface.php)
 
 **严重性**: MEDIUM
 **类别**: Maintainability (缺少类型相等性判断)
@@ -974,7 +988,7 @@ class TypeValidationBenchmark extends TestCase
 
 **运行基准测试**:
 ```bash
-./vendor/bin/phpunit --group benchmark tests/reflection/benchmark
+./vendor/bin/phpunit --group benchmark reflection/tests/benchmark
 ```
 
 **修复成本**: 低 (1-2 天)
@@ -982,7 +996,7 @@ class TypeValidationBenchmark extends TestCase
 ---
 
 ### 12. ReflectionNamespace 缺少文件系统缓存
-**文件**: [src/reflection/ReflectionNamespace.php:70](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionNamespace.php#L70)
+**文件**: [reflection/src/ReflectionNamespace.php:70](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionNamespace.php#L70)
 
 **严重性**: MEDIUM
 **类别**: Performance (启动性能)
@@ -1094,7 +1108,7 @@ public function withAllowsNull(bool $allowsNull): ReflectionTypeInterface
 
 ### 14. 缺少输入验证
 
-**文件**: [src/reflection/ReflectionType.php:85](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionType.php#L85)
+**文件**: [reflection/src/ReflectionType.php:85](https://github.com/kuiper-framework/kuiper/blob/v0.9/reflection/src/ReflectionType.php#L85)
 
 **严重性**: LOW
 **类别**: Bug (鲁棒性)
