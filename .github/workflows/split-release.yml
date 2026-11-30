@@ -1,0 +1,145 @@
+name: Split & Release
+
+# 把 monorepo 的各包子树拆分并推送到 kuiper-framework/<包> 仓库：
+#   - 推 v0.9 等版本分支：拆分后推同名的版本分支（packagist 的 dev 版本随之更新）
+#   - 推 vN.N.N tag：先拆分推分支，再给各拆包仓打同名 tag（packagist 出稳定版）
+#   - 手动触发：可只处理指定包、可指定目标分支、可强制重打 tag
+#
+# 跨仓推送需要 org secret SPLIT_TOKEN（对 kuiper-framework 全部仓库有 contents:write）。
+# packagist 侧无需处理：各拆包仓已配置 webhook，推送后自动抓取。
+
+on:
+  push:
+    branches: [v0.9]
+    tags: ['v*']
+    paths:
+      - 'cache/**'
+      - 'console/**'
+      - 'db/**'
+      - 'di/**'
+      - 'event/**'
+      - 'helper/**'
+      - 'http-client/**'
+      - 'logger/**'
+      - 'otel/**'
+      - 'reflection/**'
+      - 'resilience/**'
+      - 'rpc/**'
+      - 'runtime/**'
+      - 'serializer/**'
+      - 'swoole/**'
+      - 'web/**'
+      - 'composer.json'
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: '只处理指定包（空格分隔，留空=全部）'
+        required: false
+        default: ''
+      branch:
+        description: '推送到拆包仓的分支（留空=自动判断）'
+        required: false
+        default: ''
+      tag:
+        description: '给拆包仓打 tag（要求当前提交已打版本号 tag）'
+        type: boolean
+        default: false
+      retag:
+        description: '允许删除已存在的同名 tag 后重打'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# 所有运行串行化，避免分支推送与 tag 推送并发写同一批仓库
+concurrency:
+  group: split-release
+  cancel-in-progress: false
+
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # splitsh 需要完整历史
+          persist-credentials: false
+
+      - name: Resolve branch / mode / packages
+        id: resolve
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_BRANCH: ${{ inputs.branch }}
+          INPUT_PACKAGES: ${{ inputs.packages }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = "tag" ]; then
+            # v0.9.0 -> 分支 v0.9
+            branch="v$(echo "${REF_NAME#v}" | cut -d. -f1,2)"
+            tag_mode=1
+          else
+            branch="$REF_NAME"
+            tag_mode=0
+          fi
+          if [ -n "${INPUT_BRANCH:-}" ]; then branch="$INPUT_BRANCH"; fi
+          if [ "${INPUT_TAG:-}" = "true" ]; then tag_mode=1; fi
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "tag_mode=$tag_mode" >> "$GITHUB_OUTPUT"
+          echo "packages=${INPUT_PACKAGES:-}" >> "$GITHUB_OUTPUT"
+          echo "目标分支: $branch；打 tag: $tag_mode"
+
+      - name: Configure git auth
+        env:
+          SPLIT_TOKEN: ${{ secrets.SPLIT_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SPLIT_TOKEN:-}" ]; then
+            echo "错误：缺少 org secret SPLIT_TOKEN（需要 contents:write 权限的 PAT）" >&2
+            exit 1
+          fi
+          echo "::add-mask::$SPLIT_TOKEN"
+          git config --global user.name "kuiper release bot"
+          git config --global user.email "actions@users.noreply.github.com"
+          # 脚本里写的是 git@github.com:... 形式，这里透明改写成带 token 的 HTTPS
+          git config --global \
+            url."https://x-access-token:${SPLIT_TOKEN}@github.com/".insteadOf "git@github.com/"
+
+      - name: Split packages
+        env:
+          BRANCH: ${{ steps.resolve.outputs.branch }}
+          PACKAGES: ${{ steps.resolve.outputs.packages }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086  # PACKAGES 需按空格拆成多个参数
+          BRANCH="$BRANCH" bin/split.sh $PACKAGES
+
+      - name: Tag split repositories
+        if: steps.resolve.outputs.tag_mode == '1'
+        env:
+          BRANCH: ${{ steps.resolve.outputs.branch }}
+          PACKAGES: ${{ steps.resolve.outputs.packages }}
+          RETAG: ${{ inputs.retag && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086
+          BRANCH="$BRANCH" RETAG="$RETAG" bin/release.sh $PACKAGES
+
+      - name: Summary
+        if: always()
+        env:
+          BRANCH: ${{ steps.resolve.outputs.branch }}
+          TAG_MODE: ${{ steps.resolve.outputs.tag_mode }}
+          PACKAGES: ${{ steps.resolve.outputs.packages }}
+        run: |
+          {
+            echo "### Split & Release"
+            echo ""
+            echo "- 目标分支：\`$BRANCH\`"
+            echo "- 打 tag：\`$TAG_MODE\`"
+            echo "- 包：${PACKAGES:-全部}"
+            echo "- 结果：${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"
