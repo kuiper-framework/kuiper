@@ -1,0 +1,369 @@
+# v0.8 → v0.9 迁移说明
+
+本文列出 v0.9 相对 v0.8 的**破坏性变更**、**行为变更**与**已删除模块**，以及对应的迁移动作。
+
+- 破坏性变更：接口签名或可见性变化，升级后调用方/实现方需要同步修改。
+- 行为变更：签名不变，但运行结果与默认行为不同。
+
+## 一、破坏性 API 变更
+
+### 1. RPC 中间件接口（v0.8 → v0.9 无需改动）
+
+`kuiper\rpc\middleware\MiddlewareInterface::process()` 的第二个参数在 v0.8 与 v0.9 **都是**
+`kuiper\rpc\RpcRequestHandlerInterface`，v0.8 的自定义中间件升级后无需修改。
+
+v0.9 新增了 `kuiper\rpc\client\RequestHandlerInterface`（继承 `RpcRequestHandlerInterface`），
+仅用于标记客户端侧的处理器，与中间件的参数类型无关。
+
+### 2. `ConnectionInterface::connect()` 更名为 `connectToDatabase()`
+
+```php
+$connection->connect();          // 旧
+$connection->connectToDatabase(); // 新
+```
+
+原因：PHP 8.4 起 `PDO::connect()` 是静态方法，`Connection extends \PDO` 无法再声明同名实例方法。
+
+迁移动作：全局替换 `->connect()` 为 `->connectToDatabase()`；自定义 `ConnectionInterface` 实现类必须同步改名。
+
+### 3. `StatementInterface` 新增 `getLastInsertId(): ?string`
+
+自定义 `StatementInterface` 实现类需要补齐该方法。
+
+### 4. `RpcServerRpcRequestHandler::serve()`
+
+v0.9 早期版本把它改成了 private（导致 v0.8 的覆写失效），现已恢复为 **public**：
+v0.8 的子类覆写与外部调用在 v0.9 仍然有效，无需修改。
+
+### 5. `RpcServer` 变为 final
+
+v0.8 没有 `RpcServer` 类（v0.8 的服务端是 `JsonRpcServerFactory`），因此**对 v0.8 升级者无影响**；
+新代码若要定制服务端行为，请使用 `MiddlewareInterface` 组合能力。
+
+### 6. HTTP 客户端异常统一包装
+
+`#[HttpClient]` 代理在连接失败或服务端返回 4xx/5xx 时抛出
+`kuiper\http\client\HttpClientException`，原始的 Guzzle 异常通过 `getPrevious()` 取得：
+
+```php
+try {
+    $client->send();
+} catch (\kuiper\http\client\HttpClientException $e) {
+    $guzzleException = $e->getPrevious();
+}
+```
+
+### 7. `HttpProxyClientFactory` 精简
+
+- 删除 `getRpcResponseFactory()`、`getRpcResponseNormalizer()`
+- `create()` 返回类型由 `T` 改为 `object`
+- 默认响应工厂 `HttpJsonResponseFactory` 已删除，请改用 `#[HttpClient(responseParser: ...)]` 指定自己的实现
+- `responseParser` 收到的仍是**传输层响应**（`TransportResponseInterface`，可用 `getContent()` / `getMetadata()`），
+  与 v0.8 的 `HttpJsonResponseFactory` 契约一致
+
+### 8. `RpcClient` 属性：`endpoint` / `protocol` 已恢复，参数顺序与 v0.8 一致
+
+v0.9 的 `RpcClient` 构造参数顺序与 v0.8 保持一致（`(service, version, ns, ...)`），
+位置传参的 v0.8 代码升级后语义不变。新增的 `serialization` 参数位于第 4 位
+（v0.8 第 4 位是 `protocol`，位置传参两者语义相近，具名传参不受影响）。
+
+`protocol` 与 `endpoint` 两个参数在 v0.9 早期版本被移除，导致 v0.8 的
+`#[RpcClient(endpoint: 'http://host:8000/rpc')]` 直接抛“未知命名参数”。现已恢复：
+`endpoint` 仍作为服务地址的默认值生效（优先级低于 `application.rpc.services` 与环境变量），
+`protocol` 保留但不再使用。`getEndpoint()` / `getProtocol()` / `getNamespace()`
+三个 v0.8 的方法也已恢复，读取它们的代码无需修改。
+
+### 9. 构造函数签名变化
+
+- `kuiper\db\AbstractCrudRepository::__construct()` 移除了未使用的 `EventDispatcherInterface` 参数
+  （手动 `new` 的子类需要同步；DI 自动装配不受影响）。
+- `kuiper\db\metadata\MetaModelProperty::createColumn()` 的 `$attributeConverter` 由可空收窄为不可空。
+- `kuiper\db\metadata\MetaModelFactory::getEntityClass()` 对不存在的实体类抛
+  `MetaModelException`（与 v0.8 一致，无需改动）。
+
+### 10. `ConfigAwareTrait::$config` 改为不可空
+
+v0.8 没有 `ConfigAwareTrait`（该 trait 是 v0.9 新增的），因此**对 v0.8 升级者无影响**。
+
+新代码注意：`setConfig()` 之前访问 `$this->config` 会抛
+`Error: Typed property must not be accessed before initialization`（原先返回 `null`）；
+若使用方重新声明 `protected ?ConfigInterface $config = null` 会与 trait 冲突。
+
+### 11. 事件配置不再实现 `Bootstrap`
+
+`kuiper\event\EventConfiguration` 移除了 `implements Bootstrap` 与 `boot()`，
+Swoole 启动钩子不再触发；监听器改为在首次 `dispatch()` 时惰性注册。
+
+## 二、行为变更
+
+### Swoole 运行环境变量
+
+| v0.8 | v0.9 |
+|---|---|
+| `SERVER_PORT` | `SWOOLE_PORT` |
+| `SERVER_WORKER_NUM` | `SWOOLE_WORKER_NUM` |
+
+变量名改动后，若沿用旧变量名服务会**静默监听 8080** 而不是原端口——部署配置需同步改名。
+
+### RPC 服务定位
+
+客户端在 method 字段里发送的是 `服务名.方法名`（不含命名空间），服务端据此还原服务定位；
+需要精确指定版本时可使用 `服务名:版本.方法名` 或 `命名空间:服务名:版本.方法名`。
+
+### TARS RPC 协议（原 `LegacyHttpJsonRpcCodec`）
+
+`LegacyHttpJsonRpcCodec` 已更名为 `TarsHttpJsonRpcCodec`：它的报文格式不是"某个旧版本"，
+而是 **TARS RPC 协议在 HTTP 上的定制**（并不符合 JSON-RPC 2.0 规范）。
+codec 配置只接受 `tars`（v0.9 曾提供 `v08` / `legacy-v08` 别名，已移除）。
+
+| 能力 | v0.9 行为 |
+|---|---|
+| `result` | 单返回值直接输出；多返回值输出数组；启用 out 参数时按参数名返回 `{"": ret, "out1": ...}` |
+| out 参数（PHP 引用参数） | 服务端回填并随 `result` 返回，客户端代理用 `list()` 回填给调用方；out 参数不出现在请求参数中 |
+| `vector&lt;byte&gt;` | 生成为 `kuiper\serializer\BinaryString`，JSON 中被 base64 编码 |
+| `error.code` | 使用业务异常 `getCode()`，缺失时回退 `-32603`；严格 JSON-RPC 2.0 请用 `HttpJsonRpcCodec` |
+
+`RpcExecutorInterface` 新增 `executeAll(): array`，返回 `[返回值, ...out 参数]`。
+自定义执行器实现需要补上该方法（HTTP 客户端执行器返回 `[返回值]`）。
+
+| 位置 | 旧行为 | 新行为 |
+|---|---|---|
+| `kuiper\swoole\pool\PoolHelper::call()` | 异常也会 `release()` 归还连接 | 异常时 `discard()` 丢弃连接，避免长驻 worker 复用坏连接 |
+| `kuiper\swoole\pool\PoolConfig::$agedTimeout` | `-1`（永不过期） | `300`（连接 5 分钟后回收重建） |
+| `kuiper\cache\stash\driver\Ephemeral` | 反序列化固定 `allowed_classes => false` | 默认 `true`（与 symfony/cache 一致），可用 `application.cache.memory.allowed_classes` 收紧 |
+| `kuiper\serializer\normalizer\ExceptionNormalizer` | 载荷 `class`/`message`/`code` | 保持不变（曾短暂包含 `file`/`line`，已移除，避免泄露服务器路径） |
+| `CACHE_IMPLEMENTATION` | 仅环境变量 | 也可用 `application.cache.implementation` 配置项指定 |
+| `kuiper\rpc\server\Service::fromObject()` | 暴露服务类全部 public 方法 | 服务类实现业务接口时，只暴露该接口的方法 |
+| `kuiper\rpc\codec\AbstractJsonRpcCodec` | `result` 必须是数组 | 标量 `result` 会被包装为单个返回值 |
+| `kuiper\rpc\server\RpcArgumentValidator` | 拒绝引用参数 | 引用参数视为 TARS out 参数，允许并跳过取值校验 |
+| RPC 客户端的 `host` / `port` / `path` / `tls` 配置 | 只写进 Guzzle 的 `base_uri`，实际请求固定发往 `http://127.0.0.1:8080` | 解析出的 endpoint 附加到每个请求上，请求 URL 按配置生成（含 path，`tls`/443 走 https） |
+| `kuiper\rpc\client\RpcExecutorInterface::execute()` | 只返回方法返回值 | 保持不变；需要 out 参数时用新增的 `executeAll()`（返回 `[返回值, ...out 参数]`） |
+| `kuiper\rpc\client\ProxyGenerator` 生成的返回值类型 | 丢掉 `?`（可空返回值被声明成非可空） | 保留 `?` |
+| 实现了 `kuiper\web\view\ViewAwareInterface` 的组件 | 视图不会被注入，`ControllerTrait::render()` 调用即报错 | 容器配置里有 `WebConfiguration` 时自动注入 `ViewInterface` |
+| RPC 服务端默认报文格式 | v0.8 的 JSON-RPC 服务端即 TARS 报文，部署无需任何 codec 配置 | 默认 `tars`（v0.8 兼容，无需配置）；需要严格 JSON-RPC 2.0 时显式设 `RPC_SERVER_CODEC=default` |
+| RPC 报文细节 | v0.8：请求带 `@extended: "1.0"`、`id` 为整数；响应回显 `@extended` 并返回 `[返回值, ...out 参数]`，以 `\r\n` 结尾；错误带 `error.data`（base64 异常） | 完全沿用 v0.8 报文：TARS 客户端请求总是带 `@extended`、id 为整数；服务端按 `@extended` 决定返回完整数组还是单值；错误带 `error.data` |
+| RPC 错误响应的 HTTP 状态码 | v0.8：请求级错误 400、业务异常 500 | 统一 200（错误在响应体的 `error` 结构里），两端客户端都不依赖状态码 |
+| RPC 客户端默认 `serialization` | `jsonrpc` | `tars`（v0.8 兼容，与服务端默认一致）；需要严格 JSON-RPC 2.0 时配置 `application.rpc.default.serialization = jsonrpc` |
+| RPC 客户端地址环境变量 | `JSONRPC_CLIENT_{接口全类名大写}__ENDPOINT` 等（`JsonRpcClientFactory::envOptions()` 只读 `$_ENV`） | 新前缀 `RPC_{NS}_{SERVICE}__HOST` / `__PORT` / `__PATH` / `__SERIALIZATION`（前缀由 `#[RpcClient(service, ns)]` 决定）；**v0.8 的旧前缀仍然生效**（旧的 `.env` 与部署环境变量无需改动）。读取合并 `getenv()` 与 `$_ENV`，`php -S` 默认 `variables_order=GPCS` 下进程环境变量不可见，需要 `.env` 或 `EGPCS`。生效优先级：环境变量 > attribute 上的 `endpoint` > `application.rpc.services` > `application.rpc.default` |
+| 同一接口既做客户端又做服务端 | **互斥**：`JsonRpcClientConfiguration` 跳过 `#[JsonRpcService]` 标注的接口，客户端 definition 不会生成，需改用 `application.jsonrpc.server.services` 配置注册服务端 | 可共存：`#[RpcClient]` 接口与 `#[RpcService]` 实现（`IS_INSTANCEOF` 扫描）互不干扰，同一份生成代码可同时用于两端 |
+| HTTP 端口与路径分发 | 一个端口一个 listener：`application.server.ports` 里逐端口指定 `jsonRpcHttpRequestListener`（RPC）或默认网页 handler | 默认单端口按路径分发（`/rpc` 前缀走 JSON-RPC，`application.http.rpc_path` 可改）；设 `application.http.rpc_port`（env `APP_JSONRPC_PORT`）保留 v0.8 的双端口部署方式 |
+| 命令行命令注册 | `kuiper\di\attribute\Command`（`kuiper\swoole\Application` 扫描，configure/execute 写法） | 新写法是 Symfony Console 7.1+ 的 `#[AsCommand]` + `__invoke()`，由 `kuiper\console\ConsoleApplicationConfiguration` 注册；**v0.8 的 `kuiper\di\attribute\Command` 仍被扫描**，命令类无需改写 |
+| `kuiper\web\view\PhpView` | 模板变量名与内部参数同名（如 `name`、`context`）时被顶掉 | 模板变量名不受限制 |
+
+## 三、已删除的模块与类
+
+| 模块 | 说明 |
+|---|---|
+| ~~`src/resilience/`~~ | **v0.9 已重新并入**（`kuiper\resilience\*` 命名空间不变）：熔断器与重试器作为框架模块提供，见 [弹性组件](/modules/resilience/)。旧代码的 `use` 语句无需改动；`ResilienceConfiguration` 由自动装配接管，配置键从 `application.client.*` 改为 `application.resilience.*` |
+| `src/event/AsyncEventDispatcher`、`AsyncEventTask`、`AsyncEventTaskProcessor` | 异步事件体系移除；`AsyncEventDispatcherInterface` 与 `#[Async]` 仅作为占位保留，已标记 `@deprecated` |
+| `kuiper\db\converter\EnumConverter` | 移除；`#[Enumerated]` 保留但不再生效，已标记 `@deprecated` |
+| `kuiper\serializer\normalizer\EnumNormalizer` | 由 `PhpEnumNormalizer` 取代 |
+| `kuiper\http\client\HttpJsonResponseFactory`、`HttpRpcRequestFactory` | 由 `#[HttpClient]` 执行器模型取代 |
+| `kuiper\Application` | 由 `kuiper\runtime\Runtime` + `public/index.php` 入口取代 |
+| `kuiper\jsonrpc\attribute\JsonRpcService` | 由 `kuiper\rpc\attribute\RpcService` 取代（tars-generator v0.9 已直接产出新注解） |
+| `kuiper\jsonrpc\attribute\JsonRpcClient` | 由 `kuiper\rpc\attribute\RpcClient` 取代；注意 v0.8 的 `ComponentCollection` 按**精确类名**扫描，客户端接口必须用 tars-generator v0.9 重新生成（v0.7 生成的 `#[JsonRpcClient]` 在 v0.9 不可用） |
+| `kuiper\jsonrpc\core\BinaryString` | 由 `kuiper\serializer\BinaryString` 取代（取值方法从 `__toString()` 变为 `getData()`） |
+| `kuiper\jsonrpc\config\JsonRpcClientConfiguration`、`JsonRpcServerConfiguration` | 由 `kuiper\rpc\RpcClientConfiguration` / `RpcServerConfiguration` 取代（容器配置类名变化，`container.php` 需同步） |
+| `kuiper\di\attribute\Controller` | 由 `kuiper\web\attribute\Controller` 取代（控制器 use 语句需同步） |
+| `kuiper\web\AbstractController` | 由 `kuiper\web\controller\AbstractController` 取代（控制器 use 语句需同步） |
+
+## 四、v0.8 升级者无需改动的部分
+
+下列 v0.8 用法在 v0.9 保持原样可用（v0.9 提供了兼容实现），迁移时不必改动：
+
+| v0.8 用法 | v0.9 的兼容做法 |
+|---|---|
+| `extra.kuiper`（库包声明 configuration / component-scan，由 component-installer 插件聚合） | 插件改为运行时聚合（`AutoConfigurationLoader` 读 `installed.json`，不再改写 container.php）；kuiper 单体包自带全部组件声明，应用 `container.php` 可以只留自己的 `component_scan`。设 `AUTO_CONFIGURATION_ENABLED=false` 关闭 |
+| `#[JsonRpcClient(service: 'X', ns: 'Y')]`（客户端接口） | v0.9 的客户端扫描改为 `IS_INSTANCEOF`，可识别 `RpcClient` 的子类；项目里自定义一个 3 行的兼容 attribute 即可继续用 tars-generator 0.7 生成的代码，不必重新生成契约 |
+| `#[JsonRpcService(service: 'X')]`（服务端接口） | 同上（`RpcService` 扫描本来就是 `IS_INSTANCEOF`） |
+| `kuiper\jsonrpc\core\BinaryString`（DTO 里的二进制字段） | 改用 `kuiper\serializer\BinaryString`（构造与 `__toString()` 兼容，多了 `getData()`）；或项目内自定义一个继承它的同名类 |
+| `kuiper\jsonrpc\config\JsonRpcClientConfiguration` / `JsonRpcServerConfiguration` | 改用 `kuiper\rpc\RpcClientConfiguration` / `RpcServerConfiguration`（非 final，可继承）；或在项目内写一个继承新类的同名 shim |
+| `#[Command('query')]` + `configure()`/`execute()`（命令类） | v0.9 保留了 `kuiper\di\attribute\Command`，`ConsoleApplicationConfiguration` 同时扫描它与 `#[AsCommand]`，命令类无需改写 |
+| `#[RpcClient(endpoint: 'http://host:8000/rpc')]` | `endpoint` 参数已恢复并生效（优先级低于 `application.rpc.services` 与环境变量） |
+| `getEndpoint()` / `getProtocol()` / `getNamespace()`（attribute 读取） | 三个方法均已恢复 |
+| `JSONRPC_CLIENT_{接口全类名}__*` 环境变量 | 仍然生效（新前缀优先）。v0.8 的 `__ENDPOINT` 是完整 URL（`http://host:port/path`），v0.9 会把它拆成 host / port / path / tls 再用 |
+| `RpcServerRpcRequestHandler::serve()` 的子类覆写 | 已恢复 public，覆写继续有效 |
+| `new RpcClient('IpObj', '1.0', 'ns')`（位置传参） | 构造参数顺序与 v0.8 保持一致（`service, version, ns`），升级后语义不变 |
+
+## 五、与 v0.8 的互操作
+
+v0.9 的 TARS 报文与 v0.8 服务协议逐字节对齐，以下结论均经真实进程端到端验证
+（v0.9 客户端 ↔ 临时拉起的 v0.8 服务端；v0.8 客户端 ↔ v0.9 ip-server，见
+`winwin/ip-server-client` 的 `feature/kuiper-v08-client` 分支与 `docs/migration-v0.8.md`）：
+
+**兼容的部分**
+
+- 报文：v0.8 客户端固定发 `{"id": &lt;int&gt;, "jsonrpc": "2.0", "method": "Svc.m", "params": [...], "@extended": "1.0"}`，
+  v0.9 服务端见 `@extended` 即回显并返回完整 `[返回值, ...out 参数]`；
+- 业务错误码：`error.code` 两端都使用业务异常的 `getCode()`，升级不改变调用方看到的错误码；
+- HTTP 状态码：两端客户端都不依赖状态码（v0.9 恒返回 200，错误在响应体里）。
+
+**唯一的已知差异：`error.data` 的编码格式**
+
+| 方向 | 行为 |
+|---|---|
+| v0.9 服务端 → v0.9 客户端 | `base64(json{class,message,code})`（v0.9 的 `ExceptionNormalizer`），可还原异常对象 |
+| **v0.9 服务端 → v0.8 客户端** | v0.8 客户端按 `base64(serialize(异常对象))` 反序列化，必然失败，回退为抛
+  `ServerException($message, $code)`——业务码与消息**正确透传**，但不能还原服务端的原始异常类，
+  且运行时会触发一条 `unserialize` notice（预期行为，可忽略） |
+| **v0.8 服务端 → v0.9 客户端** | 对称的不兼容：v0.9 客户端解析 `base64(serialize(...))` 失败后同样回退，
+  错误码与消息仍透传（已实测：v0.9 客户端调用 v0.8 ip-server 可正常取到业务错误码 `1011400`） |
+
+服务端升级到 v0.9 后，存量 v0.8 客户端无需任何改动即可继续调用；
+若调用方依赖 `error.data` 还原异常类，需将调用方也升级到 v0.9 客户端。
+
+## 六、运行时入口
+
+v0.8 的入口是 `kuiper\swoole\Application::run()`（`src/index.php`，命令行与服务器共用，
+`#[Command]` 由其扫描注册）；v0.9 统一通过 `SERVER_MODE` 选择运行模式：
+
+```bash
+SERVER_MODE=php        # php -S / php-fpm
+SERVER_MODE=swoole     # Swoole HTTP 服务器
+SERVER_MODE=frankenphp # FrankenPHP worker 模式
+```
+
+标准入口：
+
+```php
+<?php
+// public/index.php
+require_once dirname(__DIR__).'/vendor/autoload_runtime.php';
+
+return function (Psr\Container\ContainerInterface $container) {
+    return $container->get(\kuiper\runtime\MappedRequestHandler::class);
+};
+```
+
+::: warning 根目录必须有 `.env`
+symfony/runtime 的 `bootEnv()` 会读取 `project_dir/.env`，文件缺失直接抛
+`PathException` 导致 500（只有 `.env.local` 不够）。新项目请至少提交一份
+只含非敏感默认值的 `.env`（或部署流程里 `cp .env.example .env`）。
+:::
+
+命令行入口对照：v0.8 的 `kuiper\di\attribute\Command` + `configure()/execute()` 写法，
+换成 v0.9 的 Symfony `#[AsCommand]` + `__invoke()`，由 `kuiper\console\ConsoleApplicationConfiguration`
+扫描注册到 Symfony Console（v0.8 没有独立的 console 组件，命令与服务器共用一个入口）。
+
+## 七、依赖按需安装
+
+v0.9 把组件级的可选依赖从 `require` 移到了 `suggest`，并用类级
+`#[ConditionalOnClass]` 让组件在依赖缺失时**整体不装配**（而不是抛"类不存在"）。
+应用要用哪个组件，就自己 `composer require` 对应的包：
+
+| 组件 | 需要安装 | 不装时的表现 |
+|---|---|---|
+| web（`#[Controller]` 路由、视图） | `slim/slim`，PSR-7 工厂三选一：`nyholm/psr7` / `slim/psr7` / `laminas/laminas-diactoros` | web 组件不装配 |
+| http-client / RPC 客户端 | `guzzlehttp/guzzle` | 两个组件都不装配 |
+| 命令行（`#[AsCommand]`） | `symfony/console` | 命令行组件不装配 |
+| 日志 | `monolog/monolog` | 日志组件不装配 |
+| OTel 链路与指标 | `open-telemetry/sdk`（+ `exporter-otlp`、`sem-conv` 按需） | OTel 组件不装配 |
+| db | `aura/sqlquery`（日期处理另需 `nesbot/carbon`） | db 组件不装配 |
+| serializer | `cuyz/valinor` | serializer 组件不装配（v0.9 只实现了 Valinor 适配，`symfony/serializer` 不可用） |
+
+组件清单在应用的 `src/container.php` 的 `configuration` 数组里——不列某个配置类，
+那个组件就不会装配，与包装没装无关。
+
+> 升级已有应用时：若升级后某个功能"静默消失"，多半是对应组件的依赖没装
+> （例如原先由框架间接带来的 `guzzlehttp/guzzle`）。两类典型症状：
+> - 缺 `monolog/monolog`：日志组件不装配，后续依赖 LoggerFactory 的配置类
+>   抛出隐晦的 TypeError（如 `Argument #2 ($loggerFactory) must be of type
+>   LoggerFactoryInterface`）；
+> - 控制器继承了 `winwin\support\controller\AbstractController`（ValidationTrait
+>   注入 NormalizerInterface）→ 必须装 `cuyz/valinor`，否则
+>   `NormalizerInterface cannot be resolved`。
+
+### `.env` 加载：vlucas/phpdotenv 可以删除
+
+v0.9 的运行时（`kuiper\runtime\Runtime` → `symfony/runtime` → `symfony/dotenv`）已经自动加载
+项目根目录的 `.env`，应用不再需要显式调用 dotenv 库。
+
+v0.8 常见的引导写法：
+
+```php
+// v0.8：src/index.php
+use Dotenv\Dotenv;
+
+Dotenv::createUnsafeImmutable(dirname(__DIR__))->safeLoad();
+```
+
+升级到 v0.9 后：
+
+1. 删除上面这段引导代码（`symfony/runtime` 接管后再加载一次属于重复加载）。
+2. 从 `composer.json` 的 `require` 中移除 `vlucas/phpdotenv`（`composer remove vlucas/phpdotenv`）。
+3. 读取环境变量改用 `kuiper\helper\env()`（读 `$_ENV` / `$_SERVER`）或直接读 `$_ENV`，
+   **不要用 `getenv()`**：
+
+   | 读取方式 | 能读到 `.env` 里的值 | 说明 |
+   |---|---|---|
+   | `kuiper\helper\env('APP_NAME')` | ✅ | 推荐，内部读 `$_ENV` → `$_SERVER` |
+   | `$_ENV['APP_NAME']` | ✅ | 同上 |
+   | `getenv('APP_NAME')` | ❌ | symfony/dotenv 默认只写 `$_ENV` + `$_SERVER`，不写 putenv（避免线程不安全） |
+
+   确需让 `getenv()` 也能读到时，可给 runtime 传 `use_putenv => true`（官方标注不推荐），
+   或改用 `kuiper\helper\env()`。
+
+> 不要两个库同时加载：symfony/dotenv 判断"变量已存在"只看 `$_SERVER` / `$_ENV`，
+> 而 vlucas 的 immutable 系列会把 `getenv()` 一起纳入判断，双加载时加载先后会影响变量取值。
+
+**测试用的 `tests/.env`**：如果测试套件依赖单独的 `tests/.env`（常见于 CI 流水线生成），
+把 v0.8 的 `Dotenv::createUnsafeImmutable(__DIR__)->load()` 改成 symfony/dotenv 的写法。
+
+推荐**只加载 `tests/.env`、不加载项目根目录的 `.env`**——根目录 `.env` 指向的是开发/生产
+环境的数据库与缓存，测试误用可能造成数据丢失：
+
+```php
+use Symfony\Component\Dotenv\Dotenv;
+
+$dotenv = new Dotenv();
+if (is_file(__DIR__.'/.env')) {    // 只认 tests/.env
+    $dotenv->load(__DIR__.'/.env');
+}
+```
+
+同时给 runtime 传 `disable_dotenv => true`，避免 `symfony/runtime` 再把根目录 `.env` 加载进来：
+
+```php
+$runtime = new Runtime([
+    'project_dir' => dirname(__DIR__),
+    'disable_dotenv' => true,
+]);
+```
+
+此时测试进程的变量来源只有两处：**进程/CI 注入的环境变量**（优先级最高，
+symfony/dotenv 默认不覆盖已存在的变量）与 **`tests/.env`**；
+`tests/.env` 不存在时，组件一律走 kuiper 的默认值（内存缓存、本地文件日志等）。
+
+## 八、迁移动作清单
+
+**必做**（无法用兼容层消除）
+
+1. 替换 `->connect()` 为 `->connectToDatabase()`（PHP 8.4 起 `PDO::connect()` 是静态方法，
+   `Connection extends PDO` 无法再声明同名实例方法）。
+2. 自定义 `StatementInterface` 实现类补齐 `getLastInsertId(): ?string`。
+3. 自定义 `ConnectionInterface`、`HttpProxyClientFactory` 子类按新签名调整。
+4. ~~依赖 `src/resilience/` 的代码迁移到独立实现~~ —— v0.9 已重新并入 `src/resilience/`，只需把配置键从 `application.client.circuitbreaker` / `application.client.retry` 改为 `application.resilience.circuitbreaker` / `application.resilience.retry`。
+5. 依赖 `#[Async]` / `#[Enumerated]` 的代码改为同步实现或新的等价方案。
+6. 服务端若用 v0.8 的 `application.server.ports` + `jsonRpcHttpRequestListener` 双端口模型，
+   改为 `application.http.rpc_path` / `rpc_port`（v0.9 已保留双端口兼容，
+   设 `APP_JSONRPC_PORT` 即可沿用旧部署）。
+7. 删除 v0.8 的 `vlucas/phpdotenv` 引导代码，并把 `vlucas/phpdotenv` 从 `composer.json` 中移除
+   （v0.9 由 `symfony/runtime` 自动加载 `.env`；同时把读环境变量的 `getenv()` 改成
+   `kuiper\helper\env()`，见第七节）。
+
+**可选**（有兼容实现，不改也能跑）
+
+8. 客户端契约不必用 tars-generator 0.9 重新生成：v0.9 的客户端扫描支持 `RpcClient` 的子类，
+   项目里加一个 3 行的 `JsonRpcClient` 兼容 attribute 即可继续用 0.7 生成的代码
+   （见第四节）。
+9. `container.php` 里的 `JsonRpcClientConfiguration` / `JsonRpcServerConfiguration`
+   可以保留——写成继承 `RpcClientConfiguration` / `RpcServerConfiguration` 的同名 shim 即可。
+10. 客户端地址环境变量 `JSONRPC_CLIENT_*__*` 仍然生效，不必改成 `RPC_{NS}_{SERVICE}__*`。
+11. 命令类可以保留 v0.8 的 `kuiper\di\attribute\Command` + `configure()`/`execute()` 写法。
+12. 自定义 RPC 中间件、`#[RpcClient]` 的 attribute 读取（含位置传参，顺序与 v0.8 一致；
+    `getEndpoint()` / `getProtocol()` / `getNamespace()`）、`serve()` 的子类覆写都不需要改。
+
+**升级后建议**
+
+13. 执行 `composer update`，并用 `COMPONENT_SCAN_CACHE_TYPE=file` 跑一次冷/热两次启动，
+    确认组件扫描缓存路径正常。

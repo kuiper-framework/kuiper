@@ -1,0 +1,1 @@
+- ComponentColleciton 方法变更

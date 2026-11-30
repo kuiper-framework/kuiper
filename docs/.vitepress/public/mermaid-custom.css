@@ -1,0 +1,29 @@
+/* Mermaid 图表样式 */
+.mermaid {
+  font-size: 18px !important;
+  line-height: 1.5 !important;
+}
+
+.mermaid svg {
+  max-width: 100% !important;
+  width: 100% !important;
+  height: auto !important;
+}
+
+/* 放大图表容器 */
+.mermaid.large {
+  transform: scale(1.3);
+  transform-origin: top left;
+  width: 130%;
+  margin-bottom: 50px;
+}
+
+/* 节点字体大小 */
+.mermaid .node {
+  font-size: 16px !important;
+}
+
+/* 边标签字体大小 */
+.mermaid .edgeLabel {
+  font-size: 14px !important;
+}

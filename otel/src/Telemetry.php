@@ -16,6 +16,7 @@ namespace kuiper\otel;
 use OpenTelemetry\API\Metrics\MeterInterface;
 use OpenTelemetry\API\Metrics\Noop\NoopMeter;
 use OpenTelemetry\API\Trace\NoopTracer;
+use OpenTelemetry\API\Trace\SpanKind;
 use OpenTelemetry\API\Trace\TracerInterface;
 use OpenTelemetry\Context\Propagation\TextMapPropagatorInterface;
 use OpenTelemetry\SDK\Metrics\MeterProviderInterface;
@@ -110,6 +111,130 @@ final class Telemetry
     public function propagator(): TextMapPropagatorInterface
     {
         return $this->propagator;
+    }
+
+    /**
+     * 起一个 span，返回的句柄交给 {@see endSpan()} 结束。
+     *
+     * 这组方法刻意不暴露 OpenTelemetry 的类型：OpenTelemetry SDK 是可选依赖
+     * （未启用时相关类甚至不在 vendor 里），调用方（业务库）只拿到不透明的
+     * 句柄与字符串属性，避免在没装 SDK 的环境里因类型引用而致命错误。
+     *
+     * @param non-empty-string                               $name
+     * @param array<non-empty-string, string|int|float|bool> $attributes
+     * @param string|null                                    $parentTraceparent 父 trace 的 traceparent 头；给定时接续该 trace
+     * @param string                                         $spanKind          producer|consumer|server|client|internal
+     *
+     * @return object|null span 句柄；未启用追踪时返回 null
+     */
+    public function startSpan(
+        string $name,
+        array $attributes = [],
+        ?string $parentTraceparent = null,
+        string $spanKind = 'internal',
+        string $instrumentationScope = 'kuiper',
+    ): ?object {
+        if (!$this->isTracingEnabled()) {
+            return null;
+        }
+
+        $builder = $this->tracer($instrumentationScope)->spanBuilder($name);
+        foreach ($attributes as $key => $value) {
+            $builder = $builder->setAttribute($key, $value);
+        }
+        $builder = $builder->setSpanKind(self::spanKind($spanKind));
+
+        if (null !== $parentTraceparent && '' !== $parentTraceparent) {
+            $builder = $builder->setParent($this->propagator()->extract(['traceparent' => $parentTraceparent]));
+        }
+
+        return $builder->startSpan();
+    }
+
+    /**
+     * 结束由 {@see startSpan()} 创建的 span。
+     *
+     * @param object|null                          $span
+     * @param array<string, string|int|float|bool> $attributes
+     */
+    public function endSpan(?object $span, ?\Throwable $error = null, array $attributes = []): void
+    {
+        if (null === $span || !method_exists($span, 'end')) {
+            return;
+        }
+
+        if (null !== $error && method_exists($span, 'recordException')) {
+            $span->recordException($error);
+            if (method_exists($span, 'setStatus')) {
+                $span->setStatus(\OpenTelemetry\API\Trace\StatusCode::STATUS_ERROR, $error->getMessage());
+            }
+        }
+        foreach ($attributes as $key => $value) {
+            if (method_exists($span, 'setAttribute')) {
+                $span->setAttribute($key, $value);
+            }
+        }
+        $span->end();
+    }
+
+    /**
+     * 记录一个计数指标。
+     *
+     * @param array<non-empty-string, string|int|float|bool> $attributes
+     */
+    public function recordCounter(
+        string $name,
+        array $attributes = [],
+        int $value = 1,
+        string $unit = '{item}',
+        string $description = '',
+        string $instrumentationScope = 'kuiper',
+    ): void {
+        if (!$this->isMetricsEnabled()) {
+            return;
+        }
+        $this->meter($instrumentationScope)->createCounter($name, $unit, $description)->add($value, $attributes);
+    }
+
+    /**
+     * 记录一个直方图指标（如处理耗时）。
+     *
+     * @param array<non-empty-string, string|int|float|bool> $attributes
+     */
+    public function recordHistogram(
+        string $name,
+        float $value,
+        array $attributes = [],
+        string $unit = 's',
+        string $description = '',
+        string $instrumentationScope = 'kuiper',
+    ): void {
+        if (!$this->isMetricsEnabled()) {
+            return;
+        }
+        $this->meter($instrumentationScope)->createHistogram($name, $unit, $description)->record($value, $attributes);
+    }
+
+    /**
+     * 当前上下文的 traceparent 头（无活动 span 时返回 null）。
+     */
+    public function currentTraceparent(): ?string
+    {
+        return $this->injectIntoCarrier()['traceparent'] ?? null;
+    }
+
+    /**
+     * @return 0|1|2|3|4 OTel 的 SpanKind 取值
+     */
+    private static function spanKind(string $kind): int
+    {
+        return match (strtolower($kind)) {
+            'producer' => SpanKind::KIND_PRODUCER,
+            'consumer' => SpanKind::KIND_CONSUMER,
+            'server' => SpanKind::KIND_SERVER,
+            'client' => SpanKind::KIND_CLIENT,
+            default => SpanKind::KIND_INTERNAL,
+        };
     }
 
     /**

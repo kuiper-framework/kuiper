@@ -97,11 +97,15 @@ for m in "${modules[@]}"; do
     fi
     rm -rf "${REPO_ROOT:?}/${pkg:?}/src"
     mkdir -p "${REPO_ROOT}/${pkg}/src"
+    cp -r "$V9/src/${m}/." "${REPO_ROOT}/${pkg}/src/"
     if [ "$m" = "http" ]; then
-        # v9 的 src/http/<n>/ → http-client/src/<n>（namespace kuiper\http\client\ 的层级在包根）
-        cp -r "$V9/src/http/." "${REPO_ROOT}/${pkg}/src/"
-    else
-        cp -r "$V9/src/${m}/." "${REPO_ROOT}/${pkg}/src/"
+        # v9 的 namespace 是 kuiper\http\client\，类在 src/http/client/ 下；
+        # 发布仓 http-client 包的 psr-4 是 kuiper\http\client\ → http-client/src/，
+        # 因此要把 client/ 这一层去掉
+        if [ -d "${REPO_ROOT}/${pkg}/src/client" ]; then
+            (cd "${REPO_ROOT}/${pkg}/src/client" && find . -type f -name '*.php' -exec cp --parents '{}' ../ \;)
+            rm -rf "${REPO_ROOT}/${pkg}/src/client"
+        fi
     fi
     if [ -d "$V9/tests/${m//http/http}" ]; then
         rm -rf "${REPO_ROOT:?}/${pkg:?}/tests"

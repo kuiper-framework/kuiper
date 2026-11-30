@@ -1,0 +1,375 @@
+# RPC 服务端
+
+Kuiper RPC 服务端由 `RpcServer` 负责编解码与请求编排，`RpcServerRpcRequestHandler`
+负责服务查找和方法调用，HTTP 接入由 `JsonRpcHttpRequestHandler` /
+`JsonRpcHttpApplication` 提供。
+
+## 1. 服务实现
+
+```php
+<?php
+declare(strict_types=1);
+
+namespace App\rpc;
+
+use kuiper\rpc\attribute\RpcService;
+
+#[RpcService(ns: 'demo', service: 'demo.DemoService', version: '1.0')]
+class DemoServiceImpl
+{
+    public function hello(string $name): string
+    {
+        return 'Hello, '.$name.'!';
+    }
+
+    public function add(int $a, int $b): int
+    {
+        return $a + $b;
+    }
+}
+```
+
+`#[RpcService]` 参数：
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `ns` | `''` | 服务命名空间 |
+| `service` | `''` | 服务名，默认使用实现类 FQCN |
+| `version` | `''` | 服务版本，注册时默认 `1.0` |
+| `name` | `null` | 组件别名 |
+
+`#[RpcService]` 继承自 `#[Component]`，因此实现类会被组件扫描发现；同时
+`RpcServerConfiguration` 会把所有 `#[RpcService]` 组件注册到服务注册表。
+
+### 标注在接口上
+
+`#[RpcService]` 也可以标在接口/抽象类上。接口本身不可实例化，**接口上的注解只承载元数据**
+（服务名、版本等），具体实现由容器绑定决定——给实现类标注 `#[Service]`（或 `#[Component]`），
+容器会把实现别名到该接口，`RpcServerConfiguration` 再从容器解析出实现后注册：
+
+```php
+use kuiper\di\attribute\Service;
+#[RpcService(service: 'demo.DemoService')]
+interface DemoService
+{
+    public function hello(string $name): string;
+}
+
+#[Service]   // 实现类只需声明为组件，无需重复标注 #[RpcService]
+class DemoServiceImpl implements DemoService { /* ... */ }
+```
+
+- 服务名/ns/version 以接口上的注解为准；`service` 为空时使用接口 FQCN
+- 容器中必须有该接口的绑定（实现类上的 `#[Service]` 会自动把实现别名到接口），否则跳过
+- 如果接口和实现类都标注了注解，按 ns + service + version 去重，只注册一次
+
+这种方式下服务名只声明一处，适合 TARS 生成接口的场景。
+
+## 2. 容器配置
+
+```php
+<?php
+// src/container.php
+return [
+    'component_scan' => [
+        'App\\rpc',
+    ],
+    'configuration' => [
+        \kuiper\logger\LoggerConfiguration::class,
+        \kuiper\rpc\RpcServerConfiguration::class,
+    ],
+];
+```
+
+`RpcServerConfiguration` 会注册：
+
+- `ServiceRegistryInterface`（默认 `InMemoryServiceRegistry`）
+- `RpcServerResponseFactoryInterface`（默认 `DefaultRpcServerResponseFactory`）
+- `CodecRegistry`
+- `RpcServer`
+- `JsonRpcHttpRequestHandler`
+- `JsonRpcHttpApplication`
+
+## 3. 通过配置注册服务
+
+除了 `#[RpcService]`，也可以在 `application.rpc.server.services` 中显式注册。
+适合一个实现注册多个服务名/别名的场景（注解不可重复，无法表达别名）：
+
+```php
+<?php
+// src/config.php
+return [
+    'application' => [
+        'rpc' => [
+            'server' => [
+                'services' => [
+                    'demo.DemoService' => [
+                        'class' => \App\rpc\DemoServiceImpl::class,
+                        'ns' => 'demo',
+                        'version' => '1.0',
+                    ],
+                    // 别名
+                    'IpObj' => [
+                        'class' => \App\rpc\DemoServiceImpl::class,
+                    ],
+                ],
+            ],
+        ],
+    ],
+];
+```
+
+支持的字段：
+
+| 字段 | 说明 |
+|------|------|
+| `class` | 实现类，必填 |
+| `implementation` | 实现类（可选，优先于 `class`） |
+| `service` | 服务名，默认使用数组 key |
+| `ns` | 命名空间，默认 `''` |
+| `version` | 版本，默认 `1.0` |
+
+## 4. HTTP 接入
+
+### PSR-15 应用
+
+`JsonRpcHttpApplication` 是一个通用 PSR-15 handler：
+
+```php
+<?php
+// public/index.php
+use kuiper\rpc\server\JsonRpcHttpApplication;
+use Psr\Container\ContainerInterface;
+
+require_once dirname(__DIR__).'/vendor/autoload_runtime.php';
+
+return function (ContainerInterface $container) {
+    return $container->get(JsonRpcHttpApplication::class);
+};
+```
+
+行为：
+
+| 请求 | 响应 |
+|------|------|
+| `GET /`、`/status.html`、`/health` | `200 ok` |
+| `POST /`、`/rpc` 等 | 交给 JSON-RPC handler |
+| 对 `/status.html`、`/health` 使用非 GET/HEAD | `405 Method Not Allowed` |
+| 其它 | `404 Not Found` |
+
+默认允许任意 `POST` 路径进入 RPC（兼容旧客户端）。如需限制：
+
+```php
+'application' => [
+    'rpc' => [
+        'server' => [
+            'paths' => ['/', '/rpc'],
+        ],
+    ],
+],
+```
+
+### 手动注册路由（Slim 等）
+
+如果使用自定义 PSR-15 路由，可以只取 `JsonRpcHttpRequestHandler`：
+
+```php
+$app->post('/rpc', [$container->get(JsonRpcHttpRequestHandler::class), 'handle']);
+```
+
+### FrankenPHP
+
+```caddyfile
+{
+    admin off
+    frankenphp {
+        worker {
+            file ./public/index.php
+            num 4
+        }
+    }
+    order php_server before file_server
+}
+
+:8080 {
+    root * ./public
+    encode zstd br gzip
+    php_server
+}
+```
+
+FrankenPHP 不需要 Swoole 扩展。
+
+## 5. 错误码
+
+`JsonRpcErrorCode` 定义标准错误码：
+
+| 场景 | 错误码 |
+|------|--------|
+| JSON 解析失败 | `-32700 Parse error` |
+| 请求结构非法 | `-32600 Invalid request` |
+| 服务/方法不存在 | `-32601 Method not found` |
+| 参数缺失/类型错误 | `-32602 Invalid params` |
+| 服务内部异常 | `-32603 Internal error` |
+
+服务端内部使用 `JsonRpcServerException` 携带错误码；业务异常在
+`TarsHttpJsonRpcCodec` 下仍保留业务错误码（如 `1011400`）。
+
+## 6. 参数校验
+
+`RpcArgumentValidator` 在调用方法前校验：
+
+- 位置参数与命名参数
+- 必填参数缺失
+- 显式 `null` 与可空参数
+- `union` / `intersection` 类型
+- `mixed`、`iterable`、`callable`
+- enum
+- variadic
+- 拒绝 by-reference 参数
+- 拒绝未知命名参数和多余位置参数
+
+校验失败返回 `-32602 Invalid params`。
+
+> 推荐服务方法使用明确类型；`mixed`/`callable` 参数会降低接口安全性。
+
+## 7. 方法暴露白名单
+
+`Service::fromObject()` 决定哪些方法可以被 RPC 调用：
+
+1. 如果服务实现了业务接口，只暴露该接口声明的方法
+2. 排除 `Psr\*` 接口、PHP 内置接口、`LoggerAwareInterface` 等基础设施接口
+3. 没有业务接口时，回退到 public 实例方法，并过滤：
+   - 静态方法
+   - 魔术方法（`__*`）
+   - 基础设施方法（如 `setLogger`）
+
+例如：
+
+```php
+class DemoServiceImpl implements DemoServiceInterface, LoggerAwareInterface
+{
+    public function hello(string $name): string { ... }
+    public function internal(): void { ... }      // 不在接口中，不会暴露
+    public function setLogger(LoggerInterface $logger): void { ... } // 不会暴露
+}
+```
+
+调用未暴露方法返回 `-32601 Method not found`。
+
+## 8. 服务注册表
+
+`InMemoryServiceRegistry` 支持：
+
+```php
+$registry->register('demo.DemoService', $service);          // 按 name 注册
+$registry->registerService($locator, $service);             // 精确 name+ns+version
+$registry->getService($locator);                            // 精确匹配优先，回退 name
+$registry->getServices();                                   // 按对象身份去重
+$registry->deregister('demo.DemoService');
+```
+
+`getServices()` 用于 OpenRPC 文档生成等场景，同一对象注册多个别名时只返回一次。
+
+## 9. 服务端中间件
+
+配置：
+
+```php
+'application' => [
+    'rpc' => [
+        'server' => [
+            'middleware' => [
+                \App\rpc\middleware\LoggingMiddleware::class,
+            ],
+        ],
+    ],
+],
+```
+
+中间件实现共享接口：
+
+```php
+use kuiper\rpc\message\RpcRequestInterface;
+use kuiper\rpc\message\RpcResponseInterface;
+use kuiper\rpc\middleware\MiddlewareInterface;
+use kuiper\rpc\RpcRequestHandlerInterface;
+
+class LoggingMiddleware implements MiddlewareInterface
+{
+    public function process(
+        RpcRequestInterface $request,
+        RpcRequestHandlerInterface $handler
+    ): RpcResponseInterface {
+        // before
+        $response = $handler->handle($request);
+        // after
+        return $response;
+    }
+}
+```
+
+服务端中间件在 `RpcServerRpcRequestHandler::handle()` 中构建，业务异常会穿过中间件；
+协议级错误（方法不存在、参数错误）在 `serve()` 内直接返回错误响应。
+
+框架内置了访问日志、异常转换、JWT 认证、令牌桶限流、敏感字段脱敏五个服务端中间件，
+用法与配置示例见 [RPC 中间件](/modules/rpc/middleware#内置服务端中间件)。
+
+## 10. 手动组装 RpcServer
+
+不使用 `RpcServerConfiguration` 时：
+
+```php
+$registry = new InMemoryServiceRegistry();
+$registry->registerService(
+    new ServiceLocatorImpl('demo.DemoService', 'demo', '1.0'),
+    new DemoServiceImpl()
+);
+
+$handler = new RpcServerRpcRequestHandler(
+    $registry,
+    new DefaultRpcServerResponseFactory()
+);
+
+$rpcServer = new RpcServer(
+    new CodecRegistry([new HttpJsonRpcCodec()]),
+    $handler
+);
+
+$httpHandler = new JsonRpcHttpRequestHandler(
+    $rpcServer,
+    new Psr17Factory()
+);
+```
+
+## 11. v0.8 客户端兼容
+
+旧版 kuiper v0.8 客户端的响应格式与 v0.9 不同：
+
+- `result` 直接返回业务对象，不包一层数组
+- `error.code` 使用业务错误码
+- 请求/响应回显 `@extended`
+
+设置：
+
+```php
+'application' => [
+    'rpc' => [
+        'server' => [
+            'codec' => 'tars',
+        ],
+    ],
+],
+```
+
+`TarsHttpJsonRpcCodec` 会：
+
+- 解包 `[result]` 为原始结果
+- 保留 `error.code`
+- 回显 `@extended`
+
+## 12. TCP 服务端
+
+`RpcServer` 支持 `TcpTransportRequest` / `TcpJsonRpcCodec`，但 RPC 模块没有内置
+TCP 监听器。需要自行从 socket 读取请求、构造 `TcpTransportRequest`，再把
+`RpcServer::handle()` 的结果写回连接。

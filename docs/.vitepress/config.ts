@@ -1,0 +1,216 @@
+import { withMermaid } from "vitepress-plugin-mermaid";
+
+// 使用 withMermaid 包装配置
+export default withMermaid({
+  // 站点配置
+  title: 'Kuiper Framework',
+  // 内部归档文档（审核报告 / 想法 / 流程）不对外发布，排除后不参与构建与死链检查
+  srcExclude: ['reviews/**', 'ideas/**', 'superpowers/**'],
+  description: '现代化的 PHP 微服务框架',
+  lang: 'zh-CN',
+  base: '/',
+
+  // 主题配置
+  themeConfig: {
+    // 导航栏
+    nav: [
+      { text: '快速入门', link: '/guide/getting-started' },
+      { text: '核心概念', link: '/concepts/dependency-injection' },
+      { text: '模块文档', items: [
+        { text: '依赖注入', link: '/modules/di/' },
+        { text: 'Web 框架', link: '/modules/web/' },
+        { text: 'RPC 框架', link: '/modules/rpc/' },
+        { text: '缓存', link: '/modules/cache/' },
+        { text: '序列化', link: '/modules/serializer/' },
+        { text: '日志', link: '/modules/logger/' },
+        { text: '反射', link: '/modules/reflection/' },
+        { text: 'Swoole', link: '/modules/swoole/' },
+        { text: '可观测性 (OTel)', link: '/modules/otel/' },
+        { text: '弹性组件 (Resilience)', link: '/modules/resilience/' },
+      ]},
+      { text: '指南', items: [
+        { text: '最佳实践', link: '/guide/best-practices' },
+        { text: '故障排查', link: '/guide/troubleshooting' },
+      ]},
+      { text: 'API 参考', link: '/api/attributes' },
+    ],
+
+    // 侧边栏
+    sidebar: {
+      '/concepts/': [
+        {
+          text: '核心概念',
+          items: [
+            { text: '依赖注入', link: '/concepts/dependency-injection' },
+            { text: '属性系统', link: '/concepts/attributes' },
+            { text: '应用生命周期', link: '/concepts/application-lifecycle' },
+            { text: '配置系统', link: '/concepts/configuration' },
+          ]
+        }
+      ],
+      '/modules/di/': [
+        { text: '概述', link: '/modules/di/' },
+        { text: '容器配置', link: '/modules/di/container-config' },
+        { text: '组件扫描', link: '/modules/di/component-scan' },
+        { text: 'Bean 定义', link: '/modules/di/bean-definition' },
+        { text: '依赖注入模式', link: '/modules/di/injection-modes' },
+        { text: '高级特性', link: '/modules/di/advanced' },
+        { text: '测试', link: '/modules/di/testing' },
+      ],
+      '/modules/web/': [
+        { text: '概述', link: '/modules/web/' },
+        { text: '路由定义', link: '/modules/web/routing' },
+        { text: '控制器', link: '/modules/web/controller' },
+        { text: '中间件', link: '/modules/web/middleware' },
+        { text: '请求响应', link: '/modules/web/request-response' },
+        { text: '视图集成', link: '/modules/web/views' },
+        { text: '错误处理', link: '/modules/web/error-handling' },
+        { text: '测试', link: '/modules/web/testing' },
+      ],
+      '/modules/rpc/': [
+        { text: '概述', link: '/modules/rpc/' },
+        { text: '客户端', link: '/modules/rpc/client' },
+        { text: '服务端', link: '/modules/rpc/server' },
+        { text: '编解码', link: '/modules/rpc/codec' },
+        { text: '传输器', link: '/modules/rpc/transporters' },
+        { text: '中间件', link: '/modules/rpc/middleware' },
+        { text: '服务发现', link: '/modules/rpc/service-discovery' },
+        { text: '连接池', link: '/modules/rpc/connection-pool' },
+        { text: 'Swoole 集成', link: '/modules/rpc/swoole-integration' },
+        { text: '配置参考', link: '/modules/rpc/configuration' },
+        { text: '测试', link: '/modules/rpc/testing' },
+      ],
+      '/modules/cache/': [
+        { text: '概述', link: '/modules/cache/' },
+        { text: '配置指南', link: '/modules/cache/configuration' },
+        { text: 'PSR 实现', link: '/modules/cache/psr-implementation' },
+        { text: '缓存驱动', link: '/modules/cache/cache-drivers' },
+        { text: '多级缓存', link: '/modules/cache/multi-level-cache' },
+        { text: '测试', link: '/modules/cache/testing' },
+      ],
+      '/modules/serializer/': [
+        { text: '概述', link: '/modules/serializer/' },
+        { text: '配置指南', link: '/modules/serializer/configuration' },
+        { text: '标准化器', link: '/modules/serializer/normalizer' },
+        { text: 'Valinor 适配器', link: '/modules/serializer/valinor' },
+      ],
+      '/modules/logger/': [
+        { text: '概述', link: '/modules/logger/' },
+        { text: '配置指南', link: '/modules/logger/configuration' },
+        { text: '处理器和格式化器', link: '/modules/logger/handlers-formatters' },
+        { text: '日志处理器', link: '/modules/logger/processors' },
+        { text: '测试', link: '/modules/logger/testing' },
+      ],
+      '/modules/otel/': [
+        { text: '概述', link: '/modules/otel/' },
+        { text: '配置指南', link: '/modules/otel/configuration' },
+      ],
+      '/modules/reflection/': [
+        { text: '概述', link: '/modules/reflection/' },
+        { text: '类型解析', link: '/modules/reflection/type-parsing' },
+        { text: 'PHPDoc 处理', link: '/modules/reflection/phpdoc-processing' },
+        { text: 'ReflectionNamespace', link: '/modules/reflection/reflection-namespace' },
+        { text: '测试', link: '/modules/reflection/testing' },
+      ],
+      '/modules/swoole/': [
+        { text: '概述', link: '/modules/swoole/' },
+        { text: '安装配置', link: '/modules/swoole/installation' },
+        { text: '协程使用', link: '/modules/swoole/coroutine' },
+        { text: '连接池', link: '/modules/swoole/connection-pool' },
+        { text: '测试', link: '/modules/swoole/testing' },
+      ],
+      '/modules/resilience/': [
+        { text: '概述', link: '/modules/resilience/' },
+      ],
+      '/api/': [
+        { text: 'API 参考', items: [
+          { text: '属性参考', link: '/api/attributes' },
+          { text: '接口参考', link: '/api/interfaces' },
+          { text: '异常类型', link: '/api/exceptions' },
+        ]},
+      ],
+      '/guide/': [
+        {
+          text: '快速入门',
+          items: [
+            { text: '开始使用', link: '/guide/getting-started' },
+            { text: '安装指南', link: '/guide/installation' },
+            { text: '项目结构', link: '/guide/project-structure' },
+          ]
+        },
+        {
+          text: '指南',
+          items: [
+            { text: '最佳实践', link: '/guide/best-practices' },
+            { text: '故障排查', link: '/guide/troubleshooting' },
+          ]
+        },
+      ],
+    },
+
+    // 搜索配置
+    search: {
+      provider: 'local',
+      options: {
+        locales: {
+          zh: {
+            translations: {
+              button: {
+                buttonText: '搜索文档',
+                buttonAriaLabel: '搜索文档'
+              },
+              modal: {
+                noResultsText: '无法找到相关结果',
+                resetButtonTitle: '清除查询条件',
+                footer: {
+                  selectText: '选择',
+                  navigateText: '切换',
+                  closeText: '关闭'
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+
+    // 编辑链接
+    editLink: {
+      pattern: 'https://github.com/kuiper-framework/kuiper-v9/edit/main/docs/:path',
+      text: '在 GitHub 上编辑此页'
+    },
+
+    // 社交链接
+    socialLinks: [
+      { icon: 'github', link: 'https://github.com/kuiper-framework/kuiper-v9' }
+    ],
+
+    // 页脚
+    footer: {
+      message: '基于 MIT 许可发布',
+      copyright: 'Copyright © 2019-present Kuiper Framework'
+    }
+  },
+
+  // Markdown 配置
+  markdown: {
+    lineNumbers: true
+  },
+
+  // Mermaid 配置
+  mermaid: {
+    theme: 'default',
+    startOnLoad: false
+  },
+
+  // 插件额外配置
+  mermaidPlugin: {
+    class: "mermaid"
+  },
+
+  // 自定义样式和脚本
+  head: [
+    ['link', { rel: 'stylesheet', href: '/mermaid-zoom.css' }],
+    ['script', { src: '/mermaid-zoom.js' }]
+  ]
+})

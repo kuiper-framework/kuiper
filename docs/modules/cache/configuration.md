@@ -1,0 +1,795 @@
+# 缓存配置
+
+## 概述
+
+Kuiper 框架的缓存配置通过 `CacheConfiguration` 类实现，它负责配置和构建缓存实例。通过灵活的配置选项，可以轻松切换不同的缓存驱动和缓存策略。
+
+## 配置文件结构
+
+缓存配置位于 `src/config.php` 文件中：
+
+```php
+<?php
+
+declare(strict_types=1);
+
+return [
+    'application' => [
+        'cache' => [
+            // 缓存实现类型（可选）
+            'implementation' => null,
+
+            // 缓存命名空间，用于隔离不同应用的缓存
+            'namespace' => 'myapp',
+
+            // 默认缓存生命周期（秒），0 表示永久缓存
+            'lifetime' => 3600,
+
+            // 内存缓存配置
+            'memory' => [
+                'enabled' => true,        // 是否启用内存缓存
+                'lifetime' => 60,         // 内存缓存生命周期（秒）
+                'max_items' => 1000,      // 最大缓存项数
+                'serialize' => false,     // 是否序列化存储
+            ],
+
+            // 文件缓存配置
+            'file' => [
+                'enabled' => false,       // 是否启用文件缓存
+                'dir' => '/tmp/kuiper-cache',  // 缓存目录
+                'ttl' => 3600,            // 默认 TTL（秒）
+            ],
+
+            // 元数据缓存配置
+            'metadata' => [
+                'enabled' => true,   // 是否启用文件缓存
+                'dir' => '/tmp/kuiper-metadata-cache', // 缓存目录
+                'ttl' => 3600,        // 默认 TTL（秒）
+            ],
+        ],
+
+        // Redis 配置（用于 Redis 缓存驱动）
+        'redis' => [
+            'host' => 'localhost',
+            'port' => 6379,
+            'password' => null,
+            'database' => 0,
+        ],
+    ],
+];
+```
+
+## Metadata Cache 配置
+
+Metadata Cache 是专门为框架内部元数据（如反射信息、Use 语句解析结果等）设计的缓存池。它可以显著提高框架处理反射和元数据相关操作的性能。
+
+### 设计理念
+
+Metadata Cache 采用**仅文件缓存**的设计策略。这是因为：
+
+1. **应用层内存缓存**: 使用 metadataCache 的应用（如 `UseStatementCache`）已经实现了自己的进程内内存缓存机制
+2. **避免重复缓存**: 不在 metadataCache 中添加额外的内存缓存层，避免资源浪费
+3. **持久化优先**: metadataCache 主要提供跨请求的持久化存储，文件缓存是最佳选择
+
+### 启用/禁用元数据缓存
+
+可以通过配置文件或环境变量控制元数据缓存的启用状态：
+
+```php
+// 通过配置文件
+return [
+    'application' => [
+        'cache' => [
+            'metadata' => [
+                'enabled' => true,  // 启用元数据缓存
+                'dir' => '/var/cache/kuiper/metadata',  // 缓存目录
+                'ttl' => 3600,  // 缓存有效期（秒）
+            ],
+        ],
+    ],
+];
+```
+
+或者通过环境变量：
+
+```bash
+export CACHE_METADATA_ENABLED=true
+export CACHE_METADATA_FILE_DIR=/var/cache/kuiper/metadata
+export CACHE_METADATA_FILE_TTL=3600
+```
+
+### 配置示例
+
+```php
+// 生产环境配置
+return [
+    'application' => [
+        'cache' => [
+            'metadata' => [
+                'enabled' => true,
+                'dir' => '/var/cache/kuiper/metadata',
+                'ttl' => 86400, // 24小时
+            ],
+        ],
+    ],
+];
+
+// 开发环境配置
+return [
+    'application' => [
+        'cache' => [
+            'metadata' => [
+                'enabled' => false, // 开发环境可以禁用以立即看到变更
+            ],
+        ],
+    ],
+];
+```
+
+### 环境变量配置
+
+```bash
+# 启用元数据缓存
+export CACHE_METADATA_ENABLED=true
+
+# 文件缓存配置
+export CACHE_METADATA_FILE_DIR=/tmp/kuiper-metadata-cache
+export CACHE_METADATA_FILE_TTL=3600
+```
+
+### 内部实现
+
+Metadata Cache 在启用时直接返回基于 `FileDriver` 的缓存池：
+
+```php
+#[Bean('metadataCache')]
+public function metadataCache(ContainerInterface $container): CacheItemPoolInterface
+{
+    $options = $container->get('application.cache.metadata');
+
+    // 如果元数据缓存未启用，则返回内存缓存
+    if (!isset($options['enabled']) || !$options['enabled']) {
+        return $container->get('memoryCache');
+    }
+
+    return new CacheItemPool(new FileDriver($options));
+}
+```
+
+### 使用场景
+
+Metadata Cache 主要用于以下场景：
+
+1. **Use Statement 缓存**: `UseStatementCache` 使用 metadataCache 缓存 PHP 文件的 use 语句解析结果
+2. **反射信息缓存**: 缓存反射操作的中间结果
+3. **元数据持久化**: 任何需要跨请求持久化的元数据
+
+### 性能优化建议
+
+1. **生产环境**: 启用 metadataCache 并使用高速存储（如 SSD）
+2. **开发环境**: 可以禁用 metadataCache 以便立即看到代码变更效果
+3. **缓存目录**: 使用专用目录，定期清理过期缓存文件
+
+## CacheConfiguration 类
+
+`CacheConfiguration` 是缓存配置的核心类，负责：
+
+1. 加载和合并缓存配置
+2. 创建 Redis 连接
+3. 配置各种缓存驱动
+4. 构建 PSR-6 和 PSR-16 缓存实例
+
+### 类定义
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace kuiper\cache;
+
+use kuiper\di\DefinitionConfiguration;
+use Psr\Cache\CacheItemPoolInterface;
+use Psr\Container\ContainerInterface;
+use Psr\SimpleCache\CacheInterface;
+
+#[Configuration]
+class CacheConfiguration implements DefinitionConfiguration
+{
+    // Bean 定义方法...
+}
+```
+
+### 核心 Bean 方法
+
+#### 1. Redis 连接 Bean
+
+```php
+#[Bean]
+public function redis(
+    ContainerInterface $container,
+    #[Inject('application.redis')] ?array $redisConfig
+): \Redis {
+    if (!isset($redisConfig)) {
+        $redisConfig = [];
+    }
+
+    $connect = static function () use ($redisConfig) {
+        return RedisFactory::createConnection(
+            RedisFactory::buildDsn($redisConfig),
+            $redisConfig
+        );
+    };
+
+    // Swoole 环境下使用连接池
+    if (Coroutine::isEnabled()) {
+        return ConnectionProxyGenerator::create(
+            $container->get(PoolFactoryInterface::class),
+            \Redis::class,
+            $connect
+        );
+    }
+
+    return $connect();
+}
+```
+
+#### 2. 内存缓存 Bean
+
+```php
+#[Bean('memoryCache')]
+public function memoryCache(Ephemeral $driver): CacheItemPoolInterface
+{
+    return new CacheItemPool($driver);
+}
+```
+
+#### 3. Ephemeral 驱动 Bean
+
+```php
+#[Bean]
+public function stashEphemeralDriver(
+    #[Inject('application.cache.memory')] ?array $config
+): Ephemeral {
+    $config = $config ?? [];
+    $defaultLifetime = $config['lifetime'] ?? 1;
+
+    if (!isset($config['maxLifetime'])) {
+        $config['maxLifetime'] = $defaultLifetime * 2;
+    }
+
+    return new Ephemeral($config);
+}
+```
+
+#### 4. 文件缓存驱动 Bean
+
+```php
+#[Bean]
+public function stashFileDriver(
+    #[Inject('application.cache.file')] ?array $config
+): FileDriver {
+    $config = $config ?? [];
+    $config['dir'] = $config['dir'] ?? sys_get_temp_dir().'/kuiper-cache';
+    $config['ttl'] = $config['ttl'] ?? 3600;
+
+    return new FileDriver($config);
+}
+```
+
+#### 5. 主缓存池 Bean
+
+```php
+#[Bean]
+public function kuiperCacheItemPool(ContainerInterface $container): CacheItemPoolInterface
+{
+    $options = $container->get('application.cache');
+    $drivers = [];
+
+    // 1. 进程内内存缓存 (L1)
+    if (isset($options['memory']['enabled']) && $options['memory']['enabled']) {
+        $drivers[] = $container->get(Ephemeral::class);
+    }
+
+    // 2. 文件缓存 (L2)
+    if (isset($options['file']['enabled']) && $options['file']['enabled']) {
+        $drivers[] = $container->get(FileDriver::class);
+    }
+
+    // 3. Redis 缓存 (L3)
+    if (isset($options['redis'])) {
+        $redisDriver = new RedisDriver([
+            'redis' => $container->get(\Redis::class),
+            'prefix' => $options['namespace'] ?? '',
+        ]);
+        $drivers[] = $redisDriver;
+    }
+
+    // 如果没有启用任何缓存，使用默认的 Ephemeral
+    if (empty($drivers)) {
+        $drivers[] = $container->get(Ephemeral::class);
+    }
+
+    $cacheItemPool = new CacheItemPool(new Composite(['drivers' => $drivers]));
+    $lifetime = (int) ($options['lifetime'] ?? 0);
+    if ($lifetime > 0) {
+        $cacheItemPool->setDefaultTtl($lifetime);
+    }
+
+    return $cacheItemPool;
+}
+```
+
+#### 6. 简单缓存 Bean
+
+```php
+#[Bean]
+public function simpleCache(CacheItemPoolInterface $cacheItemPool): CacheInterface
+{
+    return new SimpleCache($cacheItemPool);
+}
+```
+
+## 环境变量配置
+
+缓存模块支持通过环境变量进行配置：
+
+### 缓存通用配置
+
+```bash
+# 启用的缓存驱动（逗号分隔：memory,file,redis），等价于开启对应的 CACHE_*_ENABLED
+export CACHE_IMPLEMENTATION="redis"
+
+# 缓存命名空间
+export CACHE_NAMESPACE="myapp"
+
+# 默认缓存生命周期（秒）
+export CACHE_LIFETIME="3600"
+```
+
+### 内存缓存配置
+
+```bash
+# 是否启用内存缓存
+export CACHE_MEMORY_ENABLED="true"
+
+# 内存缓存生命周期（秒）
+export CACHE_MEMORY_LIFETIME="60"
+
+# 内存缓存最大项数
+export CACHE_MEMORY_MAX_ITEMS="1000"
+
+# 是否序列化内存缓存
+export CACHE_MEMORY_SERIALIZE="false"
+```
+
+### 文件缓存配置
+
+```bash
+# 是否启用文件缓存
+export CACHE_FILE_ENABLED="true"
+
+# 文件缓存目录
+export CACHE_FILE_DIR="/var/cache/kuiper"
+
+# 文件缓存 TTL（秒）
+export CACHE_FILE_TTL="3600"
+```
+
+### Redis 配置
+
+```bash
+# 是否启用 Redis 缓存（L3）
+export CACHE_REDIS_ENABLED="true"
+
+# Redis 主机
+export REDIS_HOST="localhost"
+
+# Redis 端口
+export REDIS_PORT="6379"
+
+# Redis 密码
+export REDIS_PASSWORD="your_password"
+
+# Redis 数据库编号
+export REDIS_DATABASE="0"
+```
+
+## 缓存命名空间
+
+缓存命名空间用于隔离不同应用或模块的缓存，避免键冲突。
+
+### 设置命名空间
+
+```php
+<?php
+
+return [
+    'application' => [
+        'cache' => [
+            'namespace' => 'myapp:v1',
+        ],
+    ],
+];
+```
+
+### 命名空间的作用
+
+1. **键隔离**：不同命名空间的缓存键互不影响
+2. **版本管理**：通过命名空间管理缓存版本
+3. **多应用支持**：同一 Redis 实例支持多个应用
+
+### Redis 键命名规则
+
+Redis 驱动使用以下键命名规则：
+
+```
+{namespace}:{cache_key_hash}
+```
+
+例如：
+- `myapp:user:123` → `myapp:a1b2c3d4`
+- `myapp:config:db` → `myapp:e5f6g7h8`
+
+## TTL 配置
+
+TTL（Time To Live）定义了缓存项的有效期。
+
+### 全局默认 TTL
+
+```php
+<?php
+
+return [
+    'application' => [
+        'cache' => [
+            'lifetime' => 3600,  // 全局默认 1 小时
+        ],
+    ],
+];
+```
+
+### 驱动级 TTL
+
+```php
+<?php
+
+return [
+    'application' => [
+        'cache' => [
+            'memory' => [
+                'lifetime' => 60,     // 内存缓存 1 分钟
+            ],
+            'file' => [
+                'ttl' => 3600,        // 文件缓存 1 小时
+            ],
+        ],
+    ],
+];
+```
+
+### 单个缓存项 TTL
+
+```php
+<?php
+
+use Psr\Cache\CacheItemPoolInterface;
+
+class UserService
+{
+    public function __construct(
+        private readonly CacheItemPoolInterface $cache
+    ) {
+    }
+
+    public function getUser(int $id): array
+    {
+        $item = $this->cache->getItem("user:{$id}");
+
+        if (!$item->isHit()) {
+            $user = $this->fetchFromDatabase($id);
+            $item->set($user);
+            $item->expiresAfter(300); // 该缓存项 5 分钟后过期
+            $this->cache->save($item);
+        }
+
+        return $item->get();
+    }
+}
+```
+
+## 缓存前缀
+
+缓存前缀用于进一步隔离缓存键，通常在 Redis 驱动中使用。
+
+### 配置缓存前缀
+
+```php
+<?php
+
+$redisDriver = new RedisDriver([
+    'redis' => $redis,
+    'prefix' => 'myapp:',  // 所有键都会添加此前缀
+]);
+```
+
+### 前缀与命名空间的区别
+
+| 特性 | 命名空间 | 前缀 |
+|------|----------|------|
+| 作用范围 | 全局 | Redis 驱动 |
+| 格式 | 作为配置传递 | 直接添加到键名 |
+| 用途 | 逻辑隔离 | 物理隔离 |
+
+## 完整配置示例
+
+### 开发环境配置
+
+```php
+<?php
+
+// src/config.php
+
+return [
+    'application' => [
+        'cache' => [
+            'namespace' => 'myapp:dev',
+            'lifetime' => 300,  // 开发环境短缓存时间
+            'memory' => [
+                'enabled' => true,
+                'lifetime' => 60,
+                'max_items' => 500,
+                'serialize' => false,
+            ],
+        ],
+    ],
+];
+```
+
+### 生产环境配置
+
+```php
+<?php
+
+// src/config.php
+
+return [
+    'application' => [
+        'cache' => [
+            'namespace' => 'myapp:prod',
+            'lifetime' => 3600,
+            'memory' => [
+                'enabled' => true,
+                'lifetime' => 60,
+                'max_items' => 10000,
+                'serialize' => true,
+            ],
+            'file' => [
+                'enabled' => true,
+                'dir' => '/var/cache/kuiper',
+                'ttl' => 7200,
+            ],
+        ],
+        'redis' => [
+            'host' => 'redis.internal',
+            'port' => 6379,
+            'password' => getenv('REDIS_PASSWORD'),
+            'database' => 0,
+        ],
+    ],
+];
+```
+
+### 使用 .env 文件配置
+
+```bash
+# .env
+
+CACHE_NAMESPACE=myapp
+CACHE_LIFETIME=3600
+
+CACHE_MEMORY_ENABLED=true
+CACHE_MEMORY_LIFETIME=60
+CACHE_MEMORY_MAX_ITEMS=1000
+
+CACHE_FILE_ENABLED=true
+CACHE_FILE_DIR=/var/cache/kuiper
+
+REDIS_HOST=redis.internal
+REDIS_PORT=6379
+REDIS_PASSWORD=secret
+REDIS_DATABASE=0
+```
+
+## 自定义缓存配置
+
+### 创建自定义缓存池
+
+```php
+<?php
+
+use kuiper\cache\stash\CacheItemPool;
+use kuiper\cache\stash\driver\RedisDriver;
+use Psr\Cache\CacheItemPoolInterface;
+
+#[Configuration]
+class CustomCacheConfiguration
+{
+    #[Bean('userCache')]
+    public function userCache(\Redis $redis): CacheItemPoolInterface
+    {
+        $driver = new RedisDriver([
+            'redis' => $redis,
+            'prefix' => 'users:',
+        ]);
+
+        $pool = new CacheItemPool($driver);
+        $pool->setDefaultTtl(600); // 用户缓存 10 分钟
+
+        return $pool;
+    }
+
+    #[Bean('configCache')]
+    public function configCache(\Redis $redis): CacheItemPoolInterface
+    {
+        $driver = new RedisDriver([
+            'redis' => $redis,
+            'prefix' => 'config:',
+        ]);
+
+        $pool = new CacheItemPool($driver);
+        $pool->setDefaultTtl(86400); // 配置缓存 24 小时
+
+        return $pool;
+    }
+}
+```
+
+### 使用自定义缓存池
+
+```php
+<?php
+use kuiper\di\attribute\Service;
+
+
+#[Service]
+class UserRepository
+{
+    public function __construct(
+        #[Inject('userCache')]
+        private readonly CacheItemPoolInterface $cache
+    ) {
+    }
+
+    public function find(int $id): ?User
+    {
+        $item = $this->cache->getItem("user:{$id}");
+
+        if (!$item->isHit()) {
+            $user = $this->fetchFromDatabase($id);
+            $item->set($user);
+            $this->cache->save($item);
+        }
+
+        return $item->get();
+    }
+}
+```
+
+## 配置验证
+
+### 验证缓存配置
+
+```php
+<?php
+
+use kuiper\di\ContainerBuilder;
+use kuiper\helper\Config;
+
+$builder = new ContainerBuilder(
+    require __DIR__.'/vendor/autoload.php',
+    Config::create([])
+);
+$container = $builder->build();
+
+// 验证 PSR-6 缓存池
+$cachePool = $container->get(\Psr\Cache\CacheItemPoolInterface::class);
+var_dump($cachePool instanceof \kuiper\cache\stash\CacheItemPool); // true
+
+// 验证 PSR-16 简单缓存
+$cache = $container->get(\Psr\SimpleCache\CacheInterface::class);
+var_dump($cache instanceof \kuiper\cache\SimpleCache); // true
+
+// 测试缓存操作
+$cache->set('test', 'value', 60);
+var_dump($cache->get('test')); // 'value'
+$cache->delete('test');
+```
+
+## 最佳实践
+
+### 1. 根据环境选择缓存策略
+
+```php
+<?php
+
+$cacheConfig = [
+    'namespace' => 'myapp',
+    'lifetime' => $isProduction ? 3600 : 300,
+    'memory' => [
+        'enabled' => true,
+        'max_items' => $isProduction ? 10000 : 500,
+    ],
+];
+```
+
+### 2. 合理设置缓存层级
+
+- **L1（内存）**：热点数据，短 TTL
+- **L2（文件）**：中等频率数据，中等 TTL
+- **L3（Redis）**：冷数据，长 TTL
+
+### 3. 使用命名空间隔离
+
+```php
+<?php
+
+$cacheConfig = [
+    'namespace' => sprintf('myapp:%s:%s', $env, $version),
+];
+```
+
+### 4. 监控缓存命中率
+
+```php
+<?php
+
+class CacheMonitor
+{
+    private int $hits = 0;
+    private int $misses = 0;
+
+    public function recordHit(): void
+    {
+        ++$this->hits;
+    }
+
+    public function recordMiss(): void
+    {
+        ++$this->misses;
+    }
+
+    public function getHitRate(): float
+    {
+        $total = $this->hits + $this->misses;
+
+        return $total > 0 ? $this->hits / $total : 0;
+    }
+}
+```
+
+## 故障排查
+
+### 配置未生效
+
+1. 检查配置文件是否正确加载
+2. 验证环境变量是否设置
+3. 清除应用缓存
+
+### Redis 连接失败
+
+1. 验证 Redis 服务状态
+2. 检查连接配置
+3. 测试网络连通性
+
+### 内存缓存溢出
+
+1. 增加 `max_items` 配置
+2. 减少缓存项大小
+3. 启用序列化
+
+## 下一步
+
+- 了解 [PSR 实现](./psr-implementation.md) 学习标准接口使用
+- 探索 [缓存驱动](./cache-drivers.md) 选择合适的缓存方案
+- 掌握 [多级缓存](./multi-level-cache.md) 优化缓存性能
