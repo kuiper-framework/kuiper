@@ -15,6 +15,7 @@ namespace kuiper\serializer\normalizer;
 
 use kuiper\helper\EnumHelper;
 use kuiper\reflection\ReflectionTypeInterface;
+use kuiper\serializer\exception\UnexpectedValueException;
 use kuiper\serializer\NormalizerInterface;
 
 class PhpEnumNormalizer implements NormalizerInterface
@@ -38,10 +39,21 @@ class PhpEnumNormalizer implements NormalizerInterface
     {
         /** @var class-string<\UnitEnum> $class */
         $class = (string) $className;
+        // 反序列化边界上的非法输入（未知枚举名、非 string/int 类型）不能
+        // 静默返回 null：非可空属性会被置 null 让 TypeError 远离根因，
+        // 可空属性被静默改写
         if (is_string($data)) {
-            return EnumHelper::tryFromName($class, $data) ?? EnumHelper::tryFrom($class, $data);
+            $enum = EnumHelper::tryFromName($class, $data) ?? EnumHelper::tryFrom($class, $data);
+        } elseif (is_int($data)) {
+            $enum = EnumHelper::tryFrom($class, $data);
+        } else {
+            throw new UnexpectedValueException(sprintf('Cannot denormalize %s to enum %s', get_debug_type($data), $class));
         }
 
-        return is_int($data) ? EnumHelper::tryFrom($class, $data) : null;
+        if (null === $enum) {
+            throw new UnexpectedValueException(sprintf('Unknown enum case "%s" for %s', $data, $class));
+        }
+
+        return $enum;
     }
 }
