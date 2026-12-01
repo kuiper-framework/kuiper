@@ -14,8 +14,6 @@ declare(strict_types=1);
 namespace kuiper\swoole\pool;
 
 use kuiper\swoole\exception\ConnectionException;
-use kuiper\swoole\pool\PoolConfig;
-use kuiper\swoole\pool\SingleConnectionPool;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerAwareInterface;
 
@@ -242,7 +240,10 @@ class SingleConnectionPoolTest extends TestCase
         $pool = new SingleConnectionPool('test', $factory, $config);
 
         $this->expectException(ConnectionException::class);
-        $this->expectExceptionMessage('Failed to create connection');
+        // 原断言固化了"工厂返回 null 的已知异常被二次包装成
+        // factoryFailed('Failed to create connection')"的缺陷，
+        // 现在保留原始异常消息以反映真实失败原因
+        $this->expectExceptionMessage('Connection factory returned null');
 
         $pool->take();
     }
@@ -256,8 +257,10 @@ class SingleConnectionPoolTest extends TestCase
         $config = new PoolConfig();
         $pool = new SingleConnectionPool('test', $factory, $config);
 
+        // 工厂抛出的非 ConnectionException 异常仍包装为 factoryFailed，
+        // 并使用真实分配的连接 id
         $this->expectException(ConnectionException::class);
-        $this->expectExceptionMessage('Failed to create connection');
+        $this->expectExceptionMessage('Failed to create connection for pool "test" (id: 1)');
 
         $pool->take();
     }
