@@ -475,14 +475,11 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
      */
     private function isDevelopmentEnvironment(): bool
     {
-        // 检查常见的开发环境标识
-        $env = $_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? 'production';
-        $debug = $_ENV['APP_DEBUG'] ?? $_SERVER['APP_DEBUG'] ?? 'false';
-
-        $envName = is_string($env) ? strtolower($env) : '';
+        // 检查常见的开发环境标识（统一走 env() 入口，便于测试覆盖）
+        $envName = strtolower((string) env('APP_ENV', 'production'));
 
         return in_array($envName, ['dev', 'development', 'local'], true)
-            || (is_scalar($debug) && 'true' === strtolower((string) $debug));
+            || env_bool('APP_DEBUG', false);
     }
 
     #[Bean]
