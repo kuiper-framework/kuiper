@@ -25,9 +25,8 @@ class ConnectionProxyGenerator
     private const GENERATOR_VERSION = '4';
 
     /**
-     * @var array<mixed>
+     * @var array<class-string, string>
      */
-    /** @var array<class-string, string> */
     private array $generatedClassCache = [];
     private readonly string $cacheDir;
 
@@ -192,12 +191,6 @@ class ConnectionProxyGenerator
 
     /**
      * Create class generator for proxy class.
-     *
-     * @param class-string $className
-     * @param class-string $proxyClassName
-     */
-    /**
-     * Create class generator for proxy class.
      * Returns the generated class code as string.
      *
      * @param class-string $className
@@ -221,37 +214,10 @@ class ConnectionProxyGenerator
         $code .= 'use '.PoolHelper::class.";\n";
         $code .= 'use '.PoolInterface::class.";\n\n";
 
-        // Class declaration
-        if ($reflection->isInterface()) {
-            $code .= "class {$shortClassName} implements \\{$className}\n";
-        } else {
-            $code .= ($isReadonly ? 'readonly ' : '')."class {$shortClassName} extends \\{$className}\n";
-        }
-
-        $code .= "{\n";
-
-        // Pool property
-        if ($isReadonly) {
-            // readonly 类要求属性必须有类型声明且不能有默认值
-            $code .= '    private \\'.PoolInterface::class." \$pool;\n\n";
-        } else {
-            $code .= "    /**\n";
-            $code .= '     * @var \\'.PoolInterface::class."\n";
-            $code .= "     */\n";
-            $code .= "    private \$pool = null;\n\n";
-        }
-
-        // Constructor
-        $code .= '    public function __construct(\\'.PoolInterface::class." \$pool)\n";
-        $code .= "    {\n";
-        $code .= "        \$this->pool = \$pool;\n";
-        $code .= "    }\n\n";
-
-        // Destructor
-        $code .= "    public function __destruct()\n";
-        $code .= "    {\n";
-        $code .= "        \$this->pool->close();\n";
-        $code .= "    }\n\n";
+        $code .= $this->buildClassDeclaration($reflection, $className, $shortClassName, $isReadonly);
+        $code .= $this->buildPoolProperty($isReadonly);
+        $code .= $this->buildPoolConstructor();
+        $code .= $this->buildPoolDestructor();
 
         // Proxy methods for all public methods
         foreach ($reflection->getMethods(\ReflectionMethod::IS_PUBLIC) as $method) {
@@ -264,17 +230,63 @@ class ConnectionProxyGenerator
 
         // __call magic method for interface proxy
         if ($reflection->isInterface()) {
-            $code .= "    public function __call(string \$method, array \$args)\n";
-            $code .= "    {\n";
-            $code .= "        return PoolHelper::call(\$this->pool, function (\$conn) use (\$method, \$args) {\n";
-            $code .= "            return \$conn->\$method(...\$args);\n";
-            $code .= "        });\n";
-            $code .= "    }\n";
+            $code .= $this->buildMagicCall();
         }
 
         $code .= "}\n";
 
         return $code;
+    }
+
+    /**
+     * @param \ReflectionClass<object> $reflection
+     */
+    private function buildClassDeclaration(\ReflectionClass $reflection, string $className, string $shortClassName, bool $isReadonly): string
+    {
+        if ($reflection->isInterface()) {
+            return "class {$shortClassName} implements \\{$className}\n{\n";
+        }
+
+        return ($isReadonly ? 'readonly ' : '')."class {$shortClassName} extends \\{$className}\n{\n";
+    }
+
+    private function buildPoolProperty(bool $isReadonly): string
+    {
+        if ($isReadonly) {
+            // readonly 类要求属性必须有类型声明且不能有默认值
+            return '    private \\'.PoolInterface::class." \$pool;\n\n";
+        }
+
+        return "    /**\n"
+            .'     * @var \\'.PoolInterface::class."\n"
+            ."     */\n"
+            ."    private \$pool = null;\n\n";
+    }
+
+    private function buildPoolConstructor(): string
+    {
+        return '    public function __construct(\\'.PoolInterface::class." \$pool)\n"
+            ."    {\n"
+            ."        \$this->pool = \$pool;\n"
+            ."    }\n\n";
+    }
+
+    private function buildPoolDestructor(): string
+    {
+        return "    public function __destruct()\n"
+            ."    {\n"
+            ."        \$this->pool->close();\n"
+            ."    }\n\n";
+    }
+
+    private function buildMagicCall(): string
+    {
+        return "    public function __call(string \$method, array \$args)\n"
+            ."    {\n"
+            ."        return PoolHelper::call(\$this->pool, function (\$conn) use (\$method, \$args) {\n"
+            ."            return \$conn->\$method(...\$args);\n"
+            ."        });\n"
+            ."    }\n";
     }
 
     /**
@@ -310,83 +322,87 @@ class ConnectionProxyGenerator
      */
     private function createProxyMethod(\ReflectionMethod $method): string
     {
-        $methodName = $method->getName();
-        $returnType = $method->getReturnType();
-
-        // Build parameter list
-        $paramSignatures = [];
-        $paramNames = [];
-        $closureUses = [];
-        foreach ($method->getParameters() as $param) {
-            $name = '$'.$param->getName();
-            $paramNames[] = $name;
-            $closureUses[] = ($param->isPassedByReference() ? '&' : '').$name;
-
-            // 引用参数的正确写法是 "Type &$name" / "Type &...$name"，
-            // "&" 放在类型前会生成非法语法（phpredis 的 scan 系列即带引用参数）
-            $prefix = '';
-            if ($param->isPassedByReference()) {
-                $prefix .= '&';
-            }
-            if ($param->isVariadic()) {
-                $prefix .= '...';
-            }
-
-            $signature = $name;
-            $paramType = $param->getType();
-            if ($param->hasType() && null !== $paramType) {
-                $signature = $this->normalizeType($paramType).' '.$prefix.$name;
-            } elseif ('' !== $prefix) {
-                $signature = $prefix.$name;
-            }
-
-            if ($param->isDefaultValueAvailable()) {
-                $signature .= ' = '.var_export($param->getDefaultValue(), true);
-            }
-
-            $paramSignatures[] = $signature;
-        }
+        $paramSignatures = array_map($this->buildParameterSignature(...), $method->getParameters());
 
         // Build return type
+        $returnType = $method->getReturnType();
         $returnTypeStr = '';
         if (null !== $returnType) {
             $returnTypeStr = ': '.$this->normalizeType($returnType);
         }
 
-        // Generate method body
-        $callArgs = [];
-        foreach ($method->getParameters() as $param) {
-            $callArgs[] = ($param->isVariadic() ? '...' : '').'$'.$param->getName();
+        $methodName = $method->getName();
+        $methodCode = "    public function {$methodName}(".implode(', ', $paramSignatures)."){$returnTypeStr}\n";
+        $methodCode .= "    {\n";
+        $methodCode .= '        '.$this->buildMethodBody($method)."\n";
+        $methodCode .= "    }\n";
+
+        return $methodCode;
+    }
+
+    /**
+     * 拼装单个参数的签名（含类型、引用/可变参数前缀与默认值）.
+     *
+     * 引用参数的正确写法是 "Type &$name" / "Type &...$name"，
+     * "&" 放在类型前会生成非法语法（phpredis 的 scan 系列即带引用参数）。
+     */
+    private function buildParameterSignature(\ReflectionParameter $param): string
+    {
+        $name = '$'.$param->getName();
+
+        $prefix = '';
+        if ($param->isPassedByReference()) {
+            $prefix .= '&';
         }
-        $args = implode(', ', $callArgs);
+        if ($param->isVariadic()) {
+            $prefix .= '...';
+        }
+
+        $paramType = $param->getType();
+        if ($param->hasType() && null !== $paramType) {
+            $signature = $this->normalizeType($paramType).' '.$prefix.$name;
+        } elseif ('' !== $prefix) {
+            $signature = $prefix.$name;
+        } else {
+            $signature = $name;
+        }
+
+        if ($param->isDefaultValueAvailable()) {
+            $signature .= ' = '.var_export($param->getDefaultValue(), true);
+        }
+
+        return $signature;
+    }
+
+    /**
+     * 拼装代理方法体：经 PoolHelper::call 借出连接后转发调用.
+     */
+    private function buildMethodBody(\ReflectionMethod $method): string
+    {
+        $methodName = $method->getName();
+
+        $callArgs = [];
+        $useVars = [];
         // 闭包参数名不能与被代理方法的参数同名，否则 PHP 编译期直接失败
         $closureParam = '$__kuiperConnection';
-        $useVars = [];
-        foreach ($closureUses as $use) {
+        foreach ($method->getParameters() as $param) {
+            $callArgs[] = ($param->isVariadic() ? '...' : '').'$'.$param->getName();
+
+            $use = ($param->isPassedByReference() ? '&' : '').'$'.$param->getName();
             if ($use !== $closureParam) {
                 $useVars[] = $use;
             }
         }
+        $args = implode(', ', $callArgs);
         $useClause = empty($useVars) ? '' : ' use ('.implode(', ', $useVars).')';
 
         // never 与 void 一样不产生返回值；否则生成 ": never" + "return ..." 会编译期致命
-        if ('void' === $returnType?->__toString() || 'never' === $returnType?->__toString()) {
-            $body = 'PoolHelper::call($this->pool, function ('.$closureParam.')'.$useClause.' {'."\n"
-                .'    '.$closureParam."->$methodName($args);\n"
-                .'});';
-        } else {
-            $body = 'return PoolHelper::call($this->pool, function ('.$closureParam.')'.$useClause.' {'."\n"
-                .'    return '.$closureParam."->$methodName($args);\n"
-                .'});';
-        }
+        $returnTypeName = $method->getReturnType()?->__toString();
+        $returnsValue = 'void' !== $returnTypeName && 'never' !== $returnTypeName;
 
-        // Build complete method
-        $methodCode = "    public function {$methodName}(".implode(', ', $paramSignatures)."){$returnTypeStr}\n";
-        $methodCode .= "    {\n";
-        $methodCode .= "        {$body}\n";
-        $methodCode .= "    }\n";
-
-        return $methodCode;
+        return ($returnsValue ? 'return ' : '').'PoolHelper::call($this->pool, function ('.$closureParam.')'.$useClause.' {'."\n"
+            .($returnsValue ? '    return ' : '    ').$closureParam."->$methodName($args);\n"
+            .'});';
     }
 
     /**
