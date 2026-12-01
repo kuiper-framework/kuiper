@@ -14,10 +14,15 @@ declare(strict_types=1);
 namespace kuiper\cache\stash\driver;
 
 use kuiper\cache\ArrayCache;
+use kuiper\cache\stash\KeyValidator;
+use Psr\Log\LoggerAwareInterface;
+use Psr\Log\LoggerAwareTrait;
 use Redis;
 
-class RedisDriver extends AbstractDriver
+class RedisDriver extends AbstractDriver implements LoggerAwareInterface
 {
+    use LoggerAwareTrait;
+
     public const GROUP_KEY_PREFIX = 'group.';
 
     private \Redis $redis;
@@ -26,9 +31,11 @@ class RedisDriver extends AbstractDriver
     private ArrayCache $keyCache;
 
     /**
-     * @var bool|string[] 允许反序列化的类，默认 true 与 symfony/cache 策略一致
+     * @var bool|string[] 允许反序列化的类。
+     *                    Redis 是信任边界（可能承载其它业务的写入方），默认 false 防止
+     *                    任意类实例化（PHP 对象注入 / POP 链）；需要存对象时显式配置白名单
      */
-    private bool|array $allowedClasses = true;
+    private bool|array $allowedClasses = false;
 
     protected function setOptions(array $options = []): void
     {
@@ -36,37 +43,63 @@ class RedisDriver extends AbstractDriver
             throw new \InvalidArgumentException('redis is required');
         }
         $redis = $options['redis'];
+        // 目前仅支持 ext-redis 的 \Redis 连接；predis 客户端需要适配
+        // ClientInterface 才能接入（见 suggest 配置），集群连接请自行装配
         if (!$redis instanceof \Redis) {
-            throw new \InvalidArgumentException('redis option must be an instance of '.\Redis::class);
+            throw new \InvalidArgumentException(sprintf('redis option must be an instance of %s, got %s (predis and cluster connections are not supported)', \Redis::class, get_debug_type($redis)));
         }
         $this->redis = $redis;
         $prefix = $options['prefix'] ?? '';
         $this->prefix = is_string($prefix) ? $prefix : '';
-        $allowedClasses = $options['allowed_classes'] ?? true;
+        $allowedClasses = $options['allowed_classes'] ?? false;
         if (is_array($allowedClasses)) {
-            /** @var array<int, string> $classNames */
-            $classNames = array_values(array_filter($allowedClasses, 'is_string'));
-            $this->allowedClasses = $classNames;
+            // list 写法取值（类名列表）；map 写法 ['Foo' => true] 取键名
+            // （原实现 array_filter('is_string') 会把 map 写法解析成空数组）
+            $this->allowedClasses = array_is_list($allowedClasses)
+                ? array_values(array_filter($allowedClasses, 'is_string'))
+                : array_keys($allowedClasses);
         } else {
             $this->allowedClasses = true === $allowedClasses;
         }
-        $this->keyCache = new ArrayCache(100);
+        // 分组索引版本号的本地缓存：100 秒是 TTL（第一个位置参数是 ttl 而非
+        // capacity），容量保持默认 256
+        $this->keyCache = new ArrayCache(ttl: 100);
     }
 
     public function getData(string $key): array
     {
         $this->assertValidKey($key);
-        $data = $this->redis->get($this->makeKeyString($key));
+        try {
+            $data = $this->redis->get($this->makeKeyString($key));
+        } catch (\Throwable $e) {
+            // 读失败与写失败策略一致：按 miss 处理并记录日志，
+            // 而不是把 RedisException 直接抛给业务调用方
+            if ($this->logger) {
+                $this->logger->warning('Redis cache read failed', [
+                    'key' => $key,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
+            return [];
+        }
         if (!is_string($data)) {
             return [];
         }
 
         try {
-            $unserialized = unserialize($data, ['allowed_classes' => $this->allowedClasses]);
+            // 反序列化失败（损坏数据或 __wakeup 抛异常）按 miss 处理并记录日志
+            $unserialized = @unserialize($data, ['allowed_classes' => $this->allowedClasses]);
 
             return is_array($unserialized) ? $unserialized : [];
-        } catch (\Exception $e) {
-            // 反序列化失败，返回空数组
+        } catch (\Throwable $e) {
+            if ($this->logger) {
+                $this->logger->warning('Redis cache unserialize failed', [
+                    'key' => $key,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
             return [];
         }
     }
@@ -94,6 +127,16 @@ class RedisDriver extends AbstractDriver
             // 序列化或 Redis 操作失败
             return false;
         }
+    }
+
+    /**
+     * 精确删除单个键（不做分组级联失效，级联失效属于 clear() 的键树语义）.
+     */
+    public function delete(string $key): bool
+    {
+        $this->assertValidKey($key);
+
+        return (bool) $this->redis->del($this->makeKeyString($key));
     }
 
     public function clear(?string $key = null): bool
@@ -192,7 +235,7 @@ class RedisDriver extends AbstractDriver
     {
         $keyString = 'cache:::';
         $pathKey = ':pathdb::';
-        $nodeList = self::normalizeKeys($key);
+        $nodeList = self::hashKeySegments($key);
         if (!$path && !$this->isGroupKey($key)) {
             // 普通键：全部分段都参与键名计算，避免 'a/b' 与 'a'（同首段键）映射到同一个 Redis 键。
             // 分段是定长的 md5 十六进制串（段首可能带 '@' 标记），用 '_' 拼接不会产生歧义；
@@ -227,22 +270,38 @@ class RedisDriver extends AbstractDriver
     }
 
     /**
-     * @param string|callable(string): string $hash
+     * 内部使用的键分段哈希（md5，保留 '@' 前缀标记）.
      *
      * @return array<int, string>
      */
+    private static function hashKeySegments(string $key): array
+    {
+        $segments = [];
+        foreach (KeyValidator::segments($key) as $keyPiece) {
+            $segments[] = (str_starts_with($keyPiece, '@') ? '@' : '').md5($keyPiece);
+        }
+
+        return $segments;
+    }
+
+    /**
+     * 按 "/" 拆分键并对每段做哈希，生成 Redis 键名使用的分段列表.
+     *
+     * @param string|callable(string): string $hash
+     *
+     * @return array<int, string>
+     *
+     * @deprecated 仅为兼容保留；内部已改用 {@see hashKeySegments()}（复用
+     *             {@see KeyValidator::segments()}），可见性将在下一个大版本
+     *             收紧为 private
+     */
     public static function normalizeKeys(string $key, string|callable $hash = 'md5')
     {
-        $keys = explode('/', $key);
         $pKey = [];
         $hashFn = static fn (string $value): string => is_callable($hash) ? (string) $hash($value) : hash($hash, $value);
-        foreach ($keys as $keyPiece) {
-            if ('' === $keyPiece) {
-                continue;
-            }
+        foreach (KeyValidator::segments($key) as $keyPiece) {
             $prefix = str_starts_with($keyPiece, '@') ? '@' : '';
-            $pKeyPiece = $prefix.$hashFn($keyPiece);
-            $pKey[] = $pKeyPiece;
+            $pKey[] = $prefix.$hashFn($keyPiece);
         }
 
         return $pKey;

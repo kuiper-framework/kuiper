@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\cache;
 
-use kuiper\cache\stash\InvalidArgumentException;
 use kuiper\cache\stash\KeyValidator;
 use Psr\SimpleCache\CacheInterface;
 use Swoole\Table;
@@ -41,7 +40,8 @@ class SwooleTableCache implements CacheInterface
     /**
      * @param int           $ttl
      * @param int           $capacity       number of entries to save
-     * @param int           $size           size for the data
+     * @param int           $size           data column size in bytes, must fit the *serialized* value
+     *                                      （Swoole Table 对超长字符串会静默截断，size 需按序列化后长度评估）
      * @param bool|string[] $allowedClasses classes allowed during unserialize, default true (symfony/cache strategy)
      */
     public function __construct(
@@ -70,6 +70,9 @@ class SwooleTableCache implements CacheInterface
 
     /**
      * @return Table
+     *
+     * @deprecated 全仓库无调用方，且 clear() 会重建 Table 使此前返回的
+     *             引用失效；如需访问底层 Table 请说明用途后自行持有
      */
     public function getTable(): Table
     {
@@ -78,6 +81,8 @@ class SwooleTableCache implements CacheInterface
 
     /**
      * @return int
+     *
+     * @deprecated 全仓库无调用方，将在下一个大版本移除
      */
     public function getTtl(): int
     {
@@ -95,7 +100,17 @@ class SwooleTableCache implements CacheInterface
         $result = $this->table->get($key);
         $data = $result[self::KEY_DATA] ?? null;
         if ($result && is_string($data) && time() < $result[self::KEY_EXPIRES]) {
-            return $this->unserialize($data);
+            $value = $this->unserialize($data);
+            // unserialize 对损坏数据返回 false 并抛 warning（不抛异常）：
+            // 数据列超长被 Swoole 截断就是这种情形，此时应视为 miss 返回默认值，
+            // 而不是把 false 当作命中值返回给调用方
+            if (false === $value && 'b:0;' !== $data) {
+                $this->table->del($key);
+
+                return $default;
+            }
+
+            return $value;
         }
 
         return $default;
@@ -108,8 +123,15 @@ class SwooleTableCache implements CacheInterface
     {
         KeyValidator::assertValid($key);
 
+        $serialized = $this->serialize($value);
+        // Swoole Table 对超长字符串会静默截断，导致后续 unserialize 失败、数据损坏，
+        // 必须在写入前拒绝并如实报告失败
+        if (\strlen($serialized) > $this->dataSize) {
+            return false;
+        }
+
         $this->table->set($key, [
-            self::KEY_DATA => $this->serialize($value),
+            self::KEY_DATA => $serialized,
             self::KEY_EXPIRES => time() + $this->ttlSeconds($ttl),
         ]);
 
@@ -163,8 +185,7 @@ class SwooleTableCache implements CacheInterface
      */
     public function getMultiple(iterable $keys, mixed $default = null): iterable
     {
-        // 先整体校验所有键：任何一个非法就整体失败，不做部分查询
-        $keys = $this->normalizeKeys($keys);
+        $keys = KeyValidator::normalizeKeys($keys);
 
         $result = [];
         foreach ($keys as $key) {
@@ -184,11 +205,7 @@ class SwooleTableCache implements CacheInterface
         // 先整体校验所有键：任何一个非法就整体失败，不写入任何一条
         $normalized = [];
         foreach ($values as $key => $value) {
-            if (!is_string($key)) {
-                continue;
-            }
-            KeyValidator::assertValid($key);
-            $normalized[$key] = $value;
+            $normalized[KeyValidator::normalize($key)] = $value;
         }
 
         foreach ($normalized as $key => $value) {
@@ -203,11 +220,10 @@ class SwooleTableCache implements CacheInterface
      */
     public function deleteMultiple(iterable $keys): bool
     {
-        // 先整体校验所有键：任何一个非法就整体失败，不做部分删除
-        $keys = $this->normalizeKeys($keys);
+        $keys = KeyValidator::normalizeKeys($keys);
 
         foreach ($keys as $key) {
-            $this->table->del($key);
+            $this->delete($key);
         }
 
         return true;
@@ -223,27 +239,6 @@ class SwooleTableCache implements CacheInterface
         $expire = $this->table->get($key, self::KEY_EXPIRES);
 
         return isset($expire) && time() < $expire;
-    }
-
-    /**
-     * 校验一组缓存键，全部合法时返回字符串键列表.
-     *
-     * @param iterable<mixed> $keys
-     *
-     * @return array<int, string>
-     */
-    private function normalizeKeys(iterable $keys): array
-    {
-        $normalized = [];
-        foreach ($keys as $key) {
-            if (!is_string($key)) {
-                throw new InvalidArgumentException(sprintf('Cache key must be string or int, got %s', get_debug_type($key)));
-            }
-            KeyValidator::assertValid($key);
-            $normalized[] = $key;
-        }
-
-        return $normalized;
     }
 
     private function ttlSeconds(\DateInterval|int|null $ttl): int

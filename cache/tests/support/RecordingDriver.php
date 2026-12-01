@@ -34,6 +34,11 @@ final class RecordingDriver implements DriverInterface
      */
     public array $cleared = [];
 
+    /**
+     * @var array<int, string>
+     */
+    public array $deleted = [];
+
     public bool $purged = false;
 
     public function getData(string $key): array
@@ -49,6 +54,14 @@ final class RecordingDriver implements DriverInterface
     public function storeData(string $key, mixed $data, int $expiration): bool
     {
         $this->stored[$key] = ['data' => $data, 'expiration' => $expiration];
+
+        return true;
+    }
+
+    public function delete(string $key): bool
+    {
+        $this->deleted[] = $key;
+        unset($this->stored[$key]);
 
         return true;
     }

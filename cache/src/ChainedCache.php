@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\cache;
 
-use kuiper\cache\stash\InvalidArgumentException;
 use kuiper\cache\stash\KeyValidator;
 use Psr\SimpleCache\CacheInterface;
 
@@ -23,12 +22,20 @@ use Psr\SimpleCache\CacheInterface;
 class ChainedCache implements CacheInterface
 {
     /**
+     * @var CacheInterface[]
+     */
+    private readonly array $cacheList;
+
+    /**
      * ChainedCache constructor.
      *
-     * @param CacheInterface[] $cacheList
+     * @param iterable<CacheInterface> $cacheList Generator 等一次性 iterable
+     *                                            会在构造时固化，避免每个方法
+     *                                            重复遍历时空迭代或抛错
      */
-    public function __construct(private readonly iterable $cacheList)
+    public function __construct(iterable $cacheList)
     {
+        $this->cacheList = \is_array($cacheList) ? $cacheList : \iterator_to_array($cacheList);
     }
 
     /**
@@ -38,9 +45,13 @@ class ChainedCache implements CacheInterface
     {
         KeyValidator::assertValid($key);
 
+        // 哨兵对象用于区分「命中且值等于 default」与「miss」，
+        // 避免 has()+get() 双查询（TOCTOU 且多一次底层访问）
+        $miss = new \stdClass();
         foreach ($this->cacheList as $cache) {
-            if ($cache->has($key)) {
-                return $cache->get($key, $default);
+            $value = $cache->get($key, $miss);
+            if ($value !== $miss) {
+                return $value;
             }
         }
 
@@ -54,11 +65,12 @@ class ChainedCache implements CacheInterface
     {
         KeyValidator::assertValid($key);
 
+        $ok = true;
         foreach ($this->cacheList as $cache) {
-            $cache->set($key, $value, $ttl);
+            $ok = $cache->set($key, $value, $ttl) && $ok;
         }
 
-        return true;
+        return $ok;
     }
 
     /**
@@ -68,11 +80,12 @@ class ChainedCache implements CacheInterface
     {
         KeyValidator::assertValid($key);
 
+        $ok = true;
         foreach ($this->cacheList as $cache) {
-            $cache->delete($key);
+            $ok = $cache->delete($key) && $ok;
         }
 
-        return true;
+        return $ok;
     }
 
     /**
@@ -80,11 +93,12 @@ class ChainedCache implements CacheInterface
      */
     public function clear(): bool
     {
+        $ok = true;
         foreach ($this->cacheList as $cache) {
-            $cache->clear();
+            $ok = $cache->clear() && $ok;
         }
 
-        return true;
+        return $ok;
     }
 
     /**
@@ -92,12 +106,23 @@ class ChainedCache implements CacheInterface
      */
     public function getMultiple(iterable $keys, mixed $default = null): iterable
     {
-        // 先整体校验所有键：任何一个非法就整体失败，不做部分查询
-        $keys = $this->normalizeKeys($keys);
+        $keys = KeyValidator::normalizeKeys($keys);
 
-        $values = [];
-        foreach ($keys as $key) {
-            $values[$key] = $this->get($key, $default);
+        // 委托各缓存的 getMultiple 批量读取，避免每键全链路 has+get（O(keys×caches)）
+        $miss = new \stdClass();
+        $values = array_fill_keys($keys, $miss);
+        foreach ($this->cacheList as $cache) {
+            foreach ($cache->getMultiple($keys, $miss) as $key => $value) {
+                if (isset($values[$key]) && $values[$key] === $miss && $value !== $miss) {
+                    $values[$key] = $value;
+                }
+            }
+        }
+
+        foreach ($values as $key => $value) {
+            if ($value === $miss) {
+                $values[$key] = $default;
+            }
         }
 
         return $values;
@@ -113,11 +138,7 @@ class ChainedCache implements CacheInterface
         // 先整体校验所有键：任何一个非法就整体失败，不写入任何一条
         $normalized = [];
         foreach ($values as $key => $value) {
-            if (!is_string($key)) {
-                continue;
-            }
-            KeyValidator::assertValid($key);
-            $normalized[$key] = $value;
+            $normalized[KeyValidator::normalize($key)] = $value;
         }
 
         foreach ($normalized as $key => $value) {
@@ -132,8 +153,7 @@ class ChainedCache implements CacheInterface
      */
     public function deleteMultiple(iterable $keys): bool
     {
-        // 先整体校验所有键：任何一个非法就整体失败，不做部分删除
-        $keys = $this->normalizeKeys($keys);
+        $keys = KeyValidator::normalizeKeys($keys);
 
         foreach ($keys as $key) {
             $this->delete($key);
@@ -156,26 +176,5 @@ class ChainedCache implements CacheInterface
         }
 
         return false;
-    }
-
-    /**
-     * 校验一组缓存键，全部合法时返回字符串键列表.
-     *
-     * @param iterable<mixed> $keys
-     *
-     * @return array<int, string>
-     */
-    private function normalizeKeys(iterable $keys): array
-    {
-        $normalized = [];
-        foreach ($keys as $key) {
-            if (!is_string($key)) {
-                throw new InvalidArgumentException(sprintf('Cache key must be string or int, got %s', get_debug_type($key)));
-            }
-            KeyValidator::assertValid($key);
-            $normalized[] = $key;
-        }
-
-        return $normalized;
     }
 }

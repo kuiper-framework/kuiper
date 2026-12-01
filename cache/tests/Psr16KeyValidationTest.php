@@ -131,7 +131,7 @@ class Psr16KeyValidationTest extends TestCase
                 $cache->getMultiple([1.5]);
                 $this->fail(sprintf('%s should reject float key', $cache::class));
             } catch (InvalidArgumentException $e) {
-                $this->assertStringContainsString('string or int', $e->getMessage());
+                $this->assertStringContainsString('Cache key must be a non-empty string', $e->getMessage());
             }
         }
     }
@@ -167,17 +167,16 @@ class Psr16KeyValidationTest extends TestCase
     }
 
     /**
-     * ArrayCache 支持整数键（PHP 数组键语义），整数键同样走合法性校验.
+     * PSR-16 的键必须是 string：此前 ArrayCache/SimpleCache 接受 int、
+     * ChainedCache/SwooleTableCache 拒绝 int，键类型契约分裂。
+     * 原 testArrayCacheAcceptsIntegerKeys 断言固化了「ArrayCache 接受 int
+     * 键」这一与 PSR-16 不符的行为，现统一为拒绝.
      */
-    public function testArrayCacheAcceptsIntegerKeys(): void
+    public function testArrayCacheRejectsIntegerKeys(): void
     {
         $cache = new ArrayCache();
 
-        $this->assertTrue($cache->set(0, 'zero'));
-        $this->assertSame('zero', $cache->get(0));
-        $this->assertSame('zero', $cache->get('0'));
-
-        $this->assertTrue($cache->deleteMultiple([0]));
-        $this->assertFalse($cache->has('0'));
+        $this->expectException(\Psr\SimpleCache\InvalidArgumentException::class);
+        $cache->set(0, 'zero');
     }
 }

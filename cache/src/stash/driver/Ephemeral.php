@@ -34,7 +34,10 @@ class Ephemeral extends AbstractDriver
      */
     private bool|array $allowedClasses = true;
 
-    private int $maxLifetime = 0;
+    /**
+     * 条目最大生存期（秒），0 表示不截断；仅用于 L1 层比池 TTL 更早失效的场景.
+     */
+    private int $maxLifetimeSeconds = 0;
 
     private float $fillRate = 0.6;
 
@@ -47,19 +50,17 @@ class Ephemeral extends AbstractDriver
             $maxItems = $options['maxItems'];
             $this->maxItems = is_numeric($maxItems) ? (int) $maxItems : $this->maxItems;
         }
-        if (isset($options['serialized'])) {
-            $this->serialized = (bool) $options['serialized'];
-        } elseif (isset($options['serialize'])) {
-            // CacheConfiguration 使用 serialize 作为配置键名
+        if (isset($options['serialize'])) {
             $this->serialized = (bool) $options['serialize'];
         }
-        $allowedClasses = $options['allowed_classes'] ?? $options['allowedClasses'] ?? true;
+        $allowedClasses = $options['allowedClasses'] ?? true;
         if (is_array($allowedClasses)) {
-            // unserialize 需要类名列表，兼容 ['Foo' => true] 这种映射写法
-            $this->allowedClasses = array_values(array_filter(
-                array_is_list($allowedClasses) ? $allowedClasses : array_values($allowedClasses),
-                'is_string'
-            ));
+            // list 写法取值（类名列表）；map 写法 ['Foo' => true] 取键名。
+            // 原实现对 map 写法做 array_values + array_filter('is_string')，
+            // 得到的是空数组（值是 bool 不是 string），unserialize 随之禁止一切类
+            $this->allowedClasses = array_is_list($allowedClasses)
+                ? array_values(array_filter($allowedClasses, 'is_string'))
+                : array_keys($allowedClasses);
         } else {
             $this->allowedClasses = true === $allowedClasses;
         }
@@ -69,7 +70,7 @@ class Ephemeral extends AbstractDriver
         }
         if (isset($options['maxLifetime'])) {
             $maxLifetime = $options['maxLifetime'];
-            $this->maxLifetime = is_scalar($maxLifetime) ? (int) $maxLifetime : $this->maxLifetime;
+            $this->maxLifetimeSeconds = is_scalar($maxLifetime) ? (int) $maxLifetime : $this->maxLifetimeSeconds;
         }
         if (isset($options['timeFactory'])) {
             $timeFactory = $options['timeFactory'];
@@ -91,15 +92,23 @@ class Ephemeral extends AbstractDriver
         }
         $data = $this->store[$key];
         if ($this->serialized && isset($data['data']) && is_string($data['data'])) {
-            // unserialize 内部可能因反序列化对象的 __wakeup 抛出异常（phpstan 无法推断），
-            // 通过 callable 间接调用以保留对这类异常的捕获
-            $unserialize = \Closure::fromCallable('unserialize');
+            // unserialize 对损坏数据返回 false 并抛 warning（不抛异常），
+            // 对象 __wakeup 抛出的异常则是 \Throwable：两者都要按 miss 处理
             try {
-                $data['data'] = $unserialize($data['data'], ['allowed_classes' => $this->allowedClasses]);
-            } catch (\Exception $e) {
-                // 反序列化失败，返回空数组
+                $unserialized = @unserialize($data['data'], ['allowed_classes' => $this->allowedClasses]);
+            } catch (\Throwable $e) {
+                unset($this->store[$key]);
+
                 return [];
             }
+            // 'b:0;' 是合法的 serialize(false)，不能误判为损坏
+            if (false === $unserialized && 'b:0;' !== $data['data']) {
+                // 损坏条目清除，避免反复解析失败
+                unset($this->store[$key]);
+
+                return [];
+            }
+            $data['data'] = $unserialized;
         }
         $now = $this->currentTime();
         if (isset($data['expiration']) && $data['expiration'] > $now) {
@@ -118,11 +127,19 @@ class Ephemeral extends AbstractDriver
         if ($this->serialized) {
             $data = serialize($data);
         }
-        if ($this->maxLifetime > 0) {
-            $expiration = min($expiration, $this->currentTime() + $this->maxLifetime);
+        if ($this->maxLifetimeSeconds > 0) {
+            $expiration = min($expiration, $this->currentTime() + $this->maxLifetimeSeconds);
         }
 
         $this->store[$key] = ['data' => $data, 'expiration' => $expiration];
+
+        return true;
+    }
+
+    public function delete(string $key): bool
+    {
+        $this->assertValidKey($key);
+        unset($this->store[$key]);
 
         return true;
     }
@@ -134,7 +151,9 @@ class Ephemeral extends AbstractDriver
         } else {
             $this->assertValidKey($key);
             foreach ($this->store as $k => $v) {
-                if (str_starts_with($k, $key)) {
+                // 键树语义：仅删除 key 本身及其 '/'-分隔的子键，
+                // 不能用裸前缀匹配（否则 clear('a') 会误删 'ab'/'ac'）
+                if ($k === $key || str_starts_with($k, $key.'/')) {
                     unset($this->store[$k]);
                 }
             }
@@ -160,7 +179,9 @@ class Ephemeral extends AbstractDriver
         }
 
         if ($count > $this->maxItems) {
-            $this->store = array_slice($this->store, -1 * (int) ($this->maxItems * $this->fillRate));
+            // preserve_keys 必须为 true：数字字符串键（如 "123"）在 PHP 数组中是 int 键，
+            // array_slice 默认会重排为 0..N，导致原有条目按原键读取时丢失
+            $this->store = array_slice($this->store, -1 * (int) ($this->maxItems * $this->fillRate), null, true);
         }
 
         return true;

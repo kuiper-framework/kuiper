@@ -51,19 +51,19 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
                     'lifetime' => (int) env('CACHE_LIFETIME', '0'),
                     'memory' => [
                         'enabled' => 'true' === env('CACHE_MEMORY_ENABLED'),
-                        'lifetime' => (int) env('CACHE_MEMORY_LIFETIME', '1'),
+                        // L1 内存层条目的最大生存期（秒），0 表示不截断；
+                        // 过期时间仍由池的默认 TTL 控制
+                        'lifetime' => (int) env('CACHE_MEMORY_LIFETIME', '0'),
                         'max_items' => (int) env('CACHE_MEMORY_MAX_ITEMS', '1000'),
                         'serialize' => 'true' === env('CACHE_MEMORY_SERIALIZE'),
                     ],
                     'file' => [
                         'enabled' => 'true' === env('CACHE_FILE_ENABLED', 'false'),
-                        'dir' => env('CACHE_FILE_DIR', sys_get_temp_dir().'/kuiper-cache'),
-                        'ttl' => (int) env('CACHE_FILE_TTL', '3600'),
+                        'dir' => env('CACHE_FILE_DIR', sys_get_temp_dir().'/kuiper-cache-'.(getmyuid() ?: 'anon')),
                     ],
                     'metadata' => [
                         'enabled' => 'true' === env('CACHE_METADATA_ENABLED', 'true'),
-                        'dir' => env('CACHE_METADATA_FILE_DIR', sys_get_temp_dir().'/kuiper-metadata-cache'),
-                        'ttl' => (int) env('CACHE_METADATA_FILE_TTL', '3600'),
+                        'dir' => env('CACHE_METADATA_FILE_DIR', sys_get_temp_dir().'/kuiper-metadata-cache-'.(getmyuid() ?: 'anon')),
                     ],
                     // Redis 缓存驱动（L3）：与 memory/file 一样可以通过环境变量启用；
                     // null 表示不挂载 Redis 驱动（连接信息见 application.redis）
@@ -128,7 +128,10 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
         $connect = static function () use ($redisConfig, $redisTracer): \Redis {
             $connection = RedisFactory::createConnection(RedisFactory::buildDsn($redisConfig), $redisConfig);
             if (!$connection instanceof \Redis) {
-                throw new \RuntimeException('Redis cluster connection is not supported by the redis bean');
+                // redis bean 只支持单个 \Redis 连接：集群（RedisCluster/RedisArray）
+                // 与 predis 连接（未装 ext-redis 时的兜底）都不在此装配，需要时请
+                // 直接使用 RedisFactory::createConnection 自行装配
+                throw new \RuntimeException(sprintf('redis bean requires a single \\Redis connection, got %s; Redis cluster and predis connections are not supported by this bean', get_debug_type($connection)));
             }
             if (null !== $redisTracer) {
                 // 由带埋点的连接类（如 otel 的 TracingRedis）提供 setTracer
@@ -186,17 +189,16 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
         $config = Arrays::mapKeys($config ?? [], static function ($key) {
             return lcfirst(Text::camelCase($key));
         });
-        $defaultLifetime = $config['lifetime'] ?? 1;
-        if (!is_numeric($defaultLifetime)) {
-            $defaultLifetime = 1;
+        // L1 条目最大生存期（秒）：显式配置 > 0 时生效，否则不截断，
+        // 由池的默认 TTL 控制过期（原实现 *= 2 的魔法使默认 1 秒配置
+        // 把 L1 条目截断为 2 秒，缓存形同虚设）
+        $defaultLifetime = $config['lifetime'] ?? 0;
+        if (is_numeric($defaultLifetime) && (int) $defaultLifetime > 0) {
+            $config['maxLifetime'] = (int) $defaultLifetime;
+        } else {
+            unset($config['maxLifetime']);
         }
-        if (!isset($config['maxLifetime'])) {
-            $config['maxLifetime'] = (int) $defaultLifetime * 2;
-        }
-        // mapKeys 会把 allowed_classes 转成 allowedClasses，这里统一回驱动读取的下划线键
-        $allowedClasses = $config['allowed_classes'] ?? $config['allowedClasses'] ?? true;
-        unset($config['allowedClasses']);
-        $config['allowed_classes'] = $allowedClasses;
+        // mapKeys 已把 snake 配置键（allowed_classes）转为驱动读取的 camel 键
 
         return new Ephemeral($config);
     }
@@ -209,8 +211,9 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
     {
         $config = $config ?? [];
         $config['dir'] = $config['dir'] ?? sys_get_temp_dir().'/kuiper-cache';
-        $config['ttl'] = $config['ttl'] ?? 3600;
 
+        // 注意：条目的过期时间由 CacheItem 的 expiration 决定（池的默认 TTL 在
+        // getItem() 时注入），FileDriver 不再消费 'ttl' 选项——该选项此前从未生效
         return new FileDriver($config);
     }
 
@@ -243,7 +246,8 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
         if (isset($options['redis'])) {
             $redis = $container->get(\Redis::class);
             $redisOptions = $options['redis'];
-            $allowedClasses = is_array($redisOptions) ? ($redisOptions['allowed_classes'] ?? true) : true;
+            // Redis 是信任边界，默认禁止反序列化出任意类（白名单需显式配置）
+            $allowedClasses = is_array($redisOptions) ? ($redisOptions['allowed_classes'] ?? false) : false;
             $prefix = $options['namespace'] ?? '';
             if ($redis instanceof \Redis) {
                 $redisDriver = new RedisDriver([

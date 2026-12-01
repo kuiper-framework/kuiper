@@ -50,6 +50,44 @@ final class KeyValidator
     }
 
     /**
+     * 规范化单个 PSR-16 键：必须是非空字符串，且包含至少一个有效分段.
+     *
+     * PSR-16 的键是 string；此前 ArrayCache/SimpleCache 接受 int、
+     * ChainedCache/SwooleTableCache 拒绝 int 且错误文案不一致，
+     * 统一收敛到本方法。
+     *
+     * @throws InvalidArgumentException 键类型不支持或不含任何有效分段时抛出
+     */
+    public static function normalize(mixed $key): string
+    {
+        if (!\is_string($key)) {
+            throw new InvalidArgumentException(sprintf('Cache key must be a non-empty string, "%s" given.', get_debug_type($key)));
+        }
+        self::assertValid($key);
+
+        return $key;
+    }
+
+    /**
+     * 校验一组 PSR-16 键，全部合法时返回字符串键列表.
+     *
+     * @param iterable<mixed> $keys
+     *
+     * @return array<int, string>
+     *
+     * @throws InvalidArgumentException 任一键类型不支持或不含任何有效分段时抛出
+     */
+    public static function normalizeKeys(iterable $keys): array
+    {
+        $normalized = [];
+        foreach ($keys as $key) {
+            $normalized[] = self::normalize($key);
+        }
+
+        return $normalized;
+    }
+
+    /**
      * 按 "/" 拆分出键的有效分段（跳过空分段）.
      *
      * @return array<int, string>

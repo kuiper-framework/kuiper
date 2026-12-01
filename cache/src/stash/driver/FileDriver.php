@@ -23,11 +23,9 @@ namespace kuiper\cache\stash\driver;
  */
 class FileDriver extends AbstractDriver
 {
-    private const CACHE_FILE_VERSION = 'v1';
+    private const CACHE_FILE_VERSION = 'v2';
 
     private string $cacheDir;
-    /** @phpstan-ignore property.onlyWritten */
-    private int $defaultTtl;
 
     /**
      * @param array<mixed> $options
@@ -35,13 +33,16 @@ class FileDriver extends AbstractDriver
     protected function setOptions(array $options = []): void
     {
         $dir = $options['dir'] ?? null;
-        $this->cacheDir = is_string($dir) ? $dir : sys_get_temp_dir().'/kuiper-cache';
-        $ttl = $options['ttl'] ?? null;
-        $this->defaultTtl = is_int($ttl) ? $ttl : 3600;
+        // 默认目录按 uid 隔离：共享 /tmp 上的 kuiper-cache 目录
+        // 其他本地用户可读缓存内容
+        $this->cacheDir = is_string($dir)
+            ? $dir
+            : sys_get_temp_dir().'/kuiper-cache-'.(getmyuid() ?: 'anon');
 
         // 创建缓存目录
         // 多线程 worker 可能并发创建目录：抑制 warning 并以最终目录是否存在为准
-        if (!is_dir($this->cacheDir) && !@mkdir($this->cacheDir, 0755, true) && !is_dir($this->cacheDir)) {
+        // 0700：仅本用户可访问缓存内容
+        if (!is_dir($this->cacheDir) && !@mkdir($this->cacheDir, 0700, true) && !is_dir($this->cacheDir)) {
             throw new \RuntimeException(sprintf('无法创建缓存目录: %s', $this->cacheDir));
         }
     }
@@ -70,10 +71,12 @@ class FileDriver extends AbstractDriver
             return [];
         }
 
-        /** @var array<string, mixed>|null $data */
-        $data = json_decode($content, true);
-        if (!is_array($data) || JSON_ERROR_NONE !== json_last_error()) {
-            // JSON 解析失败，删除损坏的缓存文件
+        // payload 用 serialize 编码（v1 用 json_encode：对象值往返后变 array、
+        // 非 UTF-8 二进制直接写入失败），损坏数据按 miss 处理并删除文件
+        /** @var array<string, mixed>|false $data */
+        $data = @unserialize($content);
+        if (!is_array($data)) {
+            // 反序列化失败，删除损坏的缓存文件
             @unlink($filePath);
 
             return [];
@@ -82,6 +85,14 @@ class FileDriver extends AbstractDriver
         // 检查版本
         if (!isset($data['version']) || self::CACHE_FILE_VERSION !== $data['version']) {
             // 版本不匹配，删除旧版本缓存
+            @unlink($filePath);
+
+            return [];
+        }
+
+        // 合法反序列化但缺少必需键（边界文件内容/写一半的文件）：
+        // 按损坏处理，不能直接访问未定义下标
+        if (!array_key_exists('expiration', $data) || !array_key_exists('data', $data)) {
             @unlink($filePath);
 
             return [];
@@ -122,13 +133,10 @@ class FileDriver extends AbstractDriver
             'version' => self::CACHE_FILE_VERSION,
         ];
 
-        $json = json_encode($cacheData, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        if (false === $json) {
-            return false;
-        }
+        $payload = serialize($cacheData);
 
         // 使用协程安全的文件写入
-        $result = $this->writeFile($tempPath, $json);
+        $result = $this->writeFile($tempPath, $payload);
 
         if (false === $result) {
             // 清理临时文件
@@ -136,6 +144,9 @@ class FileDriver extends AbstractDriver
 
             return false;
         }
+
+        // 缓存内容可能包含敏感数据：仅本用户可读写
+        @chmod($tempPath, 0600);
 
         // 原子性重命名（POSIX 下 rename 会覆盖目标）
         if (!@rename($tempPath, $filePath)) {
@@ -146,6 +157,16 @@ class FileDriver extends AbstractDriver
         }
 
         return true;
+    }
+
+    /**
+     * 精确删除单个键.
+     */
+    public function delete(string $key): bool
+    {
+        $this->assertValidKey($key);
+
+        return $this->clear($key);
     }
 
     /**
@@ -161,11 +182,18 @@ class FileDriver extends AbstractDriver
             // 清空所有缓存
             $files = glob($this->cacheDir.'/*.cache');
             if (false === $files) {
-                return true;
+                return false;
             }
 
             foreach ($files as $file) {
                 @unlink($file);
+            }
+            // 进程崩溃残留的临时文件（*.cache.tmp.*）不匹配 *.cache，需单独清理
+            $tempFiles = glob($this->cacheDir.'/*.cache.tmp.*');
+            if (false !== $tempFiles) {
+                foreach ($tempFiles as $file) {
+                    @unlink($file);
+                }
             }
 
             return true;
@@ -189,7 +217,15 @@ class FileDriver extends AbstractDriver
     {
         $files = glob($this->cacheDir.'/*.cache');
         if (false === $files) {
-            return true;
+            return false;
+        }
+
+        // 顺带清理崩溃残留的临时文件
+        $tempFiles = glob($this->cacheDir.'/*.cache.tmp.*');
+        if (false !== $tempFiles) {
+            foreach ($tempFiles as $file) {
+                @unlink($file);
+            }
         }
 
         $now = time();
@@ -201,8 +237,8 @@ class FileDriver extends AbstractDriver
                 continue;
             }
 
-            /** @var array<string, mixed>|null $data */
-            $data = json_decode($content, true);
+            /** @var array<string, mixed>|false $data */
+            $data = @unserialize($content);
             if (is_array($data) && isset($data['expiration']) && $now > $data['expiration']) {
                 if (unlink($file)) {
                     ++$cleaned;

@@ -18,14 +18,14 @@
         "kuiper/di": "^0.9",
         "kuiper/helper": "^0.9",
         "kuiper/swoole": "^0.9",
-        "predis/predis": "^2.2",
         "psr/cache": "^3.0",
         "psr/container": "^2.0",
         "psr/log": "^3.0",
         "psr/simple-cache": "^3.0"
     },
     "suggest": {
-        "ext-redis": "启用 Redis 缓存驱动（L3）时需要；未装扩展时可用 predis/predis 兜底"
+        "ext-redis": "启用 Redis 缓存驱动（L3）时需要；未装扩展时可安装 predis/predis 使用 RedisFactory 的 Predis 连接（redis bean 不支持 predis）",
+        "predis/predis": "Redis Sentinel / Predis 连接（仅 RedisFactory::createConnection 支持；cache 的 redis bean 需要 ext-redis）"
     },
     "autoload": {
         "psr-4": {

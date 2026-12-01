@@ -15,9 +15,13 @@ namespace kuiper\cache\stash\driver;
 
 use kuiper\cache\stash\DriverInterface;
 use kuiper\cache\stash\InvalidArgumentException;
+use Psr\Log\LoggerAwareInterface;
+use Psr\Log\LoggerAwareTrait;
 
-class Composite extends AbstractDriver
+class Composite extends AbstractDriver implements LoggerAwareInterface
 {
+    use LoggerAwareTrait;
+
     /**
      * @var DriverInterface[]
      */
@@ -28,28 +32,18 @@ class Composite extends AbstractDriver
      */
     protected function setOptions(array $options = []): void
     {
-        if (!isset($options['drivers'])) {
-            throw new InvalidArgumentException('One or more secondary drivers are required.');
-        }
-
-        if (!is_array($options['drivers'])) {
-            throw new InvalidArgumentException('Drivers option requires an array.');
-        }
-
-        if (count($options['drivers']) < 1) {
+        if (!isset($options['drivers']) || !is_array($options['drivers']) || 1 > \count($options['drivers'])) {
             throw new InvalidArgumentException('One or more secondary drivers are required.');
         }
 
         $this->drivers = [];
-        foreach ($options['drivers'] as $driver) {
+        foreach ($options['drivers'] as $index => $driver) {
+            // 配置错误应尽早暴露：静默跳过非 DriverInterface 条目
+            // 会让缺失的层级在运行时以数据丢失的形式显现
             if (!$driver instanceof DriverInterface) {
-                continue;
+                throw new InvalidArgumentException(sprintf('Driver at index %d must implement %s, got %s.', $index, DriverInterface::class, get_debug_type($driver)));
             }
             $this->drivers[] = $driver;
-        }
-
-        if (count($this->drivers) < 1) {
-            throw new InvalidArgumentException('None of the secondary drivers can be enabled.');
         }
     }
 
@@ -61,12 +55,23 @@ class Composite extends AbstractDriver
             if (!empty($data)) {
                 // 同步到失败的驱动
                 foreach (array_reverse($failedDrivers) as $failedDriver) {
+                    $expiration = $data['expiration'] ?? null;
+                    if (!is_numeric($expiration)) {
+                        // 无法确定源条目的过期时间：不同步，
+                        // 避免写回一个立即过期（time()）的条目
+                        continue;
+                    }
                     try {
-                        $expiration = $data['expiration'] ?? null;
-                        $failedDriver->storeData($key, $data['data'], is_numeric($expiration) ? (int) $expiration : time());
-                    } catch (\Exception $e) {
+                        $failedDriver->storeData($key, $data['data'], (int) $expiration);
+                    } catch (\Throwable $e) {
                         // 记录日志但不中断，允许部分同步失败
-                        // TODO: 添加日志记录
+                        if ($this->logger) {
+                            $this->logger->warning('Failed to sync cache item to secondary driver', [
+                                'key' => $key,
+                                'driver' => $failedDriver::class,
+                                'error' => $e->getMessage(),
+                            ]);
+                        }
                     }
                 }
 
@@ -80,21 +85,64 @@ class Composite extends AbstractDriver
 
     public function storeData(string $key, mixed $data, int $expiration): bool
     {
-        return $this->actOnAll('storeData', [$key, $data, $expiration]);
+        return $this->storeDataToAll($key, $data, $expiration);
+    }
+
+    public function delete(string $key): bool
+    {
+        $return = true;
+        foreach (array_reverse($this->drivers) as $driver) {
+            $return = $driver->delete($key) && $return;
+        }
+
+        return $return;
     }
 
     public function clear(?string $key = null): bool
     {
-        return $this->actOnAll('clear', [$key]);
+        return $this->clearFromAll($key);
     }
 
     public function purge(): bool
     {
-        return $this->actOnAll('purge');
+        return $this->purgeAll();
+    }
+
+    private function storeDataToAll(string $key, mixed $data, int $expiration): bool
+    {
+        $return = true;
+        foreach (array_reverse($this->drivers) as $driver) {
+            $return = $driver->storeData($key, $data, $expiration) && $return;
+        }
+
+        return $return;
+    }
+
+    private function clearFromAll(?string $key): bool
+    {
+        $return = true;
+        foreach (array_reverse($this->drivers) as $driver) {
+            $return = $driver->clear($key) && $return;
+        }
+
+        return $return;
+    }
+
+    private function purgeAll(): bool
+    {
+        $return = true;
+        foreach (array_reverse($this->drivers) as $driver) {
+            $return = $driver->purge() && $return;
+        }
+
+        return $return;
     }
 
     /**
-     * This function runs the suggested action on all drivers in the reverse order, passing arguments when called for.
+     * 字符串 action 分发的旧入口，保留仅为兼容可能覆写/调用的子类.
+     *
+     * @deprecated 内部已改为显式方法（storeDataToAll/clearFromAll/purgeAll），
+     *             子类请覆写对应的 public 方法；本方法将在下一个大版本移除
      *
      * @param string       $action purge|clear|storeData
      * @param array<mixed> $args
@@ -103,30 +151,23 @@ class Composite extends AbstractDriver
      */
     protected function actOnAll(string $action, array $args = [])
     {
-        $drivers = array_reverse($this->drivers);
-        /* @var DriverInterface[] $drivers */
+        switch ($action) {
+            case 'purge':
+                return $this->purgeAll();
+            case 'clear':
+                $clearKey = $args[0] ?? null;
 
-        $return = true;
-        $results = false;
-        foreach ($drivers as $driver) {
-            switch ($action) {
-                case 'purge':
-                    $results = $driver->purge();
-                    break;
-                case 'clear':
-                    $clearKey = $args[0] ?? null;
-                    $results = $driver->clear(is_string($clearKey) || null === $clearKey ? $clearKey : null);
-                    break;
-                case 'storeData':
-                    $storeKey = $args[0] ?? null;
-                    $expiration = $args[2] ?? null;
-                    $results = is_string($storeKey)
-                        && $driver->storeData($storeKey, $args[1] ?? null, is_numeric($expiration) ? (int) $expiration : time());
-                    break;
-            }
-            $return = $return && $results;
+                return $this->clearFromAll(is_string($clearKey) || null === $clearKey ? $clearKey : null);
+            case 'storeData':
+                $storeKey = $args[0] ?? null;
+                $expiration = $args[2] ?? null;
+                if (!is_string($storeKey)) {
+                    return false;
+                }
+
+                return $this->storeDataToAll($storeKey, $args[1] ?? null, is_numeric($expiration) ? (int) $expiration : time());
+            default:
+                return true;
         }
-
-        return $return;
     }
 }

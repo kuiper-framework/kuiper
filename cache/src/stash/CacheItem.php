@@ -15,15 +15,24 @@ namespace kuiper\cache\stash;
 
 use Psr\Cache\CacheItemInterface;
 
-class CacheItem implements CacheItemInterface, CacheConstants
+class CacheItem implements CacheItemInterface, StashItemInterface
 {
     private string $key;
 
-    private mixed $value;
-    private ?\DateTimeInterface $expiration;
+    private mixed $value = null;
+    private ?\DateTimeInterface $expiration = null;
 
     private DriverInterface $driver;
 
+    /**
+     * 驱动读取结果缓存标志：get() 首次读取驱动后置 true，set() 写入内存值后同样置 true
+     * （此后 get() 返回内存值，不再访问驱动）.
+     */
+    private bool $valueSet = false;
+
+    /**
+     * 驱动命中状态：只由驱动读取路径赋值；null 表示尚未读取驱动.
+     */
     private ?bool $hit = null;
 
     public function __construct(string $key, DriverInterface $driver)
@@ -39,28 +48,28 @@ class CacheItem implements CacheItemInterface, CacheConstants
 
     public function get(): mixed
     {
-        if (null !== $this->hit) {
+        if ($this->valueSet) {
             return $this->value;
         }
         $data = $this->driver->getData($this->key);
         /** @var array{data?: array<string, mixed>, expiration?: int} $data */
         $now = time();
-        if (isset($data['expiration']) && $data['expiration'] > $now) {
-            $this->value = ($data['data'] ?? [])['return'] ?? null;
-            $this->hit = true;
-        } else {
-            $this->value = null;
-            $this->hit = false;
-        }
+        $this->hit = isset($data['expiration']) && $data['expiration'] > $now;
+        $this->value = $this->hit ? (($data['data'] ?? [])['return'] ?? null) : null;
+        $this->valueSet = true;
 
         return $this->value;
     }
 
     public function isHit(): bool
     {
-        $this->get();
+        if (null === $this->hit) {
+            // 未读取过驱动：只读取判断命中状态，不覆盖内存中的 value
+            $data = $this->driver->getData($this->key);
+            $this->hit = isset($data['expiration']) && $data['expiration'] > time();
+        }
 
-        return $this->hit ?? false;
+        return $this->hit;
     }
 
     public function save(): bool
@@ -68,19 +77,22 @@ class CacheItem implements CacheItemInterface, CacheConstants
         if (null !== $this->expiration) {
             $expiration = $this->expiration->getTimestamp();
         } else {
-            $expiration = time() + self::DEFAULT_TTL;
+            // PSR-6 语义：未设置过期时间的条目永久保存。默认 TTL 由
+            // CacheItemPool::setDefaultTtl() 在 getItem() 时注入，此处不再重复兜底
+            $expiration = PHP_INT_MAX;
         }
 
         return $this->driver->storeData($this->key, [
             'return' => $this->value,
-            'createOn' => time(),
         ], $expiration);
     }
 
     public function set(mixed $value): static
     {
+        // 只更新内存值，不改写 isHit()（与 Symfony CacheItem::set 一致）：
+        // 命中状态只反映驱动中的内容，未 save 的值不应表现为「命中」
         $this->value = $value;
-        $this->hit = true;
+        $this->valueSet = true;
 
         return $this;
     }
@@ -103,7 +115,9 @@ class CacheItem implements CacheItemInterface, CacheConstants
             return $this->expiresAt((new \DateTimeImmutable())->add($time));
         }
         if ($time < 0) {
-            throw new \InvalidArgumentException('TTL cannot be negative');
+            // PSR-6 要求键/参数非法时抛 Psr\Cache\InvalidArgumentException；
+            // 包内 InvalidArgumentException 同时实现 PSR-6 / PSR-16 标记接口
+            throw new InvalidArgumentException('TTL cannot be negative');
         }
 
         return $this->expiresAt((new \DateTimeImmutable())->add(new \DateInterval('PT'.$time.'S')));

@@ -27,7 +27,7 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
 
     private string $itemClass = CacheItem::class;
 
-    private int $defaultTtl = 300;
+    private int $defaultTtl = self::DEFAULT_TTL;
 
     private DriverInterface $driver;
 
@@ -56,15 +56,17 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
     {
         KeyValidator::assertValid($key);
 
-        $this->logDebug('Cache item requested', [
+        $this->log('debug', 'Cache item requested', [
             'key' => $key,
             'method' => 'getItem',
             'default_ttl' => $this->defaultTtl,
         ]);
 
         $item = new $this->itemClass($key, $this->driver);
-        if (!$item instanceof CacheItemInterface) {
-            throw new \InvalidArgumentException('itemClass must implement '.CacheItemInterface::class);
+        // 条目必须实现包内接口（含 save()），否则 save() 无法持久化该条目；
+        // 只查 PSR-6 接口会让不兼容条目到 save() 才暴露
+        if (!$item instanceof StashItemInterface) {
+            throw new InvalidArgumentException('itemClass must implement '.StashItemInterface::class);
         }
 
         $item->expiresAfter($this->defaultTtl);
@@ -85,23 +87,20 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
      */
     public function getItems(array $keys = []): iterable
     {
-        $this->logDebug('Getting multiple cache items', [
+        $this->log('debug', 'Getting multiple cache items', [
             'method' => 'getItems',
             'keys_count' => count($keys),
-            'keys' => $keys,
         ]);
 
-        foreach ($keys as $key) {
-            KeyValidator::assertValid($key);
-        }
-
+        // 键校验由 getItem() 内部完成：异常在任一环节抛出时都不会返回
+        // 部分结果，无需在循环内重复校验
         $items = [];
         foreach ($keys as $key) {
             $item = $this->getItem($key);
             $items[$item->getKey()] = $item;
         }
 
-        $this->logDebug('Multiple cache items retrieved', [
+        $this->log('debug', 'Multiple cache items retrieved', [
             'method' => 'getItems',
             'items_count' => count($items),
         ]);
@@ -118,7 +117,7 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
     {
         $start = microtime(true);
 
-        $this->logDebug('Checking cache item existence', [
+        $this->log('debug', 'Checking cache item existence', [
             'key' => $key,
             'method' => 'hasItem',
         ]);
@@ -126,7 +125,7 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
         $result = $this->getItem($key)->isHit();
         $duration = microtime(true) - $start;
 
-        $this->logDebug('Cache item existence checked', [
+        $this->log('debug', 'Cache item existence checked', [
             'key' => $key,
             'exists' => $result,
             'duration_ms' => round($duration * 1000, 2),
@@ -139,15 +138,18 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
     {
         $start = microtime(true);
 
-        $this->logWarning('Clearing cache pool', [
+        $this->log('warning', 'Clearing cache pool', [
             'method' => 'clear',
             'deferred_items_count' => count($this->deferredItems),
         ]);
 
         $result = $this->driver->clear();
+        // clear() 的语义是整池清空：deferred 条目必须一并丢弃，
+        // 否则随后的 commit() 会把已清除的条目复活
+        $this->deferredItems = [];
         $duration = microtime(true) - $start;
 
-        $this->logWarning('Cache pool cleared', [
+        $this->log('warning', 'Cache pool cleared', [
             'success' => $result,
             'duration_ms' => round($duration * 1000, 2),
         ]);
@@ -166,15 +168,17 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
 
         $start = microtime(true);
 
-        $this->logInfo('Deleting cache item', [
+        $this->log('info', 'Deleting cache item', [
             'key' => $key,
             'method' => 'deleteItem',
         ]);
 
-        $result = $this->driver->clear($key);
+        // deleteItem 是精确删除单个条目，不能走 clear($key) 的键树语义
+        // （clear 的前缀/子键级联会误删同前缀的兄弟键）
+        $result = $this->driver->delete($key);
         $duration = microtime(true) - $start;
 
-        $this->logInfo('Cache item deleted', [
+        $this->log('info', 'Cache item deleted', [
             'key' => $key,
             'success' => $result,
             'duration_ms' => round($duration * 1000, 2),
@@ -197,7 +201,7 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
         $start = microtime(true);
         $count = count($keys);
 
-        $this->logInfo('Deleting multiple cache items', [
+        $this->log('info', 'Deleting multiple cache items', [
             'method' => 'deleteItems',
             'keys_count' => $count,
             'keys' => $keys,
@@ -214,7 +218,7 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
 
         $duration = microtime(true) - $start;
 
-        $this->logInfo('Multiple cache items deleted', [
+        $this->log('info', 'Multiple cache items deleted', [
             'success' => $results,
             'count' => $count,
             'duration_ms' => round($duration * 1000, 2),
@@ -227,27 +231,29 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
     {
         $start = microtime(true);
 
-        $this->logInfo('Saving cache item', [
+        $this->log('info', 'Saving cache item', [
             'key' => $item->getKey(),
             'method' => 'save',
         ]);
 
         try {
-            if (!$item instanceof CacheItem) {
-                throw new \InvalidArgumentException('Unsupported cache item implementation: '.get_debug_type($item));
+            if (!$item instanceof StashItemInterface) {
+                throw new InvalidArgumentException('Unsupported cache item implementation: '.get_debug_type($item));
             }
             $result = $item->save();
             $duration = microtime(true) - $start;
 
-            $this->logInfo('Cache item saved', [
+            $this->log('info', 'Cache item saved', [
                 'key' => $item->getKey(),
                 'success' => $result,
                 'duration_ms' => round($duration * 1000, 2),
             ]);
 
             return $result;
-        } catch (\Exception $e) {
-            $this->logError('Failed to save cache item', [
+        } catch (\Throwable $e) {
+            // 驱动实现可能抛出 Error/TypeError 等 \Exception 之外的异常，
+            // 统一记录后重新抛出，避免错误被静默吞掉
+            $this->log('error', 'Failed to save cache item', [
                 'key' => $item->getKey(),
                 'error' => $e->getMessage(),
                 'trace' => $e->getTraceAsString(),
@@ -259,7 +265,7 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
 
     public function saveDeferred(CacheItemInterface $item): bool
     {
-        $this->logDebug('Deferring cache item', [
+        $this->log('debug', 'Deferring cache item', [
             'key' => $item->getKey(),
             'method' => 'saveDeferred',
             'deferred_count' => count($this->deferredItems) + 1,
@@ -273,7 +279,7 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
     public function commit(): bool
     {
         if (empty($this->deferredItems)) {
-            $this->logDebug('Cache commit: no deferred items');
+            $this->log('debug', 'Cache commit: no deferred items');
 
             return true;
         }
@@ -281,20 +287,25 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
         $start = microtime(true);
         $count = count($this->deferredItems);
 
-        $this->logInfo('Committing deferred cache items', [
+        $this->log('info', 'Committing deferred cache items', [
             'method' => 'commit',
             'deferred_count' => $count,
         ]);
 
         $success = true;
-        foreach ($this->deferredItems as $item) {
-            $success = $this->save($item) && $success;
+        $items = $this->deferredItems;
+        try {
+            foreach ($items as $item) {
+                $success = $this->save($item) && $success;
+            }
+        } finally {
+            // save 抛异常时同样清空 deferred 列表：失败的提交不应在后续
+            // commit 中重放（重放可能把旧值写回到已被其它操作更新的键上）
+            $this->deferredItems = [];
         }
-
-        $this->deferredItems = [];
         $duration = microtime(true) - $start;
 
-        $this->logInfo('Deferred cache items committed', [
+        $this->log('info', 'Deferred cache items committed', [
             'success' => $success,
             'count' => $count,
             'duration_ms' => round($duration * 1000, 2),
@@ -312,10 +323,17 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
     }
 
     /**
-     * @param string $itemClass
+     * @param string $itemClass 必须是实现了 {@see StashItemInterface} 的已存在类
+     *
+     * @throws InvalidArgumentException 类不存在或未实现 StashItemInterface 时抛出
      */
     public function setItemClass(string $itemClass): void
     {
+        // 校验扩展点的可用性：构造签名不符的问题需在实例化时暴露，
+        // 但类不存在/接口不满足可以在注入时就拦截
+        if (!class_exists($itemClass) || !is_subclass_of($itemClass, StashItemInterface::class)) {
+            throw new InvalidArgumentException(sprintf('itemClass "%s" must be an existing class implementing %s', $itemClass, StashItemInterface::class));
+        }
         $this->itemClass = $itemClass;
     }
 
@@ -336,50 +354,14 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
     }
 
     /**
-     * Log debug message if logger is available.
+     * 按 PSR-3 级别记录日志（未注入 logger 时静默跳过）.
      *
      * @param array<mixed> $context
      */
-    private function logDebug(string $message, array $context = []): void
+    private function log(string $level, string $message, array $context = []): void
     {
         if ($this->logger) {
-            $this->logger->debug($message, $context);
-        }
-    }
-
-    /**
-     * Log info message if logger is available.
-     *
-     * @param array<mixed> $context
-     */
-    private function logInfo(string $message, array $context = []): void
-    {
-        if ($this->logger) {
-            $this->logger->info($message, $context);
-        }
-    }
-
-    /**
-     * Log warning message if logger is available.
-     *
-     * @param array<mixed> $context
-     */
-    private function logWarning(string $message, array $context = []): void
-    {
-        if ($this->logger) {
-            $this->logger->warning($message, $context);
-        }
-    }
-
-    /**
-     * Log error message if logger is available.
-     *
-     * @param array<mixed> $context
-     */
-    private function logError(string $message, array $context = []): void
-    {
-        if ($this->logger) {
-            $this->logger->error($message, $context);
+            $this->logger->log($level, $message, $context);
         }
     }
 }

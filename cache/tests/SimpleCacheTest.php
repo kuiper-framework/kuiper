@@ -122,19 +122,25 @@ class SimpleCacheTest extends TestCase
         $this->assertSame(['a' => 1, 'b' => 'fallback'], $values);
     }
 
-    public function testGetMultipleAcceptsIntegerKeys(): void
+    /**
+     * PSR-16 的键必须是 string.
+     *
+     * 原断言固化了 SimpleCache::getMultiple 接受 int 键（转成 string）的
+     * 缺陷：同类其他入口（get/set/has/delete）当时直接 TypeError，
+     * 键类型契约在同一个类内部都不一致；现统一为拒绝非 string 键.
+     */
+    public function testGetMultipleRejectsIntegerKeys(): void
     {
         $this->cache->set('1', 'one');
 
-        $values = $this->cache->getMultiple([1]);
-
-        $this->assertSame(['1' => 'one'], $values);
+        $this->expectException(\Psr\SimpleCache\InvalidArgumentException::class);
+        $this->cache->getMultiple([1]);
     }
 
     public function testGetMultipleRejectsUnsupportedKeyTypes(): void
     {
         $this->expectException(\Psr\SimpleCache\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Cache keys must be strings');
+        $this->expectExceptionMessage('Cache key must be a non-empty string');
 
         $this->cache->getMultiple([new \stdClass()]);
     }
@@ -186,7 +192,7 @@ class SimpleCacheTest extends TestCase
     public function testDeleteMultipleRejectsUnsupportedKeyTypes(): void
     {
         $this->expectException(\Psr\SimpleCache\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Cache keys must be strings');
+        $this->expectExceptionMessage('Cache key must be a non-empty string');
 
         $this->cache->deleteMultiple([new \stdClass()]);
     }
@@ -201,7 +207,7 @@ class SimpleCacheTest extends TestCase
         })();
 
         $this->expectException(\Psr\SimpleCache\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Cache key must be string or int');
+        $this->expectExceptionMessage('Cache key must be a non-empty string');
 
         $this->cache->setMultiple($values);
     }
