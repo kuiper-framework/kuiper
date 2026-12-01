@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace kuiper\reflection\analysis;
 
 use kuiper\reflection\ReflectionClassInterface;
+use kuiper\reflection\resolution\UseStatementCollector;
 use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
@@ -23,7 +24,6 @@ use PhpParser\Node\Stmt\Namespace_;
 use PhpParser\Node\Stmt\Trait_;
 use PhpParser\Node\Stmt\TraitUse;
 use PhpParser\Node\Stmt\Use_;
-use PhpParser\Node\UseItem;
 use PhpParser\NodeVisitorAbstract;
 
 /**
@@ -56,15 +56,14 @@ class ClassNodeVisitor extends NodeVisitorAbstract
 
         // Track use statements
         if ($node instanceof Use_) {
-            $this->addUseStatements($node->uses, null);
+            $this->useStatements = array_merge($this->useStatements, UseStatementCollector::collect($node->uses));
 
             return null;
         }
 
         // Track group use statements (e.g., use Symfony\Component\Console\{Command, Output})
         if ($node instanceof GroupUse) {
-            $prefix = $node->prefix->toString();
-            $this->addUseStatements($node->uses, $prefix);
+            $this->useStatements = array_merge($this->useStatements, UseStatementCollector::collect($node->uses, $node->prefix->toString()));
 
             return null;
         }
@@ -75,24 +74,6 @@ class ClassNodeVisitor extends NodeVisitorAbstract
         }
 
         return null;
-    }
-
-    /**
-     * Add use statements to the map.
-     *
-     * @param array<UseItem> $uses
-     * @param string|null    $prefix Prefix for group use statements
-     */
-    private function addUseStatements(array $uses, ?string $prefix): void
-    {
-        foreach ($uses as $use) {
-            $name = $use->name->toString();
-            if ($prefix) {
-                $name = $prefix.'\\'.$name;
-            }
-            $alias = $use->alias ? $use->alias->toString() : $use->name->getLast();
-            $this->useStatements[$alias] = $name;
-        }
     }
 
     /**
