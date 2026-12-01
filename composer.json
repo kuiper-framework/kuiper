@@ -21,7 +21,6 @@
         "ext-pcntl": "*",
         "ext-pdo": "*",
         "ext-posix": "*",
-        "ext-redis": "*",
         "aura/sqlquery": "^3.0",
         "laminas/laminas-code": "^4.16",
         "monolog/monolog": "^3.0",
@@ -76,6 +75,7 @@
         "winwin/composer-phpcs-plugin": "^0.4"
     },
     "suggest": {
+        "ext-redis": "启用 Redis 缓存驱动（kuiper/cache 的 L3 驱动）时需要",
         "ext-swoole": "Required for SERVER_MODE=swoole and Swoole coroutine connection pools",
         "aura/sqlquery": "使用 db 组件时需要",
         "guzzlehttp/guzzle": "使用 HTTP 客户端组件或 RPC 客户端时需要",

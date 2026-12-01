@@ -11,6 +11,7 @@
 
 ## 未完成
 
+
 - [ ] #3: **补齐 db 包测试（109 源码 : 2 测试）**（2026-11-30 Ye Wenbin 登记）：
   - 现状：`db/src/` 109 个 PHP 文件，`db/tests/` 原仅 2 个测试文件（converter、sharding 两个目录）；
     `AbstractCrudRepository`、`TransactionManager`、`attribute/`（Entity/Column 等 15 个）仍无测试
@@ -55,3 +56,16 @@
     MiddlewareTest（认证短路、CORS、日志）、ErrorHandlingTest（500、出错后其他路由
     存活）、RequestResponseTest（查询/头部、响应状态、连续请求隔离）、ViewsTest
     （PhpView/TwigView 渲染与转义）、ViewAwareControllerTest（render）
+- [x] #8: **解除 cache 的 ext-redis 硬依赖（降为 suggest）**（2026-11-30 Ye Wenbin 登记；2026-12-01，Ye Wenbin 执行）：
+  - 现状：`cache/composer.json` 的 require 里写了 `"ext-redis": "*"`（硬依赖），
+    形成 `kuiper/rpc → kuiper/runtime → kuiper/cache → ext-redis` 链。
+    实测在没有 redis 扩展的环境里 `require kuiper/rpc` 与 `require kuiper/runtime`
+    都直接解析失败：
+    `kuiper/cache[v0.9.0 … v0.9.2] require ext-redis * -> disabled by your platform config`
+    —— 也就是说只用 rpc/runtime 的消费方被迫安装 redis 扩展
+  - 运行时事实：cache 侧只有 `cache/src/RedisFactory.php` 与 CacheConfiguration 的
+    redis Bean 用到 `\Redis`，且 `CACHE_REDIS_ENABLED` 默认 `false`；
+    纯 PHP 的 `predis/predis` 已经是硬依赖，可覆盖无扩展环境
+  - 处理（2026-12-01）：cache 与根 kuiper/kuiper 的 `ext-redis` 均从 require 移到
+    suggest（注明"启用 Redis 驱动时需要"），`RedisFactory` 的运行时探测不变；
+    随 v0.9.3 发布。`db` 的 `ext-pdo` 为真依赖保留
