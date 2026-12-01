@@ -198,7 +198,9 @@ class AutoConfigurationLoaderTest extends TestCase
             ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting']]]],
         ]);
         $cacheFile = $this->cacheFile($projectDir);
-        file_put_contents($cacheFile, "<?php\n\nreturn ['configuration' => ['Acme\\Gri");
+        @mkdir(dirname($cacheFile), 0700, true);
+        // 半截 JSON（并发写入残留 / 被截断），json_decode 失败后应重新聚合
+        file_put_contents($cacheFile, '{"configuration": ["Acme\\Gri');
 
         try {
             $aggregate = (new AutoConfigurationLoader())->load($projectDir);
@@ -222,8 +224,10 @@ class AutoConfigurationLoaderTest extends TestCase
             $this->assertFileExists($cacheFile);
             // 临时文件已经 rename 掉，不应残留
             $this->assertSame([], glob($cacheFile.'.*.tmp') ?: []);
+            $this->assertSame(0600, fileperms($cacheFile) & 0777);
+            $this->assertSame(0700, fileperms(dirname($cacheFile)) & 0777);
             /** @var mixed $cached */
-            $cached = include $cacheFile;
+            $cached = json_decode((string) file_get_contents($cacheFile), true);
             $this->assertIsArray($cached);
             $this->assertSame(['Acme\\Greeting'], $cached['configuration']);
         } finally {
@@ -265,6 +269,6 @@ class AutoConfigurationLoaderTest extends TestCase
 
     private function cacheFile(string $projectDir): string
     {
-        return sys_get_temp_dir().'/kuiper-auto-configuration-'.md5($projectDir).'.php';
+        return $projectDir.'/cache/kuiper-auto-configuration.json';
     }
 }
