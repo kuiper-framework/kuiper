@@ -45,9 +45,13 @@ class ChainedCache implements CacheInterface
     {
         KeyValidator::assertValid($key);
 
+        // 哨兵对象用于区分「命中且值等于 default」与「miss」，
+        // 避免 has()+get() 双查询（TOCTOU 且多一次底层访问）
+        $miss = new \stdClass();
         foreach ($this->cacheList as $cache) {
-            if ($cache->has($key)) {
-                return $cache->get($key, $default);
+            $value = $cache->get($key, $miss);
+            if ($value !== $miss) {
+                return $value;
             }
         }
 
@@ -104,9 +108,21 @@ class ChainedCache implements CacheInterface
     {
         $keys = KeyValidator::normalizeKeys($keys);
 
-        $values = [];
-        foreach ($keys as $key) {
-            $values[$key] = $this->get($key, $default);
+        // 委托各缓存的 getMultiple 批量读取，避免每键全链路 has+get（O(keys×caches)）
+        $miss = new \stdClass();
+        $values = array_fill_keys($keys, $miss);
+        foreach ($this->cacheList as $cache) {
+            foreach ($cache->getMultiple($keys, $miss) as $key => $value) {
+                if (isset($values[$key]) && $values[$key] === $miss && $value !== $miss) {
+                    $values[$key] = $value;
+                }
+            }
+        }
+
+        foreach ($values as $key => $value) {
+            if ($value === $miss) {
+                $values[$key] = $default;
+            }
         }
 
         return $values;
