@@ -63,9 +63,12 @@ class HttpClientFactory implements HttpClientFactoryInterface, LoggerAwareInterf
             $options['handler'] = HandlerStack::create();
         }
         if (!empty($options['logging'])) {
-            $format = strtoupper($options['log_format'] ?? 'clf');
-            if (defined(MessageFormatter::class.'::'.$format)) {
-                $format = constant(MessageFormatter::class.'::'.$format);
+            $format = $options['log_format'] ?? 'clf';
+            // 命名格式（CLF/DEBUG/SHORT）大小写不敏感地映射到 Monolog 常量；
+            // 自定义模板保持原样 —— MessageFormatter 的占位符大小写敏感，
+            // strtoupper 会把 "{method}" 破坏成 "{METHOD}"，输出为空串
+            if (is_string($format) && defined($constName = MessageFormatter::class.'::'.strtoupper($format))) {
+                $format = constant($constName);
             }
             $formatter = new MessageFormatter(is_string($format) ? $format : null);
             $logLevel = $options['log_level'] ?? 'info';
