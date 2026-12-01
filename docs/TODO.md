@@ -11,6 +11,33 @@
 
 ## 未完成
 
+- [ ] #12: **cache 跨进程失效广播（Redis pub/sub）或分组版本号本地缓存 TTL 可配置**（2026-12-02 Ye Wenbin 登记）：
+  - 现状：ChainedCache / Composite 均无跨进程失效通知；RedisDriver 的分组索引
+    版本号缓存在进程本地 `ArrayCache`（100 秒 TTL，`RedisDriver::setOptions()`），
+    `clear()` 只清本进程副本——其它进程最长 100 秒内仍用旧版本号拼键读到已失效
+    数据；进程 B `delete()` 后进程 A 的 ChainedCache L1 也命中旧值（窗口 = L1 TTL，
+    默认 60 秒）；group clear 与并发写非线性化（写进程用旧版本号拼键会写进失效版本）
+  - 实测证据：`tests/integration/cache/CacheConcurrencyIntegrationTest.php` 的
+    `testCrossProcessStaleReadWindowInChainedCache` /
+    `testCrossProcessStaleGroupIndexWindowInRedisDriver` /
+    `testConcurrentGroupClearVersusWriteEndsConsistent`（这些用例固化现状语义，
+    引入失效广播后需同步更新断言）
+  - 待定：pub/sub 广播（强一致，性能代价）与本地缓存 TTL 可配置（秒级/关闭，
+    性能换一致性）两个方向由实现时决策
+- [ ] #13: **cache 单飞/防击穿 API（如 getOrCreate(key, ttl, callable)，SETNX 占位 + 双检）**（2026-12-02 Ye Wenbin 登记）：
+  - 现状：cache 层无任何 mutex / SETNX / Lua / 单飞机制，热点 key 过期瞬间
+    所有并发进程都 miss 并各自回填（后端请求数 = 进程数，击穿）
+  - 实测证据：`CacheConcurrencyIntegrationTest::testExpiryHerdHasNoSingleFlight`
+    （回填计数器 = 8 进程，固化现状；引入单飞后该断言应改为 <= workers）
+  - 待定：API 形态（CacheInterface 扩展方法 vs 独立 helper 类）实现时决策
+- [ ] #14: **cache 原子 RMW / compare-and-set 扩展方法；附带 TTL jitter 备注**（2026-12-02 Ye Wenbin 登记）：
+  - 现状：PSR-16 无 CAS/原子读改写接口，多进程 get→改→set 丢更新；实测
+    8 进程 × 50 次丢更新 76-79%（3 次连跑 76.2/77.5/78.8%，稳定可重复）
+  - 实测证据：`CacheConcurrencyIntegrationTest::testConcurrentReadModifyWriteLosesUpdatesWithoutLock`
+    （现状固化；引入 CAS 后可加「无丢失」断言）
+  - 备注：批量同 TTL 过期无 jitter 机制（雪崩风险），可在实现时一并考虑
+    （现有 MultiLevelCacheTest 有应用层 RandomTTL 示例，框架层不强制）
+
 ## 已完成
 
 - [x] #1: **适配 v0.8 遗留包到 v0.9 并纳入全量测试**（2026-11-30 Ye Wenbin 登记；2026-11-30，Ye Wenbin 执行）：
