@@ -21,7 +21,7 @@
         "ext-pcntl": "*",
         "ext-pdo": "*",
         "ext-posix": "*",
-        "aura/sqlquery": "^3.0",
+        "aura/sqlquery": "^3.0 || ^7.0",
         "laminas/laminas-code": "^4.16",
         "monolog/monolog": "^3.0",
         "nikic/php-parser": "^5.3.0",
