@@ -6,6 +6,8 @@ namespace kuiper\reflection;
 
 use kuiper\reflection\analysis\ClassMetadata;
 use kuiper\reflection\analysis\StaticClassAnalyzer;
+use kuiper\reflection\exception\FileNotFoundException;
+use kuiper\reflection\exception\SyntaxErrorException;
 use PHPUnit\Framework\TestCase;
 
 class StaticClassAnalyzerTest extends TestCase
@@ -152,6 +154,27 @@ class StaticClassAnalyzerTest extends TestCase
         // Should return empty array, not throw exception
         $this->assertIsArray($classes);
         $this->assertCount(0, $classes);
+    }
+
+    public function testFailOnErrorThrowsSyntaxErrorForBrokenFile(): void
+    {
+        $invalidCode = '<?php
+        class Broken {
+        ';
+
+        $file = $this->createTestFile('Broken.php', $invalidCode);
+        $analyzer = new StaticClassAnalyzer(failOnError: true);
+
+        $this->expectException(SyntaxErrorException::class);
+        $analyzer->analyzeFile($file);
+    }
+
+    public function testFailOnErrorThrowsFileNotFoundForMissingFile(): void
+    {
+        $analyzer = new StaticClassAnalyzer(failOnError: true);
+
+        $this->expectException(FileNotFoundException::class);
+        $analyzer->analyzeFile($this->tempDir.'/does-not-exist.php');
     }
 
     public function testAnalyzesMultipleClassesInOneFile(): void

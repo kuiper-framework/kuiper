@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace kuiper\reflection\analysis;
 
+use kuiper\reflection\exception\FileNotFoundException;
+use kuiper\reflection\exception\SyntaxErrorException;
 use kuiper\reflection\ReflectionClassInterface;
 use PhpParser\Error;
 use PhpParser\NodeTraverser;
@@ -27,17 +29,20 @@ class StaticClassAnalyzer
     private LoggerInterface $logger;
     private ?CacheItemPoolInterface $astCache;
     private ?string $allowedBasePath;
+    private readonly bool $failOnError;
 
     public function __construct(
         ?Parser $parser = null,
         ?LoggerInterface $logger = null,
         ?CacheItemPoolInterface $astCache = null,
         ?string $allowedBasePath = null,
+        bool $failOnError = false,
     ) {
         $this->parser = $parser ?? $this->createDefaultParser();
         $this->logger = $logger ?? new NullLogger();
         $this->astCache = $astCache;
         $this->allowedBasePath = $allowedBasePath;
+        $this->failOnError = $failOnError;
     }
 
     /**
@@ -46,6 +51,9 @@ class StaticClassAnalyzer
      * @param string $filePath Absolute path to PHP file
      *
      * @return array<int, ReflectionClassInterface> Array of class metadata (empty if parse fails)
+     *
+     * @throws FileNotFoundException 文件不存在或不可读且 failOnError 开启时
+     * @throws SyntaxErrorException  文件无法解析且 failOnError 开启时
      */
     public function analyzeFile(string $filePath): array
     {
@@ -53,6 +61,9 @@ class StaticClassAnalyzer
         $realPath = realpath($filePath);
         if (false === $realPath) {
             $this->logger->warning('File does not exist or path is invalid', ['path' => $filePath]);
+            if ($this->failOnError) {
+                throw new FileNotFoundException(sprintf('File not found: %s', $filePath));
+            }
 
             return [];
         }
@@ -84,7 +95,19 @@ class StaticClassAnalyzer
             throw new \InvalidArgumentException(sprintf('Only files with extensions %s are allowed, got "%s"', implode(', ', self::ALLOWED_EXTENSIONS), $extension));
         }
 
-        $fileHash = $this->getFileHash($realPath);
+        // 读取一次文件内容，哈希与解析共用（此前 getFileHash 与解析各读一次）；
+        // 读取失败不能吞成空串哈希
+        $code = file_get_contents($realPath);
+        if (false === $code) {
+            $this->logger->error('Failed to read file', ['path' => $realPath]);
+            if ($this->failOnError) {
+                throw new FileNotFoundException(sprintf('Cannot read file: %s', $realPath));
+            }
+
+            return [];
+        }
+
+        $fileHash = hash('sha256', $code);
 
         // Try AST cache if available
         if ($this->astCache) {
@@ -93,14 +116,6 @@ class StaticClassAnalyzer
                 /** @var array<int, ReflectionClassInterface> $cached */
                 return $cached;
             }
-        }
-
-        // Read and parse file
-        $code = file_get_contents($realPath);
-        if (false === $code) {
-            $this->logger->error('Failed to read file', ['path' => $realPath]);
-
-            return [];
         }
 
         try {
@@ -131,6 +146,10 @@ class StaticClassAnalyzer
                 'path' => $realPath,
                 'error' => $e->getMessage(),
             ]);
+            // 解析失败与"无类文件"不应混为同一个返回值，failOnError 时显式报错
+            if ($this->failOnError) {
+                throw new SyntaxErrorException(sprintf('Cannot parse file "%s": %s', $realPath, $e->getMessage()), 0, $e);
+            }
 
             return [];
         }
@@ -172,11 +191,6 @@ class StaticClassAnalyzer
 
         // Use PHP 8.1 parser for maximum compatibility
         return $factory->createForVersion(PhpVersion::fromComponents(8, 1));
-    }
-
-    private function getFileHash(string $filePath): string
-    {
-        return hash('sha256', file_get_contents($filePath) ?: '');
     }
 
     /**
