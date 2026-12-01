@@ -90,13 +90,10 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
         $this->log('debug', 'Getting multiple cache items', [
             'method' => 'getItems',
             'keys_count' => count($keys),
-            'keys' => $keys,
         ]);
 
-        foreach ($keys as $key) {
-            KeyValidator::assertValid($key);
-        }
-
+        // 键校验由 getItem() 内部完成：异常在任一环节抛出时都不会返回
+        // 部分结果，无需在循环内重复校验
         $items = [];
         foreach ($keys as $key) {
             $item = $this->getItem($key);
@@ -147,6 +144,9 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
         ]);
 
         $result = $this->driver->clear();
+        // clear() 的语义是整池清空：deferred 条目必须一并丢弃，
+        // 否则随后的 commit() 会把已清除的条目复活
+        $this->deferredItems = [];
         $duration = microtime(true) - $start;
 
         $this->log('warning', 'Cache pool cleared', [
@@ -293,11 +293,16 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
         ]);
 
         $success = true;
-        foreach ($this->deferredItems as $item) {
-            $success = $this->save($item) && $success;
+        $items = $this->deferredItems;
+        try {
+            foreach ($items as $item) {
+                $success = $this->save($item) && $success;
+            }
+        } finally {
+            // save 抛异常时同样清空 deferred 列表：失败的提交不应在后续
+            // commit 中重放（重放可能把旧值写回到已被其它操作更新的键上）
+            $this->deferredItems = [];
         }
-
-        $this->deferredItems = [];
         $duration = microtime(true) - $start;
 
         $this->log('info', 'Deferred cache items committed', [
