@@ -26,6 +26,7 @@ use kuiper\db\converter\AttributeConverterRegistry;
 use kuiper\db\converter\PhpEnumConverter;
 use kuiper\db\exception\MetaModelException;
 use kuiper\reflection\ReflectionDocBlockFactoryInterface;
+use kuiper\reflection\ReflectionTypeInterface;
 
 class MetaModelFactory implements MetaModelFactoryInterface
 {
@@ -46,10 +47,7 @@ class MetaModelFactory implements MetaModelFactoryInterface
      */
     public function create(string $entityClass): MetaModelInterface
     {
-        /** @var class-string $entityClass */
-        $entityClass = func_get_arg(0);
-
-        return $this->createInterval(new \ReflectionClass($entityClass));
+        return $this->getOrCreateMetaModel(new \ReflectionClass($entityClass));
     }
 
     /**
@@ -57,16 +55,13 @@ class MetaModelFactory implements MetaModelFactoryInterface
      */
     public function createFromRepository(string $repositoryClass): MetaModelInterface
     {
-        /** @var class-string $repositoryClass */
-        $repositoryClass = func_get_arg(0);
-
-        return $this->createInterval($this->getEntityClass(new \ReflectionClass($repositoryClass)));
+        return $this->getOrCreateMetaModel($this->getEntityClass(new \ReflectionClass($repositoryClass)));
     }
 
     /**
      * @param \ReflectionClass<object> $entityClass
      */
-    private function createInterval(\ReflectionClass $entityClass): MetaModelInterface
+    private function getOrCreateMetaModel(\ReflectionClass $entityClass): MetaModelInterface
     {
         if (isset($this->cache[$entityClass->getName()])) {
             return $this->cache[$entityClass->getName()];
@@ -169,35 +164,45 @@ class MetaModelFactory implements MetaModelFactoryInterface
         $metaProperty = new MetaModelProperty($property, $type, $parent, $attributes);
         $attributeConverter = $this->getAttributeConverter($metaProperty);
         if (null !== $attributeConverter) {
-            $namingContext = new NamingContext();
-            $namingContext->setEntityClass($metaProperty->getEntityClass());
-
-            $attributes = $property->getAttributes(ColumnAttribute::class);
-            if (count($attributes) > 0) {
-                /** @var ColumnAttribute $attribute */
-                $attribute = $attributes[0]->newInstance();
-                $namingContext->setAnnotationValue($attribute->getName());
-            }
-            $namingContext->setPropertyName($property->getName());
-            $columnName = $this->namingStrategy->toColumnName($namingContext);
-            $metaProperty->createColumn($columnName, $attributeConverter);
+            $this->createColumn($property, $metaProperty, $attributeConverter);
         } else {
-            if (!$type->isClass()) {
-                throw new MetaModelException(sprintf('Unsupported type %s for %s property %s', $type->getName(), $metaProperty->getEntityClass()->getName(), $metaProperty->getPath()));
-            }
-            $embeddableClass = $type->getName();
-            if (!class_exists($embeddableClass)) {
-                throw new MetaModelException(sprintf('%s property %s type class %s does not exist', $metaProperty->getEntityClass()->getName(), $metaProperty->getPath(), $embeddableClass));
-            }
-            $reflectionClass = new \ReflectionClass($embeddableClass);
-            if (0 === count($reflectionClass->getAttributes(Embeddable::class))) {
-                throw new MetaModelException(sprintf('%s property %s type class %s is not annotated with %s', $metaProperty->getEntityClass()->getName(), $metaProperty->getPath(), $type->getName(), Embeddable::class));
-            }
-
-            $metaProperty->setChildren($this->getProperties($reflectionClass, $metaProperty));
+            $this->createEmbeddableProperty($metaProperty, $type);
         }
 
         return $metaProperty;
+    }
+
+    private function createColumn(\ReflectionProperty $property, MetaModelProperty $metaProperty, AttributeConverterInterface $attributeConverter): void
+    {
+        $namingContext = new NamingContext();
+        $namingContext->setEntityClass($metaProperty->getEntityClass());
+
+        $columnAttributes = $property->getAttributes(ColumnAttribute::class);
+        if (count($columnAttributes) > 0) {
+            /** @var ColumnAttribute $columnAttribute */
+            $columnAttribute = $columnAttributes[0]->newInstance();
+            $namingContext->setAnnotationValue($columnAttribute->getName());
+        }
+        $namingContext->setPropertyName($property->getName());
+        $columnName = $this->namingStrategy->toColumnName($namingContext);
+        $metaProperty->createColumn($columnName, $attributeConverter);
+    }
+
+    private function createEmbeddableProperty(MetaModelProperty $metaProperty, ReflectionTypeInterface $type): void
+    {
+        if (!$type->isClass()) {
+            throw new MetaModelException(sprintf('Unsupported type %s for %s property %s', $type->getName(), $metaProperty->getEntityClass()->getName(), $metaProperty->getPath()));
+        }
+        $embeddableClass = $type->getName();
+        if (!class_exists($embeddableClass)) {
+            throw new MetaModelException(sprintf('%s property %s type class %s does not exist', $metaProperty->getEntityClass()->getName(), $metaProperty->getPath(), $embeddableClass));
+        }
+        $reflectionClass = new \ReflectionClass($embeddableClass);
+        if (0 === count($reflectionClass->getAttributes(Embeddable::class))) {
+            throw new MetaModelException(sprintf('%s property %s type class %s is not annotated with %s', $metaProperty->getEntityClass()->getName(), $metaProperty->getPath(), $type->getName(), Embeddable::class));
+        }
+
+        $metaProperty->setChildren($this->getProperties($reflectionClass, $metaProperty));
     }
 
     private function getAttributeConverter(MetaModelProperty $metaProperty): ?AttributeConverterInterface
