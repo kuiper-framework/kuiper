@@ -276,7 +276,7 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
 
         $loadBalance = $settings['load_balance'] ?? 'round_robin';
 
-        return new ServiceDiscovery($resolver, $cache, is_string($loadBalance) ? $loadBalance : 'round_robin');
+        return new ServiceDiscovery($resolver, $cache, is_string($loadBalance) && '' !== $loadBalance ? $loadBalance : 'round_robin');
     }
 
     /**

@@ -45,18 +45,68 @@ class ServiceDiscoveryTest extends TestCase
         $this->assertSame('http://10.0.0.10:8080', (string) $captured->getEndpoint());
     }
 
+    public function testRoundRobinAlternatesBetweenEndpoints(): void
+    {
+        $handler = $this->createHandler(
+            new Endpoint('http', '10.0.0.10', 8080),
+            new Endpoint('http', '10.0.0.11', 8080)
+        );
+        $middleware = new ServiceDiscovery($handler->resolver, $this->createNullCache(), 'round_robin');
+
+        $first = $this->processWith($middleware, $handler, null)->getEndpoint();
+        $second = $this->processWith($middleware, $handler, null)->getEndpoint();
+
+        // 轮询状态跨请求保留（按 locator 缓存负载均衡器实例）
+        $this->assertNotEquals((string) $first, (string) $second);
+    }
+
+    public function testEqualityAlgorithmIsAccepted(): void
+    {
+        // equality 原本静默退化为 round_robin，接入 loadbalance SPI 后应作为独立算法被接受
+        $handler = $this->createHandler(
+            new Endpoint('http', '10.0.0.10', 8080),
+            new Endpoint('http', '10.0.0.11', 8080)
+        );
+        $middleware = new ServiceDiscovery($handler->resolver, $this->createNullCache(), 'equality');
+
+        $captured = $this->processWith($middleware, $handler, null);
+
+        $this->assertContains((string) $captured->getEndpoint(), ['http://10.0.0.10:8080', 'http://10.0.0.11:8080']);
+    }
+
+    public function testUnknownLoadBalanceAlgorithmRejected(): void
+    {
+        $handler = $this->createHandler(new Endpoint('http', '10.0.0.10', 8080));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Unknown load balance algorithm "least_conn"');
+
+        new ServiceDiscovery($handler->resolver, $this->createNullCache(), 'least_conn');
+    }
+
     /**
      * @return RpcRequestInterface 传给下游 handler 的请求
      */
     private function process(CapturingHandler $handler, ?Endpoint $configured): RpcRequestInterface
     {
-        $cache = $this->createMock(CacheInterface::class);
-        $cache->method('get')->willReturn(null);
-        $middleware = new ServiceDiscovery($handler->resolver, $cache);
+        $middleware = new ServiceDiscovery($handler->resolver, $this->createNullCache());
 
+        return $this->processWith($middleware, $handler, $configured);
+    }
+
+    private function processWith(ServiceDiscovery $middleware, CapturingHandler $handler, ?Endpoint $configured): RpcRequestInterface
+    {
         $middleware->process($this->createRequest($configured), $handler);
 
         return $handler->request;
+    }
+
+    private function createNullCache(): CacheInterface
+    {
+        $cache = $this->createMock(CacheInterface::class);
+        $cache->method('get')->willReturn(null);
+
+        return $cache;
     }
 
     private function createHandler(Endpoint ...$endpoints): CapturingHandler

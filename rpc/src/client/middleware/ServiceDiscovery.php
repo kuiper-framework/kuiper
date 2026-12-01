@@ -18,6 +18,8 @@ use kuiper\rpc\message\RpcRequestInterface;
 use kuiper\rpc\message\RpcResponseInterface;
 use kuiper\rpc\message\ServiceLocatorInterface;
 use kuiper\rpc\RpcRequestHandlerInterface;
+use kuiper\rpc\servicediscovery\loadbalance\LoadBalanceAlgorithm;
+use kuiper\rpc\servicediscovery\loadbalance\LoadBalanceInterface;
 use kuiper\rpc\servicediscovery\ServiceEndpoint;
 use kuiper\rpc\servicediscovery\ServiceResolverInterface;
 use kuiper\rpc\transporter\Endpoint;
@@ -26,15 +28,21 @@ use Psr\SimpleCache\CacheInterface;
 class ServiceDiscovery implements MiddlewareInterface
 {
     /**
-     * @var array<string, int>
+     * @var array<string, array{signature: string, loadBalance: LoadBalanceInterface<Endpoint>}>
      */
-    private array $roundRobinIndexes = [];
+    private array $loadBalanceInstances = [];
 
+    /**
+     * @param non-empty-string $loadBalance LoadBalanceAlgorithm 的枚举值（round_robin/random/equality）
+     */
     public function __construct(
         private readonly ServiceResolverInterface $serviceResolver,
         private readonly CacheInterface $cache,
         private readonly string $loadBalance = 'round_robin',
     ) {
+        if (null === LoadBalanceAlgorithm::tryFrom($loadBalance)) {
+            throw new \InvalidArgumentException(sprintf('Unknown load balance algorithm "%s", supported: %s', $loadBalance, implode(', ', array_map(static fn (LoadBalanceAlgorithm $case): string => $case->value, LoadBalanceAlgorithm::cases()))));
+        }
     }
 
     public function process(RpcRequestInterface $request, RpcRequestHandlerInterface $handler): RpcResponseInterface
@@ -96,19 +104,30 @@ class ServiceDiscovery implements MiddlewareInterface
     }
 
     /**
+     * 负载均衡选择（复用 servicediscovery/loadbalance 包的算法实现）.
+     *
+     * 按 locator 缓存负载均衡器实例以维持轮询状态；地址列表变化时重建
+     * （原内联实现用 $index % count 自适应列表长度，重建后计数重新开始）.
+     *
      * @param Endpoint[] $endpoints
      */
     private function selectEndpoint(array $endpoints, string $locatorKey): Endpoint
     {
-        if ('random' === $this->loadBalance) {
-            return $endpoints[array_rand($endpoints)];
+        $signature = implode('|', array_map('strval', $endpoints));
+        $entry = $this->loadBalanceInstances[$locatorKey] ?? null;
+        if (null === $entry || $entry['signature'] !== $signature) {
+            $entry = [
+                'signature' => $signature,
+                'loadBalance' => LoadBalanceAlgorithm::from($this->loadBalance)->create(array_values($endpoints)),
+            ];
+            $this->loadBalanceInstances[$locatorKey] = $entry;
         }
-        // round_robin，每个 service locator 维护独立的计数索引
-        if (!isset($this->roundRobinIndexes[$locatorKey])) {
-            $this->roundRobinIndexes[$locatorKey] = 0;
-        }
-        $index = $this->roundRobinIndexes[$locatorKey]++;
 
-        return $endpoints[$index % count($endpoints)];
+        $selected = $entry['loadBalance']->select();
+        if (!$selected instanceof Endpoint) {
+            throw new \InvalidArgumentException("No endpoints available for $locatorKey");
+        }
+
+        return $selected;
     }
 }
