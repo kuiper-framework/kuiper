@@ -271,20 +271,7 @@ class RedisFactory
                 throw new \InvalidArgumentException(sprintf('Redis connection "%s" failed: ', $dsn).$e->getMessage(), 0, $e);
             }
         } elseif (is_a($class, \RedisArray::class, true)) {
-            $addresses = [];
-            foreach ($hosts as $i => $host) {
-                switch ($host['scheme']) {
-                    case 'tcp':
-                        $addresses[$i] = ($host['host'] ?? '').':'.($host['port'] ?? 6379);
-                        break;
-                    case 'tls':
-                        $addresses[$i] = 'tls://'.($host['host'] ?? '').':'.($host['port'] ?? 6379);
-                        break;
-                    default:
-                        $addresses[$i] = $host['path'] ?? '';
-                }
-            }
-            $hosts = $addresses;
+            $hosts = self::normalizeHostAddresses($hosts);
             $params['lazy_connect'] = $params['lazy'] ?? true;
             $params['connect_timeout'] = $params['timeout'];
 
@@ -299,20 +286,7 @@ class RedisFactory
                 $redis->setOption(\Redis::OPT_TCP_KEEPALIVE, (string) $params['tcp_keepalive']);
             }
         } elseif (is_a($class, \RedisCluster::class, true)) {
-            $addresses = [];
-            foreach ($hosts as $i => $host) {
-                switch ($host['scheme']) {
-                    case 'tcp':
-                        $addresses[$i] = ($host['host'] ?? '').':'.($host['port'] ?? 6379);
-                        break;
-                    case 'tls':
-                        $addresses[$i] = 'tls://'.($host['host'] ?? '').':'.($host['port'] ?? 6379);
-                        break;
-                    default:
-                        $addresses[$i] = $host['path'] ?? '';
-                }
-            }
-            $hosts = $addresses;
+            $hosts = self::normalizeHostAddresses($hosts);
 
             try {
                 $redis = new $class(null, $hosts, $params['timeout'], $params['read_timeout'], (bool) $params['persistent'], $params['auth'] ?? '');
@@ -385,5 +359,32 @@ class RedisFactory
         }
 
         return $redis;
+    }
+
+    /**
+     * 将 host 条目归一化为 RedisArray/RedisCluster 可用的地址字符串
+     * （RedisArray/RedisCluster 两分支原各有一份相同的 switch，收敛于此）.
+     *
+     * @param array<array<string, mixed>> $hosts
+     *
+     * @return array<int, string>
+     */
+    private static function normalizeHostAddresses(array $hosts): array
+    {
+        $addresses = [];
+        foreach ($hosts as $i => $host) {
+            switch ($host['scheme']) {
+                case 'tcp':
+                    $addresses[$i] = ($host['host'] ?? '').':'.($host['port'] ?? 6379);
+                    break;
+                case 'tls':
+                    $addresses[$i] = 'tls://'.($host['host'] ?? '').':'.($host['port'] ?? 6379);
+                    break;
+                default:
+                    $addresses[$i] = $host['path'] ?? '';
+            }
+        }
+
+        return $addresses;
     }
 }
