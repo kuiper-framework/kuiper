@@ -108,7 +108,9 @@ class ComponentScanner implements LoggerAwareInterface
     private function shouldIgnore(string $className): bool
     {
         foreach ($this->excludedNamespaces as $excludedNamespace) {
-            if (str_starts_with($className, $excludedNamespace)) {
+            // 归一化为命名空间前缀（带尾部反斜杠）再匹配：排除 App\Foo 时
+            // 不能连带排除 App\Foobar（裸前缀匹配的边界错误）
+            if (str_starts_with($className, rtrim($excludedNamespace, '\\').'\\')) {
                 return true;
             }
         }

@@ -50,4 +50,36 @@ class ComponentScannerTest extends TestCase
 
         $this->assertInstanceOf(\stdClass::class, $container->get(FooInterface::class));
     }
+
+    public function testExcludeNamespaceDoesNotMatchSiblingNamespacePrefix(): void
+    {
+        // 排除 kuiper\di\fixtures\sca 不能连带排除同前缀的
+        // kuiper\di\fixtures\scan（裸前缀匹配的边界错误）
+        $componentCollection = new ComponentCollection();
+        $classLoader = require dirname(__DIR__, 2) . '/vendor/autoload.php';
+        $scanner = new ComponentScanner(
+            classLoader: $classLoader,
+            componentCollection: $componentCollection,
+            namespacesToScan: [__NAMESPACE__ . '\\fixtures\\scan'],
+            excludedNamespaces: [__NAMESPACE__ . '\\fixtures\\sca'],
+        );
+        $scanner->scan();
+
+        $this->assertCount(1, $componentCollection->get(Configuration::class));
+    }
+
+    public function testExcludeNamespaceExcludesWholeNamespace(): void
+    {
+        $componentCollection = new ComponentCollection();
+        $classLoader = require dirname(__DIR__, 2) . '/vendor/autoload.php';
+        $scanner = new ComponentScanner(
+            classLoader: $classLoader,
+            componentCollection: $componentCollection,
+            namespacesToScan: [__NAMESPACE__ . '\\fixtures\\scan'],
+            excludedNamespaces: [__NAMESPACE__ . '\\fixtures\\scan'],
+        );
+        $scanner->scan();
+
+        $this->assertCount(0, $componentCollection->get(Configuration::class));
+    }
 }
