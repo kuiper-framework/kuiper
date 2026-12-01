@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\transporter;
 
+use kuiper\rpc\exception\ConnectionException;
 use kuiper\rpc\transporter\message\TcpTransportResponse;
 use kuiper\rpc\transporter\message\TransportRequestInterface;
 use kuiper\rpc\transporter\message\TransportResponseInterface;
@@ -41,10 +42,7 @@ class SwooleTcpTransporter implements TransporterInterface
             $this->socket = $this->connect();
         }
 
-        $this->socket->send($request->getContent());
-        $response = $this->socket->recv();
-
-        return new TcpTransportResponse(is_string($response) ? $response : '');
+        return $this->sendDirect($this->socket, $request);
     }
 
     /**
@@ -83,9 +81,17 @@ class SwooleTcpTransporter implements TransporterInterface
         if (!$connection instanceof \Swoole\Coroutine\Socket) {
             throw new \InvalidArgumentException('Expected Swoole\\Coroutine\\Socket');
         }
-        $connection->send($request->getContent());
-        $response = $connection->recv();
+        if (false === $connection->send($request->getContent())) {
+            throw new ConnectionException($this, 'Failed to send request: '.(null !== $connection->errMsg ? (string) $connection->errMsg : 'unknown error'));
+        }
 
-        return new TcpTransportResponse(is_string($response) ? $response : '');
+        $response = $connection->recv();
+        // Swoole 协程 socket：对端正常关闭返回 ''（EOF），出错/超时返回 false，
+        // 两者都拿不到响应，不能变成空内容的"成功"响应（错误会推迟到 codec 解码才暴露）
+        if (!is_string($response) || '' === $response) {
+            throw new ConnectionException($this, '' === $response ? 'Connection closed by peer while reading response' : 'Failed to receive response: '.(null !== $connection->errMsg ? (string) $connection->errMsg : 'unknown error'));
+        }
+
+        return new TcpTransportResponse($response);
     }
 }
