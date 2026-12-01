@@ -9,7 +9,9 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * 代理类生成的代码必须能被 PHP 解析：
- * 引用参数写成 "Type &$name"，self/parent 参数类型必须解析成声明方的具体类名，
+ * 引用参数写成 "Type &$name"，self/parent 参数类型必须解析成声明方的具体类名
+ * （fixture 的 self/parent 方法声明在中间基类、由被代理的叶子类继承，
+ * 因此按声明方与按被代理方解析可判别），
  * 返回类型里的 self/parent 同样解析成声明方的具体类名（否则运行期 TypeError），
  * static 返回类型只能保留 static 声明并由方法体转换返回值，
  * 闭包参数名不能与被代理方法的参数同名。
@@ -56,14 +58,47 @@ class ConnectionProxyGeneratorTest extends TestCase
 
     /**
      * parent 类型参数同理，解析成声明类父类的 FQCN.
+     *
+     * withParent 声明在中间基类 SelfTypeConnectionBase，被代理的叶子类是
+     * SelfTypeConnection：按声明方解析应得到 SelfTypeConnectionRoot
+     * （基类的父类），按被代理类解析则会得到 SelfTypeConnectionBase
+     * （叶子的父类）——两者不同，断言因此具备判别性。
+     *
+     * 断言基于【完整生成流程】的代理源码（而非直接调用 createProxyMethod）：
+     * 回退成「按被代理类解析」时，此用例必然失败。
      */
     public function testParentParameterTypeIsResolvedToDeclaringClassParent(): void
     {
-        $code = $this->generateMethod('withParent', SelfTypeConnection::class);
+        $code = $this->generateProxySource(SelfTypeConnection::class);
 
-        $this->assertStringContainsString('\kuiper\swoole\pool\fixtures\SelfTypeConnectionBase $other', $code);
+        $this->assertStringContainsString('function withParent(\kuiper\swoole\pool\fixtures\SelfTypeConnectionRoot $other)', $code);
         $this->assertStringNotContainsString('parent $other', $code);
-        $this->assertSame(0, $this->lint($code));
+        $this->assertSame(0, $this->lintSource($code));
+    }
+
+    /**
+     * 判别性：继承而来的 self 参数必须按【声明方】（中间基类）解析.
+     *
+     * withSelf 声明在 SelfTypeConnectionBase，由叶子类继承：
+     * - 按声明方解析 → SelfTypeConnectionBase；
+     * - 按被代理类（叶子 SelfTypeConnection）解析 → SelfTypeConnection。
+     *
+     * 后者相对基类声明把参数类型收窄，代理类编译期即 fatal
+     * （"Declaration of Proxy::withSelf(Proxy $other): static must be
+     * compatible with SelfTypeConnectionBase::withSelf(
+     * SelfTypeConnectionBase $other): static"），因此断言必须钉住
+     * 声明方的 FQCN。
+     *
+     * 断言基于【完整生成流程】的代理源码（而非直接调用 createProxyMethod）：
+     * 回退成「按被代理类解析」时，此用例必然失败。
+     */
+    public function testInheritedSelfParameterIsResolvedToDeclaringClass(): void
+    {
+        $code = $this->generateProxySource(SelfTypeConnection::class);
+
+        $this->assertStringContainsString('function withSelf(\kuiper\swoole\pool\fixtures\SelfTypeConnectionBase $other)', $code);
+        $this->assertStringNotContainsString('\kuiper\swoole\pool\fixtures\SelfTypeConnection $other', $code);
+        $this->assertSame(0, $this->lintSource($code));
     }
 
     /**
@@ -77,7 +112,7 @@ class ConnectionProxyGeneratorTest extends TestCase
     {
         $code = $this->generateMethod('selfReturn', SelfTypeConnection::class);
 
-        $this->assertStringContainsString(': \kuiper\swoole\pool\fixtures\SelfTypeConnection', $code);
+        $this->assertStringContainsString(': \kuiper\swoole\pool\fixtures\SelfTypeConnectionBase', $code);
         $this->assertStringNotContainsString(': self', $code);
         $this->assertSame(0, $this->lint($code));
     }
@@ -89,7 +124,7 @@ class ConnectionProxyGeneratorTest extends TestCase
     {
         $code = $this->generateMethod('parentReturn', SelfTypeConnection::class);
 
-        $this->assertStringContainsString(': \kuiper\swoole\pool\fixtures\SelfTypeConnectionBase', $code);
+        $this->assertStringContainsString(': \kuiper\swoole\pool\fixtures\SelfTypeConnectionRoot', $code);
         $this->assertStringNotContainsString(': parent', $code);
         $this->assertSame(0, $this->lint($code));
     }
@@ -101,7 +136,7 @@ class ConnectionProxyGeneratorTest extends TestCase
     {
         $code = $this->generateMethod('maybeSelf', SelfTypeConnection::class);
 
-        $this->assertStringContainsString(': \kuiper\swoole\pool\fixtures\SelfTypeConnection|string', $code);
+        $this->assertStringContainsString(': \kuiper\swoole\pool\fixtures\SelfTypeConnectionBase|string', $code);
         $this->assertStringNotContainsString('self|string', $code);
         $this->assertSame(0, $this->lint($code));
     }
@@ -121,7 +156,7 @@ class ConnectionProxyGeneratorTest extends TestCase
 
         $this->assertStringContainsString(': static', $staticCode);
         $this->assertStringContainsString(
-            'instanceof \kuiper\swoole\pool\fixtures\SelfTypeConnection ? $this : $__kuiperResult',
+            'instanceof \kuiper\swoole\pool\fixtures\SelfTypeConnectionBase ? $this : $__kuiperResult',
             $staticCode
         );
         // static 的取舍说明必须写进生成的代码里
@@ -142,7 +177,7 @@ class ConnectionProxyGeneratorTest extends TestCase
 
         $this->assertStringContainsString(': static|string', $code);
         $this->assertStringContainsString(
-            'instanceof \kuiper\swoole\pool\fixtures\SelfTypeConnection ? $this : $__kuiperResult',
+            'instanceof \kuiper\swoole\pool\fixtures\SelfTypeConnectionBase ? $this : $__kuiperResult',
             $code
         );
         $this->assertSame(0, $this->lint($code));
@@ -176,6 +211,10 @@ class ConnectionProxyGeneratorTest extends TestCase
      * self 参数类型不兼容是编译期 fatal（eval/require 无法捕获，会直接
      * 中断 PHPUnit 进程），因此在子进程里生成代理、加载并调用一次：
      * 修复前的生成器在这里会以 exit 255 失败，报 "must be compatible with"。
+     *
+     * fixture 的 withSelf/withParent 声明在中间基类、由叶子类继承，
+     * 因此该用例同时验证「按声明方解析」：若按被代理的叶子类解析，
+     * 代理的参数类型相对基类被收窄，子进程加载代理即编译期 fatal。
      */
     public function testProxyWithSelfTypedParameterCanBeLoadedAndInstantiated(): void
     {
@@ -223,6 +262,8 @@ class ConnectionProxyGeneratorTest extends TestCase
             echo '|parentReturn:'.get_class($proxy->parentReturn());
             echo '|maybeSelf:'.get_class($proxy->maybeSelf(true));
             echo '|maybeSelfText:'.$proxy->maybeSelf(false);
+            echo '|withSelf:'.get_class($proxy->withSelf(new $fixture()));
+            echo '|withParent:'.get_class($proxy->withParent(new $fixture()));
             PHP;
 
         [$output, $exitCode] = $this->loadProxyInSubprocess(SelfTypeConnection::class, $probe);
@@ -234,6 +275,10 @@ class ConnectionProxyGeneratorTest extends TestCase
         $this->assertStringContainsString('|parentReturn:'.SelfTypeConnection::class, $output);
         $this->assertStringContainsString('|maybeSelf:'.SelfTypeConnection::class, $output);
         $this->assertStringContainsString('|maybeSelfText:text', $output);
+        // 继承自中间基类的 self/parent 参数方法同样可调用：二者返回类型
+        // 为 static，代理方法体把连接实例转换成代理自身（返回代理实例）
+        $this->assertStringContainsString('|withSelf:KuiperGeneratedProxies\SelfTypeConnection_', $output);
+        $this->assertStringContainsString('|withParent:KuiperGeneratedProxies\SelfTypeConnection_', $output);
     }
 
     private function generateMethod(string $name, string $class = ProxyTargetFixture::class): string
@@ -303,6 +348,43 @@ class ConnectionProxyGeneratorTest extends TestCase
     }
 
     /**
+     * 用 php -l 校验完整的代理类源码语法（编译期错误无法用 eval 捕获）。
+     */
+    private function lintSource(string $classCode): int
+    {
+        $file = sys_get_temp_dir().'/kuiper-proxy-source-test-'.bin2hex(random_bytes(4)).'.php';
+        file_put_contents($file, $classCode);
+        exec('php -l '.escapeshellarg($file).' 2>&1', $output, $exitCode);
+        @unlink($file);
+
+        return $exitCode;
+    }
+
+    /**
+     * 经子进程的完整生成流程拿到代理类源码.
+     *
+     * 判别性断言必须基于完整流程：createProxyMethod 内部按反射的
+     * declaringClass 解析类型，而完整流程才知道「被代理类」是谁——
+     * 只有完整流程才能暴露「按被代理类解析」这一错误实现。
+     *
+     * 源码由子进程经 PROXYSOURCE 标记输出后回传：代理类一经 require_once
+     * 便常驻当前进程，本进程内第二次 generateProxyClass 不会再写文件，
+     * 因此不能在测试进程里直读代理文件。子进程每次都重新生成，缓存目录
+     * 也每次独立，不会复用旧版本或另一 PHP 版本的代理。
+     */
+    private function generateProxySource(string $class): string
+    {
+        [$output, $exitCode] = $this->loadProxyInSubprocess($class);
+        $this->assertSame(0, $exitCode, $output);
+
+        if (!preg_match('/PROXYSOURCE-BEGIN\n(.*)\nPROXYSOURCE-END/s', $output, $matches)) {
+            self::fail("Subprocess did not output proxy source:\n".$output);
+        }
+
+        return $matches[1];
+    }
+
+    /**
      * 「反射已把 self 解析成类名」与「反射仍是 self 字面量」两条分支必须等价.
      *
      * PHP 8.6 起编译器把 self 解包成具体类名（8.2/8.4 反射仍返回
@@ -319,7 +401,7 @@ class ConnectionProxyGeneratorTest extends TestCase
             $this->extractReturnType($explicitCode)
         );
         $this->assertSame(
-            ': \kuiper\swoole\pool\fixtures\SelfTypeConnection',
+            ': \kuiper\swoole\pool\fixtures\SelfTypeConnectionBase',
             ': '.$this->extractReturnType($selfCode)
         );
     }
@@ -360,6 +442,11 @@ class ConnectionProxyGeneratorTest extends TestCase
             $fixture = $argv[3];
             $generator = new ConnectionProxyGenerator($argv[2]);
             $proxyClass = $generator->generateProxyClass($fixture);
+            $getPath = new ReflectionMethod(ConnectionProxyGenerator::class, 'getProxyFilePath');
+            $getPath->setAccessible(true);
+            echo "PROXYSOURCE-BEGIN\n"
+                .file_get_contents($getPath->invoke($generator, $proxyClass))
+                ."\nPROXYSOURCE-END\n";
             $pool = new class($fixture) implements PoolInterface {
                 public function __construct(private string $fixture)
                 {
@@ -393,8 +480,10 @@ class ConnectionProxyGeneratorTest extends TestCase
         if ('' !== $probe) {
             file_put_contents($script, "\n".$probe, \FILE_APPEND);
         }
+        // 用 PHP_BINARY 而非写死的 "php"：矩阵里 8.4 列用 php8.4 跑 PHPUnit，
+        // 子进程必须同版本，否则验证的是另一个 PHP 的行为
         exec(
-            'php '.escapeshellarg($script).' '
+            escapeshellarg(\PHP_BINARY).' '.escapeshellarg($script).' '
             .escapeshellarg(dirname(__DIR__, 3).'/vendor/autoload.php').' '
             .escapeshellarg($cacheDir).' '
             .escapeshellarg($fixtureClass)

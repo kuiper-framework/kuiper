@@ -5,9 +5,15 @@ declare(strict_types=1);
 namespace kuiper\swoole\pool\fixtures;
 
 /**
- * 含 self/parent/static 类型方法（参数与返回两侧）的连接类.
+ * 被代理的叶子类.
  *
- * 代理类继承本类：
+ * 自身不声明任何 self/parent 类型方法（全部继承自中间基类
+ * SelfTypeConnectionBase）——这是判别性的关键：代理生成器若把
+ * self/parent 按【被代理类】（本类）解析，生成的代理签名相对基类声明
+ * 被收窄，加载代理即编译期 fatal；按【声明方】解析则得到
+ * SelfTypeConnectionBase / SelfTypeConnectionRoot，加载与调用都正常。
+ *
+ * 代理类继承本类时：
  * - 参数照抄 "self $other" 会让 self 指向代理类，参数类型相对父类被收窄，
  *   PHP 编译期直接 fatal；
  * - 返回类型照抄 "self"/"static" 会让代理方法声明返回代理类，而方法体
@@ -15,44 +21,4 @@ namespace kuiper\swoole\pool\fixtures;
  */
 class SelfTypeConnection extends SelfTypeConnectionBase
 {
-    public function withSelf(self $other): static
-    {
-        return $this;
-    }
-
-    public function withParent(parent $other): static
-    {
-        return $this;
-    }
-
-    public function selfReturn(): self
-    {
-        return $this;
-    }
-
-    public function parentReturn(): parent
-    {
-        return $this;
-    }
-
-    public function maybeSelf(bool $flag): self|string
-    {
-        return $flag ? $this : 'text';
-    }
-
-    public function maybeStatic(bool $flag): static|string
-    {
-        return $flag ? $this : 'text';
-    }
-
-    /**
-     * 等价于 PHP 8.6 起反射看到的样子：self 已被解包成具体类名.
-     *
-     * 用来验证「反射已解析」与「反射仍是 self 字面量」两条分支生成的
-     * 返回类型片段完全一致。
-     */
-    public function explicitReturn(): SelfTypeConnection
-    {
-        return $this;
-    }
 }
