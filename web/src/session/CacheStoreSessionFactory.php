@@ -29,7 +29,7 @@ class CacheStoreSessionFactory implements SessionFactoryInterface
     private $cookieName = 'PHPSESSIONID';
 
     /**
-     * @var \SessionHandlerInterface
+     * @var \SessionHandlerInterface&\SessionIdInterface
      */
     private $sessionHandler;
 
@@ -83,7 +83,7 @@ class CacheStoreSessionFactory implements SessionFactoryInterface
     /**
      * @param array<mixed> $options
      */
-    public function __construct(\SessionHandlerInterface $handler, array $options = [], ?LoggerInterface $logger = null)
+    public function __construct(\SessionHandlerInterface&\SessionIdInterface $handler, array $options = [], ?LoggerInterface $logger = null)
     {
         if (isset($options['cookie_lifetime']) && is_numeric($options['cookie_lifetime'])) {
             $this->cookieLifetime = (int) $options['cookie_lifetime'];

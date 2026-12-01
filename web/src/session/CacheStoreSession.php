@@ -31,7 +31,7 @@ class CacheStoreSession implements SessionInterface
     private ?string $originalDataHash = null;
 
     public function __construct(
-        private readonly \SessionHandlerInterface $sessionHandler,
+        private readonly \SessionHandlerInterface&\SessionIdInterface $sessionHandler,
         private readonly ServerRequestInterface $request,
         private readonly string $cookieName,
         private readonly int $cookieLifetime,
@@ -139,9 +139,6 @@ class CacheStoreSession implements SessionInterface
     {
         $this->checkStart();
         if (null === $this->sessionId) {
-            if (!$this->sessionHandler instanceof \SessionIdInterface) {
-                throw new \RuntimeException('Session handler must implement SessionIdInterface');
-            }
             $this->sessionId = $this->sessionHandler->create_sid();
         }
 

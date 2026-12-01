@@ -20,13 +20,19 @@ class CacheStoreSessionSecurityTest extends WebTestCase
     private const SIGNING_KEY = '0123456789abcdef0123456789abcdef'; // 32 bytes
     private const ENCRYPTION_KEY = '0123456789abcdefghijklmnopqrstuv'; // 32 bytes
 
-    /** @var SessionHandlerInterface|MockObject */
+    /** @var \SessionHandlerInterface&\SessionIdInterface|MockObject */
     private $sessionHandler;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->sessionHandler = $this->createMock(\SessionHandlerInterface::class);
+        // CacheStoreSession 构造器要求交叉类型（SessionHandlerInterface&SessionIdInterface），
+        // 此前 createMock(SessionHandlerInterface::class) 固化了「handler 无需实现 SessionIdInterface
+        // 也能构造、到响应阶段才 500」的缺陷
+        $this->sessionHandler = $this->createMockForIntersectionOfInterfaces([
+            \SessionHandlerInterface::class,
+            \SessionIdInterface::class,
+        ]);
     }
 
     /**
