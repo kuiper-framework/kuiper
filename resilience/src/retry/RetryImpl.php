@@ -45,6 +45,8 @@ class RetryImpl implements Retry, EventDispatcherAwareInterface
 
     private readonly Counter $failedWithoutRetryCounter;
 
+    private readonly RetryMetricsImpl $metrics;
+
     public function __construct(
         private readonly string $name,
         private readonly RetryConfig $config,
@@ -55,6 +57,12 @@ class RetryImpl implements Retry, EventDispatcherAwareInterface
         $this->succeededWithoutRetryCounter = $counterFactory->create($this->name.'.succeeded');
         $this->failedAfterRetryCounter = $counterFactory->create($this->name.'.failed_retry');
         $this->failedWithoutRetryCounter = $counterFactory->create($this->name.'.failed');
+        $this->metrics = new RetryMetricsImpl(
+            $this->succeededAfterRetryCounter,
+            $this->succeededWithoutRetryCounter,
+            $this->failedAfterRetryCounter,
+            $this->failedWithoutRetryCounter
+        );
     }
 
     /**
@@ -111,12 +119,9 @@ class RetryImpl implements Retry, EventDispatcherAwareInterface
      */
     public function getMetrics(): RetryMetrics
     {
-        return new RetryMetricsImpl(
-            $this->succeededAfterRetryCounter->get(),
-            $this->succeededWithoutRetryCounter->get(),
-            $this->failedAfterRetryCounter->get(),
-            $this->failedWithoutRetryCounter->get()
-        );
+        // 稳定实例：RetryMetricsImpl 实时读取计数器，与
+        // CircuitBreakerImpl::getMetrics() 保持同一 API 语义
+        return $this->metrics;
     }
 
     /**
