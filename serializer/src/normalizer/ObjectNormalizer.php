@@ -16,6 +16,7 @@ namespace kuiper\serializer\normalizer;
 use kuiper\helper\Text;
 use kuiper\reflection\ReflectionTypeInterface;
 use kuiper\serializer\ClassMetadataFactory;
+use kuiper\serializer\Field;
 use kuiper\serializer\NormalizerInterface;
 
 class ObjectNormalizer implements NormalizerInterface
@@ -77,13 +78,9 @@ class ObjectNormalizer implements NormalizerInterface
             $args = [];
             foreach ($metadata->getConstructorArgs() as $field) {
                 $args[$field->getName()] = $field->getDefaultValue();
-                foreach ([$field->getSerializeName(),
-                    Text::snakeCase($field->getSerializeName()),
-                    Text::snakeCase($field->getSerializeName(), '-'), ] as $key) {
-                    if (isset($data[$key])) {
-                        $args[$field->getName()] = $this->denormalizeField($data[$key], $field->getType());
-                        break;
-                    }
+                $key = $this->resolveInputKey($data, $field);
+                if (null !== $key) {
+                    $args[$field->getName()] = $this->denormalizeField($data[$key], $field->getType());
                 }
             }
             $object = $class->newInstanceArgs($args);
@@ -91,16 +88,30 @@ class ObjectNormalizer implements NormalizerInterface
             $object = $class->newInstanceWithoutConstructor();
         }
         foreach ($metadata->getSetters() as $setter) {
-            foreach ([$setter->getSerializeName(),
-                Text::snakeCase($setter->getSerializeName()),
-                Text::snakeCase($setter->getSerializeName(), '-'), ] as $key) {
-                if (isset($data[$key])) {
-                    $setter->setValue($object, $this->denormalizeField($data[$key], $setter->getType()));
-                    break;
-                }
+            $key = $this->resolveInputKey($data, $setter);
+            if (null !== $key) {
+                $setter->setValue($object, $this->denormalizeField($data[$key], $setter->getType()));
             }
         }
 
         return $object;
+    }
+
+    /**
+     * 按 serializeName / snake_case / kebab-case 顺序探测输入数据的键.
+     *
+     * @param array<mixed> $data
+     */
+    private function resolveInputKey(array $data, Field $field): ?string
+    {
+        foreach ([$field->getSerializeName(),
+            Text::snakeCase($field->getSerializeName()),
+            Text::snakeCase($field->getSerializeName(), '-'), ] as $key) {
+            if (isset($data[$key])) {
+                return $key;
+            }
+        }
+
+        return null;
     }
 }
