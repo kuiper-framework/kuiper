@@ -51,6 +51,7 @@ use kuiper\web\logging\LogFormatterInterface;
 use kuiper\web\logging\TextFormatter;
 use kuiper\web\middleware\AccessLog;
 use kuiper\web\middleware\HealthyStatus;
+use kuiper\web\middleware\RemoteAddress;
 use kuiper\web\middleware\Session;
 use kuiper\web\ratelimit\FixedWindowRateLimiter;
 use kuiper\web\ratelimit\RateLimiterInterface;
@@ -212,6 +213,9 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
                         'window' => (int) env('WEB_RATE_LIMIT_WINDOW', '60'),
                         'limit' => (int) env('WEB_RATE_LIMIT_LIMIT', '100'),
                     ],
+                    // 可信反向代理列表：IP 或 CIDR 网段，逗号分隔。
+                    // 反向代理部署必须配置，否则所有请求共享 REMOTE_ADDR 一个限流桶
+                    'trusted_proxies' => self::splitTrustedProxies(env('WEB_TRUSTED_PROXIES', '')),
                 ],
                 'logging' => [
                     'loggers' => [
@@ -225,6 +229,14 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
         ]);
         $this->validateConfig();
         $this->addMiddleware();
+
+        // 可信反向代理：RemoteAddress 的静态配置在装配期统一绑定，
+        // 用户配置优先于 WEB_TRUSTED_PROXIES 环境变量
+        $trustedProxies = $this->config->get('application.web.trusted_proxies', []);
+        if (is_string($trustedProxies)) {
+            $trustedProxies = self::splitTrustedProxies($trustedProxies);
+        }
+        RemoteAddress::setTrustedProxies(is_array($trustedProxies) ? array_values($trustedProxies) : []);
 
         // 安全组件实现可通过 application.web.security.components 在装配期声明替换
         $securityComponents = $this->config->get('application.web.security.components', []);
@@ -569,6 +581,19 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
         ?string $redirectParam,
     ): LoginUrlBuilderInterface {
         return new DefaultLoginUrlBuilder($loginUrl ?? '/login', $redirectParam ?? 'redirect');
+    }
+
+    /**
+     * 把逗号分隔的可信代理配置拆成列表.
+     *
+     * @return list<string>
+     */
+    private static function splitTrustedProxies(?string $value): array
+    {
+        return array_values(array_filter(
+            array_map('trim', explode(',', $value ?? '')),
+            static fn (string $proxy): bool => '' !== $proxy
+        ));
     }
 
     private function addMiddleware(): void
