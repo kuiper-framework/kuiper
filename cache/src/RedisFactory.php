@@ -373,15 +373,16 @@ class RedisFactory
     {
         $addresses = [];
         foreach ($hosts as $i => $host) {
+            $hostname = is_scalar($host['host'] ?? null) ? (string) ($host['host'] ?? '') : '';
             switch ($host['scheme']) {
                 case 'tcp':
-                    $addresses[$i] = ($host['host'] ?? '').':'.($host['port'] ?? 6379);
+                    $addresses[$i] = $hostname.':'.(is_numeric($host['port'] ?? null) ? (int) $host['port'] : 6379);
                     break;
                 case 'tls':
-                    $addresses[$i] = 'tls://'.($host['host'] ?? '').':'.($host['port'] ?? 6379);
+                    $addresses[$i] = 'tls://'.$hostname.':'.(is_numeric($host['port'] ?? null) ? (int) $host['port'] : 6379);
                     break;
                 default:
-                    $addresses[$i] = $host['path'] ?? '';
+                    $addresses[$i] = is_string($host['path'] ?? null) ? $host['path'] : '';
             }
         }
 
