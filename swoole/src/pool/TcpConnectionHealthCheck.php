@@ -46,7 +46,7 @@ class TcpConnectionHealthCheck implements ConnectionHealthCheckInterface
                 $result = $resource->isConnected();
 
                 return true === $result;
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 return false;
             }
         }
@@ -57,7 +57,7 @@ class TcpConnectionHealthCheck implements ConnectionHealthCheckInterface
                 $result = $resource->ping();
 
                 return true === $result || '+PONG' === $result || 'PONG' === $result;
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 return false;
             }
         }

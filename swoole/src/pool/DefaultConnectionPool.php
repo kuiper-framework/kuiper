@@ -101,7 +101,7 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
             try {
                 $connection->close();
                 $this->unregisterConnection($connection);
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $this->logger?->warning(self::TAG.sprintf('Failed to close connection: %s', $e->getMessage()), [
                     'pool' => $this->poolName,
                     'connection_id' => $connection->getId(),
@@ -426,7 +426,7 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
             $this->warmupConnection($connection);
 
             return $connection;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->handleConnectionCreationFailure($id, $resource ?? null, $e);
             throw ConnectionException::factoryFailed($this->poolName, $id, $e);
         }
@@ -448,11 +448,18 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
         if (null === $factory) {
             throw new \RuntimeException('connection factory is not available');
         }
-        $ret = \call_user_func_array($factory, [$id, &$resource]);
+        try {
+            $ret = \call_user_func_array($factory, [$id, &$resource]);
 
-        // @phpstan-ignore isset.variable
-        if (!isset($resource)) {
-            $resource = $ret;
+            // @phpstan-ignore isset.variable
+            if (!isset($resource)) {
+                $resource = $ret;
+            }
+        } catch (\Throwable $e) {
+            // 工厂可能已通过引用赋值建立了连接才抛错，此时必须清理，避免底层句柄泄漏
+            $this->cleanupFailedResource($resource, $id);
+
+            throw $e;
         }
 
         $this->validateConnectionResource($resource);
@@ -513,7 +520,7 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
                 $this->poolName,
                 $connection->getId()
             ));
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->logger?->warning(self::TAG.sprintf(
                 'Failed to warm up connection %s#%d: %s',
                 $this->poolName,
@@ -535,9 +542,9 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
      *
      * @param int        $id       the connection ID
      * @param mixed      $resource the resource that was being created (may be null)
-     * @param \Exception $e        the exception that occurred
+     * @param \Throwable $e        the throwable that occurred
      */
-    private function handleConnectionCreationFailure(int $id, mixed $resource, \Exception $e): void
+    private function handleConnectionCreationFailure(int $id, mixed $resource, \Throwable $e): void
     {
         if (!isset($resource) || !\is_object($resource)) {
             return;
@@ -549,18 +556,18 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
     /**
      * Cleans up a failed connection resource.
      *
-     * @param object $resource the resource to cleanup
-     * @param int    $id       the connection ID
+     * @param object|null $resource the resource to cleanup
+     * @param int         $id       the connection ID
      */
-    private function cleanupFailedResource(object $resource, int $id): void
+    private function cleanupFailedResource(mixed $resource, int $id): void
     {
-        if (!\method_exists($resource, 'close')) {
+        if (!\is_object($resource) || !\method_exists($resource, 'close')) {
             return;
         }
 
         try {
             $resource->close();
-        } catch (\Exception $cleanupError) {
+        } catch (\Throwable $cleanupError) {
             $this->logger?->warning(self::TAG.sprintf(
                 'Failed to cleanup resource after creation failure: %s',
                 $cleanupError->getMessage()
@@ -601,7 +608,7 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
             }
             try {
                 $connection = $this->createConnection();
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $this->releaseConnectionSlot();
 
                 $this->logger?->error(self::TAG.sprintf(
@@ -774,7 +781,7 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
         foreach ($this->lifecycleListeners as $listener) {
             try {
                 $listener->$method(...$args);
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $this->logListenerError($method, $e, $args);
             }
         }
@@ -784,10 +791,10 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
      * Logs lifecycle listener error with context.
      *
      * @param string       $method the method being called
-     * @param \Exception   $e      the exception that occurred
+     * @param \Throwable   $e      the throwable that occurred
      * @param array<mixed> $args   the arguments passed to the method
      */
-    private function logListenerError(string $method, \Exception $e, array $args): void
+    private function logListenerError(string $method, \Throwable $e, array $args): void
     {
         $context = [
             'pool' => $this->poolName,

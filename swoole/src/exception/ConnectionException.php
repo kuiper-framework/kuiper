@@ -21,7 +21,7 @@ class ConnectionException extends PoolException
     public static function closeFailed(
         object $resource,
         string $method,
-        \Exception $previous,
+        \Throwable $previous,
     ): self {
         $resourceClass = get_class($resource);
 
@@ -40,7 +40,7 @@ class ConnectionException extends PoolException
     public static function factoryFailed(
         string $poolName,
         int $connectionId,
-        \Exception $previous,
+        \Throwable $previous,
     ): self {
         return new self(
             sprintf(

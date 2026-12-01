@@ -71,7 +71,7 @@ class Connection implements ConnectionInterface, LoggerAwareInterface
                 ]);
 
                 return;
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $errors[] = [
                     'method' => 'close (property)',
                     'error' => $e->getMessage(),
@@ -102,7 +102,7 @@ class Connection implements ConnectionInterface, LoggerAwareInterface
                     ]);
 
                     break;
-                } catch (\Exception $e) {
+                } catch (\Throwable $e) {
                     $errors[] = [
                         'method' => $method,
                         'error' => $e->getMessage(),
