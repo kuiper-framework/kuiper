@@ -13,6 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\db\exception;
 
-class MetaModelException extends \Exception implements Exception
+class MetaModelException extends \RuntimeException implements Exception
 {
 }
