@@ -56,7 +56,6 @@ class SerializerConfiguration implements DefinitionConfiguration, ConfigAwareInt
             'application' => [
                 'serializer' => [
                     'type' => env('SERIALIZER_TYPE', 'kuiper'),
-                    'secret_key' => env('SERIALIZER_SECRET_KEY'),
                     'valinor' => [
                         'cache_enabled' => 'true' === env('VALINOR_CACHE_ENABLED', 'false'),
                         'cache_dir' => env('VALINOR_CACHE_DIR', 'cache/valinor'),
@@ -89,39 +88,6 @@ class SerializerConfiguration implements DefinitionConfiguration, ConfigAwareInt
                 );
             }),
         ];
-    }
-
-    /**
-     * 获取序列化器签名密钥.
-     *
-     * 优先级:
-     * 1. SERIALIZER_SECRET 环境变量 (推荐用于生产)
-     * 2. APP_SECRET 或 APP_KEY 环境变量
-     * 3. 开发环境使用默认密钥
-     */
-    private function getSecretKey(): string
-    {
-        // 从配置中获取
-        $secret = $this->config->getString('application.serializer.secret_key');
-
-        if (!empty($secret)) {
-            return $secret;
-        }
-
-        // 回退到应用密钥
-        $appSecret = env('APP_SECRET_KEY') ?: env('SECRET_KEY');
-        if ($appSecret) {
-            return hash('sha256', 'serializer:'.$appSecret);
-        }
-
-        // 开发环境使用默认密钥
-        $env = env('APP_ENV') ?: 'dev';
-        if ('prod' !== $env) {
-            return hash('sha256', 'dev-secret-key-'.gethostname());
-        }
-
-        // 生产环境必须有密钥
-        throw new \InvalidArgumentException("SERIALIZER_SECRET_KEY environment variable must be set in production environment.\n".'Generate one using: openssl rand -base64 32');
     }
 
     #[Bean]
@@ -204,7 +170,7 @@ class SerializerConfiguration implements DefinitionConfiguration, ConfigAwareInt
     ): Serializer {
         // 解析安全配置
         $allowedClasses = [];
-        $typeValidator = new CompiledTypeValidator(new TypeValidationCodeGenerator(), $this->getSecretKey());
+        $typeValidator = new CompiledTypeValidator(new TypeValidationCodeGenerator());
 
         if ($securityConfig) {
             $strictMode = $securityConfig['strict_mode'] ?? false;
