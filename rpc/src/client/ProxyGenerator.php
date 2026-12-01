@@ -17,6 +17,8 @@ use kuiper\swoole\pool\GeneratedClass;
 use Laminas\Code\Generator\ClassGenerator;
 use Laminas\Code\Generator\MethodGenerator;
 use Laminas\Code\Generator\ParameterGenerator;
+use Laminas\Code\Generator\TypeGenerator;
+use Laminas\Code\Generator\ValueGenerator;
 
 class ProxyGenerator implements ProxyGeneratorInterface
 {
@@ -64,21 +66,24 @@ class ProxyGenerator implements ProxyGeneratorInterface
         $methodGenerator = new MethodGenerator($method->getName());
 
         foreach ($method->getParameters() as $param) {
-            $paramType = $param->getType();
-            $paramGenerator = new ParameterGenerator(
-                name: $param->getName(),
-                // 必须用完整类型串（含 "?"），否则可空参数会被生成成非可空类型，eval 时 Fatal
-                type: $this->renderType($paramType),
-                defaultValue: $param->isDefaultValueAvailable() ? $param->getDefaultValue() : null,
-                passByReference: $param->isPassedByReference(),
-            );
+            $paramGenerator = new ParameterGenerator(name: $param->getName());
+            $paramType = $this->renderType($param->getType(), $param->getDeclaringClass());
+            if (null !== $paramType) {
+                $paramGenerator->setType($paramType);
+            }
+            $paramGenerator->setPassedByReference($param->isPassedByReference());
+            if ($param->isVariadic()) {
+                // variadic 标记必须保留，否则代理签名与接口不兼容（eval 时 Fatal）
+                $paramGenerator->setVariadic(true);
+            } elseif ($param->isDefaultValueAvailable()) {
+                // 构造函数只在默认值非 null 时才设置；null 默认值（?string $x = null）必须显式设置
+                $paramGenerator->setDefaultValue(new ValueGenerator($param->getDefaultValue()));
+            }
             $methodGenerator->setParameter($paramGenerator);
         }
 
         $returnType = $method->getReturnType();
-        // 只有具名返回类型才能声明；联合/交叉类型不声明返回类型，但仍然要返回值
-        $namedReturnType = $returnType instanceof \ReflectionNamedType ? $returnType : null;
-        $isVoid = null !== $namedReturnType && 'void' === $namedReturnType->getName();
+        $isVoid = $returnType instanceof \ReflectionNamedType && 'void' === $returnType->getName();
 
         $methodName = $method->getName();
         $outParamNames = [];
@@ -113,8 +118,9 @@ class ProxyGenerator implements ProxyGeneratorInterface
 
         $methodGenerator->setBody($body);
 
-        // 返回类型同样要保留 "?"，否则可空返回值会被声明成非可空
-        $returnTypeString = $this->renderType($returnType);
+        // 用 TypeGenerator 渲染完整返回类型（含联合/交叉类型），
+        // 省略返回类型对接口实现是放宽，PHP 会判签名不兼容
+        $returnTypeString = $this->renderType($returnType, $method->getDeclaringClass());
         if (null !== $returnTypeString) {
             $methodGenerator->setReturnType($returnTypeString);
         }
@@ -123,17 +129,21 @@ class ProxyGenerator implements ProxyGeneratorInterface
     }
 
     /**
-     * 把反射类型渲染成类型声明串（保留 "?" 可空标记）；联合/交叉类型不做声明.
+     * 把反射类型渲染成完整类型声明串（含 "?"、联合/交叉类型）；无类型时返回 null.
+     *
+     * 参数与返回类型都必须保留原始类型，否则代理签名与接口不兼容（eval 时 Fatal）。
+     *
+     * @param \ReflectionClass<object>|null $declaringClass
      */
-    private function renderType(?\ReflectionType $type): ?string
+    private function renderType(?\ReflectionType $type, ?\ReflectionClass $declaringClass): ?string
     {
-        if (!$type instanceof \ReflectionNamedType) {
+        if (!$type instanceof \ReflectionNamedType
+            && !$type instanceof \ReflectionUnionType
+            && !$type instanceof \ReflectionIntersectionType) {
             return null;
         }
-        $name = $type->getName();
-        $isNullable = $type->allowsNull() && !in_array($name, ['mixed', 'null'], true);
 
-        return ($isNullable ? '?' : '').$name;
+        return TypeGenerator::fromReflectionType($type, $declaringClass)?->generate();
     }
 
     private function buildCallArguments(\ReflectionMethod $method): string

@@ -64,11 +64,10 @@ class ProxyGeneratorTest extends TestCase
         $code = $generated->getCode();
         $this->assertStringContainsString('class TestServiceInterfaceProxy', $code);
 
-        // Only test eval in a separate test to avoid parse errors
-        if (false !== strpos($code, 'namespace kuiper\\rpc\\client\\generated;')) {
-            eval('?>'.$code);
-            $this->assertTrue(class_exists($generated->getClassName(), false));
-        }
+        // 真实加载生成代码：签名与接口不兼容会触发 PHP Fatal（不可捕获），
+        // 因此 eval 成功本身就是签名兼容的证明
+        $generated->eval();
+        $this->assertTrue(class_exists($generated->getClassName(), false));
     }
 
     public function testThrowsExceptionForNonInterface(): void
@@ -80,15 +79,31 @@ class ProxyGeneratorTest extends TestCase
         $generator->generate(\stdClass::class);
     }
 
-    public function testUnionReturnTypeIsNotDeclaredOnProxy(): void
+    public function testUnionReturnTypeIsDeclaredOnProxy(): void
     {
-        // 联合返回类型不能声明成具体类型，否则代理方法返回时类型不匹配
+        // 原断言「联合返回类型不声明」固化了缺陷：省略返回类型对接口实现是放宽，
+        // PHP 会判签名不兼容（Fatal），因此代理必须声明与接口一致的联合类型
         $generator = new ProxyGenerator();
 
         $code = $generator->generate(UnionReturnServiceInterface::class)->getCode();
 
-        $this->assertStringNotContainsString(': int|string', $code);
+        $this->assertStringContainsString(': int|string', $code);
         $this->assertStringContainsString('return $result;', $code);
+    }
+
+    public function testGeneratedSignatureCompatibleWithInterface(): void
+    {
+        // 三种签名兼容性缺陷的回归用例：默认值丢失 / variadic 丢失 / 联合返回类型省略
+        $generated = (new ProxyGenerator())->generate(ComplexSignatureInterface::class);
+        $code = $generated->getCode();
+
+        $this->assertStringContainsString('?string $x = null', $code);
+        $this->assertStringContainsString('... $parts', $code);
+        $this->assertStringContainsString(': int|string', $code);
+
+        // 生成代码真实加载；签名与接口不兼容时 eval 会触发不可捕获的 Fatal
+        $generated->eval();
+        $this->assertTrue(class_exists($generated->getClassName(), false));
     }
 }
 
@@ -100,4 +115,13 @@ interface TestServiceInterface
 interface UnionReturnServiceInterface
 {
     public function value(): int|string;
+}
+
+interface ComplexSignatureInterface
+{
+    public function withDefault(?string $x = null): void;
+
+    public function variadic(string $first, string ...$parts): string;
+
+    public function union(): int|string;
 }
