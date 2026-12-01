@@ -2,7 +2,7 @@
 
 ## 概述
 
-Kuiper 缓存模块实现了 PSR-6（缓存接口）和 PSR-16（简单缓存接口）标准的接口与方法签名。需要注意：参数校验抛出的是**原生 `\InvalidArgumentException`**，而不是 PSR 定义的 `Psr\Cache\InvalidArgumentException` / `Psr\SimpleCache\InvalidArgumentException`（详见[错误处理](#错误处理)）。
+Kuiper 缓存模块实现了 PSR-6（缓存接口）和 PSR-16（简单缓存接口）标准的接口与方法签名。需要注意：池层与各驱动统一校验键合法性（键按 `/` 拆分后必须至少包含一个非空分段），非法键抛出 `kuiper\cache\stash\InvalidArgumentException`——它同时实现 `Psr\Cache\InvalidArgumentException` 与 `Psr\SimpleCache\InvalidArgumentException`，并且继承原生 `\InvalidArgumentException`，三种 catch 写法都能捕获（详见[错误处理](#错误处理)）；其余参数校验（如键类型）仍抛原生 `\InvalidArgumentException`。批量方法（`getItems()` / `deleteItems()`）先校验全部键再执行，任一键非法即抛异常，不会部分生效。
 
 ## PSR-6 缓存接口
 
@@ -801,7 +801,7 @@ class CacheMiddleware
 
 ### 异常处理
 
-Kuiper 的 `SimpleCache` / `CacheItemPool` 在参数校验失败时抛出的是**原生 `\InvalidArgumentException`**，并不实现 `Psr\SimpleCache\InvalidArgumentException` 或 `Psr\Cache\InvalidArgumentException`；它们也不会主动抛出 `Psr\SimpleCache\CacheException`。因此捕获时要使用原生异常类型：
+Kuiper 缓存的键合法性校验由池层与各驱动统一执行（`KeyValidator`）：键按 `/` 拆分后必须至少包含一个非空分段，`''`、`'/'`、`'//'` 这类没有任何非空分段的键会抛出 `kuiper\cache\stash\InvalidArgumentException`。该异常**同时实现** `Psr\Cache\InvalidArgumentException` 与 `Psr\SimpleCache\InvalidArgumentException`，并继承原生 `\InvalidArgumentException`，因此捕获 `Psr\Cache\InvalidArgumentException`、`Psr\SimpleCache\InvalidArgumentException` 或 `\InvalidArgumentException` 均可：
 
 ```php
 <?php
@@ -809,6 +809,7 @@ Kuiper 的 `SimpleCache` / `CacheItemPool` 在参数校验失败时抛出的是*
 declare(strict_types=1);
 
 use Psr\SimpleCache\CacheInterface;
+use kuiper\cache\stash\InvalidArgumentException;
 
 class SafeCacheService
 {
@@ -821,29 +822,22 @@ class SafeCacheService
     {
         try {
             return $this->cache->get($key, $default);
-        } catch (\InvalidArgumentException $e) {
-            // 缓存键无效：抛出的是原生 \InvalidArgumentException，
-            // 不是 Psr\SimpleCache\InvalidArgumentException
+        } catch (InvalidArgumentException $e) {
+            // 缓存键内容非法：空键或不含任何非空分段
             error_log("Invalid cache key: {$key}");
             return $default;
+        } catch (\InvalidArgumentException $e) {
+            // 键类型等其他参数校验失败（抛原生 \InvalidArgumentException）
+            error_log("Bad cache argument: {$e->getMessage()}");
+            return $default;
         } catch (\Throwable $e) {
-            // 其他缓存操作失败（不做 PSR 异常类型的承诺）
             error_log("Cache error: {$e->getMessage()}");
             return $default;
         }
     }
-
-    public function setSafe(string $key, mixed $value, int $ttl = 3600): bool
-    {
-        try {
-            return $this->cache->set($key, $value, $ttl);
-        } catch (\Throwable $e) {
-            error_log("Cache set error: {$e->getMessage()}");
-            return false;
-        }
-    }
-}
 ```
+
+其他参数（如 `setMultiple()` 的值必须是 array/Traversable、键必须为字符串或整数）校验失败时抛出的仍是原生 `\InvalidArgumentException`；PSR-16 的 `ArrayCache` / `SwooleTableCache` / `ChainedCache` 等实现同样如此。缓存操作本身不会抛出 `Psr\Cache\CacheException` / `Psr\SimpleCache\CacheException`。
 
 ## 性能优化
 

@@ -227,7 +227,7 @@ Kuiper 缓存模块的核心组件：
 
 Kuiper 缓存模块遵循以下设计原则：
 
-1. **标准兼容**：实现 PSR-6 和 PSR-16 接口，确保可互操作性（注意：参数校验抛出的是原生 `\InvalidArgumentException`，不是 PSR 定义的异常接口）
+1. **标准兼容**：实现 PSR-6 和 PSR-16 接口，确保可互操作性（键合法性校验抛出 `kuiper\cache\stash\InvalidArgumentException`，同时实现 PSR-6 / PSR-16 的异常接口并继承原生 `\InvalidArgumentException`；其余参数校验抛原生 `\InvalidArgumentException`）
 2. **高性能**：支持多级缓存，最大化缓存命中率
 3. **灵活性**：支持多种缓存驱动，可根据场景选择
 4. **简单易用**：提供简洁的 API，降低使用门槛

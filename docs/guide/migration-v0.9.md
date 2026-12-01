@@ -96,6 +96,75 @@ Swoole 启动钩子不再触发；监听器改为在首次 `dispatch()` 时惰�
 
 ## 二、行为变更
 
+### 数据库：主键未赋值的实体调用 `update()` / `delete()` 改为抛异常
+
+v0.8 的 `AbstractCrudRepository::update()` / `delete()` 在主键未赋值时，只要实体配了
+`#[NaturalId]`，就会**按自然键兜底**更新/删除。v0.9 移除了这条隐式路径：
+
+| 方法 | v0.8 | v0.9 |
+|---|---|---|
+| `update($entity)` | 主键未赋值 + 配了 `#[NaturalId]` → 按自然键更新 | 抛 `InvalidArgumentException`：`Primary key of X is not assigned, the entity cannot be updated` |
+| `delete($entity)` | 同上，按自然键删除 | 抛 `InvalidArgumentException`：`Primary key of X is not assigned, the entity cannot be deleted` |
+| `deleteAll([$entity, ...])` | 逐个按主键/自然键删除 | 任一实体主键未赋值即抛异常，一条都不删 |
+| `batchUpdate([$entity, ...])` | 生成 `WHERE id IN (...)` | 任一实体主键未赋值即抛异常，语句不执行 |
+
+判定「主键未赋值」包含两种情况：属性为 `null`，以及自增列（`#[GeneratedValue]`）
+仍是声明时的默认值（如 `public int $id = 0;`）。这么改的原因是主键未赋值时按主键定位
+会退化成 `WHERE id = 0` 这类危险语句，v0.8 的自然键兜底同样容易在数据不唯一时误更新/误删。
+
+不受影响的路径：`save()` / `batchSave()` 对主键未赋值的实体仍走 `insert()`，
+`insert()` / `batchInsert()` 会跳过未赋值的自增列并回填数据库生成的主键；
+`#[NaturalId]` 仍可用于查询（`findByNaturalId()` / `findAllByNaturalId()`）。
+
+迁移动作：需要按自然键（或其他条件）更新/删除时，改用 criteria 接口显式定位：
+
+```php
+// v0.8：主键未赋值时按 #[NaturalId] 兜底
+$repository->update($entity);
+$repository->delete($entity);
+
+// v0.9：改用 criteria 接口
+$repository->updateBy(
+    fn (StatementInterface $stmt) => $stmt->where('code = :code', ['code' => $entity->code]),
+    ['status' => 42]
+);
+$repository->deleteAllBy(
+    fn (StatementInterface $stmt) => $stmt->where('code = :code', ['code' => $entity->code])
+);
+```
+
+::: tip
+`CrudRepositoryInterface` 没有 `deleteBy()`：按条件删除用 `deleteAllBy()`（删多条）
+或 `deleteFirstBy()`（只删一条）；按主键删除仍用 `deleteById()`。
+:::
+
+### 缓存：池层校验键合法性，批量方法不再部分生效
+
+v0.8 的 PSR-6 池层（`kuiper\cache\stash\CacheItemPool`）不校验键：`''`、`'/'`、`'//'`
+这类**不含任何非空分段**的键会被各驱动 md5/sha256 成同一个存储键，互相覆盖且不报错。
+v0.9 起池层与全部驱动（`Ephemeral` / `FileDriver` / `RedisDriver`）统一用
+`KeyValidator` 校验：键按 `/` 拆分后必须至少包含一个非空分段，否则抛
+`kuiper\cache\stash\InvalidArgumentException`。
+
+该异常同时实现 `Psr\Cache\InvalidArgumentException` 与
+`Psr\SimpleCache\InvalidArgumentException`，并且继承原生 `\InvalidArgumentException`，
+所以原先 `catch (\InvalidArgumentException $e)` 的代码仍然有效，
+PSR-6 调用方与经 `SimpleCache` 适配的 PSR-16 调用方也能按各自规范捕获：
+
+```php
+try {
+    $pool->getItem($key);
+} catch (\Psr\Cache\InvalidArgumentException $e) {
+    // 键非法：为空或不含任何非空分段
+}
+```
+
+批量方法（`getItems()` / `deleteItems()`）改为**先校验全部键、再执行**：任一键非法即抛
+异常，既不返回部分结果，也不删除其中一部分条目。
+
+迁移动作：调用缓存前确保键非空；动态拼键（如 `sprintf('%s/%s', $ns, $id)`）
+时留意后半段可能为空的情况。
+
 ### Swoole 运行环境变量
 
 | v0.8 | v0.9 |
@@ -147,7 +216,7 @@ codec 配置只接受 `tars`（v0.9 曾提供 `v08` / `legacy-v08` 别名，已�
 | RPC 客户端地址环境变量 | `JSONRPC_CLIENT_{接口全类名大写}__ENDPOINT` 等（`JsonRpcClientFactory::envOptions()` 只读 `$_ENV`） | 新前缀 `RPC_{NS}_{SERVICE}__HOST` / `__PORT` / `__PATH` / `__SERIALIZATION`（前缀由 `#[RpcClient(service, ns)]` 决定）；**v0.8 的旧前缀仍然生效**（旧的 `.env` 与部署环境变量无需改动）。读取合并 `getenv()` 与 `$_ENV`，`php -S` 默认 `variables_order=GPCS` 下进程环境变量不可见，需要 `.env` 或 `EGPCS`。生效优先级：环境变量 > attribute 上的 `endpoint` > `application.rpc.services` > `application.rpc.default` |
 | 同一接口既做客户端又做服务端 | **互斥**：`JsonRpcClientConfiguration` 跳过 `#[JsonRpcService]` 标注的接口，客户端 definition 不会生成，需改用 `application.jsonrpc.server.services` 配置注册服务端 | 可共存：`#[RpcClient]` 接口与 `#[RpcService]` 实现（`IS_INSTANCEOF` 扫描）互不干扰，同一份生成代码可同时用于两端 |
 | HTTP 端口与路径分发 | 一个端口一个 listener：`application.server.ports` 里逐端口指定 `jsonRpcHttpRequestListener`（RPC）或默认网页 handler | 默认单端口按路径分发（`/rpc` 前缀走 JSON-RPC，`application.http.rpc_path` 可改）；设 `application.http.rpc_port`（env `APP_JSONRPC_PORT`）保留 v0.8 的双端口部署方式 |
-| 命令行命令注册 | `kuiper\di\attribute\Command`（`kuiper\swoole\Application` 扫描，configure/execute 写法） | 新写法是 Symfony Console 7.1+ 的 `#[AsCommand]` + `__invoke()`，由 `kuiper\console\ConsoleApplicationConfiguration` 注册；**v0.8 的 `kuiper\di\attribute\Command` 仍被扫描**，命令类无需改写 |
+| 命令行命令注册 | `kuiper\di\attribute\Command`（`kuiper\swoole\Application` 扫描，configure/execute 写法） | 新写法是 Symfony Console 的 `#[AsCommand]` + `__invoke()`，由 `kuiper\console\ConsoleApplicationConfiguration` 注册；**v0.8 的 `kuiper\di\attribute\Command` 仍被扫描**，命令类无需改写 |
 | `kuiper\web\view\PhpView` | 模板变量名与内部参数同名（如 `name`、`context`）时被顶掉 | 模板变量名不受限制 |
 
 ## 三、已删除的模块与类
@@ -353,20 +422,26 @@ symfony/dotenv 默认不覆盖已存在的变量）与 **`tests/.env`**；
 7. 删除 v0.8 的 `vlucas/phpdotenv` 引导代码，并把 `vlucas/phpdotenv` 从 `composer.json` 中移除
    （v0.9 由 `symfony/runtime` 自动加载 `.env`；同时把读环境变量的 `getenv()` 改成
    `kuiper\helper\env()`，见第七节）。
+8. 依赖「主键未赋值时按 `#[NaturalId]` 兜底」的 `update()` / `delete()` 调用，
+   改为 `updateBy()` / `deleteAllBy()` / `deleteFirstBy()` 等 criteria 接口
+   （v0.9 对主键未赋值的实体直接抛异常，见第二节）。
+9. 调用 PSR-6 缓存池 / PSR-16 `SimpleCache` 前确保键非空且至少含一个非空分段
+   （`''`、`'/'`、`'//'` 会抛 `InvalidArgumentException`）；
+   `getItems()` / `deleteItems()` 在任一键非法时不再部分生效，见第二节。
 
 **可选**（有兼容实现，不改也能跑）
 
-8. 客户端契约不必用 tars-generator 0.9 重新生成：v0.9 的客户端扫描支持 `RpcClient` 的子类，
+10. 客户端契约不必用 tars-generator 0.9 重新生成：v0.9 的客户端扫描支持 `RpcClient` 的子类，
    项目里加一个 3 行的 `JsonRpcClient` 兼容 attribute 即可继续用 0.7 生成的代码
    （见第四节）。
-9. `container.php` 里的 `JsonRpcClientConfiguration` / `JsonRpcServerConfiguration`
+11. `container.php` 里的 `JsonRpcClientConfiguration` / `JsonRpcServerConfiguration`
    可以保留——写成继承 `RpcClientConfiguration` / `RpcServerConfiguration` 的同名 shim 即可。
-10. 客户端地址环境变量 `JSONRPC_CLIENT_*__*` 仍然生效，不必改成 `RPC_{NS}_{SERVICE}__*`。
-11. 命令类可以保留 v0.8 的 `kuiper\di\attribute\Command` + `configure()`/`execute()` 写法。
-12. 自定义 RPC 中间件、`#[RpcClient]` 的 attribute 读取（含位置传参，顺序与 v0.8 一致；
+12. 客户端地址环境变量 `JSONRPC_CLIENT_*__*` 仍然生效，不必改成 `RPC_{NS}_{SERVICE}__*`。
+13. 命令类可以保留 v0.8 的 `kuiper\di\attribute\Command` + `configure()`/`execute()` 写法。
+14. 自定义 RPC 中间件、`#[RpcClient]` 的 attribute 读取（含位置传参，顺序与 v0.8 一致；
     `getEndpoint()` / `getProtocol()` / `getNamespace()`）、`serve()` 的子类覆写都不需要改。
 
 **升级后建议**
 
-13. 执行 `composer update`，并用 `COMPONENT_SCAN_CACHE_TYPE=file` 跑一次冷/热两次启动，
+15. 执行 `composer update`，并用 `COMPONENT_SCAN_CACHE_TYPE=file` 跑一次冷/热两次启动，
     确认组件扫描缓存路径正常。
