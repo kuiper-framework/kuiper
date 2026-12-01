@@ -121,7 +121,7 @@ class ContainerBuilder implements ContainerBuilderInterface
     /**
      * Enable or disable the use of PHP 8 attributes to configure injections.
      *
-     * Disabled by default.
+     * Enabled by default.
      *
      * @return $this
      */
