@@ -14,9 +14,11 @@ use kuiper\reflection\ReflectionClassInterface;
 class ComponentDefinitionSource implements DefinitionSource
 {
     /**
-     * @var array<string, Definition>
+     * null 表示尚未构建；空数组表示确实没有组件（避免每次调用重扫）.
+     *
+     * @var array<string, Definition>|null
      */
-    private array $definitions = [];
+    private ?array $definitions = null;
 
     public function __construct(
         private readonly ComponentCollection $componentCollection,
@@ -30,7 +32,8 @@ class ComponentDefinitionSource implements DefinitionSource
 
     public function getDefinitions(): array
     {
-        if (empty($this->definitions)) {
+        if (null === $this->definitions) {
+            $this->definitions = [];
             foreach ($this->componentCollection->get(ComponentAttribute::class, \ReflectionAttribute::IS_INSTANCEOF) as $component) {
                 $componentClass = $component->getComponentClass();
                 $className = $componentClass->getName();

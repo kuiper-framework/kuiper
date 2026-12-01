@@ -114,12 +114,13 @@ class ConfigurationDefinitionLoader
     }
 
     /**
-     * 处理 #[ConditionalOnClass] / #[ConditionalOnMissingClass] / #[ConditionalOnProperty].
+     * 方法级条件：#[ConditionalOnClass] / #[ConditionalOnMissingClass] /
+     * #[ConditionalOnMissingBean] / #[ConditionalOnProperty].
+     *
+     * @param string[] $configBeanNames 当前配置类中已启用的 Bean 名称
+     *                                  （被其它条件禁用的 Bean 不计入）
      */
-    /**
-     * @param string[] $configBeanNames 当前配置类声明的所有 Bean 名称
-     */
-    private function isEnabled(\ReflectionMethod $method, string $ownBeanName = '', array $configBeanNames = []): bool
+    private function isEnabled(\ReflectionMethod $method, string $ownBeanName, array $configBeanNames): bool
     {
         foreach ($method->getAttributes(ConditionalOnClass::class) as $attribute) {
             if (!$attribute->newInstance()->matches()) {
