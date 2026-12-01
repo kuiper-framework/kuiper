@@ -291,7 +291,7 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
                     unset($coroutineConnections[$coroutineId][$i]);
                     $coroutineConnections[$coroutineId] = array_values($coroutineConnections[$coroutineId]);
                     $this->setCoroutineConnectionsArray($coroutineConnections);
-                    $this->channel->push($conn);
+                    $this->returnConnectionToChannel($conn);
                     $this->notifyConnectionRelease($conn);
 
                     return;
@@ -350,7 +350,7 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
                 $coroutineConnections = $this->getCoroutineConnectionsArray();
                 if (!empty($coroutineConnections[$coroutineId])) {
                     foreach ($coroutineConnections[$coroutineId] as $conn) {
-                        $this->channel->push($conn);
+                        $this->returnConnectionToChannel($conn);
                     }
                 }
                 unset($coroutineConnections[$coroutineId]);
@@ -553,7 +553,7 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
         for ($i = 0; $i < $min; ++$i) {
             try {
                 $connection = $this->createConnection();
-                $this->channel->push($connection);
+                $this->returnConnectionToChannel($connection);
 
                 $this->logger?->debug(self::TAG.sprintf(
                     'Pre-created connection %s#%d',
@@ -625,6 +625,29 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
 
         // Notify lifecycle listeners
         $this->notifyConnectionDestroy($connection);
+    }
+
+    /**
+     * 把连接归还到通道，push 失败时关闭连接避免泄漏.
+     *
+     * Swoole Channel::push() 在缓冲区满且无超时会永久挂起当前协程（死锁），
+     * 因此必须显式传超时；push 返回 false（超时/失败）时连接无法归还，
+     * 只能关闭并从注册表注销。
+     */
+    private function returnConnectionToChannel(ConnectionInterface $connection): void
+    {
+        if ($this->channel->push($connection, $this->poolConfig->getWaitTimeout())) {
+            return;
+        }
+
+        $this->logger?->warning(self::TAG.'Failed to return connection to channel, closing it', [
+            'pool' => $this->poolName,
+            'connection_id' => $connection->getId(),
+            'max_connections' => $this->poolConfig->getMaxConnections(),
+            'wait_timeout' => $this->poolConfig->getWaitTimeout(),
+        ]);
+        $this->closeConnectionQuietly($connection, 'channel push timeout');
+        $this->unregisterConnection($connection);
     }
 
     private function getCoroutineId(): int
