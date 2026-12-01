@@ -34,7 +34,10 @@ class Ephemeral extends AbstractDriver
      */
     private bool|array $allowedClasses = true;
 
-    private int $maxLifetime = 0;
+    /**
+     * 条目最大生存期（秒），0 表示不截断；仅用于 L1 层比池 TTL 更早失效的场景.
+     */
+    private int $maxLifetimeSeconds = 0;
 
     private float $fillRate = 0.6;
 
@@ -70,7 +73,7 @@ class Ephemeral extends AbstractDriver
         }
         if (isset($options['maxLifetime'])) {
             $maxLifetime = $options['maxLifetime'];
-            $this->maxLifetime = is_scalar($maxLifetime) ? (int) $maxLifetime : $this->maxLifetime;
+            $this->maxLifetimeSeconds = is_scalar($maxLifetime) ? (int) $maxLifetime : $this->maxLifetimeSeconds;
         }
         if (isset($options['timeFactory'])) {
             $timeFactory = $options['timeFactory'];
@@ -119,8 +122,8 @@ class Ephemeral extends AbstractDriver
         if ($this->serialized) {
             $data = serialize($data);
         }
-        if ($this->maxLifetime > 0) {
-            $expiration = min($expiration, $this->currentTime() + $this->maxLifetime);
+        if ($this->maxLifetimeSeconds > 0) {
+            $expiration = min($expiration, $this->currentTime() + $this->maxLifetimeSeconds);
         }
 
         $this->store[$key] = ['data' => $data, 'expiration' => $expiration];

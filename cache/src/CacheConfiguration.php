@@ -51,7 +51,9 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
                     'lifetime' => (int) env('CACHE_LIFETIME', '0'),
                     'memory' => [
                         'enabled' => 'true' === env('CACHE_MEMORY_ENABLED'),
-                        'lifetime' => (int) env('CACHE_MEMORY_LIFETIME', '1'),
+                        // L1 内存层条目的最大生存期（秒），0 表示不截断；
+                        // 过期时间仍由池的默认 TTL 控制
+                        'lifetime' => (int) env('CACHE_MEMORY_LIFETIME', '0'),
                         'max_items' => (int) env('CACHE_MEMORY_MAX_ITEMS', '1000'),
                         'serialize' => 'true' === env('CACHE_MEMORY_SERIALIZE'),
                     ],
@@ -184,12 +186,14 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
         $config = Arrays::mapKeys($config ?? [], static function ($key) {
             return lcfirst(Text::camelCase($key));
         });
-        $defaultLifetime = $config['lifetime'] ?? 1;
-        if (!is_numeric($defaultLifetime)) {
-            $defaultLifetime = 1;
-        }
-        if (!isset($config['maxLifetime'])) {
-            $config['maxLifetime'] = (int) $defaultLifetime * 2;
+        // L1 条目最大生存期（秒）：显式配置 > 0 时生效，否则不截断，
+        // 由池的默认 TTL 控制过期（原实现 *= 2 的魔法使默认 1 秒配置
+        // 把 L1 条目截断为 2 秒，缓存形同虚设）
+        $defaultLifetime = $config['lifetime'] ?? 0;
+        if (is_numeric($defaultLifetime) && (int) $defaultLifetime > 0) {
+            $config['maxLifetime'] = (int) $defaultLifetime;
+        } else {
+            unset($config['maxLifetime']);
         }
         // mapKeys 会把 allowed_classes 转成 allowedClasses，这里统一回驱动读取的下划线键
         $allowedClasses = $config['allowed_classes'] ?? $config['allowedClasses'] ?? true;
