@@ -10,6 +10,10 @@ use kuiper\reflection\ReflectionClassInterface;
 /**
  * Lightweight class metadata extracted from AST.
  * Contains only basic information without executing class code.
+ *
+ * 例外：getAttributes(..., IS_INSTANCEOF) 会按需 autoload 属性类以判断
+ * 继承关系（见 isInstanceOf）；isInstantiable 只对已加载类检查构造器
+ * 可见性，不主动加载。
  */
 class ClassMetadata implements ReflectionClassInterface
 {
@@ -157,9 +161,11 @@ class ClassMetadata implements ReflectionClassInterface
             return false;
         }
 
-        // 如果类已加载，检查构造函数是否为 public
+        // 只对已加载的类补充构造器可见性检查（autoload=false），
+        // 保持"静态分析不执行类代码"的承诺；未加载类的构造器可见性
+        // 由调用方在 toReflectionClass() 之后判断
         $className = $this->getName();
-        if (class_exists($className)) {
+        if (class_exists($className, false)) {
             $reflection = new \ReflectionClass($className);
             $constructor = $reflection->getConstructor();
             if ($constructor && !$constructor->isPublic()) {
@@ -205,6 +211,13 @@ class ClassMetadata implements ReflectionClassInterface
      *
      * @return bool
      */
+    /**
+     * 判断属性类是否继承自指定类/实现指定接口.
+     *
+     * 注意：属性类未加载时会通过 autoload 加载（会执行类文件），
+     * 这是 IS_INSTANCEOF 属性过滤的固有代价——继承链无法只靠当前
+     * 类的 AST 元数据得知。调用方要求零加载时应避免使用 IS_INSTANCEOF。
+     */
     private function isInstanceOf(string $attributeClassName, string $parentClassName): bool
     {
         // Direct name match
@@ -217,7 +230,7 @@ class ClassMetadata implements ReflectionClassInterface
             try {
                 // Load the attribute class file
                 $this->loadClass($attributeClassName);
-            } catch (\Throwable $e) {
+            } catch (\ReflectionException $e) {
                 // If we can't load it, we can't check instanceof
                 return false;
             }
