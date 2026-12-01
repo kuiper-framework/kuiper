@@ -118,12 +118,14 @@ final class Endpoint
      */
     public static function fromAddress(string $address): self
     {
-        if (!str_contains($address, ':')) {
+        // strrpos 取最后一个冒号，兼容 IPv6 地址（如 [::1]:8080）；
+        // explode(':') 对多冒号地址会拆错端口甚至 Undefined offset
+        $pos = strrpos($address, ':');
+        if (false === $pos || 0 === $pos) {
             throw new \InvalidArgumentException("invalid server address '$address'");
         }
-        [$host, $port] = explode(':', $address);
 
-        return new self('tcp', $host, (int) $port);
+        return new self('tcp', substr($address, 0, $pos), (int) substr($address, $pos + 1));
     }
 
     public static function fromString(string $uri): self
