@@ -688,7 +688,9 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
      */
     private function returnConnectionToChannel(ConnectionInterface $connection): void
     {
-        if ($this->channel->push($connection, $this->poolConfig->getWaitTimeout())) {
+        // 走 getChannel() 扩展点：子类可替换通道实现（如测试替身），
+        // 行为与直接使用 $this->channel 一致
+        if ($this->getChannel()->push($connection, $this->poolConfig->getWaitTimeout())) {
             return;
         }
 
