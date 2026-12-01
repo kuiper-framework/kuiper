@@ -182,11 +182,18 @@ class FileDriver extends AbstractDriver
             // 清空所有缓存
             $files = glob($this->cacheDir.'/*.cache');
             if (false === $files) {
-                return true;
+                return false;
             }
 
             foreach ($files as $file) {
                 @unlink($file);
+            }
+            // 进程崩溃残留的临时文件（*.cache.tmp.*）不匹配 *.cache，需单独清理
+            $tempFiles = glob($this->cacheDir.'/*.cache.tmp.*');
+            if (false !== $tempFiles) {
+                foreach ($tempFiles as $file) {
+                    @unlink($file);
+                }
             }
 
             return true;
@@ -210,7 +217,15 @@ class FileDriver extends AbstractDriver
     {
         $files = glob($this->cacheDir.'/*.cache');
         if (false === $files) {
-            return true;
+            return false;
+        }
+
+        // 顺带清理崩溃残留的临时文件
+        $tempFiles = glob($this->cacheDir.'/*.cache.tmp.*');
+        if (false !== $tempFiles) {
+            foreach ($tempFiles as $file) {
+                @unlink($file);
+            }
         }
 
         $now = time();
