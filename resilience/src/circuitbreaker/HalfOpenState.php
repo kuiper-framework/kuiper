@@ -42,7 +42,9 @@ class HalfOpenState implements CircuitBreakerState
      */
     public function tryAcquirePermission(): bool
     {
-        if (($this->permittedNumberOfCalls->get() > 0) && $this->permittedNumberOfCalls->decrement() >= 0) {
+        // 配额消费必须是原子操作：get+decrement 两步在 Redis 等共享后端上
+        // 会被并发协程/worker 交错，把配额扣成负数，半开状态从此放不出探测请求
+        if ($this->permittedNumberOfCalls->tryConsume()) {
             return true;
         }
         // 配额耗尽时保持半开：转 CLOSED / OPEN 由探测结果判定驱动，

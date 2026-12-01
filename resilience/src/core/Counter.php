@@ -50,4 +50,15 @@ interface Counter
      * @return int 自减后的值
      */
     public function decrement(int $value = 1): int;
+
+    /**
+     * 原子地消费配额：当前值 >= $n 时减去 $n 并返回 true，否则不变并返回 false.
+     *
+     * 判断与递减必须作为一个原子操作完成（跨进程共享后端如 Redis /
+     * Swoole 共享内存上，"先 get 再 decrement" 之间存在协程切换，
+     * 会让配额被多扣成负数，半开状态因此卡死）。
+     *
+     * @param int $n 消费步长
+     */
+    public function tryConsume(int $n = 1): bool;
 }

@@ -46,4 +46,14 @@ class SimpleCounter implements Counter
 
         return $this->count;
     }
+
+    public function tryConsume(int $n = 1): bool
+    {
+        if ($this->count < $n) {
+            return false;
+        }
+        $this->count -= $n;
+
+        return true;
+    }
 }

@@ -143,4 +143,30 @@ class RedisCounterTest extends TestCase
 
         $this->assertSame(7, $counter->get());
     }
+
+    public function testTryConsumeOnRealRedis(): void
+    {
+        $this->requireRedisExtension();
+        $redis = new \Redis();
+        try {
+            if (!@$redis->connect('127.0.0.1', 6379, 0.2)) {
+                $this->markTestSkipped('no local redis server');
+            }
+        } catch (\RedisException) {
+            $this->markTestSkipped('no local redis server');
+        }
+        $key = 'test:resilience:tryconsume:'.uniqid('', true);
+        $redis->set($key, 2);
+        $counter = new RedisCounter($redis, $key);
+
+        try {
+            $this->assertTrue($counter->tryConsume());
+            $this->assertTrue($counter->tryConsume());
+            $this->assertFalse($counter->tryConsume());
+            $this->assertSame(0, $counter->get());
+            $this->assertSame(0, $counter->get());
+        } finally {
+            $redis->del($key);
+        }
+    }
 }

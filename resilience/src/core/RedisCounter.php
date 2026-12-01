@@ -21,6 +21,18 @@ namespace kuiper\resilience\core;
 class RedisCounter implements Counter
 {
     /**
+     * 原子消费配额的 Lua 脚本：当前值足够时减去 $n 并返回 1，否则返回 0.
+     */
+    private const TRY_CONSUME_SCRIPT = <<<'LUA'
+local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+if current >= tonumber(ARGV[1]) then
+    redis.call('DECRBY', KEYS[1], ARGV[1])
+    return 1
+end
+return 0
+LUA;
+
+    /**
      * Redis 客户端.
      */
     private readonly \Redis $redis;
@@ -88,6 +100,22 @@ class RedisCounter implements Counter
     public function set(int $value): void
     {
         $this->redis->set($this->key, $value);
+    }
+
+    public function tryConsume(int $n = 1): bool
+    {
+        // 判断与递减必须在 Redis 端原子完成（Lua 脚本），否则协程切换会让
+        // 配额被多扣成负数
+        $result = $this->redis->eval(
+            self::TRY_CONSUME_SCRIPT,
+            [$this->key, $n],
+            1
+        );
+        if (!\is_int($result)) {
+            throw new \RuntimeException(sprintf('Redis counter "%s" tryConsume failed: %s', $this->key, $this->redis->getLastError() ?: 'unknown error'));
+        }
+
+        return 1 === $result;
     }
 
     /**
