@@ -25,6 +25,12 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
 
     public const GROUP_KEY_PREFIX = 'group.';
 
+    /**
+     * Redis SETEX 的 TTL 上限（秒）：Redis 用 int32 承载 EX，
+     * 超过 2147483647 会报 "invalid expire time" 并让写入失败.
+     */
+    private const MAX_SETEX_TTL = 2147483647;
+
     private \Redis $redis;
 
     private string $prefix = '';
@@ -122,10 +128,48 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
                 return true;
             }
 
-            return $this->redis->setex($this->makeKeyString($key), $ttl, $store);
-        } catch (\Exception $e) {
+            if ($ttl > self::MAX_SETEX_TTL) {
+                // 永久条目（PSR-6：未设置过期时间时 CacheItem 传入 PHP_INT_MAX）
+                // 不能走 SETEX：Redis 的 EX 用 int32 承载，超过上限会报
+                // "invalid expire time" 并让整条写入失败。改用不带 EX 的 SET：
+                // Redis 侧是永久键，payload 里仍记录真实 expiration，
+                // 读取侧按 expiration 判定过期，语义不变。
+                $written = $this->redis->set($this->makeKeyString($key), $store);
+                if (false === $written) {
+                    $this->logWriteFailure($key, 'set');
+
+                    return false;
+                }
+
+                return true;
+            }
+
+            $written = $this->redis->setex($this->makeKeyString($key), $ttl, $store);
+            if (false === $written) {
+                $this->logWriteFailure($key, 'setex');
+
+                return false;
+            }
+
+            return true;
+        } catch (\Throwable $e) {
             // 序列化或 Redis 操作失败
+            $this->logWriteFailure($key, $e->getMessage());
+
             return false;
+        }
+    }
+
+    /**
+     * 记录写入失败（未注入 logger 时静默跳过）.
+     */
+    private function logWriteFailure(string $key, string $reason): void
+    {
+        if ($this->logger) {
+            $this->logger->warning('Redis cache write failed', [
+                'key' => $key,
+                'error' => $reason,
+            ]);
         }
     }
 

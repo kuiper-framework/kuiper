@@ -29,6 +29,16 @@ final class FakeRedis extends \Redis
     public array $store = [];
 
     /**
+     * 置为 true 时 set() 返回 false，用于模拟 Redis 写失败.
+     */
+    public bool $failSet = false;
+
+    /**
+     * 置为 true 时 setex() 返回 false，用于模拟 Redis 写失败.
+     */
+    public bool $failSetex = false;
+
+    /**
      * 调用记录：['method' => 'get', 'key' => ..., ...].
      *
      * @var array<int, array<string, mixed>>
@@ -45,6 +55,9 @@ final class FakeRedis extends \Redis
     public function set(string $key, mixed $value, mixed $options = null): \Redis|string|bool
     {
         $this->calls[] = ['method' => 'set', 'key' => $key, 'value' => $value];
+        if ($this->failSet) {
+            return false;
+        }
         $this->store[$key] = $value;
 
         return true;
@@ -53,6 +66,15 @@ final class FakeRedis extends \Redis
     public function setex(string $key, int $expire, mixed $value): mixed
     {
         $this->calls[] = ['method' => 'setex', 'key' => $key, 'ttl' => $expire, 'value' => $value];
+        // 与真实 Redis 服务端行为一致：EX 必须是 (0, 2^31-1] 的整数，
+        // 越界（如 PHP_INT_MAX 表示的永久条目）服务端报 invalid expire time，
+        // ext-redis 以 RedisException 抛出
+        if ($expire <= 0 || $expire > 2147483647) {
+            throw new \RedisException("invalid expire time in 'setex' command");
+        }
+        if ($this->failSetex) {
+            return false;
+        }
         $this->store[$key] = $value;
 
         return true;

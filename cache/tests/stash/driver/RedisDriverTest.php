@@ -15,6 +15,7 @@ namespace kuiper\cache\tests\stash\driver;
 
 use kuiper\cache\stash\driver\RedisDriver;
 use kuiper\cache\support\FakeRedis;
+use kuiper\cache\support\RecordingLogger;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -468,6 +469,54 @@ class RedisDriverTest extends TestCase
     }
 
     /**
+     * 永久条目（expiresAfter(null) → expiration = PHP_INT_MAX）不能走 SETEX：
+     * Redis 的 EX 用 int32 承载，超大 TTL 服务端报 invalid expire time，
+     * 写入直接失败、读回为空。必须改用不带 EX 的 SET，且读取能命中.
+     */
+    public function testPermanentEntryIsStoredWithoutExpiry(): void
+    {
+        $driver = $this->createDriver();
+
+        $this->assertTrue($driver->storeData('forever', ['v' => 1], PHP_INT_MAX));
+
+        // 不应再调用 setex
+        $this->assertSame([], $this->redis->callsOf('setex'));
+        // 走不带 EX 的 set
+        $set = $this->redis->lastCall('set');
+        $this->assertNotNull($set);
+        $this->assertSame(md5(md5('forever')), $set['key']);
+
+        // 条目可读回（expiration 保持 PHP_INT_MAX，不会过期）
+        $data = $driver->getData('forever');
+        $this->assertSame(['v' => 1], $data['data'] ?? null);
+        $this->assertSame(PHP_INT_MAX, $data['expiration'] ?? null);
+    }
+
+    /**
+     * 写失败必须返回 false 并记录告警（此前静默吞掉，缓存丢失无从排查）.
+     */
+    public function testWriteFailureIsLoggedAndReturnsFalse(): void
+    {
+        $logger = new RecordingLogger();
+
+        // SETEX 路径（命令失败）
+        $redis = new FakeRedis();
+        $redis->failSetex = true;
+        $driver = new RedisDriver(['redis' => $redis]);
+        $driver->setLogger($logger);
+        $this->assertFalse($driver->storeData('doomed', ['v' => 1], time() + 60));
+
+        // SET 路径（永久条目）
+        $redis = new FakeRedis();
+        $redis->failSet = true;
+        $driver = new RedisDriver(['redis' => $redis]);
+        $driver->setLogger($logger);
+        $this->assertFalse($driver->storeData('doomed-forever', ['v' => 1], PHP_INT_MAX));
+
+        $this->assertTrue($logger->hasRecord('warning', 'Redis cache write failed'));
+    }
+
+    /**
      * 需要真实 Redis 服务的用例，默认跳过.
      *
      * 前置条件：环境变量 REDIS_HOST / REDIS_PORT 指向一个可连接的 Redis 实例。
@@ -490,6 +539,11 @@ class RedisDriverTest extends TestCase
         $driver->clear('real-key');
         $this->assertTrue($driver->storeData('real-key', ['v' => 1], time() + 60));
         $this->assertSame(['v' => 1], $driver->getData('real-key')['data'] ?? null);
+        // 永久条目走不带 EX 的 SET 写入（真实服务端不接受超大 TTL 的 SETEX）
+        $driver->clear('real-permanent');
+        $this->assertTrue($driver->storeData('real-permanent', ['v' => 2], PHP_INT_MAX));
+        $this->assertSame(['v' => 2], $driver->getData('real-permanent')['data'] ?? null);
+        $this->assertTrue($driver->clear('real-permanent'));
         $this->assertTrue($driver->clear('real-key'));
         $this->assertSame([], $driver->getData('real-key'));
     }
