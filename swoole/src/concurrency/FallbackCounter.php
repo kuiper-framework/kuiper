@@ -29,11 +29,17 @@ final class FallbackCounter implements CounterInterface
         return $this->value;
     }
 
+    /**
+     * @deprecated 参见 CounterInterface::get()
+     */
     public function get(): int
     {
         return $this->value;
     }
 
+    /**
+     * @deprecated 参见 CounterInterface::set()
+     */
     public function set(int $value): void
     {
         $this->value = $value;

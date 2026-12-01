@@ -42,6 +42,24 @@ class SplQueueChannelTest extends TestCase
         $this->assertFalse($result);
     }
 
+    public function testPopWithTimeoutWaitsBeforeFailingOnEmptyQueue(): void
+    {
+        // 原实现立即返回 false，导致连接池配置的 waitTimeout 被绕过
+        $start = microtime(true);
+        $result = $this->channel->pop(0.1);
+        $elapsed = microtime(true) - $start;
+
+        $this->assertFalse($result);
+        $this->assertGreaterThanOrEqual(0.1, $elapsed);
+    }
+
+    public function testPopWithTimeoutReturnsItemOnceAvailable(): void
+    {
+        $this->channel->push('delayed');
+
+        $this->assertSame('delayed', $this->channel->pop(0.1));
+    }
+
     public function testSize(): void
     {
         $this->assertEquals(0, $this->channel->size());

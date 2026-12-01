@@ -17,10 +17,7 @@ use Swoole\Coroutine\Channel as SwooleChannel;
 
 class Channel implements ChannelInterface
 {
-    /**
-     * @var SwooleChannel
-     */
-    private $channel;
+    private readonly SwooleChannel $channel;
 
     /**
      * Channel constructor.
@@ -56,9 +53,12 @@ class Channel implements ChannelInterface
 
     public function size(): int
     {
+        // Swoole Channel::length() 运行时恒为 int；扩展类不在 phpstan 分析上下文，
+        // 这里用 @var 声明类型（替代针对不可能状态的 is_int 防御分支）
+        /** @var int $size */
         $size = $this->channel->length();
 
-        return is_int($size) ? $size : 0;
+        return $size;
     }
 
     /**
@@ -69,12 +69,9 @@ class Channel implements ChannelInterface
      */
     public function waitingConsumers(): int
     {
+        /** @var array{consumer_num?: int} $stats */
         $stats = $this->channel->stats();
-        if (!is_array($stats)) {
-            return 0;
-        }
-        $waiting = $stats['consumer_num'] ?? 0;
 
-        return is_numeric($waiting) ? (int) $waiting : 0;
+        return $stats['consumer_num'] ?? 0;
     }
 }

@@ -54,7 +54,7 @@ class PoolStatisticsTraitTest extends TestCase
         // 模拟有协程持有连接
         $connection = $this->createMock(ConnectionInterface::class);
         $coroutineId = 1;
-        $this->setCoroutineConnectionsArray([$coroutineId => [1 => $connection]]);
+        $this->addToCoroutine($coroutineId, $connection);
 
         $this->assertEquals(1, $this->getActiveConnections());
     }
@@ -66,10 +66,9 @@ class PoolStatisticsTraitTest extends TestCase
         $connection3 = $this->createMock(ConnectionInterface::class);
 
         // 两个协程，一个持有2个连接，一个持有1个
-        $this->setCoroutineConnectionsArray([
-            1 => [1 => $connection1, 2 => $connection2],
-            2 => [3 => $connection3],
-        ]);
+        $this->addToCoroutine(1, $connection1);
+        $this->addToCoroutine(1, $connection2);
+        $this->addToCoroutine(2, $connection3);
 
         $this->assertEquals(3, $this->getActiveConnections());
     }
@@ -284,26 +283,31 @@ class PoolStatisticsTraitTest extends TestCase
         $this->assertArrayHasKey(2, $connections);
     }
 
-    public function testGetCoroutineConnectionsArray(): void
+    public function testAddAndRemoveFromCoroutine(): void
     {
+        // 原实现暴露整份拷贝的 getter/setter 对，破坏 trait 内部状态不变量；
+        // 改为语义化操作后直接测试增删行为
         $connection = $this->createMock(ConnectionInterface::class);
-        $this->setCoroutineConnectionsArray([1 => [1 => $connection]]);
+        $resource = new \stdClass();
+        $connection->method('getResource')->willReturn($resource);
 
-        $coroutineConnections = $this->getCoroutineConnectionsArray();
+        $this->addToCoroutine(1, $connection);
+        $this->assertTrue($this->hasCoroutineConnections(1));
 
-        $this->assertIsArray($coroutineConnections);
-        $this->assertArrayHasKey(1, $coroutineConnections);
+        $this->assertSame($connection, $this->removeFromCoroutine(1, $resource));
+        $this->assertFalse($this->hasCoroutineConnections(1));
+        $this->assertNull($this->removeFromCoroutine(1, $resource));
     }
 
-    public function testSetCoroutineConnectionsArray(): void
+    public function testTakeCoroutineConnectionsClearsTheEntry(): void
     {
         $connection = $this->createMock(ConnectionInterface::class);
-        $newArray = [2 => [1 => $connection]];
 
-        $this->setCoroutineConnectionsArray($newArray);
+        $this->addToCoroutine(2, $connection);
+        $taken = $this->takeCoroutineConnections(2);
 
-        $result = $this->getCoroutineConnectionsArray();
-        $this->assertEquals($newArray, $result);
+        $this->assertSame([$connection], $taken);
+        $this->assertFalse($this->hasCoroutineConnections(2));
     }
 
     public function testClearConnections(): void
@@ -331,10 +335,8 @@ class PoolStatisticsTraitTest extends TestCase
         $connection1 = $this->createMock(ConnectionInterface::class);
         $connection2 = $this->createMock(ConnectionInterface::class);
 
-        $this->setCoroutineConnectionsArray([
-            1 => [1 => $connection1],
-            2 => [2 => $connection2],
-        ]);
+        $this->addToCoroutine(1, $connection1);
+        $this->addToCoroutine(2, $connection2);
 
         $stats = $this->getStatistics();
 

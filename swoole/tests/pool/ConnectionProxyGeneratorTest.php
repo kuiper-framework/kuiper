@@ -50,6 +50,50 @@ class ConnectionProxyGeneratorTest extends TestCase
         return $method->invoke($generator, new \ReflectionMethod(ProxyTargetFixture::class, $name));
     }
 
+    public function testFinalClassIsRejectedWithClearException(): void
+    {
+        $generator = new ConnectionProxyGenerator(sys_get_temp_dir().'/kuiper-proxy-generator-test');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('final class');
+        $generator->generateProxyClass(ProxyFinalClassFixture::class);
+    }
+
+    public function testFinalPublicMethodIsRejectedWithClearException(): void
+    {
+        $generator = new ConnectionProxyGenerator(sys_get_temp_dir().'/kuiper-proxy-generator-test');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('is final');
+        $generator->generateProxyClass(ProxyFinalMethodFixture::class);
+    }
+
+    public function testNeverReturnTypeDoesNotGenerateReturnStatement(): void
+    {
+        $code = $this->generateMethod('terminate');
+
+        $this->assertStringContainsString(': never', $code);
+        $this->assertStringNotContainsString('return', $code);
+        $this->assertSame(0, $this->lint($code));
+    }
+
+    /**
+     * @requires PHP >= 8.2
+     */
+    public function testReadonlyClassGeneratesReadonlyProxy(): void
+    {
+        // readonly class 语法在 PHP 8.1 下无法解析，动态定义避免加载测试文件即失败
+        eval('readonly class ProxyReadonlyFixture {
+            public function __construct(public int $value) {}
+            public function ping(): int { return $this->value; }
+        }');
+
+        $generator = new ConnectionProxyGenerator(sys_get_temp_dir().'/kuiper-proxy-generator-test');
+        $proxyClass = $generator->generateProxyClass('ProxyReadonlyFixture');
+
+        $this->assertTrue((new \ReflectionClass($proxyClass))->isReadOnly());
+    }
+
     /**
      * 用 php -l 校验生成的类片段语法（编译期错误无法用 eval 捕获）。
      */
@@ -79,5 +123,24 @@ class ProxyTargetFixture
     public function withSelf(self $other): static
     {
         return $this;
+    }
+
+    public function terminate(): never
+    {
+        throw new \RuntimeException('terminate');
+    }
+}
+
+final class ProxyFinalClassFixture
+{
+    public function ping(): void
+    {
+    }
+}
+
+class ProxyFinalMethodFixture
+{
+    final public function ping(): void
+    {
     }
 }

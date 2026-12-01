@@ -79,7 +79,8 @@ class PoolConfigTest extends TestCase
     public function testInvalidWaitTimeout(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('waitTimeout must be between 0 and 300 seconds');
+        // 原断言固化了提示语与校验器不符的缺陷：校验器拒绝 0（>0），提示语却写 "between 0 and 300"
+        $this->expectExceptionMessage('waitTimeout must be greater than 0 and at most 300 seconds');
 
         new PoolConfig(['wait_timeout' => 0]);
     }
@@ -87,7 +88,8 @@ class PoolConfigTest extends TestCase
     public function testInvalidAgedTimeout(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('agedTimeout must be -1 or between 0 and 86400 seconds');
+        // 原断言固化了提示语与校验器不符的缺陷：校验器拒绝 0（>0），提示语却写 "between 0 and 86400"
+        $this->expectExceptionMessage('agedTimeout must be -1 or between 1 and 86400 seconds');
 
         new PoolConfig(['aged_timeout' => -2]);
     }
@@ -103,9 +105,29 @@ class PoolConfigTest extends TestCase
         ]);
     }
 
-    public function testValidNegativeTimeValues(): void
+    public function testUnknownOptionThrowsException(): void
     {
-        $config = new PoolConfig([
+        // 原实现静默忽略未知键（如漏写 s 的 max_connection），配置错误在生产不可见
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Unknown pool option: "maxConnection"');
+
+        new PoolConfig([
+            'max_connection' => 5,
+        ]);
+    }
+
+    public function testHealthCheckTypeMismatchThrowsException(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('healthCheck must implement');
+
+        new PoolConfig([
+            'health_check' => 'not-a-health-check',
+        ]);
+    }
+
+    public function testValidNegativeTimeValues(): void
+    {        $config = new PoolConfig([
             'heartbeat' => -1,
             'max_idle_time' => -1,
             'aged_timeout' => -1,

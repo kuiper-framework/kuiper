@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\pool;
 
+use kuiper\swoole\concurrency\ConcurrencyFactory;
+use kuiper\swoole\concurrency\CounterInterface;
 use kuiper\swoole\coroutine\Channel;
 use kuiper\swoole\coroutine\ChannelInterface;
 use kuiper\swoole\coroutine\Coroutine;
@@ -39,6 +41,11 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
 
     private readonly ChannelInterface $channel;
 
+    /**
+     * 活跃连接计数（原子）：限流"新建连接"名额，与通道空闲计数相互独立.
+     */
+    private readonly CounterInterface $activeConnectionCount;
+
     private int $nextConnectionId = 0;
 
     /**
@@ -57,6 +64,9 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
             $this->channel = new SplQueueChannel();
         }
         $this->setLogger(new NullLogger());
+
+        // 活跃连接数的原子计数器，为创建连接限流提供 check-and-reserve 语义
+        $this->activeConnectionCount = ConcurrencyFactory::createCounter(0);
 
         // Pre-create minimum connections
         $this->initializeConnections();
@@ -90,8 +100,8 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
         foreach ($this->getConnectionsArray() as $connection) {
             try {
                 $connection->close();
-                $this->cleanupConnection($connection);
-            } catch (\Exception $e) {
+                $this->unregisterConnection($connection);
+            } catch (\Throwable $e) {
                 $this->logger?->warning(self::TAG.sprintf('Failed to close connection: %s', $e->getMessage()), [
                     'pool' => $this->poolName,
                     'connection_id' => $connection->getId(),
@@ -159,9 +169,15 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
      */
     private function getConnectionFromPool(): ConnectionInterface
     {
-        // Fast path: if pool is empty and we can create new connection, do it immediately
-        if ($this->canCreateNewConnection()) {
-            return $this->createConnection();
+        // 空闲优先只是启发式：名额申请是原子的，协程并发下不会超限创建
+        if (0 === $this->channel->size() && $this->tryAcquireConnectionSlot()) {
+            try {
+                return $this->createConnection();
+            } catch (\Throwable $e) {
+                $this->releaseConnectionSlot();
+
+                throw $e;
+            }
         }
 
         // Pop from channel with timeout
@@ -169,12 +185,28 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
     }
 
     /**
-     * Checks if a new connection can be created.
+     * 原子申请一个"新建连接"名额.
+     *
+     * 旧实现用 size()+count() 做快速路径检查，检查与创建之间没有原子性，
+     * 多个协程可同时通过检查并各自创建连接，导致活跃连接超过 maxConnections。
      */
-    private function canCreateNewConnection(): bool
+    private function tryAcquireConnectionSlot(): bool
     {
-        return 0 === $this->channel->size()
-            && count($this->getConnectionsArray()) < $this->poolConfig->getMaxConnections();
+        if ($this->activeConnectionCount->add(1) > $this->poolConfig->getMaxConnections()) {
+            $this->releaseConnectionSlot();
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * 释放一个"新建连接"名额（与 tryAcquireConnectionSlot 配对）.
+     */
+    private function releaseConnectionSlot(): void
+    {
+        $this->activeConnectionCount->add(-1);
     }
 
     /**
@@ -272,10 +304,23 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
             $oldConnection->getId()
         ));
 
-        $oldConnection->close();
-        $newConnection = $this->createConnection($oldConnection->getId());
+        // 先注销旧连接：释放限流名额，并让 total_destroyed 与 total_created 自洽
+        // （原先旧连接的销毁从未计数，统计长期漂移）
+        $this->closeConnectionQuietly($oldConnection, 'replace '.$reason);
+        $this->unregisterConnection($oldConnection);
 
-        return $newConnection;
+        // 旧名额刚释放，理论上必然成功；防御性兜底保持计数平衡
+        if (!$this->tryAcquireConnectionSlot()) {
+            throw new \RuntimeException(sprintf('Cannot replace connection: pool "%s" has reached max connections (%d)', $this->poolName, $this->poolConfig->getMaxConnections()));
+        }
+
+        try {
+            return $this->createConnection($oldConnection->getId());
+        } catch (\Throwable $e) {
+            $this->releaseConnectionSlot();
+
+            throw $e;
+        }
     }
 
     /**
@@ -283,47 +328,48 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
      */
     public function release(mixed $connection): void
     {
-        $coroutineId = $this->getCoroutineId();
-        $coroutineConnections = $this->getCoroutineConnectionsArray();
-        if (isset($coroutineConnections[$coroutineId])) {
-            foreach ($coroutineConnections[$coroutineId] as $i => $conn) {
-                if ($conn->getResource() === $connection) {
-                    unset($coroutineConnections[$coroutineId][$i]);
-                    $coroutineConnections[$coroutineId] = array_values($coroutineConnections[$coroutineId]);
-                    $this->setCoroutineConnectionsArray($coroutineConnections);
-                    $this->channel->push($conn);
-                    $this->notifyConnectionRelease($conn);
+        $conn = $this->detachFromCoroutine($connection);
+        if (null === $conn) {
+            // 与 discard() 一致留痕：找不到连接意味着归还失败，静默会让连接泄漏且无迹可查
+            $this->logger?->warning(self::TAG.'Released connection not in coroutine list', [
+                'pool' => $this->poolName,
+            ]);
 
-                    return;
-                }
-            }
+            return;
         }
+        $this->returnConnectionToChannel($conn);
+        $this->notifyConnectionRelease($conn);
     }
 
     public function discard(mixed $connection): void
     {
-        $coroutineId = $this->getCoroutineId();
-        $coroutineConnections = $this->getCoroutineConnectionsArray();
-        if (isset($coroutineConnections[$coroutineId])) {
-            foreach ($coroutineConnections[$coroutineId] as $i => $conn) {
-                if ($conn->getResource() === $connection) {
-                    unset($coroutineConnections[$coroutineId][$i]);
-                    $coroutineConnections[$coroutineId] = array_values($coroutineConnections[$coroutineId]);
-                    $this->setCoroutineConnectionsArray($coroutineConnections);
-                    $this->cleanupConnection($conn);
-                    $this->logger?->warning(self::TAG.'Connection discarded', [
-                        'pool' => $this->poolName,
-                        'connection_id' => $conn->getId(),
-                    ]);
+        $conn = $this->detachFromCoroutine($connection);
+        if (null === $conn) {
+            // 借出表中找不到对应连接时无法定位 Connection 对象（只有裸 resource），
+            // 也就无法关闭底层资源，这里只能记录告警留痕
+            $this->logger?->warning(self::TAG.'Discarded connection not in coroutine list', [
+                'pool' => $this->poolName,
+            ]);
 
-                    return;
-                }
-            }
+            return;
         }
-        // Connection not found in coroutine local list — try to find and close it
-        $this->logger?->warning(self::TAG.'Discarded connection not in coroutine list', [
+        $this->closeConnectionQuietly($conn, 'discard');
+        $this->unregisterConnection($conn);
+        $this->logger?->warning(self::TAG.'Connection discarded', [
             'pool' => $this->poolName,
+            'connection_id' => $conn->getId(),
         ]);
+    }
+
+    /**
+     * 从当前协程的借出表中按 resource 身份摘除连接.
+     *
+     * "如何在协程借出表中定位并摘除一个连接"这条规则只写这一遍，
+     * release/discard 各自只处理归还与销毁的差异部分。
+     */
+    private function detachFromCoroutine(mixed $resource): ?ConnectionInterface
+    {
+        return $this->removeFromCoroutine($this->getCoroutineId(), $resource);
     }
 
     /**
@@ -342,21 +388,15 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
     private function deferReleaseConnection(ConnectionInterface $connection): mixed
     {
         $coroutineId = $this->getCoroutineId();
-        $coroutineConnections = $this->getCoroutineConnectionsArray();
-        if (!isset($coroutineConnections[$coroutineId])) {
+        // 每个协程只在首次借出时注册一次归还回调，协程结束统一归还
+        if (!$this->hasCoroutineConnections($coroutineId)) {
             Coroutine::defer(function () use ($coroutineId): void {
-                $coroutineConnections = $this->getCoroutineConnectionsArray();
-                if (!empty($coroutineConnections[$coroutineId])) {
-                    foreach ($coroutineConnections[$coroutineId] as $conn) {
-                        $this->channel->push($conn);
-                    }
+                foreach ($this->takeCoroutineConnections($coroutineId) as $conn) {
+                    $this->returnConnectionToChannel($conn);
                 }
-                unset($coroutineConnections[$coroutineId]);
-                $this->setCoroutineConnectionsArray($coroutineConnections);
             });
         }
-        $coroutineConnections[$coroutineId][] = $connection;
-        $this->setCoroutineConnectionsArray($coroutineConnections);
+        $this->addToCoroutine($coroutineId, $connection);
 
         return $connection->getResource();
     }
@@ -379,7 +419,7 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
             $this->warmupConnection($connection);
 
             return $connection;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->handleConnectionCreationFailure($id, $resource ?? null, $e);
             throw ConnectionException::factoryFailed($this->poolName, $id, $e);
         }
@@ -401,11 +441,18 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
         if (null === $factory) {
             throw new \RuntimeException('connection factory is not available');
         }
-        $ret = \call_user_func_array($factory, [$id, &$resource]);
+        try {
+            $ret = \call_user_func_array($factory, [$id, &$resource]);
 
-        // @phpstan-ignore isset.variable
-        if (!isset($resource)) {
-            $resource = $ret;
+            // @phpstan-ignore isset.variable
+            if (!isset($resource)) {
+                $resource = $ret;
+            }
+        } catch (\Throwable $e) {
+            // 工厂可能已通过引用赋值建立了连接才抛错，此时必须清理，避免底层句柄泄漏
+            $this->cleanupFailedResource($resource, $id);
+
+            throw $e;
         }
 
         $this->validateConnectionResource($resource);
@@ -466,7 +513,7 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
                 $this->poolName,
                 $connection->getId()
             ));
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->logger?->warning(self::TAG.sprintf(
                 'Failed to warm up connection %s#%d: %s',
                 $this->poolName,
@@ -488,9 +535,9 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
      *
      * @param int        $id       the connection ID
      * @param mixed      $resource the resource that was being created (may be null)
-     * @param \Exception $e        the exception that occurred
+     * @param \Throwable $e        the throwable that occurred
      */
-    private function handleConnectionCreationFailure(int $id, mixed $resource, \Exception $e): void
+    private function handleConnectionCreationFailure(int $id, mixed $resource, \Throwable $e): void
     {
         if (!isset($resource) || !\is_object($resource)) {
             return;
@@ -502,18 +549,18 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
     /**
      * Cleans up a failed connection resource.
      *
-     * @param object $resource the resource to cleanup
-     * @param int    $id       the connection ID
+     * @param object|null $resource the resource to cleanup
+     * @param int         $id       the connection ID
      */
-    private function cleanupFailedResource(object $resource, int $id): void
+    private function cleanupFailedResource(mixed $resource, int $id): void
     {
-        if (!\method_exists($resource, 'close')) {
+        if (!\is_object($resource) || !\method_exists($resource, 'close')) {
             return;
         }
 
         try {
             $resource->close();
-        } catch (\Exception $cleanupError) {
+        } catch (\Throwable $cleanupError) {
             $this->logger?->warning(self::TAG.sprintf(
                 'Failed to cleanup resource after creation failure: %s',
                 $cleanupError->getMessage()
@@ -549,16 +596,14 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
         ));
 
         for ($i = 0; $i < $min; ++$i) {
+            if (!$this->tryAcquireConnectionSlot()) {
+                throw new PoolInitializationException(sprintf('Failed to initialize pool "%s": max connections (%d) reached', $this->poolName, $this->poolConfig->getMaxConnections()));
+            }
             try {
                 $connection = $this->createConnection();
-                $this->channel->push($connection);
+            } catch (\Throwable $e) {
+                $this->releaseConnectionSlot();
 
-                $this->logger?->debug(self::TAG.sprintf(
-                    'Pre-created connection %s#%d',
-                    $this->poolName,
-                    $connection->getId()
-                ));
-            } catch (\Exception $e) {
                 $this->logger?->error(self::TAG.sprintf(
                     'Failed to pre-create connection %s#%d: %s',
                     $this->poolName,
@@ -573,6 +618,13 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
                 // Re-throw to prevent pool initialization with insufficient connections
                 throw new PoolInitializationException(sprintf('Failed to initialize pool "%s": %s', $this->poolName, $e->getMessage()), previous: $e);
             }
+            $this->returnConnectionToChannel($connection);
+
+            $this->logger?->debug(self::TAG.sprintf(
+                'Pre-created connection %s#%d',
+                $this->poolName,
+                $connection->getId()
+            ));
         }
 
         $this->logger?->info(self::TAG.sprintf(
@@ -585,8 +637,35 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
         $this->notifyPoolInitialize();
     }
 
-    private function cleanupConnection(ConnectionInterface $connection): void
+    /**
+     * 关闭连接，close 失败只记录告警不抛出.
+     *
+     * discard/replace 路径上连接已被判定为不可复用，关闭失败不能阻断
+     * 后续的注销与统计计数。
+     */
+    private function closeConnectionQuietly(ConnectionInterface $connection, string $context): void
     {
+        try {
+            $connection->close();
+        } catch (\Throwable $e) {
+            $this->logger?->warning(self::TAG.sprintf('Failed to close connection (%s): %s', $context, $e->getMessage()), [
+                'pool' => $this->poolName,
+                'connection_id' => $connection->getId(),
+                'error' => $e->getMessage(),
+                'trace' => $e->getTraceAsString(),
+            ]);
+        }
+    }
+
+    /**
+     * 从连接注册表注销连接并更新统计，不负责关闭底层资源.
+     *
+     * 关闭动作由调用方根据上下文决定（discard/replace/close 路径各不相同）。
+     */
+    private function unregisterConnection(ConnectionInterface $connection): void
+    {
+        // 与创建路径的名额预留配对，保持限流计数平衡
+        $this->releaseConnectionSlot();
         $id = $connection->getId();
         $this->recordConnectionDestroy($connection);
 
@@ -598,6 +677,29 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
 
         // Notify lifecycle listeners
         $this->notifyConnectionDestroy($connection);
+    }
+
+    /**
+     * 把连接归还到通道，push 失败时关闭连接避免泄漏.
+     *
+     * Swoole Channel::push() 在缓冲区满且无超时会永久挂起当前协程（死锁），
+     * 因此必须显式传超时；push 返回 false（超时/失败）时连接无法归还，
+     * 只能关闭并从注册表注销。
+     */
+    private function returnConnectionToChannel(ConnectionInterface $connection): void
+    {
+        if ($this->channel->push($connection, $this->poolConfig->getWaitTimeout())) {
+            return;
+        }
+
+        $this->logger?->warning(self::TAG.'Failed to return connection to channel, closing it', [
+            'pool' => $this->poolName,
+            'connection_id' => $connection->getId(),
+            'max_connections' => $this->poolConfig->getMaxConnections(),
+            'wait_timeout' => $this->poolConfig->getWaitTimeout(),
+        ]);
+        $this->closeConnectionQuietly($connection, 'channel push timeout');
+        $this->unregisterConnection($connection);
     }
 
     private function getCoroutineId(): int
@@ -672,7 +774,7 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
         foreach ($this->lifecycleListeners as $listener) {
             try {
                 $listener->$method(...$args);
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $this->logListenerError($method, $e, $args);
             }
         }
@@ -682,10 +784,10 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
      * Logs lifecycle listener error with context.
      *
      * @param string       $method the method being called
-     * @param \Exception   $e      the exception that occurred
+     * @param \Throwable   $e      the throwable that occurred
      * @param array<mixed> $args   the arguments passed to the method
      */
-    private function logListenerError(string $method, \Exception $e, array $args): void
+    private function logListenerError(string $method, \Throwable $e, array $args): void
     {
         $context = [
             'pool' => $this->poolName,

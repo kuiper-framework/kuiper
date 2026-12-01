@@ -31,11 +31,17 @@ final class SwooleCounter implements CounterInterface
         return $this->atomic->add($value);
     }
 
+    /**
+     * @deprecated 参见 CounterInterface::get()
+     */
     public function get(): int
     {
         return $this->atomic->get();
     }
 
+    /**
+     * @deprecated 参见 CounterInterface::set()
+     */
     public function set(int $value): void
     {
         $this->atomic->set($value);
