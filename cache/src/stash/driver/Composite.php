@@ -15,9 +15,13 @@ namespace kuiper\cache\stash\driver;
 
 use kuiper\cache\stash\DriverInterface;
 use kuiper\cache\stash\InvalidArgumentException;
+use Psr\Log\LoggerAwareInterface;
+use Psr\Log\LoggerAwareTrait;
 
-class Composite extends AbstractDriver
+class Composite extends AbstractDriver implements LoggerAwareInterface
 {
+    use LoggerAwareTrait;
+
     /**
      * @var DriverInterface[]
      */
@@ -61,12 +65,23 @@ class Composite extends AbstractDriver
             if (!empty($data)) {
                 // 同步到失败的驱动
                 foreach (array_reverse($failedDrivers) as $failedDriver) {
+                    $expiration = $data['expiration'] ?? null;
+                    if (!is_numeric($expiration)) {
+                        // 无法确定源条目的过期时间：不同步，
+                        // 避免写回一个立即过期（time()）的条目
+                        continue;
+                    }
                     try {
-                        $expiration = $data['expiration'] ?? null;
-                        $failedDriver->storeData($key, $data['data'], is_numeric($expiration) ? (int) $expiration : time());
-                    } catch (\Exception $e) {
+                        $failedDriver->storeData($key, $data['data'], (int) $expiration);
+                    } catch (\Throwable $e) {
                         // 记录日志但不中断，允许部分同步失败
-                        // TODO: 添加日志记录
+                        if ($this->logger) {
+                            $this->logger->warning('Failed to sync cache item to secondary driver', [
+                                'key' => $key,
+                                'driver' => $failedDriver::class,
+                                'error' => $e->getMessage(),
+                            ]);
+                        }
                     }
                 }
 
