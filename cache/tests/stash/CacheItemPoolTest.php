@@ -291,4 +291,84 @@ class CacheItemPoolTest extends TestCase
         $this->pool->setItemClass(\kuiper\cache\stash\CacheItem::class);
         $this->assertSame(\kuiper\cache\stash\CacheItem::class, $this->pool->getItemClass());
     }
+
+    /**
+     * PSR-6：键非法时 getItem 必须抛 Psr\Cache\InvalidArgumentException.
+     *
+     * 规则与驱动层一致（见 KeyValidator）：空键、只含分隔符的键都非法.
+     */
+    public function testGetItemRejectsInvalidKeys(): void
+    {
+        foreach (['', '/', '//'] as $key) {
+            try {
+                $this->pool->getItem($key);
+                $this->fail(sprintf('getItem(%s) 应当抛出异常', var_export($key, true)));
+            } catch (\Psr\Cache\InvalidArgumentException $e) {
+                $this->assertStringContainsString('must contain at least one non-empty segment', $e->getMessage());
+            }
+        }
+    }
+
+    public function testGetItemAcceptsKeysWithEmptySegmentsButAValidOne(): void
+    {
+        // 'a//' 有有效分段 'a'，属于合法键
+        $this->assertInstanceOf(CacheItemInterface::class, $this->pool->getItem('a//'));
+    }
+
+    public function testGetItemsRejectsInvalidKeysWithoutReturningPartialResults(): void
+    {
+        $this->expectException(\Psr\Cache\InvalidArgumentException::class);
+
+        $this->pool->getItems(['good', '']);
+    }
+
+    public function testGetItemsWithValidKeysReturnsItemsForEveryKey(): void
+    {
+        $items = $this->pool->getItems(['a', 'b/c']);
+
+        $this->assertSame(['a', 'b/c'], array_keys(iterator_to_array($items)));
+    }
+
+    public function testHasItemRejectsInvalidKeys(): void
+    {
+        $this->expectException(\Psr\Cache\InvalidArgumentException::class);
+
+        $this->pool->hasItem('/');
+    }
+
+    public function testDeleteItemRejectsInvalidKeys(): void
+    {
+        $this->expectException(\Psr\Cache\InvalidArgumentException::class);
+
+        $this->pool->deleteItem('');
+    }
+
+    public function testDeleteItemsRejectsInvalidKeysWithoutDeletingAnything(): void
+    {
+        $item = $this->pool->getItem('kept');
+        $item->set('v');
+        $this->pool->save($item);
+
+        try {
+            $this->pool->deleteItems(['kept', '//']);
+            $this->fail('deleteItems 应当抛出异常');
+        } catch (\Psr\Cache\InvalidArgumentException $e) {
+            $this->assertStringContainsString('must contain at least one non-empty segment', $e->getMessage());
+        }
+
+        // 先校验后删除：合法的键不能被顺手删掉
+        $this->assertTrue($this->pool->hasItem('kept'));
+    }
+
+    public function testInvalidKeyExceptionAlsoSatisfiesPsr16Interface(): void
+    {
+        try {
+            $this->pool->getItem('');
+            $this->fail('getItem 应当抛出异常');
+        } catch (\Psr\SimpleCache\InvalidArgumentException $e) {
+            // SimpleCache 适配层会把池层异常透传给 PSR-16 调用方，
+            // 异常必须同时满足 PSR-16 的标记接口
+            $this->assertStringContainsString('must contain at least one non-empty segment', $e->getMessage());
+        }
+    }
 }

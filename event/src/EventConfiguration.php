@@ -49,6 +49,7 @@ class EventConfiguration implements DefinitionConfiguration, ContainerBuilderAwa
         return [
             EventRegistryInterface::class => factory(static fn (): EventRegistryInterface => new EventDispatcher()),
             PsrEventDispatcher::class => factory([$this, 'createEventDispatcher']),
+            NamedEventDispatcherInterface::class => factory([$this, 'createNamedEventDispatcher']),
         ];
     }
 
@@ -67,6 +68,20 @@ class EventConfiguration implements DefinitionConfiguration, ContainerBuilderAwa
                 $this->registerListeners($container, $registry);
             }
         );
+    }
+
+    /**
+     * 自定义事件名分发器与 PSR-14 分发器是同一个实例（容器里的 LazyEventDispatcher），
+     * 暴露成独立接口只是让「按事件名分发」在静态类型上可用.
+     */
+    public function createNamedEventDispatcher(ContainerInterface $container): NamedEventDispatcherInterface
+    {
+        $dispatcher = $container->get(PsrEventDispatcher::class);
+        if (!$dispatcher instanceof NamedEventDispatcherInterface) {
+            throw new \RuntimeException(sprintf('Event dispatcher %s does not support named dispatch', get_debug_type($dispatcher)));
+        }
+
+        return $dispatcher;
     }
 
     private function registerListeners(ContainerInterface $container, EventRegistryInterface $dispatcher): void

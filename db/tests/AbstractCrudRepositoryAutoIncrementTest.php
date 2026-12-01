@@ -52,6 +52,25 @@ class SqliteAutoUserRepository extends AbstractCrudRepository
 {
 }
 
+#[Entity]
+#[Table('auto_logs')]
+class SqliteAutoLog
+{
+    /**
+     * 主键声明为非空 int，默认值 0 只是「尚未赋值」；该实体没有自然唯一键.
+     */
+    #[Id]
+    #[GeneratedValue('AUTO')]
+    public int $id = 0;
+
+    public string $message = '';
+}
+
+#[Repository(SqliteAutoLog::class)]
+class SqliteAutoLogRepository extends AbstractCrudRepository
+{
+}
+
 /**
  * 自增主键：属性声明为 `public int $id = 0;` 时，0 表示主键尚未生成，
  * 插入时不能把 0 写进数据库，应由数据库自增并把真实 id 回填到实体上.
@@ -69,6 +88,12 @@ class AbstractCrudRepositoryAutoIncrementTest extends TestCase
                 name TEXT
             )'
         );
+        $this->pool->take()->getPdo()->exec(
+            'CREATE TABLE auto_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                message TEXT
+            )'
+        );
     }
 
     private function createRepository(): SqliteAutoUserRepository
@@ -79,6 +104,20 @@ class AbstractCrudRepositoryAutoIncrementTest extends TestCase
         $registry = AttributeConverterRegistry::createDefault();
 
         return new SqliteAutoUserRepository(
+            $builder,
+            new MetaModelFactory($registry, new NamingStrategy(''), ReflectionDocBlockFactory::getInstance()),
+            new DateTimeFactory()
+        );
+    }
+
+    private function createLogRepository(): SqliteAutoLogRepository
+    {
+        $builder = new QueryBuilder($this->pool, new QueryFactory('sqlite'));
+        $builder->setEventDispatcher(new \kuiper\event\NullEventDispatcher());
+
+        $registry = AttributeConverterRegistry::createDefault();
+
+        return new SqliteAutoLogRepository(
             $builder,
             new MetaModelFactory($registry, new NamingStrategy(''), ReflectionDocBlockFactory::getInstance()),
             new DateTimeFactory()
@@ -177,6 +216,145 @@ class AbstractCrudRepositoryAutoIncrementTest extends TestCase
         $this->assertSame(
             [['id' => 1, 'name' => 'a'], ['id' => 2, 'name' => 'b']],
             $repository->query(fn (StatementInterface $stmt) => $stmt->where('1 = 1')->orderBy(['id' => 'ASC']))
+        );
+    }
+
+    public function testUpdateRejectsEntityWhoseIdIsStillTheDeclaredDefault(): void
+    {
+        $repository = $this->createRepository();
+        $user = new SqliteAutoUser();
+        $user->name = 'foo';
+
+        // 手工插入 id = 0 的行：旧实现会生成 WHERE id = 0 并改到这一行
+        try {
+            $repository->update($user);
+            $this->fail('update() must reject an entity whose id is still the declared default');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('is not assigned', $e->getMessage());
+            $this->assertStringContainsString(SqliteAutoUser::class, $e->getMessage());
+        }
+
+        // 手工插入 id = 0 的行：旧实现会生成 WHERE id = 0 并改到这一行
+        $this->pool->take()->getPdo()->exec("INSERT INTO auto_users (id, name) VALUES (0, 'zero')");
+
+        try {
+            $repository->update($user);
+            $this->fail('update() must reject an entity whose id is still the declared default');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('is not assigned', $e->getMessage());
+            $this->assertStringContainsString(SqliteAutoUser::class, $e->getMessage());
+        }
+
+        // 不能生成 WHERE id = 0 的更新语句，id 为 0 的行必须原样不动
+        $this->assertSame(
+            [['id' => 0, 'name' => 'zero']],
+            $repository->query(fn (StatementInterface $stmt) => $stmt->where('1 = 1'))
+        );
+    }
+
+    public function testUpdateRejectsEntityWhoseIdIsStillTheDeclaredDefaultWithoutNaturalId(): void
+    {
+        $repository = $this->createLogRepository();
+        $log = new SqliteAutoLog();
+        $log->message = 'foo';
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Primary key of '.SqliteAutoLog::class.' is not assigned');
+
+        $repository->update($log);
+    }
+
+    public function testUpdateUpdatesTheRowWhenIdWasAssigned(): void
+    {
+        $repository = $this->createRepository();
+        $user = new SqliteAutoUser();
+        $user->name = 'foo';
+        $repository->insert($user);
+
+        $user->name = 'bar';
+        $repository->update($user);
+
+        $this->assertSame(
+            [['id' => $user->id, 'name' => 'bar']],
+            $repository->query(fn (StatementInterface $stmt) => $stmt->where('1 = 1'))
+        );
+    }
+
+    public function testUpdateUsesTheExplicitlyAssignedId(): void
+    {
+        $repository = $this->createRepository();
+        $user = new SqliteAutoUser();
+        $user->id = 42;
+        $user->name = 'foo';
+        $repository->insert($user);
+
+        $user->name = 'bar';
+        $repository->update($user);
+
+        $this->assertSame(
+            [['id' => 42, 'name' => 'bar']],
+            $repository->query(fn (StatementInterface $stmt) => $stmt->where('1 = 1'))
+        );
+    }
+
+    public function testDeleteRejectsEntityWhoseIdIsStillTheDeclaredDefault(): void
+    {
+        $repository = $this->createRepository();
+        // 手工插入 id = 0 的行：旧实现会生成 WHERE id = 0 并把它删掉
+        $this->pool->take()->getPdo()->exec("INSERT INTO auto_users (id, name) VALUES (0, 'zero')");
+
+        $entity = new SqliteAutoUser();
+        $entity->name = 'zero';
+
+        try {
+            $repository->delete($entity);
+            $this->fail('delete() must reject an entity whose id is still the declared default');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('is not assigned', $e->getMessage());
+        }
+
+        $this->assertSame(
+            [['id' => 0, 'name' => 'zero']],
+            $repository->query(fn (StatementInterface $stmt) => $stmt->where('1 = 1'))
+        );
+    }
+
+    public function testDeleteAllRejectsEntityWhoseIdIsStillTheDeclaredDefault(): void
+    {
+        $repository = $this->createRepository();
+        $this->pool->take()->getPdo()->exec("INSERT INTO auto_users (id, name) VALUES (0, 'zero')");
+
+        $entity = new SqliteAutoUser();
+        $entity->name = 'zero';
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('is not assigned');
+
+        $repository->deleteAll([$entity]);
+    }
+
+    public function testBatchUpdateRejectsEntityWhoseIdIsStillTheDeclaredDefault(): void
+    {
+        $repository = $this->createRepository();
+        $persisted = new SqliteAutoUser();
+        $persisted->name = 'foo';
+        $repository->insert($persisted);
+
+        $unset = new SqliteAutoUser();
+        $unset->name = 'bar';
+        $persisted->name = 'changed';
+
+        try {
+            $repository->batchUpdate([$persisted, $unset]);
+            $this->fail('batchUpdate() must reject an entity whose id is still the declared default');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('is not assigned', $e->getMessage());
+        }
+
+        // 批量更新必须整体失败，不能只更新了一半
+        $this->assertSame(
+            [['id' => $persisted->id, 'name' => 'foo']],
+            $repository->query(fn (StatementInterface $stmt) => $stmt->where('1 = 1'))
         );
     }
 }

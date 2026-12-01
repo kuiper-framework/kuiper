@@ -45,6 +45,48 @@ class MetaModelEmbeddableTestUser
     public MetaModelEmbeddableTestAddress $address;
 }
 
+#[Embeddable]
+class MetaModelEmbeddableTestProfile
+{
+    /**
+     * 非空 typed property 且没有默认值，未赋值时处于「未初始化」状态.
+     */
+    public string $nickname;
+
+    public string $tag = '';
+}
+
+#[Embeddable]
+class MetaModelEmbeddableTestContact
+{
+    /**
+     * 内嵌对象里的内嵌对象，未赋值时处于「未初始化」状态.
+     */
+    public MetaModelEmbeddableTestProfile $profile;
+
+    public string $phone = '';
+}
+
+#[Entity]
+#[Table('meta_model_embeddable_profile_user')]
+class MetaModelEmbeddableTestProfileUser
+{
+    #[Id]
+    public int $id = 0;
+
+    public MetaModelEmbeddableTestProfile $profile;
+}
+
+#[Entity]
+#[Table('meta_model_embeddable_contact_user')]
+class MetaModelEmbeddableTestContactUser
+{
+    #[Id]
+    public int $id = 0;
+
+    public MetaModelEmbeddableTestContact $contact;
+}
+
 /**
  * 内嵌对象的属性声明为非空 typed property 时，未初始化的属性不能直接读取，
  * thaw() 需要自动 new 出内嵌实例，freeze() 需要把未赋值的内嵌列当作 null.
@@ -55,12 +97,18 @@ class MetaModelEmbeddableTest extends TestCase
 
     protected function setUp(): void
     {
+        $this->metaModel = self::createMetaModel(MetaModelEmbeddableTestUser::class);
+    }
+
+    private static function createMetaModel(string $entityClass): MetaModelInterface
+    {
         $factory = new MetaModelFactory(
             AttributeConverterRegistry::createDefault(),
             new NamingStrategy(''),
             ReflectionDocBlockFactory::getInstance()
         );
-        $this->metaModel = $factory->create(MetaModelEmbeddableTestUser::class);
+
+        return $factory->create($entityClass);
     }
 
     public function testThawCreatesEmbeddableInstanceForUninitializedProperty(): void
@@ -124,5 +172,71 @@ class MetaModelEmbeddableTest extends TestCase
         $user = new MetaModelEmbeddableTestUser();
 
         $this->assertNull($this->metaModel->getValue($user, 'city'));
+    }
+
+    public function testGetColumnValuesTreatsUninitializedChildPropertyAsNull(): void
+    {
+        $metaModel = self::createMetaModel(MetaModelEmbeddableTestProfileUser::class);
+        $user = new MetaModelEmbeddableTestProfileUser();
+        $user->profile = new MetaModelEmbeddableTestProfile();
+
+        $property = $metaModel->getProperty('profile');
+        $this->assertNotNull($property);
+
+        // nickname 未初始化：按 null 处理，不能抛 Error
+        $this->assertSame(
+            ['nickname' => null, 'tag' => ''],
+            $property->getColumnValues($user->profile)
+        );
+    }
+
+    public function testGetColumnValuesTreatsUninitializedNestedEmbeddableAsNull(): void
+    {
+        $metaModel = self::createMetaModel(MetaModelEmbeddableTestContactUser::class);
+        $user = new MetaModelEmbeddableTestContactUser();
+        $user->contact = new MetaModelEmbeddableTestContact();
+
+        $property = $metaModel->getProperty('contact');
+        $this->assertNotNull($property);
+
+        // contact.profile 整个内嵌对象未初始化：其子列全部按 null 处理
+        $this->assertSame(
+            ['nickname' => null, 'tag' => null, 'phone' => ''],
+            $property->getColumnValues($user->contact)
+        );
+    }
+
+    public function testGetColumnValuesKeepsAssignedChildPropertyValue(): void
+    {
+        $metaModel = self::createMetaModel(MetaModelEmbeddableTestProfileUser::class);
+        $user = new MetaModelEmbeddableTestProfileUser();
+        $profile = new MetaModelEmbeddableTestProfile();
+        $profile->nickname = 'kuiper';
+        $user->profile = $profile;
+
+        $property = $metaModel->getProperty('profile');
+        $this->assertNotNull($property);
+
+        $this->assertSame(
+            ['nickname' => 'kuiper', 'tag' => ''],
+            $property->getColumnValues($user->profile)
+        );
+    }
+
+    public function testFreezeTreatsUninitializedChildPropertyAsNull(): void
+    {
+        $metaModel = self::createMetaModel(MetaModelEmbeddableTestProfileUser::class);
+        $user = new MetaModelEmbeddableTestProfileUser();
+        $user->id = 3;
+        $user->profile = new MetaModelEmbeddableTestProfile();
+
+        $this->assertSame(
+            ['id' => 3, 'tag' => ''],
+            $metaModel->freeze($user)
+        );
+        $this->assertSame(
+            ['id' => 3, 'nickname' => null, 'tag' => ''],
+            $metaModel->freeze($user, false)
+        );
     }
 }

@@ -17,7 +17,7 @@ use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\EventDispatcher\StoppableEventInterface;
 use Symfony\Component\EventDispatcher\EventDispatcher as SymfonyEventDispatcher;
 
-class EventDispatcher implements EventDispatcherInterface, EventRegistryInterface
+class EventDispatcher implements EventDispatcherInterface, NamedEventDispatcherInterface, EventRegistryInterface
 {
     private SymfonyEventDispatcher $delegateEventDispatcher;
 
@@ -31,6 +31,9 @@ class EventDispatcher implements EventDispatcherInterface, EventRegistryInterfac
      *
      * 事件名默认取事件的**精确类名**（不做父类/接口兜底），
      * 也可以显式指定事件名，用于 application.listeners 里 map 形式配置的自定义事件名.
+     *
+     * PSR-14 的 {@see EventDispatcherInterface::dispatch()} 没有事件名参数，
+     * 需要按自定义事件名分发时请用 {@see NamedEventDispatcherInterface::dispatchNamed()}。
      *
      * @param string|null $eventName 事件名，null 时使用事件的类名
      */
@@ -51,6 +54,20 @@ class EventDispatcher implements EventDispatcherInterface, EventRegistryInterfac
         }
 
         return $event;
+    }
+
+    /**
+     * 按指定的事件名分发事件.
+     *
+     * 事件名只影响本次分发，按类名精确匹配的语义保持不变。
+     */
+    public function dispatchNamed(object $event, string $eventName): object
+    {
+        if ('' === $eventName) {
+            throw new \InvalidArgumentException('Event name must not be empty.');
+        }
+
+        return $this->dispatch($event, $eventName);
     }
 
     public function addListener(string $eventName, callable $listener, int $priority = 0): void

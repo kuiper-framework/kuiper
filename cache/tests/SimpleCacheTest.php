@@ -195,4 +195,36 @@ class SimpleCacheTest extends TestCase
     {
         $this->assertTrue($this->cache->deleteMultiple([]));
     }
+
+    /**
+     * PSR-16 要求非法键抛 Psr\SimpleCache\InvalidArgumentException；
+     * 池层的键校验异常同时实现了 PSR-16 的标记接口，可以直接透传.
+     */
+    public function testGetRejectsInvalidKeyWithPsr16Exception(): void
+    {
+        $this->expectException(\Psr\SimpleCache\InvalidArgumentException::class);
+
+        $this->cache->get('');
+    }
+
+    public function testSetRejectsInvalidKeyWithPsr16Exception(): void
+    {
+        $this->expectException(\Psr\SimpleCache\InvalidArgumentException::class);
+
+        $this->cache->set('//', 'v');
+    }
+
+    public function testDeleteRejectsInvalidKeyWithPsr16Exception(): void
+    {
+        $this->expectException(\Psr\SimpleCache\InvalidArgumentException::class);
+
+        $this->cache->delete('/');
+    }
+
+    public function testGetMultipleRejectsInvalidKeyWithPsr16Exception(): void
+    {
+        $this->expectException(\Psr\SimpleCache\InvalidArgumentException::class);
+
+        $this->cache->getMultiple(['a', '']);
+    }
 }

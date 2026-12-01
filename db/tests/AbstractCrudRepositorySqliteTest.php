@@ -22,6 +22,7 @@ use kuiper\db\SingleConnectionPool;
 use kuiper\db\StatementInterface;
 use kuiper\db\attribute\Convert;
 use kuiper\db\attribute\CreationTimestamp;
+use kuiper\db\attribute\Embeddable;
 use kuiper\db\attribute\Entity;
 use kuiper\db\attribute\GeneratedValue;
 use kuiper\db\attribute\Id;
@@ -82,6 +83,33 @@ class SqliteLogRepository extends AbstractCrudRepository
 {
 }
 
+#[Embeddable]
+class SqliteEmbedAddress
+{
+    /**
+     * 非空 typed property 且没有默认值，未赋值时处于「未初始化」状态.
+     */
+    public string $city;
+
+    public string $street = '';
+}
+
+#[Entity]
+#[Table('crud_embed_users')]
+class SqliteEmbedUser
+{
+    #[Id]
+    #[GeneratedValue('AUTO')]
+    public ?int $id = null;
+
+    public SqliteEmbedAddress $address;
+}
+
+#[Repository(SqliteEmbedUser::class)]
+class SqliteEmbedUserRepository extends AbstractCrudRepository
+{
+}
+
 /**
  * AbstractCrudRepository 的真实 SQL 路径：插入/批量插入/查找/统计/更新/删除（SQLite 内存库）.
  *
@@ -111,6 +139,13 @@ class AbstractCrudRepositorySqliteTest extends TestCase
                 message TEXT
             )'
         );
+        $this->pool->take()->getPdo()->exec(
+            'CREATE TABLE crud_embed_users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                city TEXT,
+                street TEXT
+            )'
+        );
     }
 
     private function createUserRepository(): SqliteUserRepository
@@ -125,6 +160,15 @@ class AbstractCrudRepositorySqliteTest extends TestCase
     private function createLogRepository(): SqliteLogRepository
     {
         return new SqliteLogRepository(
+            $this->createBuilder(),
+            $this->createMetaModelFactory(),
+            new DateTimeFactory()
+        );
+    }
+
+    private function createEmbedRepository(): SqliteEmbedUserRepository
+    {
+        return new SqliteEmbedUserRepository(
             $this->createBuilder(),
             $this->createMetaModelFactory(),
             new DateTimeFactory()
@@ -634,5 +678,44 @@ class AbstractCrudRepositorySqliteTest extends TestCase
                 fn (StatementInterface $stmt) => $stmt->where('id = :id', ['id' => $user->id])
             )[0]['status']
         );
+    }
+
+    public function testUpdateByWithEmbeddableValueTreatsUninitializedChildAsNull(): void
+    {
+        $repository = $this->createEmbedRepository();
+        $user = new SqliteEmbedUser();
+        $user->address = new SqliteEmbedAddress();
+        $repository->insert($user);
+
+        // 内嵌对象的 city 未赋值：按 null 处理，不能抛 Error
+        $repository->updateBy(
+            fn (StatementInterface $stmt) => $stmt->where('id = :id', ['id' => $user->id]),
+            ['address' => new SqliteEmbedAddress()]
+        );
+
+        $row = $repository->query(
+            fn (StatementInterface $stmt) => $stmt->where('id = :id', ['id' => $user->id])
+        )[0];
+
+        $this->assertNull($row['city']);
+        $this->assertSame('', $row['street']);
+    }
+
+    public function testUpdateEntityWithEmbeddableHavingUninitializedChild(): void
+    {
+        $repository = $this->createEmbedRepository();
+        $user = new SqliteEmbedUser();
+        $user->address = new SqliteEmbedAddress();
+        $repository->insert($user);
+
+        $user->address->street = 'Road';
+        $repository->update($user);
+
+        $row = $repository->query(
+            fn (StatementInterface $stmt) => $stmt->where('id = :id', ['id' => $user->id])
+        )[0];
+
+        $this->assertNull($row['city']);
+        $this->assertSame('Road', $row['street']);
     }
 }

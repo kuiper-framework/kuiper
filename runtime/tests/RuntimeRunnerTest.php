@@ -123,7 +123,7 @@ class RuntimeRunnerTest extends TestCase
         $this->setServerMode('frankenphp');
 
         $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('SERVER_MODE=frankenphp 需要在 FrankenPHP worker 模式下运行');
+        $this->expectExceptionMessage('SERVER_MODE=frankenphp 需要在 FrankenPHP worker 模式下运行（frankenphp_handle_request() 不可用）');
 
         $this->runtime->getRunner($this->handler());
     }
@@ -148,6 +148,70 @@ class RuntimeRunnerTest extends TestCase
             $runtime->getRunner($this->handler());
         } finally {
             $project->cleanup();
+        }
+    }
+
+    /**
+     * SERVER_MODE 未设置时，FRANKENPHP_WORKER 自动识别路径也必须前置失败，
+     * 而不是等到 run() 才报 frankenphp_handle_request() is not available.
+     */
+    public function testFrankenPhpWorkerAutoDetectionThrowsBeforePsr17FactoriesAreRequired(): void
+    {
+        if (function_exists('frankenphp_handle_request')) {
+            $this->markTestSkipped('当前运行在 FrankenPHP worker 模式，frankenphp_handle_request() 存在');
+        }
+
+        // 容器里没有 PSR-17 工厂：失败必须发生在创建请求构造器之前
+        $project = TempProject::create();
+        $runtime = $project->runtime();
+
+        $this->setServerMode('');
+        $this->setFrankenPhpWorker(true);
+
+        try {
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('FRANKENPHP_WORKER=1 需要在 FrankenPHP worker 模式下运行（frankenphp_handle_request() 不可用）');
+
+            $runtime->getRunner($this->handler());
+        } finally {
+            $this->setFrankenPhpWorker(false);
+            $project->cleanup();
+        }
+    }
+
+    public function testFrankenPhpWorkerAutoDetectionErrorMessageMatchesTheExplicitModePath(): void
+    {
+        if (function_exists('frankenphp_handle_request')) {
+            $this->markTestSkipped('当前运行在 FrankenPHP worker 模式，frankenphp_handle_request() 存在');
+        }
+
+        // 两条进入 FrankenPHP 模式的路径错误信息同款（仅触发方式前缀不同）
+        $this->setServerMode('');
+        $this->setFrankenPhpWorker(true);
+
+        try {
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('FRANKENPHP_WORKER=1 需要在 FrankenPHP worker 模式下运行');
+
+            $this->runtime->getRunner($this->handler());
+        } finally {
+            $this->setFrankenPhpWorker(false);
+        }
+    }
+
+    public function testFrankenPhpWorkerAutoDetectionStillWorksWhenTheFunctionExists(): void
+    {
+        if (!function_exists('frankenphp_handle_request')) {
+            $this->markTestSkipped('需要 FrankenPHP worker 模式，frankenphp_handle_request() 不存在');
+        }
+
+        $this->setServerMode('');
+        $this->setFrankenPhpWorker(true);
+
+        try {
+            $this->assertInstanceOf(FrankenPhpWorkerRunner::class, $this->runtime->getRunner($this->handler()));
+        } finally {
+            $this->setFrankenPhpWorker(false);
         }
     }
 
@@ -202,6 +266,20 @@ class RuntimeRunnerTest extends TestCase
             return;
         }
         putenv('SERVER_MODE='.$mode);
+    }
+
+    /**
+     * FrankenPHP worker 自动识别开关（Runtime 从 $_SERVER/$_ENV 读取）.
+     */
+    private function setFrankenPhpWorker(bool $enabled): void
+    {
+        if ($enabled) {
+            $_SERVER['FRANKENPHP_WORKER'] = '1';
+            $_ENV['FRANKENPHP_WORKER'] = '1';
+
+            return;
+        }
+        unset($_SERVER['FRANKENPHP_WORKER'], $_ENV['FRANKENPHP_WORKER']);
     }
 
     private function handler(): RequestHandlerInterface

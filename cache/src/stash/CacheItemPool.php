@@ -44,8 +44,18 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
         $this->driver = $driver;
     }
 
+    /**
+     * 取缓存条目.
+     *
+     * PSR-6 要求键非法时抛出 Psr\Cache\InvalidArgumentException；
+     * 校验规则与各驱动一致（见 {@see KeyValidator}）.
+     *
+     * @throws InvalidArgumentException 键为空或不含任何有效分段时抛出
+     */
     public function getItem(string $key): CacheItemInterface
     {
+        KeyValidator::assertValid($key);
+
         $this->logDebug('Cache item requested', [
             'key' => $key,
             'method' => 'getItem',
@@ -63,7 +73,15 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
     }
 
     /**
+     * 取多个缓存条目.
+     *
+     * 全部键先做合法性校验：任一键非法即抛异常，不会返回部分结果.
+     *
+     * @param array<int, string> $keys
+     *
      * @return iterable<mixed>
+     *
+     * @throws InvalidArgumentException 任一键为空或不含任何有效分段时抛出
      */
     public function getItems(array $keys = []): iterable
     {
@@ -72,6 +90,10 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
             'keys_count' => count($keys),
             'keys' => $keys,
         ]);
+
+        foreach ($keys as $key) {
+            KeyValidator::assertValid($key);
+        }
 
         $items = [];
         foreach ($keys as $key) {
@@ -87,6 +109,11 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
         return new \ArrayIterator($items);
     }
 
+    /**
+     * 缓存条目是否存在.
+     *
+     * @throws InvalidArgumentException 键为空或不含任何有效分段时抛出
+     */
     public function hasItem(string $key): bool
     {
         $start = microtime(true);
@@ -128,8 +155,15 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
         return $result;
     }
 
+    /**
+     * 删除缓存条目.
+     *
+     * @throws InvalidArgumentException 键为空或不含任何有效分段时抛出
+     */
     public function deleteItem(string $key): bool
     {
+        KeyValidator::assertValid($key);
+
         $start = microtime(true);
 
         $this->logInfo('Deleting cache item', [
@@ -149,6 +183,15 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
         return $result;
     }
 
+    /**
+     * 删除多个缓存条目.
+     *
+     * 全部键先做合法性校验：任一键非法即抛异常，不会删除任何条目.
+     *
+     * @param array<int, string> $keys
+     *
+     * @throws InvalidArgumentException 任一键为空或不含任何有效分段时抛出
+     */
     public function deleteItems(array $keys): bool
     {
         $start = microtime(true);
@@ -159,6 +202,10 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
             'keys_count' => $count,
             'keys' => $keys,
         ]);
+
+        foreach ($keys as $key) {
+            KeyValidator::assertValid($key);
+        }
 
         $results = true;
         foreach ($keys as $key) {

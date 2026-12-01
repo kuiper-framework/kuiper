@@ -118,6 +118,11 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         if (!isset($uniqueKeys)) {
             throw new \InvalidArgumentException('Unique key is not set');
         }
+        // 主键仍是声明时的默认值（如 public int $id = 0）时不能拿它定位记录，
+        // 否则会生成 WHERE id = 0 的更新
+        if ($this->isIdUnset($entity)) {
+            throw new \InvalidArgumentException('Primary key of '.get_class($entity).' is not assigned, the entity cannot be updated');
+        }
         $stmt = $this->buildUpdateStatement($entity, $uniqueKeys);
         $this->doExecute($stmt);
 
@@ -383,6 +388,10 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         if (!isset($uniqueKeys)) {
             throw new \InvalidArgumentException('missing unique key');
         }
+        // 同 update()：主键未赋值时按主键删除会退化成 WHERE id = 0
+        if ($this->isIdUnset($entity)) {
+            throw new \InvalidArgumentException('Primary key of '.get_class($entity).' is not assigned, the entity cannot be deleted');
+        }
         $this->deleteAllBy($uniqueKeys);
     }
 
@@ -420,6 +429,14 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
      */
     public function deleteAll(array $entities): void
     {
+        foreach ($entities as $entity) {
+            $this->checkEntityClassMatch($entity);
+            // 同 delete()：主键未赋值时按主键删除会退化成 WHERE id = 0
+            if ($this->isIdUnset($entity)) {
+                throw new \InvalidArgumentException('Primary key of '.get_class($entity).' is not assigned, the entity cannot be deleted');
+            }
+        }
+
         $this->deleteAllById(array_map(fn (object $entity): mixed => $this->metaModel->getId($entity), $entities));
     }
 
@@ -718,6 +735,10 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
             $id = $this->metaModel->getId($entity);
             if (!isset($id)) {
                 throw new \InvalidArgumentException('entity id should not empty');
+            }
+            // 同 update()：主键未赋值时批量更新会生成 WHERE id IN (0)
+            if ($this->isIdUnset($entity)) {
+                throw new \InvalidArgumentException('Primary key of '.get_class($entity).' is not assigned, the entity cannot be updated');
             }
             $idColumns = $this->metaModel->idToPrimaryKey($id);
             if (empty($idColumn)) {

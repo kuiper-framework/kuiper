@@ -14,7 +14,6 @@ declare(strict_types=1);
 namespace kuiper\cache\stash\driver;
 
 use kuiper\cache\ArrayCache;
-use kuiper\cache\stash\InvalidArgumentException;
 use Redis;
 
 class RedisDriver extends AbstractDriver
@@ -162,19 +161,6 @@ class RedisDriver extends AbstractDriver
         }
 
         return 1 === preg_match('/\A[0-9a-f]{32}\z/', substr($key, strlen($this->prefix)));
-    }
-
-    /**
-     * PSR-6 要求非法键必须抛出 InvalidArgumentException；这里拒绝空键
-     * （以及只含分隔符、没有任何有效分段的键），避免它们被 md5 成同一个键.
-     *
-     * @throws InvalidArgumentException 键为空或不含任何有效分段时抛出
-     */
-    private function assertValidKey(string $key): void
-    {
-        if ([] === self::normalizeKeys($key)) {
-            throw new InvalidArgumentException(sprintf('Cache key "%s" is invalid: the key must contain at least one non-empty segment.', $key));
-        }
     }
 
     /**

@@ -85,6 +85,7 @@ class Ephemeral extends AbstractDriver
 
     public function getData(string $key): array
     {
+        $this->assertValidKey($key);
         if (!isset($this->store[$key])) {
             return [];
         }
@@ -110,6 +111,7 @@ class Ephemeral extends AbstractDriver
 
     public function storeData(string $key, mixed $data, int $expiration): bool
     {
+        $this->assertValidKey($key);
         if ($this->maxItems > 0 && count($this->store) >= $this->maxItems) {
             $this->purge();
         }
@@ -130,6 +132,7 @@ class Ephemeral extends AbstractDriver
         if (!isset($key)) {
             $this->store = [];
         } else {
+            $this->assertValidKey($key);
             foreach ($this->store as $k => $v) {
                 if (str_starts_with($k, $key)) {
                     unset($this->store[$k]);

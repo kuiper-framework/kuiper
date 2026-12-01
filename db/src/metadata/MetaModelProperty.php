@@ -129,6 +129,11 @@ class MetaModelProperty
         }
 
         return array_merge(...array_map(static function (MetaModelProperty $child) use ($propertyValue): array {
+            // 未初始化的 typed property 不能直接读取，视为「未赋值」，其子列按 null 处理
+            if (!$child->property->isInitialized($propertyValue)) {
+                return $child->nullColumnValues();
+            }
+
             return $child->getColumnValues($child->property->getValue($propertyValue));
         }, array_values($this->children)));
     }
@@ -169,6 +174,23 @@ class MetaModelProperty
         }
 
         $this->property->setValue($model, $value);
+    }
+
+    /**
+     * 属性未赋值时对应的列值，全部按 null 处理.
+     *
+     * @return array<mixed>
+     */
+    private function nullColumnValues(): array
+    {
+        if (null !== $this->column) {
+            return [$this->column->getName() => null];
+        }
+
+        return array_merge(...array_map(
+            static fn (MetaModelProperty $child): array => $child->nullColumnValues(),
+            array_values($this->children)
+        ));
     }
 
     /**

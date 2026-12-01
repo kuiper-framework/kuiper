@@ -56,6 +56,7 @@ class FileDriver extends AbstractDriver
      */
     public function getData(string $key): array
     {
+        $this->assertValidKey($key);
         $filePath = $this->getFilePath($key);
 
         if (!file_exists($filePath)) {
@@ -110,6 +111,7 @@ class FileDriver extends AbstractDriver
      */
     public function storeData(string $key, mixed $data, int $expiration): bool
     {
+        $this->assertValidKey($key);
         $filePath = $this->getFilePath($key);
         // 临时文件名必须线程唯一：FrankenPHP worker 是多线程，getmypid() 相同
         $tempPath = $filePath.'.tmp.'.getmypid().'-'.bin2hex(random_bytes(8));
@@ -169,6 +171,7 @@ class FileDriver extends AbstractDriver
             return true;
         }
 
+        $this->assertValidKey($key);
         $filePath = $this->getFilePath($key);
         if (file_exists($filePath)) {
             return unlink($filePath);

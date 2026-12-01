@@ -99,12 +99,12 @@
 - `AbstractCrudRepository::batchInsert()` 的自增 id 回填整体错位（原来按 `lastInsertId, +1…` 填，实际是 `-N+1…`）；
 - `MetaModelProperty::getValue()` 对未初始化 typed property 抛 Error（内嵌对象的父属性路径已做保护）。
 
-**修复过程中新发现、仍未修的**（记录待决）：
-- `AbstractCrudRepository::update()` 对 id 仍是默认值的实体会生成 `WHERE id = 0` 的更新；
-- `MetaModel::getColumnValues()` 路径对内嵌对象的未初始化子属性仍会直接 `getValue()`；
-- PSR-6 层面的键合法性校验只落在 RedisDriver，池层（`CacheItemPool::getItem/getItems/deleteItems`）与 Ephemeral/FileDriver 尚未统一；
-- `EventDispatcher` 的 PSR-14 接口没有事件名参数，想让自定义事件名类型安全需改公开接口（BC 变更）；
-- `SERVER_MODE=frankenphp` 只提前了模式判定，`FRANKENPHP_WORKER` 自动识别路径仍到运行时才报错。
+**修复过程中新发现的后续修复**（同批完成）：
+- `AbstractCrudRepository::update()`/`delete(entity)`/`deleteAll()`/`batchUpdate()` 对「主键未赋值」的实体改为抛明确异常（原会生成 `WHERE id = 0` 的全表更新）；原先「id 为 null 且配了 `#[NaturalId]` 时按自然键兜底」的隐式路径移除，请改用 `updateBy()`/`deleteBy()` 等 criteria 接口；
+- `MetaModelProperty::getColumnValues()` 对内嵌对象的未初始化子属性按 null 处理（原直接 `getValue()` 抛 Error）；
+- 键合法性校验统一到唯一规则源 `cache/src/stash/KeyValidator.php`：池层（`CacheItemPool::getItem/getItems/deleteItem/deleteItems`）与 `Ephemeral`/`FileDriver`/`RedisDriver` 一致，非法键抛同时实现 PSR-6/PSR-16 标记接口的 `kuiper\cache\stash\InvalidArgumentException`；批量方法先全量校验，不再「删一半」；
+- 新增 `kuiper\event\NamedEventDispatcherInterface`（**PSR-14 接口零改动**，第三方实现者不受影响），提供类型安全的 `dispatchNamed(object, string)`，容器把同一实例暴露为该接口别名；
+- `SERVER_MODE` 为空、由 `FRANKENPHP_WORKER` 自动识别的路径也前置到 `getRunner()` 阶段判定，不再拖到 run() 期。
 
 **行为变更提示**（修复带来的语义调整，升级时需留意）：
 - `RedisDriver::clear(null)` 由空操作改为按 prefix+md5 键形 SCAN 清理（共享 Redis 需配 namespace）；

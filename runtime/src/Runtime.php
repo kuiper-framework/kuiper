@@ -103,14 +103,18 @@ class Runtime extends SymfonyRuntime
             // 先判断运行模式：环境不对时直接说明原因，
             // 不要先创建请求构造器（它要求容器里有 PSR-17 工厂），
             // 否则用户看到的会是 "PSR-17 factories are not available"
-            if (self::MODE_FRANKENPHP === $mode && !function_exists('frankenphp_handle_request')) {
-                throw new \RuntimeException('SERVER_MODE=frankenphp 需要在 FrankenPHP worker 模式下运行');
+            $isFrankenPhpWorker = self::MODE_FRANKENPHP === $mode
+                || (bool) ($_SERVER['FRANKENPHP_WORKER'] ?? $_ENV['FRANKENPHP_WORKER'] ?? false);
+            if ($isFrankenPhpWorker && !function_exists('frankenphp_handle_request')) {
+                // SERVER_MODE=frankenphp 与 FRANKENPHP_WORKER 自动识别两条路径
+                // 失败时机一致（都在创建请求构造器之前）、错误信息同款：
+                // 前缀区分触发方式，便于用户定位是哪个配置没生效
+                throw new \RuntimeException(sprintf('%s 需要在 FrankenPHP worker 模式下运行（frankenphp_handle_request() 不可用）', self::MODE_FRANKENPHP === $mode ? 'SERVER_MODE=frankenphp' : 'FRANKENPHP_WORKER=1'));
             }
 
             $requestCreator = $this->createServerRequestCreator();
 
-            if (self::MODE_FRANKENPHP === $mode
-                || (bool) ($_SERVER['FRANKENPHP_WORKER'] ?? $_ENV['FRANKENPHP_WORKER'] ?? false)) {
+            if ($isFrankenPhpWorker) {
                 $loopMax = $_SERVER['FRANKENPHP_LOOP_MAX'] ?? $_ENV['FRANKENPHP_LOOP_MAX'] ?? 500;
                 if (!is_numeric($loopMax)) {
                     $loopMax = 500;

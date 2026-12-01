@@ -13,7 +13,7 @@ use Psr\EventDispatcher\EventDispatcherInterface;
  * 这样监听器可以在自己的构造/注入过程中安全地获取已就绪的 dispatcher，
  * 避免 EventDispatcherAwareInterface 造成的硬循环依赖。
  */
-final class LazyEventDispatcher implements EventDispatcherInterface
+final class LazyEventDispatcher implements EventDispatcherInterface, NamedEventDispatcherInterface
 {
     private bool $initialized = false;
 
@@ -34,15 +34,35 @@ final class LazyEventDispatcher implements EventDispatcherInterface
     /**
      * 分发事件.
      *
+     * PSR-14 的 {@see EventDispatcherInterface::dispatch()} 没有事件名参数，
+     * 需要按自定义事件名分发时请用 {@see NamedEventDispatcherInterface::dispatchNamed()}。
+     *
      * @param string|null $eventName 事件名，null 时使用事件的类名
      */
     public function dispatch(object $event, ?string $eventName = null): object
     {
         $this->initialize();
 
-        // 只有 kuiper 自己的分发器支持自定义事件名，PSR-14 的接口没有这个参数
-        if (null !== $eventName && $this->delegate instanceof EventDispatcher) {
-            return $this->delegate->dispatch($event, $eventName);
+        // 只有支持自定义事件名的分发器能接收事件名，PSR-14 的接口没有这个参数
+        if (null !== $eventName && $this->delegate instanceof NamedEventDispatcherInterface) {
+            return $this->delegate->dispatchNamed($event, $eventName);
+        }
+
+        return $this->delegate->dispatch($event);
+    }
+
+    /**
+     * 按指定的事件名分发事件.
+     *
+     * 委托的分发器不支持自定义事件名时，回退为按事件类名分发
+     * （与 dispatch() 带事件名但委托不支持时的行为一致）.
+     */
+    public function dispatchNamed(object $event, string $eventName): object
+    {
+        $this->initialize();
+
+        if ($this->delegate instanceof NamedEventDispatcherInterface) {
+            return $this->delegate->dispatchNamed($event, $eventName);
         }
 
         return $this->delegate->dispatch($event);
