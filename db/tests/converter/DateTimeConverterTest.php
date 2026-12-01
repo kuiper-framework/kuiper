@@ -77,11 +77,17 @@ class DateTimeConverterTest extends TestCase
         $this->assertNull($converter->convertToEntityAttribute(20240315, $this->createColumn()));
     }
 
-    public function testUnparsableDatabaseValueBecomesNull(): void
+    public function testUnparsableDatabaseValueIsRejected(): void
     {
+        // 原断言固化了「无法解析的 DB 时间戳静默返回 null」：null 经
+        // Column::setValue() 写入实体后下次保存整列被覆盖为 NULL，且解析
+        // 失败与「列本来就是 NULL」不可区分
         $converter = new DateTimeConverter(new DateTimeFactory());
 
-        $this->assertNull($converter->convertToEntityAttribute('not-a-date', $this->createColumn()));
+        $this->expectException(\kuiper\db\exception\MetaModelException::class);
+        $this->expectExceptionMessage('not-a-date');
+
+        $converter->convertToEntityAttribute('not-a-date', $this->createColumn());
     }
 
     private function createColumn(): ColumnInterface

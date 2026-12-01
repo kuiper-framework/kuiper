@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\db\converter;
 
 use kuiper\db\DateTimeFactoryInterface;
+use kuiper\db\exception\MetaModelException;
 use kuiper\db\metadata\ColumnInterface;
 
 class AbstractDateTimeConverter implements AttributeConverterInterface
@@ -43,10 +44,15 @@ class AbstractDateTimeConverter implements AttributeConverterInterface
             return null;
         }
         try {
-            return $this->dateTimeFactory->stringToTime($dbData);
+            $time = $this->dateTimeFactory->stringToTime($dbData);
         } catch (\Exception $e) {
-            return null;
+            throw new MetaModelException(sprintf("Unparsable date '%s' for column %s", $dbData, $column->getName()), 0, $e);
         }
+        if (null === $time) {
+            throw new MetaModelException(sprintf("Unparsable date '%s' for column %s", $dbData, $column->getName()));
+        }
+
+        return $time;
     }
 
     protected function format(\DateTimeInterface $attribute): string
