@@ -40,11 +40,27 @@ class SplQueueChannel implements ChannelInterface
 
     /**
      * {@inheritdoc}
+     *
+     * 非协程环境没有可挂起的消费者，只能轮询等待：连接池传入
+     * waitTimeout 时，连接耗尽应在等待该时长后才失败，而不是立即失败。
+     * 未传超时（null）保持非阻塞语义，队列空立即返回 false。
      */
     public function pop(?float $timeout = null)
     {
-        if (0 === $this->queue->count()) {
-            return false;
+        if (null === $timeout) {
+            if (0 === $this->queue->count()) {
+                return false;
+            }
+
+            return $this->queue->shift();
+        }
+
+        $deadline = microtime(true) + $timeout;
+        while (0 === $this->queue->count()) {
+            if (microtime(true) >= $deadline) {
+                return false;
+            }
+            usleep(10_000);
         }
 
         return $this->queue->shift();
