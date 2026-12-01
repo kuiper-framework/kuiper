@@ -144,8 +144,9 @@ class ConnectionProxyGenerator
         $reflection = new \ReflectionClass($className);
         $sourceFile = $reflection->getFileName();
 
-        // For internal classes, always use cache if exists
-        if (false === $sourceFile) {
+        // 内部类、eval 定义类没有真实源文件（getFileName 为 false 或伪路径），
+        // 无从比较修改时间，沿用已有缓存
+        if (false === $sourceFile || !is_file($sourceFile)) {
             return true;
         }
 
@@ -211,6 +212,11 @@ class ConnectionProxyGenerator
 
         $reflection = new \ReflectionClass($className);
 
+        $this->assertProxyable($reflection);
+
+        // readonly 类（PHP 8.2+）只能被 readonly 类继承
+        $isReadonly = \PHP_VERSION_ID >= 80200 && $reflection->isReadOnly();
+
         $code = "namespace {$namespace};\n\n";
         $code .= 'use '.PoolHelper::class.";\n";
         $code .= 'use '.PoolInterface::class.";\n\n";
@@ -219,16 +225,21 @@ class ConnectionProxyGenerator
         if ($reflection->isInterface()) {
             $code .= "class {$shortClassName} implements \\{$className}\n";
         } else {
-            $code .= "class {$shortClassName} extends \\{$className}\n";
+            $code .= ($isReadonly ? 'readonly ' : '')."class {$shortClassName} extends \\{$className}\n";
         }
 
         $code .= "{\n";
 
         // Pool property
-        $code .= "    /**\n";
-        $code .= '     * @var \\'.PoolInterface::class."\n";
-        $code .= "     */\n";
-        $code .= "    private \$pool = null;\n\n";
+        if ($isReadonly) {
+            // readonly 类要求属性必须有类型声明且不能有默认值
+            $code .= '    private \\'.PoolInterface::class." \$pool;\n\n";
+        } else {
+            $code .= "    /**\n";
+            $code .= '     * @var \\'.PoolInterface::class."\n";
+            $code .= "     */\n";
+            $code .= "    private \$pool = null;\n\n";
+        }
 
         // Constructor
         $code .= '    public function __construct(\\'.PoolInterface::class." \$pool)\n";
@@ -264,6 +275,33 @@ class ConnectionProxyGenerator
         $code .= "}\n";
 
         return $code;
+    }
+
+    /**
+     * 校验源类可被代理.
+     *
+     * final 类无法被继承、final public 方法无法被覆盖，保留这些方法又会
+     * 绕过连接池直接调用源实现，因此提前给出明确异常，而不是生成一个
+     * 触发 PHP 编译期致命错误的代理类。
+     *
+     * @param \ReflectionClass<object> $reflection
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function assertProxyable(\ReflectionClass $reflection): void
+    {
+        if (!$reflection->isInterface() && $reflection->isFinal()) {
+            throw new \InvalidArgumentException(sprintf('Cannot generate connection proxy for final class %s', $reflection->getName()));
+        }
+
+        foreach ($reflection->getMethods(\ReflectionMethod::IS_PUBLIC) as $method) {
+            if ($method->isStatic() || $method->isConstructor() || $method->isDestructor()) {
+                continue;
+            }
+            if ($method->isFinal()) {
+                throw new \InvalidArgumentException(sprintf('Cannot generate connection proxy for %s: public method %s() is final and cannot be overridden by the proxy', $reflection->getName(), $method->getName()));
+            }
+        }
     }
 
     /**
@@ -331,7 +369,8 @@ class ConnectionProxyGenerator
         }
         $useClause = empty($useVars) ? '' : ' use ('.implode(', ', $useVars).')';
 
-        if ('void' === $returnType?->__toString()) {
+        // never 与 void 一样不产生返回值；否则生成 ": never" + "return ..." 会编译期致命
+        if ('void' === $returnType?->__toString() || 'never' === $returnType?->__toString()) {
             $body = 'PoolHelper::call($this->pool, function ('.$closureParam.')'.$useClause.' {'."\n"
                 .'    '.$closureParam."->$methodName($args);\n"
                 .'});';
