@@ -40,18 +40,49 @@ class RedisCounter implements Counter
         $this->redis = $redis;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * @throws \RuntimeException Redis 自增失败时（如键类型不匹配）抛出，
+     *                           不再把失败静默映射为 0
+     */
     public function increment(int $value = 1): int
     {
         $result = $this->redis->incrBy($this->key, $value);
+        if (!\is_int($result)) {
+            throw new \RuntimeException(sprintf('Redis counter "%s" increment failed: %s', $this->key, $this->redis->getLastError() ?: 'unknown error'));
+        }
 
-        return \is_int($result) ? $result : 0;
+        return $result;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * 键不存在时返回 0；读取失败或存的不是数字时抛出 {@see \RuntimeException}，
+     * 避免把错误伪装成合法的 0 计数。
+     *
+     * @throws \RuntimeException Redis 读取失败或值不是数字时抛出
+     */
     public function get(): int
     {
         $value = $this->redis->get($this->key);
+        if (false === $value) {
+            $error = $this->redis->getLastError();
+            if (null !== $error) {
+                $this->redis->clearLastError();
 
-        return \is_string($value) ? (int) $value : 0;
+                throw new \RuntimeException(sprintf('Redis counter "%s" read failed: %s', $this->key, $error));
+            }
+
+            // 键不存在，视为 0
+            return 0;
+        }
+        if (!is_numeric($value)) {
+            throw new \RuntimeException(sprintf('Redis counter "%s" contains non-numeric value: %s', $this->key, get_debug_type($value)));
+        }
+
+        return (int) $value;
     }
 
     public function set(int $value): void
@@ -59,10 +90,18 @@ class RedisCounter implements Counter
         $this->redis->set($this->key, $value);
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * @throws \RuntimeException Redis 自减失败时（如键类型不匹配）抛出
+     */
     public function decrement(int $value = 1): int
     {
         $result = $this->redis->decrBy($this->key, $value);
+        if (!\is_int($result)) {
+            throw new \RuntimeException(sprintf('Redis counter "%s" decrement failed: %s', $this->key, $this->redis->getLastError() ?: 'unknown error'));
+        }
 
-        return \is_int($result) ? $result : 0;
+        return $result;
     }
 }

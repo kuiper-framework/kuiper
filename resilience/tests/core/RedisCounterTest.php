@@ -1,0 +1,146 @@
+<?php
+
+declare(strict_types=1);
+
+namespace kuiper\resilience\core;
+
+use PHPUnit\Framework\TestCase;
+
+class RedisCounterTest extends TestCase
+{
+    private function requireRedisExtension(): void
+    {
+        if (!class_exists(\Redis::class)) {
+            $this->markTestSkipped('ext-redis is not installed');
+        }
+    }
+
+    public function testIncrementReturnsNewValue(): void
+    {
+        $this->requireRedisExtension();
+        $redis = new class extends \Redis {
+            public function incrBy($key, $value = 1): int|false
+            {
+                return 42;
+            }
+        };
+        $counter = new RedisCounter($redis, 'k');
+
+        $this->assertSame(42, $counter->increment());
+    }
+
+    public function testIncrementFailureThrowsInsteadOfZero(): void
+    {
+        $this->requireRedisExtension();
+        $redis = new class extends \Redis {
+            public function incrBy($key, $value = 1): int|false
+            {
+                return false;
+            }
+
+            public function getLastError(): ?string
+            {
+                return 'WRONGTYPE Operation against a key holding the wrong kind of value';
+            }
+        };
+        $counter = new RedisCounter($redis, 'k');
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('WRONGTYPE');
+        $counter->increment();
+    }
+
+    public function testDecrementFailureThrowsInsteadOfZero(): void
+    {
+        $this->requireRedisExtension();
+        $redis = new class extends \Redis {
+            public function decrBy($key, $value = 1): int|false
+            {
+                return false;
+            }
+
+            public function getLastError(): ?string
+            {
+                return 'WRONGTYPE';
+            }
+        };
+        $counter = new RedisCounter($redis, 'k');
+
+        $this->expectException(\RuntimeException::class);
+        $counter->decrement();
+    }
+
+    public function testGetReturnsZeroWhenKeyMissing(): void
+    {
+        $this->requireRedisExtension();
+        $redis = new class extends \Redis {
+            public function get($key): mixed
+            {
+                return false;
+            }
+
+            public function getLastError(): ?string
+            {
+                return null;
+            }
+        };
+        $counter = new RedisCounter($redis, 'k');
+
+        $this->assertSame(0, $counter->get());
+    }
+
+    public function testGetFailureThrowsInsteadOfZero(): void
+    {
+        $this->requireRedisExtension();
+        $redis = new class extends \Redis {
+            public function get($key): mixed
+            {
+                return false;
+            }
+
+            public function getLastError(): ?string
+            {
+                return 'WRONGTYPE';
+            }
+
+            public function clearLastError(): bool
+            {
+                return true;
+            }
+        };
+        $counter = new RedisCounter($redis, 'k');
+
+        $this->expectException(\RuntimeException::class);
+        $counter->get();
+    }
+
+    public function testGetNonNumericValueThrows(): void
+    {
+        $this->requireRedisExtension();
+        $redis = new class extends \Redis {
+            public function get($key): mixed
+            {
+                return 'not-a-number';
+            }
+        };
+        $counter = new RedisCounter($redis, 'k');
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('non-numeric');
+        $counter->get();
+    }
+
+    public function testGetNumericStringValue(): void
+    {
+        $this->requireRedisExtension();
+        $redis = new class extends \Redis {
+            public function get($key): mixed
+            {
+                return '7';
+            }
+        };
+        $counter = new RedisCounter($redis, 'k');
+
+        $this->assertSame(7, $counter->get());
+    }
+}
