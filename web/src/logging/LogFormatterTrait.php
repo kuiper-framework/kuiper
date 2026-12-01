@@ -226,7 +226,7 @@ trait LogFormatterTrait
             'query' => [$this, 'getQueryString'],
             'body' => [$this, 'getRequestBody'],
             'headers' => [$this, 'getRequestHeaders'],
-            'cookies' => $this->getRequestHeaderLine('cookies'),
+            'cookies' => [$this, 'getRequestCookies'],
             'jwt' => [$this, 'getJwtPayload'],
             'pid' => [$this, 'getPid'],
         ], $extra);
@@ -273,6 +273,25 @@ trait LogFormatterTrait
 
         /** @var array<string, list<string>> $headers */
         return $headers;
+    }
+
+    /**
+     * Cookie 只记录键名，值统一脱敏，避免会话 ID 等敏感凭据进入访问日志.
+     *
+     * @return array<string, string>
+     */
+    private function getRequestCookies(LogContextInterface $context): array
+    {
+        $request = $context->getRequest();
+        if (!$request instanceof ServerRequestInterface) {
+            return [];
+        }
+        $masked = [];
+        foreach ($request->getCookieParams() as $name => $value) {
+            $masked[(string) $name] = '***';
+        }
+
+        return $masked;
     }
 
     private function getRequestHeaderLine(string $name): callable
