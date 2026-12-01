@@ -315,11 +315,11 @@ class LoggerTest extends TestCase
 
     public function testStaticLevelsArrayIsImmutable(): void
     {
-        // 验证级别映射数组包含 8 个级别
+        // 原断言通过 ReflectionProperty 读 private static 可变数组——现在
+        // LEVELS 已 const 化（可变静态属性可被外部修改，绕过级别过滤），
+        // 改用常量反射读取。
         $reflection = new \ReflectionClass(Logger::class);
-        $property = $reflection->getProperty('LEVELS');
-        $property->setAccessible(true);
-        $levels = $property->getValue();
+        $levels = $reflection->getConstant('LEVELS');
 
         $this->assertCount(8, $levels);
         $this->assertEquals([
