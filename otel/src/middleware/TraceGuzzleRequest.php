@@ -64,7 +64,8 @@ final class TraceGuzzleRequest
         $metrics = $this->metrics;
 
         return static function (RequestInterface $request, array $options) use ($telemetry, $metrics, $handler): PromiseInterface {
-            if (!Telemetry::isEnabled()) {
+            // 用注入的 Telemetry 实例判断，避免静态实例为空时静默跳过埋点
+            if (!$telemetry->isStarted()) {
                 return $handler($request, $options);
             }
 

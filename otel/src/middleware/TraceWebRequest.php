@@ -47,7 +47,10 @@ final class TraceWebRequest implements MiddlewareInterface
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
-        if (!Telemetry::isEnabled()) {
+        // 用注入的 Telemetry 实例判断，而不是进程级静态实例：
+        // 手工构造 Telemetry 或测试中未 setInstance() 时，静态实例为空会
+        // 让中间件静默跳过全部埋点，尽管手上就有可用的 Telemetry
+        if (!$this->telemetry->isStarted()) {
             return $handler->handle($request);
         }
 
