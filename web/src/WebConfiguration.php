@@ -306,16 +306,15 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
     public function rateLimiter(CacheItemPoolInterface $cache, #[Inject('application.web.rate_limit')] ?array $rateLimitConfig): RateLimiterInterface
     {
         $storage = new CacheRateLimitStorage($cache, ConcurrencyFactory::createLock());
+        // 默认值由配置层统一提供（getDefinitions 已填充 request_key/window/limit），
+        // 装配处直接强转
         $config = $rateLimitConfig ?? [];
-        $requestKey = $config['request_key'] ?? 'ip';
-        $window = $config['window'] ?? 60;
-        $limit = $config['limit'] ?? 100;
 
         return new FixedWindowRateLimiter(
             $storage,
-            new RequestKeyResolver(is_string($requestKey) ? $requestKey : 'ip', true),
-            is_numeric($window) ? (int) $window : 60,
-            is_numeric($limit) ? (int) $limit : 100
+            new RequestKeyResolver((string) ($config['request_key'] ?? 'ip'), true),
+            (int) ($config['window'] ?? 60),
+            (int) ($config['limit'] ?? 100)
         );
     }
 
