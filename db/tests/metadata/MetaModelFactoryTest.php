@@ -14,10 +14,11 @@ declare(strict_types=1);
 namespace kuiper\db\tests\metadata;
 
 use kuiper\db\attribute\Column as ColumnAttribute;
-use kuiper\db\attribute\CreationTimestamp;
 use kuiper\db\attribute\Convert;
+use kuiper\db\attribute\CreationTimestamp;
 use kuiper\db\attribute\Embeddable;
 use kuiper\db\attribute\Entity;
+use kuiper\db\attribute\Enumerated;
 use kuiper\db\attribute\GeneratedValue;
 use kuiper\db\attribute\Id;
 use kuiper\db\attribute\NaturalId;
@@ -84,6 +85,16 @@ class MetaModelFactoryUser
     public string $temporary = '';
 
     public static string $staticProperty = '';
+}
+
+#[Entity]
+class MetaModelFactoryEnumeratedEntity
+{
+    #[Id]
+    public int $id = 0;
+
+    #[Enumerated(Enumerated::STRING)]
+    public MetaModelFactoryStatus $status = MetaModelFactoryStatus::Active;
 }
 
 #[Entity]
@@ -227,6 +238,25 @@ class MetaModelFactoryTest extends TestCase
 
         $this->assertNotNull($property);
         $this->assertInstanceOf(PhpEnumConverter::class, $property->getColumns()[0]->getConverter());
+    }
+
+    public function testEnumeratedAttributeTriggersDeprecation(): void
+    {
+        // #[Enumerated] 自 v0.9 起不再被读取，v0.7 用户升级后存储语义会静默改变，
+        // 需要运行期提示而不是无声失效
+        $factory = $this->createFactory();
+
+        set_error_handler(static function (int $errno, string $errstr): void {
+            throw new \RuntimeException($errstr);
+        }, E_USER_DEPRECATED);
+        try {
+            $factory->create(MetaModelFactoryEnumeratedEntity::class);
+            $this->fail('deprecated #[Enumerated] must trigger E_USER_DEPRECATED');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('deprecated #[Enumerated]', $e->getMessage());
+        } finally {
+            restore_error_handler();
+        }
     }
 
     public function testExplicitConverterAttributeIsHonoured(): void

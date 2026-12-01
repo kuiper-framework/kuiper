@@ -17,6 +17,7 @@ use kuiper\db\attribute\Attribute;
 use kuiper\db\attribute\Column as ColumnAttribute;
 use kuiper\db\attribute\Convert;
 use kuiper\db\attribute\Embeddable;
+use kuiper\db\attribute\Enumerated;
 use kuiper\db\attribute\Repository;
 use kuiper\db\attribute\Table;
 use kuiper\db\attribute\Transient;
@@ -161,6 +162,10 @@ class MetaModelFactory implements MetaModelFactoryInterface
     private function createProperty(\ReflectionProperty $property, array $attributes, ?MetaModelProperty $parent): MetaModelProperty
     {
         $type = $this->reflectionDocBlockFactory->createPropertyDocBlock($property)->getType();
+        // #[Enumerated] 已废弃且不再被读取，运行期提示避免 v0.7 升级后存储语义静默改变
+        if (count($property->getAttributes(Enumerated::class)) > 0) {
+            @trigger_error(sprintf('%s.%s uses deprecated #[Enumerated] attribute, it is no longer read since v0.9; enum conversion is handled by PhpEnumConverter automatically', $property->getDeclaringClass()->getName(), $property->getName()), E_USER_DEPRECATED);
+        }
         $metaProperty = new MetaModelProperty($property, $type, $parent, $attributes);
         $attributeConverter = $this->getAttributeConverter($metaProperty);
         if (null !== $attributeConverter) {
