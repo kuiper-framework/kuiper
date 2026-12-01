@@ -53,13 +53,15 @@ class Column implements ColumnInterface
 
     public function getValue(object $entity): mixed
     {
-        $value = $this->property->getValue($entity);
-        // null（含未赋值属性）直接透传，不进入 converter
-        if (null === $value) {
-            return null;
-        }
+        return $this->convertToDatabaseValue($this->property->getValue($entity));
+    }
 
-        return $this->converter->convertToDatabaseColumn($value, $this);
+    /**
+     * 把属性值转换为列值（入库方向），null 直接透传不进入 converter.
+     */
+    public function convertToDatabaseValue(mixed $value): mixed
+    {
+        return null === $value ? null : $this->converter->convertToDatabaseColumn($value, $this);
     }
 
     public function setValue(object $entity, mixed $value): void
