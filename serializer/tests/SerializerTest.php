@@ -15,7 +15,6 @@ namespace kuiper\serializer;
 
 use kuiper\serializer\exception\SerializeException;
 use kuiper\serializer\exception\TypeException;
-use kuiper\serializer\exception\UnexpectedValueException;
 use kuiper\serializer\normalizer\DateTimeNormalizer;
 use kuiper\serializer\normalizer\ExceptionNormalizer;
 use kuiper\serializer\normalizer\PhpEnumNormalizer;
@@ -273,7 +272,10 @@ class SerializerTest extends TestCase
 
     public function testDenormalizeWithInvalidValue(): void
     {
-        $this->expectException(UnexpectedValueException::class);
+        // 原期望 UnexpectedValueException 固化了裸路径的拦截时机：数组类型
+        // 校验回退 isValid 后由统一的 TypeException 提前拦截（两者同属
+        // SerializeException 层级，TypeException 语义更准确）
+        $this->expectException(TypeException::class);
         $this->serializer->denormalize('not an array', 'array');
     }
 
@@ -416,8 +418,11 @@ class SerializerTest extends TestCase
 
     public function testDenormalizeIntToString(): void
     {
-        $result = $this->serializer->denormalize(123, 'string');
-        $this->assertSame('123', $result);
+        // 原断言 assertSame('123', ...) 固化了裸路径（validator 缺席）静默强转
+        // int→string 的缺陷：与编译 validator 路径（string 仅接受 is_string）
+        // 不一致。回退 isValid 后两条路径行为一致，数字不再被静默转成字符串
+        $this->expectException(TypeException::class);
+        $this->serializer->denormalize(123, 'string');
     }
 
     public function testDenormalizeStringToInt(): void

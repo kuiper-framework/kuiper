@@ -188,8 +188,18 @@ class Serializer implements SerializerInterface
         }
 
         // 使用编译后的验证器进行类型检查（跳过类类型，由反序列化过程验证）
-        if ($this->typeValidator && !$type->isClass() && !$this->typeValidator->validate($type, $value)) {
-            throw new TypeException('Value does not match type '.$type->getName());
+        if (!$type->isClass()) {
+            if (null !== $this->typeValidator) {
+                $valid = $this->typeValidator->validate($type, $value);
+            } else {
+                // validator 缺席（如 new Serializer() 直接实例化的调用方）时
+                // 回退 reflection filter 校验；不回退的话下方标量分支的
+                // sanitize 会把不匹配值静默强转（string filter 把数组变 ''）
+                $valid = $type->isValid($value);
+            }
+            if (!$valid) {
+                throw new TypeException('Value does not match type '.$type->getName());
+            }
         }
 
         if ($type->isClass()) {
