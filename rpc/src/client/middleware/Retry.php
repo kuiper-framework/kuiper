@@ -27,15 +27,20 @@ use kuiper\rpc\RpcRequestHandlerInterface;
 class Retry implements MiddlewareInterface
 {
     /**
-     * @param int          $maxAttempts        Maximum retry attempts
-     * @param int          $waitMs             Base wait time in milliseconds (exponential backoff: waitMs * attempt)
-     * @param array<mixed> $idempotentPatterns Method name patterns to retry. Use ['*'] for all, or specific names/wildcards e.g. ['get*', 'find']
-     *                                         Empty array means no method is retried.
+     * @param int                          $maxAttempts        Maximum retry attempts
+     * @param int                          $waitMs             Base wait time in milliseconds (exponential backoff: waitMs * attempt)
+     * @param array<mixed>                 $idempotentPatterns Method name patterns to retry. Use ['*'] for all, or specific
+     *                                                         names/wildcards e.g. ['get*', 'find'].
+     *                                                         默认空数组：只有显式声明为幂等的方法才重试，
+     *                                                         「重试所有方法」会让非幂等写操作重复下单/扣款
+     * @param (\Closure(float): void)|null $sleep              等待函数（参数为秒），null 时自动选择：
+     *                                                         Swoole 协程内用协程 sleep（不阻塞 worker），否则 usleep
      */
     public function __construct(
         private readonly int $maxAttempts = 3,
         private readonly int $waitMs = 100,
-        private readonly array $idempotentPatterns = ['*'],
+        private readonly array $idempotentPatterns = [],
+        private readonly ?\Closure $sleep = null,
     ) {
     }
 
@@ -52,12 +57,30 @@ class Retry implements MiddlewareInterface
             } catch (ConnectionException|RequestException $e) {
                 $lastException = $e;
                 if ($attempt < $this->maxAttempts) {
-                    usleep($this->waitMs * 1000 * $attempt);
+                    $this->sleep($this->waitMs * $attempt / 1000);
                     continue;
                 }
             }
         }
         throw $lastException ?? new \RuntimeException('Retry exhausted');
+    }
+
+    /**
+     * 等待指定秒数：协程环境用 \Swoole\Coroutine::sleep 避免阻塞整个 worker 线程.
+     */
+    private function sleep(float $seconds): void
+    {
+        if (null !== $this->sleep) {
+            ($this->sleep)($seconds);
+
+            return;
+        }
+        if (extension_loaded('swoole') && \Swoole\Coroutine::getCid() >= 0) {
+            \Swoole\Coroutine::sleep($seconds);
+
+            return;
+        }
+        usleep((int) ($seconds * 1000000));
     }
 
     private function isRetryable(RpcRequestInterface $request): bool
