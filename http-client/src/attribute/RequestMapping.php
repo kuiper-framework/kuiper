@@ -20,6 +20,11 @@ class RequestMapping
         private readonly string $path,
         private readonly string $method = '',
     ) {
+        // method 为空要到发起请求时才会被 Guzzle 以 "Method must be a non-empty string"
+        // 报错，很难定位到注解；构造时立即失败并指名注解
+        if ('' === $method) {
+            throw new \InvalidArgumentException('RequestMapping requires a non-empty HTTP method, e.g. #[RequestMapping(\'/path\', \'POST\')]');
+        }
     }
 
     /**
