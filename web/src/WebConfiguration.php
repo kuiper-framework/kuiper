@@ -36,6 +36,7 @@ use function kuiper\helper\env_bool;
 use kuiper\logger\LoggerConfiguration;
 use kuiper\logger\LoggerFactoryInterface;
 use kuiper\serializer\SerializerInterface;
+use kuiper\swoole\concurrency\ConcurrencyFactory;
 use kuiper\web\exception\RedirectException;
 use kuiper\web\exception\UnauthorizedException;
 use kuiper\web\handler\DefaultLoginUrlBuilder;
@@ -297,7 +298,7 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
     #[Bean]
     public function rateLimiter(CacheItemPoolInterface $cache, #[Inject('application.web.rate_limit')] ?array $rateLimitConfig): RateLimiterInterface
     {
-        $storage = new CacheRateLimitStorage($cache);
+        $storage = new CacheRateLimitStorage($cache, ConcurrencyFactory::createLock());
         $config = $rateLimitConfig ?? [];
         $requestKey = $config['request_key'] ?? 'ip';
         $window = $config['window'] ?? 60;
