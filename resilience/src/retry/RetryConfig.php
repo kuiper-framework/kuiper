@@ -253,13 +253,16 @@ class RetryConfig
             return null;
         }
         if (self::INTERVAL_FUNCTION_EXPONENTIAL_BACKOFF === strtolower($name)) {
+            // maxInterval 不在内层截断（传 PHP_INT_MAX），统一交给
+            // getRetryInterval() 末尾的 min($interval, $this->maxInterval)：
+            // 否则配置里的 max_interval 超过默认 10 秒时会被内层默认值截掉
             return static function (
                 int $numOfAttempts,
                 int $waitDuration,
                 ?\Throwable $lastException = null,
                 mixed $result = null,
             ): int {
-                return self::exponentialBackoff($numOfAttempts, $waitDuration);
+                return self::exponentialBackoff($numOfAttempts, $waitDuration, PHP_INT_MAX);
             };
         }
 

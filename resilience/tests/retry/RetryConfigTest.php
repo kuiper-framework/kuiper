@@ -69,4 +69,19 @@ class RetryConfigTest extends TestCase
 
         RetryConfig::builder()->setMaxAttempts(0)->build();
     }
+
+    public function testBuiltInExponentialBackoffHonoursConfiguredMaxInterval(): void
+    {
+        $config = RetryConfig::builder()
+            ->setWaitDuration(500)
+            ->setMaxInterval(60000)
+            ->setJitter(0)
+            ->setIntervalFunction(RetryConfig::createIntervalFunction('exponential_backoff'))
+            ->build();
+
+        // 500 * 2^5 = 16000：不应被内置默认上限 10000 截断
+        $this->assertSame(16000, $config->getRetryInterval(5, null, null));
+        // 500 * 2^10 = 512000：按配置的 max_interval 截到 60000
+        $this->assertSame(60000, $config->getRetryInterval(10, null, null));
+    }
 }
