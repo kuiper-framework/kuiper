@@ -126,8 +126,12 @@ class SingleConnectionPool implements PoolInterface, LoggerAwareInterface
             $this->connection = new Connection($id, $conn);
 
             return $this->connection->getResource();
+        } catch (ConnectionException $e) {
+            // 池已关闭、工厂返回 null 等已知异常保留原语义，
+            // 不能伪装成 factoryFailed 掩盖真实原因
+            throw $e;
         } catch (\Exception $e) {
-            throw ConnectionException::factoryFailed($this->poolName, 0, $e);
+            throw ConnectionException::factoryFailed($this->poolName, $id ?? 0, $e);
         } finally {
             $this->lock->unlock();
         }
