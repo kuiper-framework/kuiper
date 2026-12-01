@@ -37,4 +37,20 @@ enum Outcome
      * 慢调用且失败.
      */
     case SLOW_ERROR;
+
+    /**
+     * 是否计入慢调用统计（SLOW_SUCCESS / SLOW_ERROR）.
+     */
+    public function isSlowCall(): bool
+    {
+        return self::SLOW_SUCCESS === $this || self::SLOW_ERROR === $this;
+    }
+
+    /**
+     * 是否计入失败统计（ERROR / SLOW_ERROR）.
+     */
+    public function isError(): bool
+    {
+        return self::ERROR === $this || self::SLOW_ERROR === $this;
+    }
 }

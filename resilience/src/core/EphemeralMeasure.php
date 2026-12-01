@@ -46,6 +46,9 @@ class EphemeralMeasure
     /**
      * 记录一次调用.
      *
+     * Outcome -> 计数器的映射规则集中在 {@see Outcome::isSlowCall()} /
+     * {@see Outcome::isError()}，与 {@see AbstractAggregation::record()} 保持同一口径。
+     *
      * @param int     $duration 调用耗时（毫秒）
      * @param Outcome $outcome  调用结果
      */
@@ -53,22 +56,14 @@ class EphemeralMeasure
     {
         ++$this->totalNumberOfCalls;
         $this->totalDuration += $duration;
-        switch ($outcome) {
-            case Outcome::SLOW_SUCCESS:
-                $this->totalNumberOfSlowCalls++;
-                break;
-
-            case Outcome::SLOW_ERROR:
-                $this->totalNumberOfSlowCalls++;
-                ++$this->totalNumberOfFailedCalls;
-                ++$this->totalNumberOfSlowFailedCalls;
-                break;
-
-            case Outcome::ERROR:
-                $this->totalNumberOfFailedCalls++;
-                break;
-            default:
-                // pass
+        if ($outcome->isSlowCall()) {
+            ++$this->totalNumberOfSlowCalls;
+        }
+        if ($outcome->isError()) {
+            ++$this->totalNumberOfFailedCalls;
+        }
+        if ($outcome->isSlowCall() && $outcome->isError()) {
+            ++$this->totalNumberOfSlowFailedCalls;
         }
     }
 

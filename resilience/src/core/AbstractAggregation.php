@@ -37,6 +37,9 @@ abstract class AbstractAggregation
     /**
      * 记录一次调用.
      *
+     * Outcome -> 计数器的映射规则集中在 {@see Outcome::isSlowCall()} /
+     * {@see Outcome::isError()}，与 {@see EphemeralMeasure::record()} 保持同一口径。
+     *
      * @param int     $duration 调用耗时（毫秒）
      * @param Outcome $outcome  调用结果
      */
@@ -44,23 +47,14 @@ abstract class AbstractAggregation
     {
         $this->totalNumberOfCalls->increment();
         $this->totalDuration->increment($duration);
-        switch ($outcome) {
-            case Outcome::SLOW_SUCCESS:
-                $this->totalNumberOfSlowCalls->increment();
-                break;
-
-            case Outcome::SLOW_ERROR:
-                $this->totalNumberOfSlowCalls->increment();
-                $this->totalNumberOfFailedCalls->increment();
-                $this->totalNumberOfSlowFailedCalls->increment();
-                break;
-
-            case Outcome::ERROR:
-                $this->totalNumberOfFailedCalls->increment();
-                break;
-
-            default:
-                // pass
+        if ($outcome->isSlowCall()) {
+            $this->totalNumberOfSlowCalls->increment();
+        }
+        if ($outcome->isError()) {
+            $this->totalNumberOfFailedCalls->increment();
+        }
+        if ($outcome->isSlowCall() && $outcome->isError()) {
+            $this->totalNumberOfSlowFailedCalls->increment();
         }
     }
 
