@@ -46,12 +46,15 @@ class JsonConverterTest extends TestCase
         ));
     }
 
-    public function testUnencodableValueBecomesNull(): void
+    public function testUnencodableValueIsRejected(): void
     {
+        // 原断言固化了「编码失败静默写 NULL」：非法 UTF-8 的属性值整体被
+        // 替换成 NULL 落库，序列化失败与「列本来就是 NULL」不可区分
         $converter = new JsonConverter();
 
-        // 非法 UTF-8 字节会让 json_encode 返回 false
-        $this->assertNull($converter->convertToDatabaseColumn("\xB1\x31", $this->createColumn()));
+        // 非法 UTF-8 字节会让 json_encode 抛 JsonException
+        $this->expectException(\InvalidArgumentException::class);
+        $converter->convertToDatabaseColumn("\xB1\x31", $this->createColumn());
     }
 
     public function testJsonIsDecodedToAssociativeArray(): void
@@ -79,11 +82,13 @@ class JsonConverterTest extends TestCase
         $this->assertNull($converter->convertToEntityAttribute(1, $this->createColumn()));
     }
 
-    public function testInvalidJsonBecomesNull(): void
+    public function testInvalidJsonIsRejected(): void
     {
+        // 原断言固化了「非法 JSON 静默返回 null」，读库失败被无声吞掉
         $converter = new JsonConverter();
 
-        $this->assertNull($converter->convertToEntityAttribute('{not json', $this->createColumn()));
+        $this->expectException(\InvalidArgumentException::class);
+        $converter->convertToEntityAttribute('{not json', $this->createColumn());
     }
 
     private function createColumn(): ColumnInterface

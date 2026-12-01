@@ -28,9 +28,13 @@ class JsonConverter implements AttributeConverterInterface
      */
     public function convertToDatabaseColumn(mixed $attribute, ColumnInterface $column): mixed
     {
-        $json = json_encode($attribute, $this->options);
-
-        return false === $json ? null : $json;
+        // 序列化是信任边界：非法 UTF-8 / 循环引用必须显式暴露，
+        // 静默返回 null 会把整个属性值替换成 NULL 写库
+        try {
+            return json_encode($attribute, $this->options | JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            throw new \InvalidArgumentException(sprintf('Unable to encode value for column %s: %s', $column->getName(), $e->getMessage()), 0, $e);
+        }
     }
 
     /**
@@ -38,6 +42,14 @@ class JsonConverter implements AttributeConverterInterface
      */
     public function convertToEntityAttribute(mixed $dbData, ColumnInterface $column): mixed
     {
-        return is_string($dbData) ? json_decode($dbData, $this->assoc) : null;
+        if (!is_string($dbData)) {
+            return null;
+        }
+
+        try {
+            return json_decode($dbData, $this->assoc, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            throw new \InvalidArgumentException(sprintf('Unable to decode database value for column %s: %s', $column->getName(), $e->getMessage()), 0, $e);
+        }
     }
 }
