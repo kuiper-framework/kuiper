@@ -69,8 +69,12 @@ class Serializer implements SerializerInterface
 
         $this->objectNormalizer = new ObjectNormalizer($classMetadataFactory, $this);
         foreach ($normalizers as $className => $normalizer) {
-            if (!is_string($className) || !$normalizer instanceof NormalizerInterface) {
-                continue;
+            // 注入配置错误静默 continue 会让 normalizer 悄悄失效，显式报错
+            if (!is_string($className)) {
+                throw new \InvalidArgumentException(sprintf('Normalizer map key must be a class name string, got %s', get_debug_type($className)));
+            }
+            if (!$normalizer instanceof NormalizerInterface) {
+                throw new \InvalidArgumentException(sprintf('Normalizer for "%s" must implement NormalizerInterface', $className));
             }
             $this->addObjectNormalizer($className, $normalizer);
         }
