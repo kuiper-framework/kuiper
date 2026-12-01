@@ -549,12 +549,10 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
         #[Inject('application.web.session')]
         ?array $sessionConfig,
     ): SessionFactoryInterface {
+        // 缺省填充：+ 号左侧优先，只需补 auto_start 与 CacheSessionHandler 读取的 lifetime 键
         $sessionConfig = ($sessionConfig ?? []) + [
             'auto_start' => true,
             'lifetime' => $sessionConfig['cookie_lifetime'] ?? null,
-            // 从配置中读取密钥
-            'signing_key' => $sessionConfig['signing_key'] ?? null,
-            'encryption_key' => $sessionConfig['encryption_key'] ?? null,
         ];
 
         // 会话数据校验失败时经项目 logger 告警（logger 配置未加载时降级为静默丢弃）
