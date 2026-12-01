@@ -18,6 +18,8 @@ use kuiper\serializer\exception\SerializeException;
 use kuiper\serializer\exception\TypeException;
 use kuiper\serializer\normalizer\DateTimeNormalizer;
 use kuiper\serializer\normalizer\ExceptionNormalizer;
+use kuiper\serializer\fixtures\TestNestedChild;
+use kuiper\serializer\fixtures\TestNestedObject;
 use kuiper\serializer\normalizer\PhpEnumNormalizer;
 use PHPUnit\Framework\TestCase;
 
@@ -37,6 +39,24 @@ class SerializerTest extends TestCase
     }
 
     // ========== 基础类型序列化测试 ==========
+
+    /**
+     * 裸路径（new Serializer()，没有编译验证器）下，composite 成员的数组类型
+     * 必须递归走 isValidFallback：Foo[]|Bar[] 的元素是原始 JSON 数组而不是对象
+     * 实例，落到 CompositeTypeFilter 的成员 isValid 会被误杀.
+     */
+    public function testDenormalizeCompositeOfClassArraysWithoutValidator(): void
+    {
+        $serializer = new Serializer();
+        $type = TestNestedChild::class.'[]|'.TestNestedObject::class.'[]';
+
+        /** @var array<int, TestNestedChild> $result */
+        $result = $serializer->denormalize([['foo' => 'bar']], $type);
+
+        $this->assertCount(1, $result);
+        $this->assertInstanceOf(TestNestedChild::class, $result[0]);
+        $this->assertSame('bar', $result[0]->foo);
+    }
 
     public function testNormalizeString(): void
     {
