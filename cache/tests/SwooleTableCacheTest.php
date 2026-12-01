@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\cache;
 
-use kuiper\cache\SwooleTableCache;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 
@@ -55,7 +54,7 @@ class SwooleTableCacheTest extends TestCase
         $cache = new SwooleTableCache(60, 100);
 
         // 添加多个条目
-        for ($i = 0; $i < 50; $i++) {
+        for ($i = 0; $i < 50; ++$i) {
             $cache->set("key{$i}", "value{$i}");
         }
 
@@ -76,7 +75,7 @@ class SwooleTableCacheTest extends TestCase
         $cache = new SwooleTableCache(60, 10000);
 
         // 填充缓存
-        for ($i = 0; $i < 1000; $i++) {
+        for ($i = 0; $i < 1000; ++$i) {
             $cache->set("key{$i}", "value{$i}");
         }
 
@@ -206,7 +205,7 @@ class SwooleTableCacheTest extends TestCase
         $cache = new SwooleTableCache(60, $capacity);
 
         // 填充到容量上限
-        for ($i = 0; $i < $capacity; $i++) {
+        for ($i = 0; $i < $capacity; ++$i) {
             $cache->set("key{$i}", "value{$i}");
         }
 
@@ -222,7 +221,7 @@ class SwooleTableCacheTest extends TestCase
         $cache = new SwooleTableCache(60, 100);
 
         // 第一次填充
-        for ($i = 0; $i < 50; $i++) {
+        for ($i = 0; $i < 50; ++$i) {
             $cache->set("key{$i}", "value{$i}");
         }
 
@@ -230,7 +229,7 @@ class SwooleTableCacheTest extends TestCase
         $cache->clear();
 
         // 第二次填充
-        for ($i = 0; $i < 50; $i++) {
+        for ($i = 0; $i < 50; ++$i) {
             $cache->set("key2_{$i}", "value2_{$i}");
         }
 

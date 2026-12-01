@@ -102,13 +102,7 @@ class CacheConfigurationTest extends TestCase
     {
         $logger = new RecordingLogger();
         $redis = new FakeRedis();
-        $container = new class([
-            'application.cache' => [
-                'memory' => ['enabled' => false],
-                'file' => ['enabled' => false],
-                'redis' => [],
-            ],
-        ], $redis, $logger) implements ContainerInterface {
+        $container = new class(['application.cache' => ['memory' => ['enabled' => false], 'file' => ['enabled' => false], 'redis' => []]], $redis, $logger) implements ContainerInterface {
             /**
              * @param array<string, mixed> $values
              */
@@ -163,8 +157,8 @@ class CacheConfigurationTest extends TestCase
     /**
      * 读取 LoggerAwareTrait 注入的 logger（属性为 protected）.
      *
-     * @param object        $object
-     * @param class-string  $scope
+     * @param object       $object
+     * @param class-string $scope
      */
     private static function readLogger(object $object, string $scope): mixed
     {

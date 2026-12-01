@@ -134,7 +134,7 @@ final class FakeRedis extends \Redis
     {
         $matched = $this->callsOf($method);
 
-        return $matched === [] ? null : $matched[count($matched) - 1];
+        return [] === $matched ? null : $matched[count($matched) - 1];
     }
 
     /**

@@ -6,7 +6,6 @@ namespace kuiper\cache;
 
 use kuiper\cache\stash\CacheItemPool;
 use kuiper\cache\stash\driver\Ephemeral;
-use kuiper\cache\SwooleTableCache;
 use PHPUnit\Framework\TestCase;
 
 class CacheSerializationTest extends TestCase

@@ -24,8 +24,8 @@ final class RecordingLogger extends \Psr\Log\AbstractLogger
     public array $records = [];
 
     /**
-     * @param mixed  $level
-     * @param string $message
+     * @param mixed        $level
+     * @param string       $message
      * @param array<mixed> $context
      */
     public function log($level, $message, array $context = []): void

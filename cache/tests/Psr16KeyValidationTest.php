@@ -19,7 +19,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * PSR-16 直接实现（不经 stash 池）的键校验行为.
  *
- * 校验规则与池层一致（{@see \kuiper\cache\stash\KeyValidator}）：
+ * 校验规则与池层一致（{@see stash\KeyValidator}）：
  * 键必须至少包含一个非空分段；异常同时实现 PSR-6 / PSR-16 的
  * InvalidArgumentException 标记接口，按各自规范捕获均可。
  * 批量方法先整体校验再执行，任何一个键非法时不做部分生效.

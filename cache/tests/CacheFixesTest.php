@@ -13,8 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\cache;
 
-use kuiper\cache\ArrayCache;
-use kuiper\cache\ChainedCache;
 use kuiper\cache\stash\CacheItemPool;
 use kuiper\cache\stash\driver\Ephemeral;
 use PHPUnit\Framework\TestCase;
@@ -219,12 +217,13 @@ class CacheFixesTest extends TestCase
         $this->assertTrue($result);
         $this->assertTrue($pool->hasItem('test_key'));
     }
+
     /**
      * setMultiple / deleteMultiple 必须传播子调用失败（此前恒 true）.
      */
     public function testChainedCacheSetMultiplePropagatesFailure(): void
     {
-        $failing = new class() implements \Psr\SimpleCache\CacheInterface {
+        $failing = new class implements \Psr\SimpleCache\CacheInterface {
             public function get(string $key, mixed $default = null): mixed
             {
                 return $default;
