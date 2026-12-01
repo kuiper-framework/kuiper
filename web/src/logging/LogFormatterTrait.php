@@ -138,7 +138,14 @@ trait LogFormatterTrait
 
     private function getRemoteUser(LogContextInterface $context): string
     {
-        return $context->getRequest()->getUri()->getUserInfo();
+        $userInfo = $context->getRequest()->getUri()->getUserInfo();
+        if ('' === $userInfo) {
+            return '-';
+        }
+        // 只保留用户名，绝不把 URI 中 user:password 的密码部分写入访问日志
+        $separator = strpos($userInfo, ':');
+
+        return false === $separator ? $userInfo : substr($userInfo, 0, $separator);
     }
 
     private function getTimeLocal(LogContextInterface $context): string
