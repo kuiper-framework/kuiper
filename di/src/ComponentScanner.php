@@ -50,6 +50,13 @@ class ComponentScanner implements LoggerAwareInterface
         $this->logger = $logger ?? new NullLogger();
     }
 
+    /**
+     * 注册额外的组件注解类.
+     *
+     * @deprecated 该方法维护一个进程级可变的静态全局数组，且仓库内外均无调用方；
+     *             扫描注解集合应保持不可变。当前没有等价的公开扩展点，
+     *             如有扩展需求请提出 issue 增加构造参数。
+     */
     public static function register(string $componentClass): void
     {
         if (!in_array($componentClass, self::$COMPONENT_ATTRIBUTES, true)) {
