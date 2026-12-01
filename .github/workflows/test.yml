@@ -16,7 +16,6 @@ jobs:
       fail-fast: false
       matrix:
         # 在用的两个 PHP 版本
-        # 8.6：phpspec/prophecy 尚未声明支持（最高 8.5），安装步骤对其 ignore platform req
         php: ['8.2', '8.6']
         # Symfony 7.1 已 EOL（2025-11），Packagist 安全公告阻断策略会拒绝安装全部 7.1.* 版本
         symfony: ['6.4.*', '7.2.*']
@@ -35,19 +34,12 @@ jobs:
 
       - name: Install dependencies (Symfony ${{ matrix.symfony }})
         run: |
-          # PHP 8.6 上 phpspec/prophecy 的 php 约束尚未跟进（最高声明 8.5），
-          # 忽略该平台约束才能装上；prophecy 相关测试在 8.6 上的兼容性由 CI 实跑验证。
-          IGNORE_PLATFORM=""
-          if [ "${{ matrix.php }}" = "8.6" ]; then
-            IGNORE_PLATFORM="--ignore-platform-req=php"
-          fi
           composer update \
             --with="symfony/console:${{ matrix.symfony }}" \
             --with="symfony/runtime:${{ matrix.symfony }}" \
             --with="symfony/event-dispatcher:${{ matrix.symfony }}" \
             --with="symfony/dotenv:${{ matrix.symfony }}" \
             --with="symfony/serializer:${{ matrix.symfony }}" \
-            $IGNORE_PLATFORM \
             --prefer-dist --no-interaction --no-progress
 
       - name: Unit tests
