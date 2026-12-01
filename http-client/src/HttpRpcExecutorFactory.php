@@ -33,7 +33,9 @@ use Psr\Http\Message\RequestInterface;
  */
 final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
 {
-    private const PLACEHOLDER_RE = '/\{(\w+)(:.*)?\}/';
+    // 类型标注（{id:int}）作为占位符语法的一部分被吞掉：没有类型转换实现，
+    // 用非捕获组保留兼容写法
+    private const PLACEHOLDER_RE = '/\{(\w+)(?::[^}]*)?\}/';
 
     public function __construct(
         private readonly ClientInterface $httpClient,
@@ -86,6 +88,10 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
             throw new HttpClientException('Failed to connect: '.$e->getMessage(), $e);
         } catch (\GuzzleHttp\Exception\RequestException $e) {
             throw new HttpClientException('HTTP request failed: '.$e->getMessage(), $e);
+        } catch (\GuzzleHttp\Exception\TransferException $e) {
+            // ConnectException/RequestException 之外的传输错误（如 body 回读失败）
+            // 不能以原始类型逃逸，统一包装成 HttpClientException
+            throw new HttpClientException('HTTP transfer failed: '.$e->getMessage(), $e);
         }
 
         if (null !== $this->responseFactory) {
@@ -261,6 +267,13 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
     private function parseResponse(\ReflectionMethod $method, string $body, string $contentType): mixed
     {
         if ('' === $body) {
+            // 声明了非空返回类型时空 body 返回 null 会在调用方触发 TypeError；
+            // 提前给出更明确的错误（含方法名与返回类型）
+            $returnType = $method->getReturnType();
+            if (null !== $returnType && !$returnType->allowsNull()) {
+                throw new \UnexpectedValueException(sprintf('Method %s::%s declares return type %s but got an empty response body', $method->getDeclaringClass()->getName(), $method->getName(), (string) $returnType));
+            }
+
             return null;
         }
 
@@ -294,7 +307,9 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
             try {
                 return $this->docBlockFactory->createMethodDocBlock($method)->getReturnType();
             } catch (\Throwable) {
-                // fall back to reflection below
+                // docblock 解析失败（语法错误、依赖异常）时回退到 PHP 反射类型。
+                // 静默回退是有意的容错：docBlockFactory 是可选依赖，这里没有
+                // logger 可用；副作用是反序列化行为随解析成败静默变化。
             }
         }
         $returnType = $method->getReturnType();

@@ -119,13 +119,32 @@ class HttpRpcExecutorErrorMappingTest extends TestCase
         $this->assertSame([['id' => 1]], $executor->executeAll());
     }
 
-    public function testEmptyResponseBodyIsDecodedAsNull(): void
+    public function testEmptyResponseBodyIsRejectedForNonNullableReturnType(): void
     {
+        // 原断言（testEmptyResponseBodyIsDecodedAsNull）固化了缺陷：fetch(): array
+        // 声明非空返回类型，空 body 却静默返回 null，TypeError 推迟到调用方才爆出。
+        // 修复后：非空返回类型 + 空 body 立即抛 UnexpectedValueException。
         $factory = $this->createExecutorFactory([new Response(204, [], '')]);
 
-        $executor = $factory->createExecutor(new \stdClass(), 'fetch', []);
+        try {
+            $factory->invoke('fetch', []);
+            $this->fail('Expected UnexpectedValueException');
+        } catch (\UnexpectedValueException $e) {
+            $this->assertStringContainsString('declares return type array', $e->getMessage());
+        }
+    }
 
-        $this->assertNull($executor->execute());
+    public function testEmptyResponseBodyIsNullForNullableReturnType(): void
+    {
+        // 无返回类型声明（或可空返回类型）时，空 body 合法地返回 null
+        $factory = new HttpRpcExecutorFactory(
+            new Client(['handler' => HandlerStack::create(new MockHandler([new Response(204, [], '')]))]),
+            NullableReturnDemoClient::class,
+            new Serializer(),
+            ReflectionDocBlockFactory::getInstance()
+        );
+
+        $this->assertNull($factory->invoke('fetch', []));
     }
 
     public function testNonJsonResponseIsReturnedAsRawString(): void
@@ -178,6 +197,13 @@ interface HttpRpcErrorDemoClient
 
     #[GetMapping('/text')]
     public function fetchText(): string;
+}
+
+#[HttpClient(url: 'https://api.test')]
+interface NullableReturnDemoClient
+{
+    #[GetMapping('/nullable')]
+    public function fetch();
 }
 
 class ErrorRpcResponseFactory implements RpcResponseFactoryInterface
