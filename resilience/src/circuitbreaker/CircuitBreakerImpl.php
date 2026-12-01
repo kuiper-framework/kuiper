@@ -36,6 +36,7 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
     use EventDispatcherAwareTrait;
 
     private const NOT_PERMITTED_CALLS = '.not_permitted_calls';
+    private const NOT_PERMITTED_CALLS_HALF_OPEN = '.not_permitted_calls.half_open';
     private const CALLS_HALF_OPEN = '.calls_half_open';
 
     private readonly CircuitBreakerMetrics $metrics;
@@ -61,8 +62,11 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
             $config
         );
         $halfStateMetrics = $metricsFactory->create($name.'.half_state', SlideWindowType::COUNT_BASED, $config->getPermittedNumberOfCallsInHalfOpenState());
+        // 半开的拒绝数使用独立计数器：若与主指标共用同一键（AbstractCounterFactory
+        // 按名称缓存，会拿到同一个 Counter 实例），HALF_OPEN 期间配额耗尽的拒绝
+        // 会混入 getMetrics() 的结果，与 getNumberOfNotPermittedCalls() 的契约矛盾
         $this->halfStateMetrics = new CircuitBreakerMetricsImpl(
-            $counterFactory->create($name.self::NOT_PERMITTED_CALLS),
+            $counterFactory->create($name.self::NOT_PERMITTED_CALLS_HALF_OPEN),
             $halfStateMetrics,
             $config
         );

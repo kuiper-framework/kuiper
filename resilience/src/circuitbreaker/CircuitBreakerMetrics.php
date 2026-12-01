@@ -71,7 +71,11 @@ interface CircuitBreakerMetrics
 
     /**
      * 返回当前被拒绝的调用数量.
-     * 只有在 OPEN 状态下该值才会增长，CLOSED 与 HALF_OPEN 状态下恒为 0.
+     *
+     * OPEN 与 FORCED_OPEN 状态下被拒绝的调用计入主指标（即
+     * {@see CircuitBreaker::getMetrics()} 返回的实例）；HALF_OPEN 状态下
+     * 配额耗尽的拒绝计入独立的半开指标，不会出现在主指标中。CLOSED 状态
+     * 不产生拒绝，计数值不增长。
      *
      * @return int 被拒绝的调用数量
      */

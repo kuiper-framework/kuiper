@@ -127,6 +127,10 @@ class CircuitBreakerImplTest extends TestCase
 
         // 配额耗尽时保持半开，等待探测结果判定，而不是打回 OPEN
         $this->assertSame(State::HALF_OPEN, $this->circuitBreaker->getState());
+        // 半开的拒绝计入独立计数器，不混入主指标（与 getNumberOfNotPermittedCalls
+        // 的契约一致：主指标只统计 OPEN / FORCED_OPEN 的拒绝）
+        $this->assertSame(0, $this->circuitBreaker->getMetrics()->getNumberOfNotPermittedCalls());
+        $this->assertSame(1, $this->counterFactory->create('breaker.svc.not_permitted_calls.half_open')->get());
     }
 
     public function testIgnoredExceptionDoesNotCountAsFailure(): void
@@ -161,6 +165,8 @@ class CircuitBreakerImplTest extends TestCase
             // expected
         }
         $this->assertSame(State::OPEN, $this->circuitBreaker->getState());
+        // OPEN 状态的拒绝计入主指标
+        $this->assertSame(1, $this->circuitBreaker->getMetrics()->getNumberOfNotPermittedCalls());
 
         // MockClock 推进超过等待时长，下一次调用触发 OPEN -> HALF_OPEN
         $this->clock->tick(501);
