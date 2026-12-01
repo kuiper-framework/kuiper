@@ -35,6 +35,7 @@ use kuiper\rpc\codec\HttpJsonRpcCodec;
 use kuiper\rpc\codec\TarsHttpJsonRpcCodec;
 use kuiper\rpc\codec\TcpJsonRpcCodec;
 use kuiper\rpc\message\ServiceLocatorImpl;
+use kuiper\rpc\otel\RpcTraceSupport;
 use kuiper\rpc\otel\TraceRpcServer;
 use kuiper\rpc\server\DefaultRpcServerResponseFactory;
 use kuiper\rpc\server\InMemoryServiceRegistry;
@@ -194,7 +195,13 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
         if (null !== $logger) {
             $handler->setLogger($logger);
         }
-        foreach ((array) $this->config->get('application.rpc.server.middleware', []) as $middleware) {
+        // 客户端配置键是复数 middlewares，服务端历史上是单数 middleware；
+        // 统一为复数并迁移期兼容读取单数键（单数键计划下个大版本移除）
+        $middlewares = $this->config->get('application.rpc.server.middlewares');
+        if (null === $middlewares) {
+            $middlewares = $this->config->get('application.rpc.server.middleware', []);
+        }
+        foreach ((array) $middlewares as $middleware) {
             $resolved = $middleware instanceof middleware\MiddlewareInterface
                 ? $middleware
                 : (is_string($middleware) ? $container->get($middleware) : null);
@@ -290,25 +297,8 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
      */
     private function registerOtelMiddleware(): void
     {
-        if (!class_exists(Telemetry::class)) {
-            return;
-        }
-        if ('true' !== env('OTEL_ENABLED', 'false') || 'true' !== env('OTEL_INSTRUMENTATION_RPC_ENABLED', 'true')) {
-            return;
-        }
-        /** @var array<mixed> $rpcConfig */
-        $rpcConfig = $this->config->get('application.rpc', []);
-        $rpcConfig = is_array($rpcConfig) ? $rpcConfig : [];
-        $server = $rpcConfig['server'] ?? [];
-        $server = is_array($server) ? $server : [];
-        /** @var array<mixed> $middlewares */
-        $middlewares = $server['middleware'] ?? [];
-        $middlewares = is_array($middlewares) ? $middlewares : [];
-        if (!in_array(TraceRpcServer::class, $middlewares, true)) {
-            array_unshift($middlewares, TraceRpcServer::class);
-            $server['middleware'] = $middlewares;
-            $rpcConfig['server'] = $server;
-            $this->config->set('application.rpc', $rpcConfig);
-        }
+        // 客户端/服务端注册逻辑共用 RpcTraceSupport（历史上复制了两份）
+        // 与客户端键名统一为复数 middlewares（读取端兼容旧的单数 middleware）
+        RpcTraceSupport::registerOtelMiddleware($this->config, 'server', 'middlewares', TraceRpcServer::class, true);
     }
 }

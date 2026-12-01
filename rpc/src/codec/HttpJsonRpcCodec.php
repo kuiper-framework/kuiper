@@ -34,25 +34,17 @@ class HttpJsonRpcCodec extends AbstractJsonRpcCodec
         return parent::supports($protocol, $serialization) && in_array($protocol, ['http', 'https'], true);
     }
 
-    protected function createTransportRequest(string $content): TransportRequestInterface
-    {
-        return new HttpTransportRequest(
-            'http://127.0.0.1:8080',
-            'POST',
-            $content,
-            ['Content-Type' => 'application/json']
-        );
-    }
-
-    public function encodeRequest(RpcRequestInterface $request): TransportRequestInterface
+    protected function createTransportRequest(RpcRequestInterface $request, string $content): TransportRequestInterface
     {
         $endpoint = $request->getEndpoint();
-        $uri = $endpoint ? (string) $endpoint : 'http://127.0.0.1:8080';
-        $data = $this->buildJsonRpcData($request);
-        $content = json_encode($data, JSON_THROW_ON_ERROR);
+        if (null === $endpoint) {
+            // 静默回退 127.0.0.1:8080 会把请求发往本机（如 fallback 路径构造的
+            // RpcRequestFactory 没有 endpoint），必须显式报配置错误
+            throw new \InvalidArgumentException('HTTP RPC request requires an endpoint, none configured');
+        }
 
         return new HttpTransportRequest(
-            $uri,
+            (string) $endpoint,
             'POST',
             $content,
             $this->extractPropagationHeaders($request->getAttributes()) + ['Content-Type' => 'application/json']

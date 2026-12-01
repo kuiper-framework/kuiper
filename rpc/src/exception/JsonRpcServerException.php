@@ -20,10 +20,15 @@ use kuiper\rpc\JsonRpcErrorCode;
  */
 class JsonRpcServerException extends \RuntimeException
 {
+    /**
+     * @param array<mixed>|null $errorData 附加到 JSON-RPC error.data 成员的数据
+     *                                     （如限流的 retry_after）
+     */
     public function __construct(
         private readonly JsonRpcErrorCode $errorCode,
         string $message,
         ?\Throwable $previous = null,
+        private readonly ?array $errorData = null,
     ) {
         parent::__construct($message, $errorCode->value, $previous);
     }
@@ -31,5 +36,13 @@ class JsonRpcServerException extends \RuntimeException
     public function getErrorCode(): JsonRpcErrorCode
     {
         return $this->errorCode;
+    }
+
+    /**
+     * @return array<mixed>|null
+     */
+    public function getErrorData(): ?array
+    {
+        return $this->errorData;
     }
 }

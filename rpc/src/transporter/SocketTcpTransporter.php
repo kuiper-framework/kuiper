@@ -27,6 +27,11 @@ use kuiper\rpc\transporter\message\TransportResponseInterface;
  */
 class SocketTcpTransporter implements TransporterInterface
 {
+    /**
+     * 响应帧允许的最大长度（16MB），防止对端声明的超大长度打爆内存.
+     */
+    public const MAX_RESPONSE_LENGTH = TcpFrame::MAX_RESPONSE_LENGTH;
+
     public function __construct(
         private readonly Endpoint $endpoint,
     ) {
@@ -61,7 +66,7 @@ class SocketTcpTransporter implements TransporterInterface
             throw new \InvalidArgumentException('Expected Socket connection');
         }
         $content = $request->getContent();
-        $packed = pack('N', strlen($content)).$content;
+        $packed = TcpFrame::encode($content);
 
         if (!socket_write($socket, $packed, strlen($packed))) {
             throw new ConnectionException($this, 'Failed to write to socket');
@@ -101,16 +106,12 @@ class SocketTcpTransporter implements TransporterInterface
      */
     private function recvResponse(\Socket $socket): string
     {
-        $header = @socket_read($socket, 4, PHP_BINARY_READ);
-        if (false === $header || strlen($header) < 4) {
+        $header = @socket_read($socket, TcpFrame::HEADER_LENGTH, PHP_BINARY_READ);
+        if (false === $header || strlen($header) < TcpFrame::HEADER_LENGTH) {
             throw new ConnectionException($this, 'Failed to read response length header');
         }
 
-        $lengthData = unpack('Nlen', $header);
-        if (!is_array($lengthData) || !isset($lengthData['len'])) {
-            throw new ConnectionException($this, 'Failed to parse response length header');
-        }
-        $length = is_numeric($lengthData['len']) ? (int) $lengthData['len'] : 0;
+        $length = TcpFrame::decodeLength($this, $header);
 
         $response = '';
         $remaining = $length;

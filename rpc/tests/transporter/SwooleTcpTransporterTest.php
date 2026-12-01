@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\tests\transporter;
 
+use kuiper\rpc\exception\ConnectionException;
 use kuiper\rpc\transporter\Endpoint;
 use kuiper\rpc\transporter\message\TcpTransportRequest;
 use kuiper\rpc\transporter\SwooleCoroutineTcpTransporter;
@@ -62,13 +63,15 @@ class SwooleTcpTransporterTest extends TestCase
         $this->requireSwoole();
 
         $socket = $this->createMock(\Swoole\Coroutine\Socket::class);
+        // 发送内容带 4 字节长度前缀（TcpFrame 帧协议，与 SocketTcpTransporter 一致）
         $socket->expects($this->once())
             ->method('send')
-            ->with('ping')
-            ->willReturn(4);
-        $socket->expects($this->once())
+            ->with(pack('N', 4).'ping')
+            ->willReturn(8);
+        // recv 按帧头、body 分两次返回
+        $socket->expects($this->exactly(2))
             ->method('recv')
-            ->willReturn('pong');
+            ->willReturnOnConsecutiveCalls(pack('N', 4), 'pong');
 
         $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', 12345));
         $response = $transporter->sendDirect($socket, new TcpTransportRequest('ping'));
@@ -77,12 +80,15 @@ class SwooleTcpTransporterTest extends TestCase
     }
 
     /**
-     * recv() 返回 false（对端关闭连接）时必须映射为空字符串响应，而不是抛出异常.
+     * recv() 返回 false（对端关闭连接）时必须抛出连接异常，而不是伪装成空内容的成功响应.
+     *
+     * 原用例断言「返回空内容响应」固化了缺陷：连接断开/超时被伪装成空响应的“成功”，
+     * 错误要推迟到 codec 解码时才暴露且语义错乱.
      *
      * @param class-string<TransporterInterface> $transporterClass
      */
     #[DataProvider('transporterClassProvider')]
-    public function testSendDirectReturnsEmptyContentWhenConnectionClosed(string $transporterClass): void
+    public function testSendDirectThrowsWhenConnectionClosed(string $transporterClass): void
     {
         $this->requireSwoole();
 
@@ -91,9 +97,28 @@ class SwooleTcpTransporterTest extends TestCase
         $socket->method('recv')->willReturn(false);
 
         $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', 12345));
-        $response = $transporter->sendDirect($socket, new TcpTransportRequest('ping'));
 
-        $this->assertSame('', $response->getContent());
+        $this->expectException(ConnectionException::class);
+        $transporter->sendDirect($socket, new TcpTransportRequest('ping'));
+    }
+
+    /**
+     * send() 返回 false（写入失败）时必须抛出连接异常.
+     *
+     * @param class-string<TransporterInterface> $transporterClass
+     */
+    #[DataProvider('transporterClassProvider')]
+    public function testSendDirectThrowsWhenSendFails(string $transporterClass): void
+    {
+        $this->requireSwoole();
+
+        $socket = $this->createMock(\Swoole\Coroutine\Socket::class);
+        $socket->method('send')->willReturn(false);
+
+        $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', 12345));
+
+        $this->expectException(ConnectionException::class);
+        $transporter->sendDirect($socket, new TcpTransportRequest('ping'));
     }
 
     /**
@@ -152,9 +177,9 @@ class SwooleTcpTransporterTest extends TestCase
         try {
             $port = $server['port'];
             $roundTrip = null;
-            $emptyContent = null;
+            $closedError = null;
 
-            \Swoole\Coroutine\run(function () use ($port, $transporterClass, &$roundTrip, &$emptyContent): void {
+            \Swoole\Coroutine\run(function () use ($port, $transporterClass, &$roundTrip, &$closedError): void {
                 $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', $port));
 
                 $client = $this->createClientSocket($port);
@@ -165,18 +190,19 @@ class SwooleTcpTransporterTest extends TestCase
                     $client->close();
                 }
 
-                // 第二次连接：服务端不回写直接关闭 -> recv() 返回 false -> 空内容
+                // 第二次连接：服务端不回写直接关闭 -> recv() 返回 false -> 连接异常（不能伪装成空响应）
                 $client = $this->createClientSocket($port);
                 try {
-                    $response = $transporter->sendDirect($client, new TcpTransportRequest('ping'));
-                    $emptyContent = $response->getContent();
+                    $transporter->sendDirect($client, new TcpTransportRequest('ping'));
+                } catch (ConnectionException $e) {
+                    $closedError = $e;
                 } finally {
                     $client->close();
                 }
             });
 
-            $this->assertSame('echo:ping', $roundTrip);
-            $this->assertSame('', $emptyContent);
+            $this->assertSame('ping', $roundTrip);
+            $this->assertInstanceOf(ConnectionException::class, $closedError);
         } finally {
             $server['stop']();
         }
@@ -210,23 +236,28 @@ class SwooleTcpTransporterTest extends TestCase
         $server = $this->startEchoServer();
         try {
             $roundTrip = null;
-            $emptyContent = null;
+            $closedError = null;
 
             // 单协程、单通道，不用 Channel/sleep（Swoole 6.2.3 在多协程共享 Channel
             // 或嵌套挂起时进程退出会崩溃）
-            \Swoole\Coroutine\run(function () use ($server, $transporterClass, &$roundTrip, &$emptyContent): void {
+            \Swoole\Coroutine\run(function () use ($server, $transporterClass, &$roundTrip, &$closedError): void {
                 $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', $server['port']));
                 $roundTrip = $transporter->send(new TcpTransportRequest('ping'))->getContent();
                 $transporter->close();
 
-                // 第二条连接：服务端不回写直接关闭 -> recv() 返回 false -> 空内容
+                // 第二条连接：服务端不回写直接关闭 -> recv() 返回 false -> 连接异常（不能伪装成空响应）
                 $other = new $transporterClass(new Endpoint('tcp', '127.0.0.1', $server['port']));
-                $emptyContent = $other->send(new TcpTransportRequest('ping'))->getContent();
-                $other->close();
+                try {
+                    $other->send(new TcpTransportRequest('ping'));
+                } catch (ConnectionException $e) {
+                    $closedError = $e;
+                } finally {
+                    $other->close();
+                }
             });
 
-            $this->assertSame('echo:ping', $roundTrip);
-            $this->assertSame('', $emptyContent);
+            $this->assertSame('ping', $roundTrip);
+            $this->assertInstanceOf(ConnectionException::class, $closedError);
         } finally {
             $server['stop']();
         }
@@ -261,7 +292,8 @@ class SwooleTcpTransporterTest extends TestCase
     /**
      * 启动一个短生命周期的回环回显服务端（独立子进程），返回端口与停止回调.
      *
-     * 服务端：第一条连接回写 "echo:" + 请求体，第二条连接直接关闭（模拟对端断开）。
+     * 服务端：第一条连接按帧原样回显收到的字节（客户端发送的已是带
+     * 4 字节长度前缀的完整帧），第二条连接直接关闭（模拟对端断开）。
      *
      * @return array{port: int, stop: callable(): void}
      */
@@ -277,7 +309,7 @@ class SwooleTcpTransporterTest extends TestCase
                 $conn = @stream_socket_accept($server, 10);
                 if (!$conn) { break; }
                 $data = fread($conn, 4096);
-                if (0 === $i) { fwrite($conn, "echo:" . $data); }
+                if (0 === $i) { fwrite($conn, $data); }
                 fclose($conn);
             }
             fclose($server);

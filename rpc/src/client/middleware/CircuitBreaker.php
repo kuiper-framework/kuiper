@@ -13,8 +13,11 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\client\middleware;
 
+use kuiper\rpc\exception\ConnectionException;
+use kuiper\rpc\exception\RequestException;
 use kuiper\rpc\message\RpcRequestInterface;
 use kuiper\rpc\message\RpcResponseInterface;
+use kuiper\rpc\middleware\MiddlewareInterface;
 use kuiper\rpc\RpcRequestHandlerInterface;
 
 /**
@@ -52,17 +55,47 @@ class CircuitBreaker implements MiddlewareInterface
 
     public function process(RpcRequestInterface $request, RpcRequestHandlerInterface $handler): RpcResponseInterface
     {
+        // 只在读写熔断器状态的临界区加锁；远程调用本身在锁外执行，
+        // 全程持锁会把同一服务的所有并发请求完全串行化，熔断器变成吞吐瓶颈
         $this->lock();
         try {
-            $response = $this->doProcess($request, $handler);
+            $this->checkPermission();
+            if (self::STATE_HALF_OPEN === $this->state) {
+                // 预占 half-open 探测名额，防止并发探测同时穿透
+                ++$this->successCount;
+            }
         } finally {
             $this->unlock();
         }
 
-        return $response;
+        try {
+            $response = $handler->handle($request);
+            $this->lock();
+            try {
+                $this->onSuccess();
+            } finally {
+                $this->unlock();
+            }
+
+            return $response;
+        } catch (ConnectionException|RequestException $e) {
+            // 只对传输层异常计熔断：业务异常（如服务端返回的 RpcResponseException）
+            // 计入失败会让一次业务 404/参数错误累计打开整个服务的熔断，其余异常直接冒泡
+            $this->lock();
+            try {
+                $this->onFailure();
+            } finally {
+                $this->unlock();
+            }
+
+            throw $e;
+        }
     }
 
-    private function doProcess(RpcRequestInterface $request, RpcRequestHandlerInterface $handler): RpcResponseInterface
+    /**
+     * 检查当前是否放行请求（open 且未到恢复时间则拒绝）.
+     */
+    private function checkPermission(): void
     {
         if (self::STATE_OPEN === $this->state) {
             if (microtime(true) - $this->lastFailureTime > $this->recoveryTimeout) {
@@ -77,17 +110,6 @@ class CircuitBreaker implements MiddlewareInterface
         // 在 half_open 状态下，只允许一个请求穿透
         if (self::STATE_HALF_OPEN === $this->state && $this->successCount >= $this->halfOpenMaxAttempts) {
             throw new \RuntimeException("Circuit breaker half-open for {$this->serviceName}, waiting for previous probe");
-        }
-
-        try {
-            $response = $handler->handle($request);
-            $this->onSuccess();
-
-            return $response;
-        } catch (\Throwable $e) {
-            $this->onFailure();
-
-            throw $e;
         }
     }
 

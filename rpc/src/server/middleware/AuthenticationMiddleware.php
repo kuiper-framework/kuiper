@@ -59,12 +59,15 @@ class AuthenticationMiddleware implements MiddlewareInterface, LoggerAwareInterf
      * @param string   $algorithm       签名算法，支持 HS256/HS384/HS512
      * @param int      $leeway          时间偏移容忍度（秒），用于校验 exp/nbf/iat
      * @param string[] $tokenAttributes token 所在的 request attribute 名称列表
+     * @param bool     $requireExp      是否要求 token 携带 exp 声明（默认要求：
+     *                                  不带 exp 的 token 永不过期，是安全缺陷）
      */
     public function __construct(
         private readonly string $secret = '',
         private readonly string $algorithm = 'HS256',
         private readonly int $leeway = 0,
         private readonly array $tokenAttributes = self::DEFAULT_TOKEN_ATTRIBUTES,
+        private readonly bool $requireExp = true,
     ) {
     }
 
@@ -182,23 +185,29 @@ class AuthenticationMiddleware implements MiddlewareInterface, LoggerAwareInterf
             throw new AuthenticationException('Invalid token payload');
         }
 
-        $now = time() + $this->leeway;
+        $now = time();
 
-        // 验证过期时间
+        // leeway 容忍时钟偏移：exp 允许过期后 leeway 秒内仍有效，nbf/iat 允许提前
+        // leeway 秒生效。原先 $now = time() + leeway 使 exp 提前 leeway 秒就被判过期，
+        // 方向与"容忍时钟偏移"相反
         $exp = $this->timestamp($payloadData, 'exp');
-        if (null !== $exp && $exp < $now) {
+        if (null === $exp) {
+            if ($this->requireExp) {
+                throw new AuthenticationException('Token missing exp claim');
+            }
+        } elseif ($exp < $now - $this->leeway) {
             throw new AuthenticationException('Token expired');
         }
 
         // 验证生效时间
         $nbf = $this->timestamp($payloadData, 'nbf');
-        if (null !== $nbf && $nbf > $now) {
+        if (null !== $nbf && $nbf > $now + $this->leeway) {
             throw new AuthenticationException('Token not yet valid');
         }
 
         // 验证签发时间
         $iat = $this->timestamp($payloadData, 'iat');
-        if (null !== $iat && $iat > $now) {
+        if (null !== $iat && $iat > $now + $this->leeway) {
             throw new AuthenticationException('Token issued in the future');
         }
 

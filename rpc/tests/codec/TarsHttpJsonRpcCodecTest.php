@@ -13,12 +13,13 @@ use kuiper\rpc\message\RpcMethod;
 use kuiper\rpc\message\RpcRequest;
 use kuiper\rpc\message\RpcResponse;
 use kuiper\rpc\message\ServiceLocatorImpl;
+use kuiper\rpc\transporter\Endpoint;
 use kuiper\rpc\transporter\message\HttpTransportRequest;
 use kuiper\rpc\transporter\message\HttpTransportResponse;
 use PHPUnit\Framework\TestCase;
 
 /**
- * TARS RPC 报文（与 kuiper v0.8 服务协议一致）：
+ * TARS RPC 报文（与 kuiper v0.8 服务协议一致）：.
  *
  * - 请求：`{"id": 1, "jsonrpc": "2.0", "method": "Demo.query", "params": [...], "@extended": "1.0"}`
  * - 响应（带 @extended）：`{"@extended": "1.0", "jsonrpc": "2.0", "id": 1, "result": [返回值, ...out 参数]}`
@@ -36,8 +37,11 @@ class TarsHttpJsonRpcCodecTest extends TestCase
     protected function setUp(): void
     {
         $this->codec = new TarsHttpJsonRpcCodec();
+        // endpoint 缺失时编码请求会抛异常（不再静默回退 127.0.0.1:8080），fixture 必须带 endpoint
         $this->request = new RpcRequest(
-            new RpcMethod('Demo', new ServiceLocatorImpl('Demo', '', '1.0'), 'query', ['ip' => '1.1.1.1'])
+            new RpcMethod('Demo', new ServiceLocatorImpl('Demo', '', '1.0'), 'query', ['ip' => '1.1.1.1']),
+            [],
+            Endpoint::fromString('http://127.0.0.1:8080/rpc')
         );
     }
 
@@ -131,6 +135,18 @@ class TarsHttpJsonRpcCodecTest extends TestCase
     }
 
     // --- 客户端：请求编码 ---
+
+    public function testEncodeRequestWithoutEndpointIsRejected(): void
+    {
+        // 原实现对缺失 endpoint 静默回退 http://127.0.0.1:8080，
+        // fallback 路径构造的 RpcRequestFactory 没有 endpoint，请求会发往本机
+        $request = new RpcRequest(new RpcMethod('Demo', new ServiceLocatorImpl('Demo', '', '1.0'), 'query', []));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('requires an endpoint');
+
+        $this->codec->encodeRequest($request);
+    }
 
     public function testClientRequestCarriesExtendedAndIntId(): void
     {

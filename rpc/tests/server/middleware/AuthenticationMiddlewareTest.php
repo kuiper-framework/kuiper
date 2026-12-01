@@ -28,7 +28,9 @@ class AuthenticationMiddlewareTest extends TestCase
 
     public function testValidTokenAttachesPayloadToRequest(): void
     {
-        $token = $this->createToken(['sub' => 'user-1'], self::SECRET);
+        // exp 现在默认必需（不带 exp 的 token 永不过期是安全缺陷）
+        $exp = time() + 3600;
+        $token = $this->createToken(['sub' => 'user-1', 'exp' => $exp], self::SECRET);
         $request = $this->createRequest(['auth.token' => $token]);
         $handler = new RecordingHandler();
 
@@ -37,14 +39,15 @@ class AuthenticationMiddlewareTest extends TestCase
         $this->assertSame(['ok' => true], $response->getResult());
         $this->assertNotNull($handler->request);
         $this->assertSame(
-            ['sub' => 'user-1'],
+            ['sub' => 'user-1', 'exp' => $exp],
             $handler->request->getAttribute(AuthenticationMiddleware::PAYLOAD_ATTRIBUTE)
         );
     }
 
     public function testAcceptsBearerPrefixedTokenFromAuthorizationAttribute(): void
     {
-        $token = $this->createToken(['sub' => 'user-2'], self::SECRET);
+        $exp = time() + 3600;
+        $token = $this->createToken(['sub' => 'user-2', 'exp' => $exp], self::SECRET);
         $request = $this->createRequest(['authorization' => 'Bearer '.$token]);
         $handler = new RecordingHandler();
 
@@ -52,7 +55,7 @@ class AuthenticationMiddlewareTest extends TestCase
 
         $this->assertNotNull($handler->request);
         $this->assertSame(
-            ['sub' => 'user-2'],
+            ['sub' => 'user-2', 'exp' => $exp],
             $handler->request->getAttribute(AuthenticationMiddleware::PAYLOAD_ATTRIBUTE)
         );
     }
@@ -107,13 +110,48 @@ class AuthenticationMiddlewareTest extends TestCase
 
     public function testTokenNotYetValidIsRejected(): void
     {
-        $token = $this->createToken(['sub' => 'user-1', 'nbf' => time() + 600], self::SECRET);
+        $token = $this->createToken(['sub' => 'user-1', 'exp' => time() + 3600, 'nbf' => time() + 600], self::SECRET);
         $request = $this->createRequest(['auth.token' => $token]);
 
         $this->expectException(AuthenticationException::class);
         $this->expectExceptionMessage('Token not yet valid');
 
         (new AuthenticationMiddleware(self::SECRET))->process($request, new RecordingHandler());
+    }
+
+    public function testTokenWithoutExpIsRejectedByDefault(): void
+    {
+        // 不带 exp 的 token 永不过期，默认必须拒绝
+        $token = $this->createToken(['sub' => 'user-1'], self::SECRET);
+        $request = $this->createRequest(['auth.token' => $token]);
+
+        $this->expectException(AuthenticationException::class);
+        $this->expectExceptionMessage('Token missing exp claim');
+
+        (new AuthenticationMiddleware(self::SECRET))->process($request, new RecordingHandler());
+    }
+
+    public function testTokenWithoutExpAcceptedWhenNotRequired(): void
+    {
+        $token = $this->createToken(['sub' => 'user-1'], self::SECRET);
+        $request = $this->createRequest(['auth.token' => $token]);
+
+        // requireExp: false 显式关闭 exp 要求（兼容无 exp 的历史 token）
+        (new AuthenticationMiddleware(self::SECRET, requireExp: false))->process($request, new RecordingHandler());
+
+        $this->addToAssertionCount(1);
+    }
+
+    public function testLeewayAllowsTokenExpiredWithinTolerance(): void
+    {
+        // exp 已过 10 秒，leeway=30：应被容忍（原实现 $now = time() + leeway
+        // 反而让 exp 提前 leeway 秒判过期，方向与"容忍时钟偏移"相反）
+        $token = $this->createToken(['sub' => 'user-1', 'exp' => time() - 10], self::SECRET);
+        $request = $this->createRequest(['auth.token' => $token]);
+
+        (new AuthenticationMiddleware(self::SECRET, leeway: 30))->process($request, new RecordingHandler());
+
+        $this->addToAssertionCount(1);
     }
 
     public function testAlgorithmMismatchIsRejected(): void

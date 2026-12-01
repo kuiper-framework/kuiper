@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\transporter;
 
+use kuiper\rpc\exception\ConnectionException;
 use kuiper\rpc\transporter\message\TcpTransportResponse;
 use kuiper\rpc\transporter\message\TransportRequestInterface;
 use kuiper\rpc\transporter\message\TransportResponseInterface;
@@ -41,10 +42,7 @@ class SwooleTcpTransporter implements TransporterInterface
             $this->socket = $this->connect();
         }
 
-        $this->socket->send($request->getContent());
-        $response = $this->socket->recv();
-
-        return new TcpTransportResponse(is_string($response) ? $response : '');
+        return $this->sendDirect($this->socket, $request);
     }
 
     /**
@@ -83,9 +81,36 @@ class SwooleTcpTransporter implements TransporterInterface
         if (!$connection instanceof \Swoole\Coroutine\Socket) {
             throw new \InvalidArgumentException('Expected Swoole\\Coroutine\\Socket');
         }
-        $connection->send($request->getContent());
-        $response = $connection->recv();
+        // 与 SocketTcpTransporter 共用 TcpFrame 帧协议，同一份 TcpJsonRpcCodec
+        // 报文在两种传输器间互通，且循环读满整帧，避免半包
+        if (false === $connection->send(TcpFrame::encode($request->getContent()))) {
+            throw new ConnectionException($this, 'Failed to send request: '.(null !== $connection->errMsg ? (string) $connection->errMsg : 'unknown error'));
+        }
 
-        return new TcpTransportResponse(is_string($response) ? $response : '');
+        $header = $this->recvBytes($connection, TcpFrame::HEADER_LENGTH);
+        $length = TcpFrame::decodeLength($this, $header);
+        $response = 0 === $length ? '' : $this->recvBytes($connection, $length);
+
+        return new TcpTransportResponse($response);
+    }
+
+    /**
+     * 循环读取直到读满 $length 字节.
+     *
+     * Swoole 协程 socket：对端正常关闭返回 ''（EOF），出错/超时返回 false，
+     * 两者都拿不到完整数据，不能变成空内容或半包的"成功"响应.
+     */
+    private function recvBytes(\Swoole\Coroutine\Socket $connection, int $length): string
+    {
+        $buffer = '';
+        while (strlen($buffer) < $length) {
+            $chunk = $connection->recv($length - strlen($buffer));
+            if (!is_string($chunk) || '' === $chunk) {
+                throw new ConnectionException($this, '' === $chunk ? 'Connection closed by peer while reading response' : 'Failed to receive response: '.(null !== $connection->errMsg ? (string) $connection->errMsg : 'unknown error'));
+            }
+            $buffer .= $chunk;
+        }
+
+        return $buffer;
     }
 }

@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\codec;
 
+use kuiper\rpc\message\RpcRequestInterface;
 use kuiper\rpc\message\RpcResponseInterface;
 use kuiper\rpc\transporter\message\TcpTransportRequest;
 use kuiper\rpc\transporter\message\TcpTransportResponse;
@@ -33,7 +34,7 @@ class TcpJsonRpcCodec extends AbstractJsonRpcCodec
         return new TcpTransportResponse($content);
     }
 
-    protected function createTransportRequest(string $content): TransportRequestInterface
+    protected function createTransportRequest(RpcRequestInterface $request, string $content): TransportRequestInterface
     {
         return new TcpTransportRequest($content);
     }

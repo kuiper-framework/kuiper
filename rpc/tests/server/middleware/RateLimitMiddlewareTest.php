@@ -68,11 +68,29 @@ class RateLimitMiddlewareTest extends TestCase
         $middleware->process($this->createRequest(['user_id' => 'u-1']), new RecordingHandler());
     }
 
-    public function testMissingClientIpFallsBackToUnknown(): void
+    public function testMissingClientIdIsAllowedFailOpen(): void
     {
+        // 原实现把无 IP 的客户端归入共享的 'unknown' 桶（自定义标识缺失归入 'default'），
+        // 单个高频调用方可耗尽全局配额误伤所有无标识客户端；现在 fail-open 放行
         $middleware = new RateLimitMiddleware('1/m', 1);
 
         $response = $middleware->process($this->createRequest(), new RecordingHandler());
+        $this->assertSame(['ok' => true], $response->getResult());
+
+        // 第二次仍放行（未共享限流桶），并记录告警
+        $logger = new CollectingLogger();
+        $middleware->setLogger($logger);
+        $response = $middleware->process($this->createRequest(), new RecordingHandler());
+        $this->assertSame(['ok' => true], $response->getResult());
+        $this->assertGreaterThan(0, $logger->countByLevel('warning'));
+    }
+
+    public function testMissingCustomIdentifierIsAllowedFailOpen(): void
+    {
+        $middleware = new RateLimitMiddleware('1/m', 1, 'user_id');
+
+        $response = $middleware->process($this->createRequest(), new RecordingHandler());
+
         $this->assertSame(['ok' => true], $response->getResult());
     }
 

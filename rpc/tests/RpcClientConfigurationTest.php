@@ -279,6 +279,22 @@ class RpcClientConfigurationTest extends TestCase
         $this->assertInstanceOf(ServiceDiscovery::class, $middlewares[0]);
     }
 
+    public function testServiceDiscoveryEnabledByEnvironmentVariables(): void
+    {
+        // 默认块写在 application.rpc.service_discovery 顶层时环境变量永远不生效：
+        // 读取端只看合并进 default 的配置，该用例固化环境变量路径
+        putenv('RPC_SERVICE_DISCOVERY_ENABLED=true');
+        try {
+            $factory = $this->createExecutorFactory(new RpcClient(service: 'IpObj'));
+
+            $classNames = array_map('get_class', $this->getMiddlewares($factory));
+
+            $this->assertContains(ServiceDiscovery::class, $classNames);
+        } finally {
+            putenv('RPC_SERVICE_DISCOVERY_ENABLED');
+        }
+    }
+
     public function testDnsServiceDiscoveryMiddlewareAddedWhenEnabled(): void
     {
         $factory = $this->createExecutorFactory(new RpcClient(service: 'IpObj'), [
@@ -304,8 +320,13 @@ class RpcClientConfigurationTest extends TestCase
         $container = new class implements ContainerInterface {
             public function get(string $id): mixed
             {
-                return \Psr\SimpleCache\CacheInterface::class === $id
-                    ? new \kuiper\cache\ArrayCache()
+                // 测试容器需要提供生产环境由 ReflectionConfiguration 注册的服务
+                if (\Psr\SimpleCache\CacheInterface::class === $id) {
+                    return new \kuiper\cache\ArrayCache();
+                }
+
+                return \kuiper\reflection\ReflectionDocBlockFactoryInterface::class === $id
+                    ? \kuiper\reflection\ReflectionDocBlockFactory::getInstance()
                     : new Serializer();
             }
 
@@ -425,7 +446,10 @@ class RpcClientConfigurationTest extends TestCase
         $container = new class implements ContainerInterface {
             public function get(string $id): mixed
             {
-                return new Serializer();
+                // 测试容器需要提供生产环境由 ReflectionConfiguration 注册的服务
+                return \kuiper\reflection\ReflectionDocBlockFactoryInterface::class === $id
+                    ? \kuiper\reflection\ReflectionDocBlockFactory::getInstance()
+                    : new Serializer();
             }
 
             public function has(string $id): bool
@@ -527,7 +551,10 @@ class RpcClientConfigurationTest extends TestCase
         $container = new class implements ContainerInterface {
             public function get(string $id): mixed
             {
-                return new Serializer();
+                // 测试容器需要提供生产环境由 ReflectionConfiguration 注册的服务
+                return \kuiper\reflection\ReflectionDocBlockFactoryInterface::class === $id
+                    ? \kuiper\reflection\ReflectionDocBlockFactory::getInstance()
+                    : new Serializer();
             }
 
             public function has(string $id): bool

@@ -18,6 +18,22 @@ class EndpointTest extends TestCase
         $this->assertEquals(8080, $endpoint->getPort());
     }
 
+    public function testFromAddressParsesIpv6Address(): void
+    {
+        // 原实现 explode(':') 对多冒号的 IPv6 地址会拆错端口
+        $endpoint = Endpoint::fromAddress('[::1]:8080');
+
+        $this->assertEquals('tcp', $endpoint->getProtocol());
+        $this->assertEquals('[::1]', $endpoint->getHost());
+        $this->assertEquals(8080, $endpoint->getPort());
+    }
+
+    public function testFromAddressRejectsPortOnly(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        Endpoint::fromAddress(':8080');
+    }
+
     public function testFromStringCreatesHttpEndpoint(): void
     {
         $endpoint = Endpoint::fromString('http://127.0.0.1:8080');

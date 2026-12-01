@@ -16,9 +16,9 @@ namespace kuiper\rpc\tests;
 use kuiper\helper\Config;
 use kuiper\rpc\attribute\RpcClient;
 use kuiper\rpc\client\RpcExecutorFactory;
+use kuiper\rpc\codec\HttpJsonRpcCodec;
 use kuiper\rpc\codec\RequestCodecInterface;
 use kuiper\rpc\codec\ResponseCodecInterface;
-use kuiper\rpc\codec\HttpJsonRpcCodec;
 use kuiper\rpc\codec\TarsHttpJsonRpcCodec;
 use kuiper\rpc\RpcClientConfiguration;
 use kuiper\serializer\Serializer;
@@ -137,7 +137,10 @@ class RpcClientConfigurationSerializationTest extends TestCase
         $container = new class implements ContainerInterface {
             public function get(string $id): mixed
             {
-                return new Serializer();
+                // 测试容器需要提供生产环境由 ReflectionConfiguration 注册的服务
+                return \kuiper\reflection\ReflectionDocBlockFactoryInterface::class === $id
+                    ? \kuiper\reflection\ReflectionDocBlockFactory::getInstance()
+                    : new Serializer();
             }
 
             public function has(string $id): bool

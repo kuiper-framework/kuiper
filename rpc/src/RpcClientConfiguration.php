@@ -32,6 +32,7 @@ use kuiper\rpc\codec\RequestCodecInterface;
 use kuiper\rpc\codec\ResponseCodecInterface;
 use kuiper\rpc\codec\TarsHttpJsonRpcCodec;
 use kuiper\rpc\middleware\MiddlewareInterface;
+use kuiper\rpc\otel\RpcTraceSupport;
 use kuiper\rpc\otel\TraceRpcClient;
 use kuiper\rpc\servicediscovery\DnsServiceResolver;
 use kuiper\rpc\servicediscovery\StaticServiceResolver;
@@ -64,16 +65,19 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
                         'host' => 'localhost',
                         'port' => 8080,
                         'path' => '/rpc',
+                        // 服务发现：默认关闭；type=static 用静态地址表，type=dns 走 DNS 解析。
+                        // 必须放在 default 下：createServiceDiscoveryMiddleware 读取的是
+                        // 合并后的 default 配置，写在 application.rpc 顶层会导致
+                        // 默认块与 RPC_SERVICE_DISCOVERY_* 环境变量永远不生效
+                        'service_discovery' => [
+                            'enabled' => 'true' === env('RPC_SERVICE_DISCOVERY_ENABLED', 'false'),
+                            'type' => env('RPC_SERVICE_DISCOVERY_TYPE', 'static'),
+                            'load_balance' => env('RPC_SERVICE_DISCOVERY_LOAD_BALANCE', 'round_robin'),
+                            // 静态地址表：键为 ServiceLocator（namespace:name:version）或服务名，值为地址列表
+                            'services' => [],
+                        ],
                     ],
                     'services' => [],
-                    // 服务发现：默认关闭；type=static 用静态地址表，type=dns 走 DNS 解析
-                    'service_discovery' => [
-                        'enabled' => 'true' === env('RPC_SERVICE_DISCOVERY_ENABLED', 'false'),
-                        'type' => env('RPC_SERVICE_DISCOVERY_TYPE', 'static'),
-                        'load_balance' => env('RPC_SERVICE_DISCOVERY_LOAD_BALANCE', 'round_robin'),
-                        // 静态地址表：键为 ServiceLocator（namespace:name:version）或服务名，值为地址列表
-                        'services' => [],
-                    ],
                 ],
             ],
         ]);
@@ -170,7 +174,9 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
         }
         $reflectionFactory = $container->get(ReflectionDocBlockFactoryInterface::class);
         if (!$reflectionFactory instanceof ReflectionDocBlockFactoryInterface) {
-            $reflectionFactory = null;
+            // 配置类 dependsOn ReflectionConfiguration，正常装配一定提供该服务；
+            // 类型不符时抛异常而不是静默置 null 丢掉 docblock 类型信息
+            throw new \RuntimeException('ReflectionDocBlockFactoryInterface is not available');
         }
 
         // 每个 RPC 请求都带上配置的 endpoint，HTTP codec 据此生成请求 URL（host、port、path 都生效）
@@ -272,8 +278,14 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
         }
 
         $loadBalance = $settings['load_balance'] ?? 'round_robin';
+        $cacheTtl = $settings['cache_ttl'] ?? 60;
 
-        return new ServiceDiscovery($resolver, $cache, is_string($loadBalance) ? $loadBalance : 'round_robin');
+        return new ServiceDiscovery(
+            $resolver,
+            $cache,
+            is_string($loadBalance) && '' !== $loadBalance ? $loadBalance : 'round_robin',
+            is_numeric($cacheTtl) ? max(1, (int) $cacheTtl) : 60,
+        );
     }
 
     /**
@@ -287,7 +299,9 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
 
         return DnsServiceResolver::create(
             is_string($template) ? $template : DnsServiceResolver::DEFAULT_HOSTNAME_TEMPLATE,
-            is_string($protocol) ? $protocol : 'tcp',
+            // 默认 http：客户端 CodecRegistry 只有 HTTP codec，生成 tcp endpoint
+            // 会在 DefaultRpcRequestHandler 的 codec 查找时抛 "No request codec found"
+            is_string($protocol) ? $protocol : 'http',
             is_string($queryPrefix) ? $queryPrefix : '',
         );
     }
@@ -527,25 +541,7 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
      */
     private function registerOtelMiddleware(): void
     {
-        if (!class_exists(Telemetry::class)) {
-            return;
-        }
-        if ('true' !== env('OTEL_ENABLED', 'false') || 'true' !== env('OTEL_INSTRUMENTATION_RPC_ENABLED', 'true')) {
-            return;
-        }
-        /** @var array<mixed> $rpcConfig */
-        $rpcConfig = $this->config->get('application.rpc', []);
-        $rpcConfig = is_array($rpcConfig) ? $rpcConfig : [];
-        $default = $rpcConfig['default'] ?? [];
-        $default = is_array($default) ? $default : [];
-        /** @var array<mixed> $middlewares */
-        $middlewares = $default['middlewares'] ?? [];
-        $middlewares = is_array($middlewares) ? $middlewares : [];
-        if (!in_array(TraceRpcClient::class, $middlewares, true)) {
-            $middlewares[] = TraceRpcClient::class;
-            $default['middlewares'] = $middlewares;
-            $rpcConfig['default'] = $default;
-            $this->config->set('application.rpc', $rpcConfig);
-        }
+        // 客户端/服务端注册逻辑共用 RpcTraceSupport（历史上复制了两份）
+        RpcTraceSupport::registerOtelMiddleware($this->config, 'default', 'middlewares', TraceRpcClient::class, false);
     }
 }

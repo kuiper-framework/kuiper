@@ -34,6 +34,9 @@ abstract class AbstractJsonRpcCodec implements RequestCodecInterface, ResponseCo
 
     public function supports(string $protocol, string $serialization): bool
     {
+        // $serialization 是序列化格式名（如 jsonrpc/tars），不是 JSON-RPC 协议版本；
+        // 协议匹配由子类负责（Http/Tcp 各自限定），基类只判断序列化格式，
+        // 子类忘记限定协议时 http/tcp 报文会被错误的 codec 编码
         return 'jsonrpc' === $serialization;
     }
 
@@ -42,7 +45,7 @@ abstract class AbstractJsonRpcCodec implements RequestCodecInterface, ResponseCo
         $data = $this->buildJsonRpcData($request);
         $content = json_encode($data, JSON_THROW_ON_ERROR);
 
-        return $this->createTransportRequest($content);
+        return $this->createTransportRequest($request, $content);
     }
 
     public function decodeRequest(\kuiper\rpc\transporter\message\TransportRequestInterface $message): RpcRequestInterface
@@ -77,8 +80,12 @@ abstract class AbstractJsonRpcCodec implements RequestCodecInterface, ResponseCo
         $method = $request->getRpcMethod();
 
         return [
-            'jsonrpc' => '2.0',
+            'jsonrpc' => self::JSONRPC_VERSION,
             'method' => $method->getServiceLocator()->getName().'.'.$method->getMethodName(),
+            // params 用 by-name 的 JSON 对象形式：JSON-RPC 2.0 规范允许
+            // "Either by-position through an Array or by-name through an Object"，
+            // kuiper 服务端 RpcArgumentValidator/RpcArgumentResolver 两种形式都支持；
+            // TARS 协议覆写为位置数组
             'params' => $method->getArguments(),
             // int id: 0.8 服务端校验 is_int($id)，字符串 id 会被拒绝(ERROR_INVALID_REQUEST)
             'id' => random_int(1, PHP_INT_MAX),
@@ -90,15 +97,21 @@ abstract class AbstractJsonRpcCodec implements RequestCodecInterface, ResponseCo
      */
     protected function buildJsonRpcResponseData(RpcResponseInterface $message): array
     {
-        $data = ['jsonrpc' => '2.0'];
+        $data = ['jsonrpc' => self::JSONRPC_VERSION];
         $error = $message->getError();
         if (null !== $error) {
-            $data['error'] = [
+            $errorPayload = [
                 'code' => $error instanceof JsonRpcServerException
                     ? $error->getErrorCode()->value
                     : JsonRpcErrorCode::INTERNAL_ERROR->value,
                 'message' => $error->getMessage(),
             ];
+            $errorData = $error instanceof JsonRpcServerException ? $error->getErrorData() : null;
+            if (null !== $errorData) {
+                // error.data 是 JSON-RPC 2.0 error 对象的附加信息成员（如限流的 retry_after）
+                $errorPayload['data'] = $errorData;
+            }
+            $data['error'] = $errorPayload;
         } else {
             $data['result'] = $message->getResult();
         }
@@ -186,7 +199,7 @@ abstract class AbstractJsonRpcCodec implements RequestCodecInterface, ResponseCo
     }
 
     /**
-     * Create a transport request from encoded content.
+     * Create a transport request from the RPC request and encoded content.
      */
-    abstract protected function createTransportRequest(string $content): \kuiper\rpc\transporter\message\TransportRequestInterface;
+    abstract protected function createTransportRequest(RpcRequestInterface $request, string $content): \kuiper\rpc\transporter\message\TransportRequestInterface;
 }

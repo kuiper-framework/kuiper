@@ -26,7 +26,8 @@ use Psr\Http\Server\RequestHandlerInterface;
  */
 final class JsonRpcHttpApplication implements RequestHandlerInterface
 {
-    private const HEALTH_PATHS = ['/', '/status.html', '/health'];
+    // HEALTH_PATHS 完全包含 HEALTH_ONLY_PATHS，用展开显式表达包含关系
+    private const HEALTH_PATHS = ['/', ...self::HEALTH_ONLY_PATHS];
 
     /**
      * 只允许 GET/HEAD 的健康检查路径（"/" 同时是 RPC 端点，POST 仍然可用）.

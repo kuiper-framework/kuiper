@@ -70,10 +70,12 @@ class OtelInstrumentationMountTest extends TestCase
         $class = $this->resolveClass(['kuiper\\rpc\\otel\\TraceRpcServer', 'kuiper\\otel\\middleware\\TraceRpcServer']);
 
         $config = Config::create();
-        $config->set('application.rpc.server.middleware', ['App\\Middleware\\Existing']);
+        // rpc 包已把服务端中间件配置键统一为复数 middlewares（迁移期兼容旧单数键，
+        // 但 OTel 自动注册写入的是复数键）
+        $config->set('application.rpc.server.middlewares', ['App\\Middleware\\Existing']);
         $this->applyConfiguration('kuiper\\rpc\\RpcServerConfiguration', $config);
 
-        $middlewares = $config->get('application.rpc.server.middleware', []);
+        $middlewares = $config->get('application.rpc.server.middlewares', []);
         $this->assertSame($class, $middlewares[0] ?? null);
         $this->assertContains('App\\Middleware\\Existing', $middlewares);
     }

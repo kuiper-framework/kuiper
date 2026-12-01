@@ -87,11 +87,13 @@ class RpcRequestFactory implements RpcRequestFactoryInterface
     private function serializeArgument(mixed $value): mixed
     {
         // 标量和 null 直接返回
-        if (null === $value || is_scalar($value) || is_array($value)) {
+        if (null === $value || is_scalar($value)) {
             return $value;
         }
 
-        // 对象调用 Serializer::normalize
+        // 数组也必须走 normalize：Serializer::normalize 本身递归处理数组，
+        // 原实现对数组原样返回，数组内嵌的 DTO json_encode 后变成
+        // 带 \0ClassName\0 前缀私有属性的脏 JSON（私有属性全部丢失）
         return $this->serializer->normalize($value);
     }
 }

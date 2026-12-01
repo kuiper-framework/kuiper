@@ -48,7 +48,9 @@ class TarsHttpJsonRpcCodec extends HttpJsonRpcCodec
     private const SERIALIZATIONS = ['tars'];
 
     /**
-     * v0.8 服务端要求请求 id 是整数（字符串 id 会被判为非法请求）.
+     * 进程级静态自增作请求 id：与父类 random_int(1, PHP_INT_MAX) 的随机 id
+     * 语义不同，多进程/重启后 id 会重复；v0.8 服务端仅弱关联使用 id
+     * （用于错误响应对应请求），不依赖其全局唯一性.
      */
     private static int $sequence = 0;
 
@@ -81,13 +83,6 @@ class TarsHttpJsonRpcCodec extends HttpJsonRpcCodec
         }
 
         return $request;
-    }
-
-    public function encodeRequest(RpcRequestInterface $request): TransportRequestInterface
-    {
-        // TARS 客户端与 v0.8 客户端一致，请求总是携带 @extended: 1.0，
-        // 服务端据此返回完整的 [返回值, ...out 参数]
-        return parent::encodeRequest($request->withAttribute('jsonrpc.extended', self::EXTENDED_VERSION));
     }
 
     /**

@@ -85,7 +85,9 @@ final class RpcArgumentResolver
 
         try {
             return $this->docBlockFactory->createMethodDocBlock($method)->getParameterTypes();
-        } catch (\Throwable) {
+        } catch (\InvalidArgumentException|\RuntimeException) {
+            // docblock 解析失败时退化为反射类型；只捕获解析器可能抛出的两类异常
+            // （ReflectionDocBlockFactory 会抛 RuntimeException），避免吞掉其他程序错误
             return [];
         }
     }
