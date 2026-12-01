@@ -14,6 +14,7 @@ use kuiper\helper\Config;
 use PHPUnit\Framework\TestCase;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\Container\ContainerInterface;
+use Psr\Log\LoggerInterface;
 
 class CacheConfigurationTest extends TestCase
 {
@@ -107,13 +108,14 @@ class CacheConfigurationTest extends TestCase
                 'file' => ['enabled' => false],
                 'redis' => [],
             ],
-        ], $redis) implements ContainerInterface {
+        ], $redis, $logger) implements ContainerInterface {
             /**
              * @param array<string, mixed> $values
              */
             public function __construct(
                 private readonly array $values,
                 private readonly FakeRedis $redis,
+                private readonly RecordingLogger $logger,
             ) {
             }
 
@@ -122,18 +124,19 @@ class CacheConfigurationTest extends TestCase
                 return match ($id) {
                     'application.cache' => $this->values['application.cache'],
                     \Redis::class => $this->redis,
+                    LoggerInterface::class => $this->logger,
                     default => throw new class("Unknown id $id") extends \Exception implements \Psr\Container\NotFoundExceptionInterface {},
                 };
             }
 
             public function has(string $id): bool
             {
-                return isset($this->values[$id]) || \Redis::class === $id;
+                return isset($this->values[$id]) || \Redis::class === $id || LoggerInterface::class === $id;
             }
         };
 
         $configuration = new CacheConfiguration();
-        $pool = $configuration->cacheItemPool($container, $logger);
+        $pool = $configuration->cacheItemPool($container);
 
         self::assertInstanceOf(CacheItemPoolInterface::class, $pool);
         $reflection = new \ReflectionProperty(CacheItemPool::class, 'driver');

@@ -221,10 +221,18 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
     }
 
     #[Bean]
-    public function cacheItemPool(ContainerInterface $container, ?LoggerInterface $logger = null): CacheItemPoolInterface
+    public function cacheItemPool(ContainerInterface $container): CacheItemPoolInterface
     {
         /** @var array<string, mixed> $options */
         $options = $container->get('application.cache');
+        // logger 可选：未注册 LoggerConfiguration 的容器没有该绑定（has() 对
+        // 未绑定接口返回 false）。Bean 方法不能把 LoggerInterface 作为第二参数：
+        // PHP-DI 的工厂约定下第二参数会收到 RequestedEntry（定义本身）
+        $logger = null;
+        if ($container->has(LoggerInterface::class)) {
+            $candidate = $container->get(LoggerInterface::class);
+            $logger = $candidate instanceof LoggerInterface ? $candidate : null;
+        }
         $drivers = [];
 
         // 1. 进程内内存缓存 (L1)
