@@ -246,7 +246,9 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
             ]);
 
             return $result;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
+            // 驱动实现可能抛出 Error/TypeError 等 \Exception 之外的异常，
+            // 统一记录后重新抛出，避免错误被静默吞掉
             $this->logError('Failed to save cache item', [
                 'key' => $item->getKey(),
                 'error' => $e->getMessage(),

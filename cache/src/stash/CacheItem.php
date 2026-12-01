@@ -19,8 +19,8 @@ class CacheItem implements CacheItemInterface, CacheConstants
 {
     private string $key;
 
-    private mixed $value;
-    private ?\DateTimeInterface $expiration;
+    private mixed $value = null;
+    private ?\DateTimeInterface $expiration = null;
 
     private DriverInterface $driver;
 
