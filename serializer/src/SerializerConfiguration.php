@@ -45,7 +45,6 @@ use Psr\Cache\CacheItemPoolInterface;
 use Psr\Container\ContainerInterface;
 
 #[Configuration(dependsOn: [ReflectionConfiguration::class])]
-#[ConditionalOnClass(MapperBuilder::class)]
 class SerializerConfiguration implements DefinitionConfiguration, ConfigAwareInterface
 {
     use ContainerBuilderAwareTrait;
@@ -131,7 +130,7 @@ class SerializerConfiguration implements DefinitionConfiguration, ConfigAwareInt
         $type ??= 'kuiper';
 
         $serializer = match ($type) {
-            'valinor' => $container->get(ValinorSerializerAdapter::class),
+            'valinor' => $this->createValinorSerializer($container),
             default => $container->get(Serializer::class),
         };
         if (!$serializer instanceof SerializerInterface) {
@@ -142,9 +141,27 @@ class SerializerConfiguration implements DefinitionConfiguration, ConfigAwareInt
     }
 
     /**
+     * Valinor 序列化器：cuyz/valinor 是可选依赖（suggest），
+     * 未安装时给出可执行的安装提示，而不是容器解析失败。
+     */
+    private function createValinorSerializer(ContainerInterface $container): SerializerInterface
+    {
+        if (!class_exists(MapperBuilder::class)) {
+            throw new \InvalidArgumentException('SERIALIZER_TYPE=valinor 需要 cuyz/valinor，请执行：composer require cuyz/valinor');
+        }
+        $adapter = $container->get(ValinorSerializerAdapter::class);
+        if (!$adapter instanceof SerializerInterface) {
+            throw new \InvalidArgumentException('Valinor serializer adapter is not a SerializerInterface');
+        }
+
+        return $adapter;
+    }
+
+    /**
      * @param array<mixed> $config
      */
     #[Bean]
+    #[ConditionalOnClass(MapperBuilder::class)]
     public function valinorMapperBuilder(#[Inject('application.serializer.valinor')] ?array $config): MapperBuilder
     {
         $mapperBuilder = (new MapperBuilder())
@@ -160,6 +177,7 @@ class SerializerConfiguration implements DefinitionConfiguration, ConfigAwareInt
     }
 
     #[Bean]
+    #[ConditionalOnClass(NormalizerBuilder::class)]
     public function valinorNormalizerBuilder(): NormalizerBuilder
     {
         $normalizerBuilder = new NormalizerBuilder();

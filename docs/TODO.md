@@ -11,7 +11,25 @@
 
 ## 未完成
 
-
+- [ ] #9: **PSR-16 实现补键合法性校验（ArrayCache / SwooleTableCache / ChainedCache）**（2026-12-01 Ye Wenbin 登记）：
+  - 现状：这三个 PSR-16 实现不经 stash 池，完全无键校验——`ArrayCache::get()`
+    （cache/src/ArrayCache.php:75）直接 `array_key_exists($key, ...)`，空键 `''` 等静默存取；
+    `ChainedCache` / `SwooleTableCache` 同样无校验。池层（`CacheItemPool`）与 stash
+    三个驱动已统一走 `KeyValidator`（cache/src/stash/KeyValidator.php），但对这三个类不生效
+  - 需求：补齐与池层一致的校验（复用 `KeyValidator::assertValid()`），非法键抛
+    `kuiper\cache\stash\InvalidArgumentException`（已同时实现 PSR-6/PSR-16 异常接口）；
+    批量方法先整体校验再执行，不部分生效
+  - 关联：docs/guide/migration-v0.9.md 第二节已按池层行为写了迁移说明，此条完成后
+    PSR-16 实现的行为才与文档一致
+- [ ] #10: **SimpleCache 键类型校验改抛 PSR-16 异常接口**（2026-12-01 Ye Wenbin 登记）：
+  - 现状：`SimpleCache::normalizeKeys()`（cache/src/SimpleCache.php:143）对非字符串键
+    抛原生 `\InvalidArgumentException`（'Cache keys must be strings, ...'）；
+    `setMultiple()` 第 98 行同（'Cache key must be string or int, ...'）。
+    PSR-16 规范要求无效参数抛实现 `Psr\SimpleCache\InvalidArgumentException` 的异常，
+    按 PSR 接口捕获的调用方会漏接。属键**类型**问题，与 normalizeKeys 之后由池层
+    `KeyValidator` 做的键**合法性**校验（已抛 PSR 兼容异常）是两回事
+  - 需求：两处改抛 `kuiper\cache\stash\InvalidArgumentException`（继承原生
+    `\InvalidArgumentException` 且实现两个 PSR 接口，兼容现有 catch 写法）
 - [ ] #3: **补齐 db 包测试（109 源码 : 2 测试）**（2026-11-30 Ye Wenbin 登记）：
   - 现状：`db/src/` 109 个 PHP 文件，`db/tests/` 原仅 2 个测试文件（converter、sharding 两个目录）；
     `AbstractCrudRepository`、`TransactionManager`、`attribute/`（Entity/Column 等 15 个）仍无测试
@@ -69,3 +87,14 @@
   - 处理（2026-12-01）：cache 与根 kuiper/kuiper 的 `ext-redis` 均从 require 移到
     suggest（注明"启用 Redis 驱动时需要"），`RedisFactory` 的运行时探测不变；
     随 v0.9.3 发布。`db` 的 `ext-pdo` 为真依赖保留
+- [x] #11: **serializer 的 cuyz/valinor 降为 suggest（可选序列化器）**（2026-12-01 Ye Wenbin 登记；2026-12-01，Ye Wenbin 执行）：
+  - 处理：`serializer/composer.json` 的 `cuyz/valinor` 从 require 移到 suggest
+    （注明"SERIALIZER_TYPE=valinor 时需要（默认 kuiper 序列化器不需要）"）
+  - 条件装配：`SerializerConfiguration` 原本的类级 `#[ConditionalOnClass(MapperBuilder::class)]`
+    已移除——它会让未装 valinor 时整个序列化配置（含默认 kuiper 序列化器）全部失效；
+    改为方法级条件：`valinorMapperBuilder` 加 `#[ConditionalOnClass(MapperBuilder::class)]`，
+    `valinorNormalizerBuilder` 加 `#[ConditionalOnClass(NormalizerBuilder::class)]`，
+    `ValinorSerializerAdapter` 未装 valinor 时不注册
+  - 可执行提示：`serializer()` 在 `SERIALIZER_TYPE=valinor` 但未安装 valinor 时抛
+    `InvalidArgumentException`，提示 `composer require cuyz/valinor`，而不是容器解析失败
+  - 验证：serializer 包 160 用例通过，PHPStan level 9 无错误

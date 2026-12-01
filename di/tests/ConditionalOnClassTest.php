@@ -81,7 +81,6 @@ class ConditionalOnClassTest extends TestCase
             \kuiper\logger\LoggerConfiguration::class => \Monolog\Logger::class,
             \kuiper\otel\OtelConfiguration::class => \OpenTelemetry\API\Trace\Propagation\TraceContextPropagator::class,
             \kuiper\db\DbConfiguration::class => \Aura\SqlQuery\QueryFactory::class,
-            \kuiper\serializer\SerializerConfiguration::class => \CuyZ\Valinor\MapperBuilder::class,
         ];
 
         foreach ($expected as $configurationClass => $requiredClass) {
@@ -89,6 +88,21 @@ class ConditionalOnClassTest extends TestCase
             $this->assertNotEmpty($attributes, $configurationClass.' 缺少类级 #[ConditionalOnClass]');
             $classes = array_map(static fn ($a) => $a->newInstance()->className, $attributes);
             $this->assertContains($requiredClass, $classes, $configurationClass.' 的条件类不对');
+        }
+    }
+
+    /**
+     * serializer 是反例：valinor 是可选依赖（suggest），类级条件会让未装
+     * valinor 时整个配置类（含默认 kuiper 序列化器）失效，因此只能用方法级条件.
+     */
+    public function testSerializerUsesMethodLevelConditionsForValinor(): void
+    {
+        $reflection = new \ReflectionClass(\kuiper\serializer\SerializerConfiguration::class);
+        $this->assertSame([], $reflection->getAttributes(ConditionalOnClass::class), 'SerializerConfiguration 不能有类级 #[ConditionalOnClass]');
+
+        foreach (['valinorMapperBuilder', 'valinorNormalizerBuilder'] as $method) {
+            $attributes = $reflection->getMethod($method)->getAttributes(ConditionalOnClass::class);
+            $this->assertNotEmpty($attributes, $method.' 缺少方法级 #[ConditionalOnClass]');
         }
     }
 }
