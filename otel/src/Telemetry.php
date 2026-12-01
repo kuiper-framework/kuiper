@@ -25,11 +25,10 @@ use OpenTelemetry\SDK\Trace\TracerProviderInterface;
 /**
  * OTel 运行时持有者与门面.
  *
- * 一个进程一个实例（容器 Bean），同时以静态实例的方式暴露给无法走
- * 依赖注入的埋点场景（Guzzle 中间件闭包、Redis 子类等）。
- *
- * 未启用 OTel 时 tracer/meter 返回 Noop 实现，且所有埋点入口先做
- * `Telemetry::isEnabled()` 短路检查，保证零开销。
+ * 一个进程一个实例（容器 Bean）。静态入口（setInstance/getInstance/isEnabled）
+ * 仅用于无法注入容器的遗留调用方；框架内的中间件与 Redis 埋点均使用注入的
+ * 实例（见各处的 isStarted() 判断）。静态实例是进程级可变全局，测试/常驻
+ * 进程切换容器时记得重置（setInstance(null)）。
  */
 final class Telemetry
 {
@@ -63,7 +62,9 @@ final class Telemetry
     }
 
     /**
-     * OTel 是否启用；埋点入口用这个做短路检查.
+     * OTel 是否启用（读进程级静态实例）.
+     *
+     * 仅供无法注入实例的遗留调用方使用；新代码请用注入实例的 isStarted().
      */
     public static function isEnabled(): bool
     {
@@ -244,6 +245,8 @@ final class Telemetry
 
     /**
      * @return 0|1|2|3|4 OTel 的 SpanKind 取值
+     *
+     * @throws OtelException 未知取值（拼写错误无法静默落回 internal）
      */
     private static function spanKind(string $kind): int
     {
@@ -252,7 +255,8 @@ final class Telemetry
             'consumer' => SpanKind::KIND_CONSUMER,
             'server' => SpanKind::KIND_SERVER,
             'client' => SpanKind::KIND_CLIENT,
-            default => SpanKind::KIND_INTERNAL,
+            'internal' => SpanKind::KIND_INTERNAL,
+            default => throw new OtelException(sprintf('Unknown span kind "%s", expected producer|consumer|server|client|internal', $kind)),
         };
     }
 
