@@ -133,7 +133,7 @@ class SimpleCacheTest extends TestCase
 
     public function testGetMultipleRejectsUnsupportedKeyTypes(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(\Psr\SimpleCache\InvalidArgumentException::class);
         $this->expectExceptionMessage('Cache keys must be strings');
 
         $this->cache->getMultiple([new \stdClass()]);
@@ -185,10 +185,35 @@ class SimpleCacheTest extends TestCase
 
     public function testDeleteMultipleRejectsUnsupportedKeyTypes(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(\Psr\SimpleCache\InvalidArgumentException::class);
         $this->expectExceptionMessage('Cache keys must be strings');
 
         $this->cache->deleteMultiple([new \stdClass()]);
+    }
+
+    /**
+     * setMultiple 的键类型错误同样抛 PSR-16 兼容异常（#10）.
+     */
+    public function testSetMultipleRejectsUnsupportedKeyTypes(): void
+    {
+        $values = (static function (): \Generator {
+            yield 1.5 => 'float-key-value';
+        })();
+
+        $this->expectException(\Psr\SimpleCache\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Cache key must be string or int');
+
+        $this->cache->setMultiple($values);
+    }
+
+    /**
+     * 值容器类型错误（非 array / Traversable）也按 PSR-16 规范抛兼容异常.
+     */
+    public function testSetMultipleRejectsUnsupportedValueTypesWithPsr16Exception(): void
+    {
+        $this->expectException(\Psr\SimpleCache\InvalidArgumentException::class);
+
+        $this->cache->setMultiple('not-iterable');
     }
 
     public function testDeleteMultipleWithEmptyListSucceeds(): void

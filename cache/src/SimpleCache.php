@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\cache;
 
+use kuiper\cache\stash\InvalidArgumentException;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\SimpleCache\CacheInterface;
 
@@ -90,12 +91,12 @@ class SimpleCache implements CacheInterface
     public function setMultiple($values, $ttl = null): bool
     {
         if (!\is_array($values) && !$values instanceof \Traversable) {
-            throw new \InvalidArgumentException(sprintf('Cache values must be array or Traversable, "%s" given.', get_debug_type($values)));
+            throw new InvalidArgumentException(sprintf('Cache values must be array or Traversable, "%s" given.', get_debug_type($values)));
         }
         $ok = true;
         foreach ($values as $key => $value) {
             if (!is_string($key) && !is_int($key)) {
-                throw new \InvalidArgumentException('Cache key must be string or int, got '.get_debug_type($key));
+                throw new InvalidArgumentException('Cache key must be string or int, got '.get_debug_type($key));
             }
             $item = $this->pool->getItem((string) $key);
             $item->set($value);
@@ -133,14 +134,15 @@ class SimpleCache implements CacheInterface
      *
      * @return array<string>
      *
-     * @throws \InvalidArgumentException
+     * @throws InvalidArgumentException 键类型不支持时抛出
+     *                                  （同时实现 PSR-6 / PSR-16 的 InvalidArgumentException 标记接口）
      */
     private function normalizeKeys(iterable $keys): array
     {
         $normalized = [];
         foreach ($keys as $key) {
             if (!is_string($key) && !is_int($key)) {
-                throw new \InvalidArgumentException(sprintf('Cache keys must be strings, "%s" given.', get_debug_type($key)));
+                throw new InvalidArgumentException(sprintf('Cache keys must be strings, "%s" given.', get_debug_type($key)));
             }
             $normalized[] = (string) $key;
         }

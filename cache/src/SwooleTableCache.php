@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\cache;
 
+use kuiper\cache\stash\InvalidArgumentException;
+use kuiper\cache\stash\KeyValidator;
 use Psr\SimpleCache\CacheInterface;
 use Swoole\Table;
 
@@ -87,6 +89,8 @@ class SwooleTableCache implements CacheInterface
      */
     public function get(string $key, mixed $default = null): mixed
     {
+        KeyValidator::assertValid($key);
+
         /** @var array{data: mixed, expires: int}|false $result */
         $result = $this->table->get($key);
         $data = $result[self::KEY_DATA] ?? null;
@@ -102,6 +106,8 @@ class SwooleTableCache implements CacheInterface
      */
     public function set(string $key, mixed $value, int|\DateInterval|null $ttl = null): bool
     {
+        KeyValidator::assertValid($key);
+
         $this->table->set($key, [
             self::KEY_DATA => $this->serialize($value),
             self::KEY_EXPIRES => time() + $this->ttlSeconds($ttl),
@@ -133,6 +139,8 @@ class SwooleTableCache implements CacheInterface
      */
     public function delete(string $key): bool
     {
+        KeyValidator::assertValid($key);
+
         $this->table->del($key);
 
         return true;
@@ -155,6 +163,9 @@ class SwooleTableCache implements CacheInterface
      */
     public function getMultiple(iterable $keys, mixed $default = null): iterable
     {
+        // 先整体校验所有键：任何一个非法就整体失败，不做部分查询
+        $keys = $this->normalizeKeys($keys);
+
         $result = [];
         foreach ($keys as $key) {
             $result[$key] = $this->get($key, $default);
@@ -170,10 +181,17 @@ class SwooleTableCache implements CacheInterface
      */
     public function setMultiple(iterable $values, int|\DateInterval|null $ttl = null): bool
     {
+        // 先整体校验所有键：任何一个非法就整体失败，不写入任何一条
+        $normalized = [];
         foreach ($values as $key => $value) {
             if (!is_string($key)) {
                 continue;
             }
+            KeyValidator::assertValid($key);
+            $normalized[$key] = $value;
+        }
+
+        foreach ($normalized as $key => $value) {
             $this->set($key, $value, $ttl);
         }
 
@@ -185,6 +203,9 @@ class SwooleTableCache implements CacheInterface
      */
     public function deleteMultiple(iterable $keys): bool
     {
+        // 先整体校验所有键：任何一个非法就整体失败，不做部分删除
+        $keys = $this->normalizeKeys($keys);
+
         foreach ($keys as $key) {
             $this->table->del($key);
         }
@@ -197,9 +218,32 @@ class SwooleTableCache implements CacheInterface
      */
     public function has(string $key): bool
     {
+        KeyValidator::assertValid($key);
+
         $expire = $this->table->get($key, self::KEY_EXPIRES);
 
         return isset($expire) && time() < $expire;
+    }
+
+    /**
+     * 校验一组缓存键，全部合法时返回字符串键列表.
+     *
+     * @param iterable<mixed> $keys
+     *
+     * @return array<int, string>
+     */
+    private function normalizeKeys(iterable $keys): array
+    {
+        $normalized = [];
+        foreach ($keys as $key) {
+            if (!is_string($key)) {
+                throw new InvalidArgumentException(sprintf('Cache key must be string or int, got %s', get_debug_type($key)));
+            }
+            KeyValidator::assertValid($key);
+            $normalized[] = $key;
+        }
+
+        return $normalized;
     }
 
     private function ttlSeconds(\DateInterval|int|null $ttl): int

@@ -11,25 +11,6 @@
 
 ## 未完成
 
-- [ ] #9: **PSR-16 实现补键合法性校验（ArrayCache / SwooleTableCache / ChainedCache）**（2026-12-01 Ye Wenbin 登记）：
-  - 现状：这三个 PSR-16 实现不经 stash 池，完全无键校验——`ArrayCache::get()`
-    （cache/src/ArrayCache.php:75）直接 `array_key_exists($key, ...)`，空键 `''` 等静默存取；
-    `ChainedCache` / `SwooleTableCache` 同样无校验。池层（`CacheItemPool`）与 stash
-    三个驱动已统一走 `KeyValidator`（cache/src/stash/KeyValidator.php），但对这三个类不生效
-  - 需求：补齐与池层一致的校验（复用 `KeyValidator::assertValid()`），非法键抛
-    `kuiper\cache\stash\InvalidArgumentException`（已同时实现 PSR-6/PSR-16 异常接口）；
-    批量方法先整体校验再执行，不部分生效
-  - 关联：docs/guide/migration-v0.9.md 第二节已按池层行为写了迁移说明，此条完成后
-    PSR-16 实现的行为才与文档一致
-- [ ] #10: **SimpleCache 键类型校验改抛 PSR-16 异常接口**（2026-12-01 Ye Wenbin 登记）：
-  - 现状：`SimpleCache::normalizeKeys()`（cache/src/SimpleCache.php:143）对非字符串键
-    抛原生 `\InvalidArgumentException`（'Cache keys must be strings, ...'）；
-    `setMultiple()` 第 98 行同（'Cache key must be string or int, ...'）。
-    PSR-16 规范要求无效参数抛实现 `Psr\SimpleCache\InvalidArgumentException` 的异常，
-    按 PSR 接口捕获的调用方会漏接。属键**类型**问题，与 normalizeKeys 之后由池层
-    `KeyValidator` 做的键**合法性**校验（已抛 PSR 兼容异常）是两回事
-  - 需求：两处改抛 `kuiper\cache\stash\InvalidArgumentException`（继承原生
-    `\InvalidArgumentException` 且实现两个 PSR 接口，兼容现有 catch 写法）
 - [ ] #3: **补齐 db 包测试（109 源码 : 2 测试）**（2026-11-30 Ye Wenbin 登记）：
   - 现状：`db/src/` 109 个 PHP 文件，`db/tests/` 原仅 2 个测试文件（converter、sharding 两个目录）；
     `AbstractCrudRepository`、`TransactionManager`、`attribute/`（Entity/Column 等 15 个）仍无测试
@@ -98,3 +79,22 @@
   - 可执行提示：`serializer()` 在 `SERIALIZER_TYPE=valinor` 但未安装 valinor 时抛
     `InvalidArgumentException`，提示 `composer require cuyz/valinor`，而不是容器解析失败
   - 验证：serializer 包 160 用例通过，PHPStan level 9 无错误
+- [x] #9: **PSR-16 实现补键合法性校验（ArrayCache / SwooleTableCache / ChainedCache）**（2026-12-01 Ye Wenbin 登记；2026-12-01，Ye Wenbin 执行）：
+  - 处理：三个 PSR-16 直接实现统一补齐与池层一致的键校验——
+    `ArrayCache` 新增 `normalizeKey()`（键类型 string/int + `KeyValidator::assertValid()`）、
+    `SwooleTableCache` 与 `ChainedCache` 的 get/set/delete/has 直接
+    `KeyValidator::assertValid()`；非法键抛 `kuiper\cache\stash\InvalidArgumentException`
+    （同时实现 PSR-6/PSR-16 异常接口）
+  - 批量语义：`getMultiple` / `setMultiple` / `deleteMultiple` 均先整体校验再执行，
+    任何一个键非法时整体失败、不部分生效（`SwooleTableCache` / `ChainedCache` 的
+    setMultiple 静默跳过非字符串键的旧行为保留）
+  - 测试：新增 cache/tests/Psr16KeyValidationTest.php（14 用例：三个实现的非法键
+    get/set、批量方法不部分生效、合法键往返、PSR-6/PSR-16 双接口、整数键；
+    SwooleTableCache 无扩展时自动跳过）
+- [x] #10: **SimpleCache 键类型校验改抛 PSR-16 异常接口**（2026-12-01 Ye Wenbin 登记；2026-12-01，Ye Wenbin 执行）：
+  - 处理：`SimpleCache` 三处原生 `\InvalidArgumentException` 全部改抛
+    `kuiper\cache\stash\InvalidArgumentException`（继承原生且实现 PSR-6/PSR-16
+    两个标记接口，现有 catch 原生异常的调用方不受影响）：
+    `normalizeKeys()` 键类型、`setMultiple()` 键类型、`setMultiple()` 值容器类型
+  - 测试：SimpleCacheTest 的 2 个类型断言升级为 PSR-16 接口断言，新增
+    setMultiple 键类型（Generator 造 float 键）与值容器类型 2 个用例
