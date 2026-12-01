@@ -23,12 +23,20 @@ use Psr\SimpleCache\CacheInterface;
 class ChainedCache implements CacheInterface
 {
     /**
+     * @var CacheInterface[]
+     */
+    private readonly array $cacheList;
+
+    /**
      * ChainedCache constructor.
      *
-     * @param CacheInterface[] $cacheList
+     * @param iterable<CacheInterface> $cacheList Generator 等一次性 iterable
+     *                                            会在构造时固化，避免每个方法
+     *                                            重复遍历时空迭代或抛错
      */
-    public function __construct(private readonly iterable $cacheList)
+    public function __construct(iterable $cacheList)
     {
+        $this->cacheList = \is_array($cacheList) ? $cacheList : \iterator_to_array($cacheList);
     }
 
     /**
