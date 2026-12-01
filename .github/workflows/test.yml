@@ -38,6 +38,7 @@ jobs:
             --with="symfony/runtime:${{ matrix.symfony }}" \
             --with="symfony/event-dispatcher:${{ matrix.symfony }}" \
             --with="symfony/dotenv:${{ matrix.symfony }}" \
+            --with="symfony/serializer:${{ matrix.symfony }}" \
             --prefer-dist --no-interaction --no-progress
 
       - name: Unit tests

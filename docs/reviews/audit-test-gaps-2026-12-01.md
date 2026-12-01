@@ -107,7 +107,27 @@
 > 此前观察到的「7.0.8 全绿」来自更早的本地 vendor（早于该公告更新），不是一次全新解析的结果。
 > 若要覆盖 7.0 线，需先处理 roave 约束或改用 6.4 列。
 
-## 九、修复进展（2026-12-01 全部完成）
+## 九、依赖收紧与安全公告（2026-12-01）
+
+**收紧宽松约束**（root `composer.json` 的 require-dev）：
+- `symfony/console: "*"` → `"^6.4 || ^7.0"`
+- `symfony/serializer: "*"` → `"^6.4 || ^7.0"`
+  理由：`*` 会解析到 7.4/8.x，而 kuiper 代码按 6.4~7.2 语义适配（见第八节）。
+  CI 矩阵的 `--with` 约束也补上了 `symfony/serializer`，此前 6.4 列里它会解析到 7.4.25。
+
+**补一个未声明的可选依赖**：`db/src/converter/ObjectConverter.php` 的构造器类型提示了
+`Symfony\Component\Serializer\SerializerInterface`，但 `db/composer.json` 没有声明它
+（该类无任何 Bean 注册/调用点，属「手动使用才需要」的可选转换器）。
+已在 `db/composer.json` 的 `suggest` 中补上 `symfony/serializer`。
+
+**安全公告提醒**（`composer audit`）：`symfony/runtime` 在 **6.4 与 7.1 均有 medium 级公告**
+（CVE-2024-50340 及其补丁绕过 CVE-2026-46626 / CVE-2026-47767：Web 请求仍可设置
+`APP_PROJECT_DIR`）。这源于 Symfony 自身的实现，不是 kuiper 引入——但第八节把 7.4 的
+`project_dir_var` 语义回填到了 ≤7.3，等价于在旧版本上运行同一机制。
+`symfony/serializer` 7.1.x 另有 medium 公告（CsvEncoder，仅影响 CSV 编码）。
+建议：生产环境优先用 symfony/runtime ≥7.4（该特性原生可用且补丁更全），6.4 列保留为兼容性验证。
+
+## 十、修复进展（2026-12-01 全部完成）
 
 本清单 **36 条缺陷已全部修复**，分三批提交：
 
