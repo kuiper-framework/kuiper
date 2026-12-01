@@ -1,0 +1,24 @@
+# cache 模块集成测试用的 Redis 容器
+#
+# 端口刻意避开常用端口（本机开发 Redis 6379/16379 等）：
+#   Redis 127.0.0.1:26379
+#
+# 用法：
+#   docker compose -f tests/integration/cache/docker-compose.yml up -d
+#   KUIPER_TEST_REDIS_PORT=26379 vendor/bin/phpunit --testsuite integration --filter Cache
+#
+# 连接走 KUIPER_TEST_REDIS_HOST / _PORT / _AUTH / _DATABASE 环境变量，
+# 未提供时默认连 127.0.0.1:6379，连不上自动 skip。
+
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "26379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    tmpfs:
+      - /data
