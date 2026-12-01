@@ -100,4 +100,34 @@ class TraceGuzzleRequestTest extends TestCase
         $this->assertFalse($seen[0]->hasHeader('traceparent'));
         $this->assertEmpty($this->storage->getSpans());
     }
+
+    public function testSynchronousHandlerExceptionEndsSpanAndDetachesScope(): void
+    {
+        // handler 同步抛异常时，span 必须被结束并导出、激活的上下文必须 detach，
+        // 否则后续 span 会被错误地挂到这条未结束的 CLIENT span 下（span 树污染）
+        $handler = static function (): never {
+            throw new \RuntimeException('sync boom');
+        };
+        $clientHandler = ($this->middleware)($handler);
+        $request = new \GuzzleHttp\Psr7\Request('GET', 'http://example.com/api');
+
+        try {
+            $clientHandler($request, []);
+            $this->fail('异常应原样上抛');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('sync boom', $e->getMessage());
+        }
+
+        $spans = $this->storage->getSpans();
+        $this->assertCount(1, $spans);
+        $this->assertSame('GET example.com', $spans[0]->getName());
+        $this->assertTrue($spans[0]->hasEnded());
+
+        // 上下文已 detach：新建的 span 不应以泄漏的 CLIENT span 为 parent
+        $child = Telemetry::getInstance()->tracer('probe')->spanBuilder('probe-child')->startSpan();
+        $child->end();
+        $all = $this->storage->getSpans();
+        $this->assertSame('probe-child', $all[1]->getName());
+        $this->assertSame('0000000000000000', $all[1]->getParentSpanId());
+    }
 }

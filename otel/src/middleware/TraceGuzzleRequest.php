@@ -126,7 +126,19 @@ final class TraceGuzzleRequest
                 $metrics->recordHttpClientRequest($durationSeconds, $attributes);
             };
 
-            return $handler($injectedRequest, $options)
+            // handler 可能同步抛异常（Guzzle 中间件栈对非法请求的常见形态）：
+            // 必须结束 span 并 detach，否则 span 永不导出，且残留的激活上下文
+            // 会让同一 worker 里后续 span 全部错误地挂到这条未结束的 CLIENT span 下
+            try {
+                $promise = $handler($injectedRequest, $options);
+            } catch (\Throwable $e) {
+                $finish(null, $e);
+                $scope->detach();
+
+                throw $e;
+            }
+
+            return $promise
                 ->then(static function (ResponseInterface $response) use ($finish, $scope) {
                     $finish($response, null);
                     $scope->detach();
