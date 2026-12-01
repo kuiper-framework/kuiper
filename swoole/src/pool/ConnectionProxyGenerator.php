@@ -523,7 +523,7 @@ class ConnectionProxyGenerator
      * 是被代理的连接实例，运行期 TypeError：
      * "Return value must be of type Proxy, Target returned"。
      *
-     * PHP 8.5.9 起编译器把 self/parent 解包成具体类名（8.2/8.4 反射仍返回
+     * PHP 8.6 起编译器把 self/parent 解包成具体类名（8.2/8.4 反射仍返回
      * "self"/"parent"），这里统一按声明类解析，保证各 PHP 版本生成的代理
      * 签名一致。static 不在此处理：它无法解析成具体类名（PHP 禁止子类把
      * 父类的 static 返回类型收窄），改由 typeContainsStatic 单独识别。
@@ -545,7 +545,7 @@ class ConnectionProxyGenerator
      *
      * static 只允许出现在返回类型（PHP 8.0 起），且 PHP 编译器把它存成独立
      * 的类型码 IS_STATIC，不会像 self/parent 那样被解包成具体类名，因此
-     * 各 PHP 版本（含 8.5.9 起解包 self/parent 的版本）都能稳定识别。
+     * 各 PHP 版本（含 8.6 起解包 self/parent 的版本）都能稳定识别。
      *
      * 交叉类型里不允许出现 static/self（PHP 编译期错误），此处仍递归检查，
      * 以防未来 PHP 放开该限制。

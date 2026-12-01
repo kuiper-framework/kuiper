@@ -46,7 +46,7 @@ class SelfTypeConnection extends SelfTypeConnectionBase
     }
 
     /**
-     * 等价于 PHP 8.5.9 起反射看到的样子：self 已被解包成具体类名.
+     * 等价于 PHP 8.6 起反射看到的样子：self 已被解包成具体类名.
      *
      * 用来验证「反射已解析」与「反射仍是 self 字面量」两条分支生成的
      * 返回类型片段完全一致。

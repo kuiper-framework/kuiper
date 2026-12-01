@@ -151,7 +151,7 @@ class ConnectionProxyGeneratorTest extends TestCase
     /**
      * 跨 PHP 版本一致性：self/parent 的返回类型生成结果不含随版本变化的字面量.
      *
-     * PHP 8.2/8.4 反射返回 "self"/"parent"，8.5.9 起编译器把它们解包成
+     * PHP 8.2/8.4 反射返回 "self"/"parent"，8.6 起编译器把它们解包成
      * 具体类名（static 除外，它始终保留 "static"）。生成器统一解析后，
      * 各版本输出一致——这里以「不含 self/parent 字面量」表达该性质
      * （本机 CI 矩阵只有 8.2 与 8.6，无法直接对比两版输出）。
@@ -305,8 +305,8 @@ class ConnectionProxyGeneratorTest extends TestCase
     /**
      * 「反射已把 self 解析成类名」与「反射仍是 self 字面量」两条分支必须等价.
      *
-     * PHP 8.5.9 起编译器把 self 解包成具体类名（8.2/8.4 反射仍返回
-     * "self"）。explicitReturn 直接写死类名，等价于 8.5.9+ 反射看到的样子，
+     * PHP 8.6 起编译器把 self 解包成具体类名（8.2/8.4 反射仍返回
+     * "self"）。explicitReturn 直接写死类名，等价于 8.6+ 反射看到的样子，
      * 两条分支生成的返回类型片段必须完全一致——这正是跨版本一致性的依据。
      */
     public function testResolvedAndUnresolvedSelfReturnTypeProduceSameSignature(): void
