@@ -229,14 +229,7 @@ class CacheStoreSession implements SessionInterface
 
     protected function validateSessionId(string $sid): bool
     {
-        // 验证长度和字符集 (PHP 默认 session.sid_length=40, hash_function=sha256)
-        $len = strlen($sid);
-        if ($len < 32 || $len > 128) {
-            return false;
-        }
-
-        // 允许字母、数字、连字符、下划线和逗号
-        return (bool) preg_match('/^[0-9a-zA-Z\-_,]+$/', $sid);
+        return SessionIdValidator::isValid($sid);
     }
 
     /**

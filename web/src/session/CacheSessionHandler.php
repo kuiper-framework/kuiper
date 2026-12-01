@@ -61,8 +61,8 @@ class CacheSessionHandler implements \SessionHandlerInterface, \SessionIdInterfa
     public function create_sid(): string
     {
         $len = (int) ini_get('session.sid_length');
-        // PHP 8.4 之前默认 sid_length=26，超出 CacheStoreSession 的 32~128 约束时回退到 48
-        if ($len < 32 || $len > 128) {
+        // 生成长度必须落在 SessionIdValidator 允许的区间，否则回退到 48
+        if ($len < SessionIdValidator::MIN_LENGTH || $len > SessionIdValidator::MAX_LENGTH) {
             $len = 48;
         }
 
@@ -76,7 +76,7 @@ class CacheSessionHandler implements \SessionHandlerInterface, \SessionIdInterfa
      */
     public function validateId(string $id): bool
     {
-        return 1 === preg_match('/^[A-Za-z0-9,_-]{22,256}$/', $id);
+        return SessionIdValidator::isValid($id);
     }
 
     /**
