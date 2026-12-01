@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace kuiper\rpc\tests\codec;
 
 use kuiper\rpc\codec\HttpJsonRpcCodec;
+use kuiper\rpc\exception\JsonRpcServerException;
+use kuiper\rpc\JsonRpcErrorCode;
 use kuiper\rpc\message\RpcMethod;
 use kuiper\rpc\message\RpcRequest;
 use kuiper\rpc\message\RpcResponse;
@@ -94,6 +96,26 @@ class HttpJsonRpcCodecTest extends TestCase
         $this->assertArrayHasKey('error', $data);
         $this->assertEquals(-32603, $data['error']['code']);
         $this->assertEquals('server error', $data['error']['message']);
+    }
+
+    public function testEncodeErrorResponseCarriesErrorData(): void
+    {
+        // 限流的 retry_after 等信息通过 error.data 输出，客户端才能正确退避
+        $serviceLocator = new ServiceLocatorImpl('order.OrderService', 'order', '1.0.0');
+        $rpcMethod = new RpcMethod('order.OrderService', $serviceLocator, 'createOrder', []);
+        $request = new RpcRequest($rpcMethod);
+        $response = new RpcResponse($request, [], new JsonRpcServerException(
+            JsonRpcErrorCode::RATE_LIMITED,
+            'too many requests',
+            null,
+            ['retry_after' => 5]
+        ));
+
+        $transportResponse = $this->codec->encodeResponse($response);
+
+        $data = json_decode($transportResponse->getContent(), true);
+        $this->assertSame(-32001, $data['error']['code']);
+        $this->assertSame(['retry_after' => 5], $data['error']['data']);
     }
 
     public function testDecodeRpcRequest(): void

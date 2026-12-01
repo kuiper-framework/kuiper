@@ -13,7 +13,9 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\server;
 
+use kuiper\rpc\exception\AuthenticationException;
 use kuiper\rpc\exception\JsonRpcServerException;
+use kuiper\rpc\exception\RateLimitExceededException;
 use kuiper\rpc\JsonRpcErrorCode;
 use kuiper\rpc\message\RpcRequestInterface;
 use kuiper\rpc\message\RpcResponseInterface;
@@ -56,6 +58,29 @@ class RpcServerRpcRequestHandler implements ServerRequestHandlerInterface, Logge
             return $this->getMiddlewareStack($this->getFinalHandler())->handle($request);
         } catch (JsonRpcServerException $e) {
             return $this->responseFactory->createErrorResponse($request, $e);
+        } catch (RateLimitExceededException $e) {
+            // 限流不能混入 INTERNAL_ERROR：客户端需要错误码和 retry_after 做退避
+            if (isset($this->logger)) {
+                $this->logger->warning('RPC request rate limited', ['exception' => $e]);
+            }
+            $retryAfter = $e->getRetryAfter();
+
+            return $this->responseFactory->createErrorResponse($request, new JsonRpcServerException(
+                JsonRpcErrorCode::RATE_LIMITED,
+                $e->getMessage(),
+                $e,
+                null !== $retryAfter ? ['retry_after' => $retryAfter] : null
+            ));
+        } catch (AuthenticationException $e) {
+            if (isset($this->logger)) {
+                $this->logger->warning('RPC request authentication failed', ['exception' => $e]);
+            }
+
+            return $this->responseFactory->createErrorResponse($request, new JsonRpcServerException(
+                JsonRpcErrorCode::UNAUTHORIZED,
+                $e->getMessage(),
+                $e
+            ));
         } catch (\Throwable $e) {
             if (isset($this->logger)) {
                 $this->logger->error('RPC request failed', ['exception' => $e]);

@@ -23,4 +23,9 @@ enum JsonRpcErrorCode: int
     case METHOD_NOT_FOUND = -32601;
     case INVALID_PARAMS = -32602;
     case INTERNAL_ERROR = -32603;
+
+    // -32000 ~ -32099 为 JSON-RPC 2.0 规范保留给服务器自定义错误的区间，
+    // 限流/认证失败不应混入 INTERNAL_ERROR，否则客户端无法区分退避策略
+    case RATE_LIMITED = -32001;
+    case UNAUTHORIZED = -32002;
 }

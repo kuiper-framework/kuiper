@@ -97,12 +97,18 @@ abstract class AbstractJsonRpcCodec implements RequestCodecInterface, ResponseCo
         $data = ['jsonrpc' => '2.0'];
         $error = $message->getError();
         if (null !== $error) {
-            $data['error'] = [
+            $errorPayload = [
                 'code' => $error instanceof JsonRpcServerException
                     ? $error->getErrorCode()->value
                     : JsonRpcErrorCode::INTERNAL_ERROR->value,
                 'message' => $error->getMessage(),
             ];
+            $errorData = $error instanceof JsonRpcServerException ? $error->getErrorData() : null;
+            if (null !== $errorData) {
+                // error.data 是 JSON-RPC 2.0 error 对象的附加信息成员（如限流的 retry_after）
+                $errorPayload['data'] = $errorData;
+            }
+            $data['error'] = $errorPayload;
         } else {
             $data['result'] = $message->getResult();
         }
