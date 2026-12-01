@@ -38,7 +38,9 @@ LUA;
     private readonly \Redis $redis;
 
     /**
-     * @param \Redis $redis Redis 客户端实例
+     * @param object $redis Redis 客户端实例（声明为 object 是为了在
+     *                      ext-redis 未安装时给出友好的 RuntimeException，
+     *                      运行时校验为 \Redis）
      * @param string $key   计数器在 Redis 中的键
      */
     public function __construct(object $redis, private readonly string $key)
