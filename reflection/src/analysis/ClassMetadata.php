@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace kuiper\reflection\analysis;
 
+use kuiper\reflection\exception\ClassNotFoundException;
 use kuiper\reflection\ReflectionAttributeInterface;
 use kuiper\reflection\ReflectionClassInterface;
 
@@ -69,6 +70,9 @@ class ClassMetadata implements ReflectionClassInterface
         $this->attributes = $attributes;
     }
 
+    /**
+     * @deprecated 0.9 使用 {@see getName()}
+     */
     public function getClassName(): string
     {
         return $this->getName();
@@ -79,6 +83,9 @@ class ClassMetadata implements ReflectionClassInterface
         return $this->className;
     }
 
+    /**
+     * @deprecated 0.9 使用 {@see getNamespaceName()}
+     */
     public function getNamespace(): string
     {
         return $this->getNamespaceName();
@@ -119,6 +126,8 @@ class ClassMetadata implements ReflectionClassInterface
 
     /**
      * @return string[]
+     *
+     * @deprecated 0.9 使用 {@see getInterfaceNames()}
      */
     public function getInterfaces(): array
     {
@@ -135,6 +144,8 @@ class ClassMetadata implements ReflectionClassInterface
 
     /**
      * @return string[]
+     *
+     * @deprecated 0.9 使用 {@see getTraitNames()}
      */
     public function getTraits(): array
     {
@@ -289,11 +300,17 @@ class ClassMetadata implements ReflectionClassInterface
     /**
      * Converts to ReflectionClass lazily.
      * This is the ONLY point where class is actually loaded.
+     *
+     * @throws ClassNotFoundException 源文件未知（如 fromArray 兜底出空文件名）时
      */
     public function toReflectionClass(): \ReflectionClass
     {
         // Load the class file first
         if (!class_exists($this->className, false) && !interface_exists($this->className, false) && !trait_exists($this->className, false)) {
+            if ('' === $this->fileName) {
+                // require_once '' 会以当前文件为目标，静默"加载"错误的文件
+                throw new ClassNotFoundException("Cannot load '{$this->className}': source file unknown");
+            }
             require_once $this->fileName;
         }
 

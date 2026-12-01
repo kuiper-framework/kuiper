@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace kuiper\reflection\analysis;
 
+use kuiper\reflection\exception\InvalidTokenException;
 use kuiper\reflection\ReflectionClassInterface;
 use kuiper\reflection\resolution\UseStatementCollector;
 use PhpParser\Node;
@@ -87,7 +88,7 @@ class ClassNodeVisitor extends NodeVisitorAbstract
     /**
      * @param Class_|Interface_|Trait_ $node
      */
-    private function extractClassInfo($node): void
+    private function extractClassInfo(Class_|Interface_|Trait_ $node): void
     {
         if (!$node->name) {
             return; // Anonymous class
@@ -200,11 +201,9 @@ class ClassNodeVisitor extends NodeVisitorAbstract
     /**
      * Parses a PHP-Parser Attribute node into AttributeMetadata.
      *
-     * @param Node\Attribute $attrNode
-     *
      * @return AttributeMetadata
      */
-    private function parseAttribute($attrNode): AttributeMetadata
+    private function parseAttribute(Node\Attribute $attrNode): AttributeMetadata
     {
         // Resolve attribute class name
         $name = $this->resolveName($attrNode->name);
@@ -280,7 +279,7 @@ class ClassNodeVisitor extends NodeVisitorAbstract
         if ($name instanceof Node\Identifier) {
             return $name->toString();
         }
-        throw new \InvalidArgumentException('Unsupported constant name type: '.$name->getType());
+        throw new InvalidTokenException('Unsupported constant name type: '.$name->getType());
     }
 
     /**
@@ -288,8 +287,7 @@ class ClassNodeVisitor extends NodeVisitorAbstract
      *
      * @param Array_ $array
      *
-     * @return array<mixed>
-     * @return array<mixed>
+     * @return array<mixed> 仅支持标量键，非标量键的数组项被跳过
      */
     private function parseArray(Array_ $array): array
     {
