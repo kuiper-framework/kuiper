@@ -270,10 +270,11 @@ class CacheStoreSession implements SessionInterface
             return [];
         }
 
-        // 不安全模式：使用 unserialize（向后兼容）
+        // 不安全模式：使用 unserialize（向后兼容）。禁止对象实例化，
+        // 避免会话存储中的恶意 payload 触发任意类的 __destruct/__wakeup
         if (null === $this->signingKey && null === $this->encryptionKey) {
             $sessionData = @unserialize($data, [
-                'allowed_classes' => true,
+                'allowed_classes' => false,
             ]);
 
             return !is_array($sessionData) ? [] : $sessionData;
