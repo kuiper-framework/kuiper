@@ -115,10 +115,22 @@ class ContainerConfigTest extends TestCase
         $this->assertInstanceOf(ContainerInterface::class, $container);
 
         // 生产环境：写入代理文件到临时目录
+        $builder2 = new ContainerBuilder($this->classLoader, $config);
+
+        if (\PHP_VERSION_ID >= 80400) {
+            // PHP >= 8.4：PHP-DI 改用原生懒加载，代理不再落盘，
+            // 写代理文件的配置被 ContainerBuilder 显式拒绝
+            $this->expectException(\InvalidArgumentException::class);
+            $this->expectExceptionMessage('writeProxiesToFile() is not supported on PHP >= 8.4');
+
+            $builder2->writeProxiesToFile(true, sys_get_temp_dir());
+
+            return;
+        }
+
         $tempDir = sys_get_temp_dir().'/kuiper-proxy-test-'.uniqid();
         mkdir($tempDir, 0777, true);
 
-        $builder2 = new ContainerBuilder($this->classLoader, $config);
         $builder2->writeProxiesToFile(true, $tempDir);
         $container2 = $builder2->build();
 

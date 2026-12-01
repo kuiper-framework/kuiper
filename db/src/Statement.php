@@ -196,7 +196,13 @@ class Statement implements StatementInterface
         /** @var Select $query */
         $query = $this->query;
         $query->resetCols();
-        $query->cols($columns);
+        // aura/sqlquery 7.x 把 cols() 的元素类型收窄为 string；
+        // 非字符串列名在 3.x 下同样会触发 TypeError，这里统一转成字符串
+        $cols = [];
+        foreach ($columns as $key => $column) {
+            $cols[$key] = self::normalizeColumnName($column);
+        }
+        $query->cols($cols);
 
         return $this;
     }
@@ -358,6 +364,31 @@ class Statement implements StatementInterface
     }
 
     /**
+     * 把列名规范化为字符串.
+     *
+     * aura/sqlquery 7.x 把 cols()/groupBy() 的元素类型收窄为 string，
+     * 而 3.x 遇到非字符串列名时同样会抛 TypeError；这里统一显式转换，
+     * 使同一份代码在两个 aura 版本下都能工作。
+     */
+    private static function normalizeColumnName(mixed $column): string
+    {
+        if (is_string($column)) {
+            return $column;
+        }
+        if (is_int($column) || is_float($column)) {
+            return (string) $column;
+        }
+        if (is_bool($column)) {
+            return $column ? '1' : '0';
+        }
+        if ($column instanceof \Stringable) {
+            return (string) $column;
+        }
+
+        throw new \InvalidArgumentException(sprintf('Column name must be a string, got %s', get_debug_type($column)));
+    }
+
+    /**
      * {@inheritdoc}
      *
      * @param array<mixed> $values
@@ -452,7 +483,13 @@ class Statement implements StatementInterface
         if (empty($columns)) {
             $query->resetGroupBy();
         } else {
-            $query->groupBy($columns);
+            // aura/sqlquery 7.x 把 groupBy() 的元素类型收窄为 string，
+            // 列名统一转成字符串后再交给 Aura
+            $groupBy = [];
+            foreach ($columns as $key => $column) {
+                $groupBy[$key] = self::normalizeColumnName($column);
+            }
+            $query->groupBy($groupBy);
         }
 
         return $this;

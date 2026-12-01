@@ -18,6 +18,7 @@ use Aura\SqlQuery\QueryInterface;
 use kuiper\db\Connection;
 use kuiper\db\event\StatementQueriedEvent;
 use kuiper\db\exception\DataIntegrityViolationException;
+use kuiper\db\PlaceholderNormalizerTrait;
 use kuiper\db\QueryBuilder;
 use kuiper\db\SingleConnectionPool;
 use kuiper\db\Statement;
@@ -32,6 +33,8 @@ use Psr\EventDispatcher\EventDispatcherInterface;
  */
 class StatementSqliteTest extends TestCase
 {
+    use PlaceholderNormalizerTrait;
+
     private SingleConnectionPool $pool;
 
     private QueryBuilder $builder;
@@ -55,6 +58,14 @@ class StatementSqliteTest extends TestCase
         $this->pool->take()->getPdo()->exec(
             "INSERT INTO users (name, status) VALUES ('foo', 1), ('bar', 2), ('baz', 3)"
         );
+    }
+
+    /**
+     * 取归一化占位符后的 SQL，避免断言依赖 aura/sqlquery 的占位符写法.
+     */
+    private function sql(Statement $statement): string
+    {
+        return $this->normalizePlaceholders($statement->getStatement());
     }
 
     public function testSelectReturnsRows(): void
@@ -220,14 +231,14 @@ class StatementSqliteTest extends TestCase
     {
         $statement = $this->builder->from('users')->select('id')->in('id', [1, 2]);
 
-        $this->assertStringContainsString('IN (?,?)', $statement->getStatement());
+        $this->assertStringContainsString('IN (?,?)', $this->sql($statement));
     }
 
     public function testNotInClauseBuildsPlaceholderList(): void
     {
         $statement = $this->builder->from('users')->select('id')->notIn('id', [1, 2]);
 
-        $this->assertStringContainsString('not IN (?,?)', $statement->getStatement());
+        $this->assertStringContainsString('not IN (?,?)', $this->sql($statement));
     }
 
     public function testLikeClauseBuildsLikeCondition(): void
@@ -236,6 +247,42 @@ class StatementSqliteTest extends TestCase
 
         $this->assertStringContainsString('LIKE', $statement->getStatement());
         $this->assertSame(['fo%'], array_values($statement->getBindValues()));
+    }
+
+    public function testSelectConvertsNonStringColumnNames(): void
+    {
+        // aura/sqlquery 7.x 把 cols()/groupBy() 的元素类型收窄为 string（运行时
+        // 遇到非字符串直接抛异常），Statement 把数字/Stringable 列名统一转成字符串
+        $stringable = new class implements \Stringable {
+            public function __toString(): string
+            {
+                return 'created_at';
+            }
+        };
+        $statement = $this->builder->from('users')->select('id', 2, $stringable);
+
+        $sql = $this->sql($statement);
+        $this->assertStringContainsString('id', $sql);
+        $this->assertStringContainsString('2', $sql);
+        $this->assertStringContainsString('created_at', $sql);
+    }
+
+    public function testSelectRejectsNonScalarColumnName(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Column name must be a string, got array');
+
+        $this->builder->from('users')->select(['id']);
+    }
+
+    public function testGroupByConvertsNonStringColumnNames(): void
+    {
+        $statement = $this->builder->from('users')->select('id')->groupBy(['status', 1]);
+
+        $sql = $this->sql($statement);
+        $this->assertStringContainsString('GROUP BY', $sql);
+        $this->assertStringContainsString('status', $sql);
+        $this->assertStringContainsString('1', $sql);
     }
 
     public function testEmptyValueListIsRejectedForInAndNotIn(): void
@@ -254,7 +301,7 @@ class StatementSqliteTest extends TestCase
     {
         $statement = $this->builder->from('users')->select('id')->where(['status' => 1, 'name' => 'foo']);
 
-        $this->assertStringContainsString('(status=? AND name=?)', $statement->getStatement());
+        $this->assertStringContainsString('(status=? AND name=?)', $this->sql($statement));
     }
 
     public function testOrWhereWithArrayConditionIsAppendedAsDisjunction(): void
@@ -264,7 +311,7 @@ class StatementSqliteTest extends TestCase
             ->where(['status' => 1])
             ->orWhere(['name' => 'foo']);
 
-        $this->assertStringContainsString('OR (name=?)', $statement->getStatement());
+        $this->assertStringContainsString('OR (name=?)', $this->sql($statement));
     }
 
     public function testOrWhereRejectsInOperatorInArrayCondition(): void

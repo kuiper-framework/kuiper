@@ -22,6 +22,8 @@ use PHPUnit\Framework\TestCase;
  */
 class QueryBuilderTest extends TestCase
 {
+    use PlaceholderNormalizerTrait;
+
     private function createBuilder(): QueryBuilder
     {
         $builder = new QueryBuilder(
@@ -35,7 +37,7 @@ class QueryBuilderTest extends TestCase
 
     private function sql($statement): string
     {
-        return (string) $statement;
+        return $this->normalizePlaceholders((string) $statement);
     }
 
     public function testSelectBuildsSql(): void
