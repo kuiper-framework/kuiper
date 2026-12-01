@@ -90,7 +90,7 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
         foreach ($this->getConnectionsArray() as $connection) {
             try {
                 $connection->close();
-                $this->cleanupConnection($connection);
+                $this->unregisterConnection($connection);
             } catch (\Exception $e) {
                 $this->logger?->warning(self::TAG.sprintf('Failed to close connection: %s', $e->getMessage()), [
                     'pool' => $this->poolName,
@@ -310,7 +310,8 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
                     unset($coroutineConnections[$coroutineId][$i]);
                     $coroutineConnections[$coroutineId] = array_values($coroutineConnections[$coroutineId]);
                     $this->setCoroutineConnectionsArray($coroutineConnections);
-                    $this->cleanupConnection($conn);
+                    $this->closeConnectionQuietly($conn, 'discard');
+                    $this->unregisterConnection($conn);
                     $this->logger?->warning(self::TAG.'Connection discarded', [
                         'pool' => $this->poolName,
                         'connection_id' => $conn->getId(),
@@ -320,7 +321,8 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
                 }
             }
         }
-        // Connection not found in coroutine local list — try to find and close it
+        // 借出表中找不到对应连接时无法定位 Connection 对象（只有裸 resource），
+        // 也就无法关闭底层资源，这里只能记录告警留痕
         $this->logger?->warning(self::TAG.'Discarded connection not in coroutine list', [
             'pool' => $this->poolName,
         ]);
@@ -585,7 +587,32 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
         $this->notifyPoolInitialize();
     }
 
-    private function cleanupConnection(ConnectionInterface $connection): void
+    /**
+     * 关闭连接，close 失败只记录告警不抛出.
+     *
+     * discard/replace 路径上连接已被判定为不可复用，关闭失败不能阻断
+     * 后续的注销与统计计数。
+     */
+    private function closeConnectionQuietly(ConnectionInterface $connection, string $context): void
+    {
+        try {
+            $connection->close();
+        } catch (\Throwable $e) {
+            $this->logger?->warning(self::TAG.sprintf('Failed to close connection (%s): %s', $context, $e->getMessage()), [
+                'pool' => $this->poolName,
+                'connection_id' => $connection->getId(),
+                'error' => $e->getMessage(),
+                'trace' => $e->getTraceAsString(),
+            ]);
+        }
+    }
+
+    /**
+     * 从连接注册表注销连接并更新统计，不负责关闭底层资源.
+     *
+     * 关闭动作由调用方根据上下文决定（discard/replace/close 路径各不相同）。
+     */
+    private function unregisterConnection(ConnectionInterface $connection): void
     {
         $id = $connection->getId();
         $this->recordConnectionDestroy($connection);
