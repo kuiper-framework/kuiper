@@ -379,19 +379,32 @@ final class Config extends \ArrayIterator implements ConfigInterface
         $re = self::PLACEHOLDER_REGEXP;
         foreach ($properties as $key => $value) {
             if (is_string($value) && preg_match(self::PLACEHOLDER_REGEXP, $value)) {
-                if (null !== $predicate && !$predicate($prefix.'.'.$key)) {
+                if (null !== $predicate && !$predicate(('' === $prefix ? '' : $prefix.'.').$key)) {
                     continue;
                 }
+                $fullKey = ('' === $prefix ? '' : $prefix.'.').$key;
                 $current = $value;
+                // 已出现过的中间值：同一值再次出现说明占位符互相引用成环，
+                // 例如 a => '{b}'、b => '{a}'；不设防会让进程在启动期挂死且无任何报错
+                $seenValues = [$current => true];
                 do {
                     try {
                         $replaced = preg_replace_callback($re, $replacer, $current);
                     } catch (\InvalidArgumentException $e) {
-                        throw new \InvalidArgumentException("Fail to replace placeholder $prefix.$key: ".$e->getMessage());
+                        throw new \InvalidArgumentException("Fail to replace placeholder $fullKey: ".$e->getMessage());
                     }
                     if (null === $replaced) {
                         break;
                     }
+                    if ($replaced === $current) {
+                        // 替换后内容未变化但仍含占位符：自引用（{a} => '{a}'），
+                        // 占位符永远无法解析
+                        throw new \InvalidArgumentException("Unresolvable placeholder in config entry '$fullKey'");
+                    }
+                    if (isset($seenValues[$replaced])) {
+                        throw new \InvalidArgumentException("Circular placeholder reference in config entry '$fullKey'");
+                    }
+                    $seenValues[$replaced] = true;
                     $current = $replaced;
                 } while (preg_match(self::PLACEHOLDER_REGEXP, $current));
 
