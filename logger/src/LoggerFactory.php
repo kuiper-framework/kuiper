@@ -134,8 +134,8 @@ class LoggerFactory implements LoggerFactoryInterface
     /**
      * 将命名空间配置写入嵌套数组.
      *
-     * @param array<string, mixed> $config
-     * @param array<int, string>   $parts
+     * @param array<mixed>       $config 配置树；子树键运行时可能是 int（用户配置数组），不保证 string
+     * @param array<int, string> $parts
      */
     private static function assignLogConfig(array &$config, array $parts, mixed $value): void
     {
@@ -156,9 +156,9 @@ class LoggerFactory implements LoggerFactoryInterface
     /**
      * 把命名空间子树深合并进配置（同层已有配置保留，冲突键以后写入的为准）.
      *
-     * @param array<string, mixed> $config
-     * @param array<int, string>   $parts
-     * @param array<mixed>         $value
+     * @param array<mixed>       $config 配置树；子树键运行时可能是 int（用户配置数组），不保证 string
+     * @param array<int, string> $parts
+     * @param array<mixed>       $value
      */
     private static function mergeLogConfig(array &$config, array $parts, array $value): void
     {
@@ -179,7 +179,7 @@ class LoggerFactory implements LoggerFactoryInterface
     /**
      * @param array<array-key, mixed> $config
      *
-     * @return array<string, mixed>
+     * @return array<mixed> 配置树；数组形式的子树键运行时可能是 int，与下游消费方注解一致
      *
      * @internal 仅供本类构造器与测试使用
      */

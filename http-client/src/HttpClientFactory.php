@@ -52,11 +52,12 @@ class HttpClientFactory implements HttpClientFactoryInterface, LoggerAwareInterf
         // 两个键都存在才成立，「只配一个」时会把已配置的值也覆盖成默认值。
         $options['timeout'] = $this->timeoutValue($options['timeout'] ?? null, self::DEFAULT_TIMEOUT);
         $options['connect_timeout'] = $this->timeoutValue($options['connect_timeout'] ?? null, $options['timeout']);
-        if (!isset($options['handler'])) {
-            $options['handler'] = HandlerStack::create();
-        } elseif (!$options['handler'] instanceof HandlerStack) {
-            // Guzzle 文档允许传 callable handler，包一层 HandlerStack 才能 push 中间件
-            $options['handler'] = HandlerStack::create($options['handler']);
+        // handler 归一化为 HandlerStack：Guzzle 文档允许传 callable handler，
+        // 包一层 HandlerStack 才能 push 中间件；非 callable 的非法配置回落默认栈
+        $handler = $options['handler'] ?? null;
+        if (!$handler instanceof HandlerStack) {
+            $handler = HandlerStack::create(is_callable($handler) ? $handler : null);
+            $options['handler'] = $handler;
         }
         if (!empty($options['logging'])) {
             $format = $options['log_format'] ?? 'clf';
@@ -79,18 +80,21 @@ class HttpClientFactory implements HttpClientFactoryInterface, LoggerAwareInterf
                 default => 'info',
             };
             $middleware = Middleware::log($this->logger ?? new \Psr\Log\NullLogger(), $formatter, $level);
-            $options['handler']->push($middleware);
+            $handler->push($middleware);
         }
         if (!empty($options['retry'])) {
             if (is_callable($options['retry'])) {
-                $options['handler']->push($options['retry']);
-            } else {
-                $options['handler']->push(Middleware::retry($this->createRetryCallback((int) $options['retry'])));
+                $handler->push($options['retry']);
+            } elseif (is_numeric($options['retry'])) {
+                $handler->push(Middleware::retry($this->createRetryCallback((int) $options['retry'])));
             }
         }
-        if (!empty($options['middleware'])) {
-            foreach ($options['middleware'] as $middleware) {
-                $options['handler']->push($middleware);
+        $middlewares = $options['middleware'] ?? null;
+        if (is_array($middlewares)) {
+            foreach ($middlewares as $middleware) {
+                if (is_callable($middleware)) {
+                    $handler->push($middleware);
+                }
             }
         }
 
