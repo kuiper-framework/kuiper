@@ -137,8 +137,10 @@ class DbAttributesTest extends TestCase
 
     public function testEnumeratedKeepsItsConstants(): void
     {
-        $this->assertSame(Enumerated::ORDINAL, (new Enumerated())->value);
-        $this->assertSame(Enumerated::STRING, (new Enumerated(Enumerated::STRING))->value);
+        // 原断言直接访问 public readonly $value；现改为 getValue()（与兄弟
+        // 属性类的 private + getter 风格一致）
+        $this->assertSame(Enumerated::ORDINAL, (new Enumerated())->getValue());
+        $this->assertSame(Enumerated::STRING, (new Enumerated(Enumerated::STRING))->getValue());
         $this->assertSame('ORDINAL', Enumerated::ORDINAL);
         $this->assertSame('STRING', Enumerated::STRING);
     }

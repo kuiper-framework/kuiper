@@ -23,7 +23,16 @@ final class Enumerated implements Attribute
     public const ORDINAL = 'ORDINAL';
     public const STRING = 'STRING';
 
-    public function __construct(public readonly string $value = self::ORDINAL)
+    public function __construct(private readonly string $value = self::ORDINAL)
     {
+    }
+
+    /**
+     * @deprecated 该类不再被框架读取，返回值仅用于兼容旧代码；
+     *             请勿在新实体中使用 #[Enumerated]
+     */
+    public function getValue(): string
+    {
+        return $this->value;
     }
 }
