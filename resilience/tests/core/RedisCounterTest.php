@@ -220,6 +220,27 @@ class RedisCounterTest extends TestCase
         }
     }
 
+    public function testSetFailureThrows(): void
+    {
+        $this->requireRedisExtension();
+        $redis = new class extends \Redis {
+            public function set($key, $value, $opt = null): \Redis|string|bool
+            {
+                return false;
+            }
+
+            public function getLastError(): ?string
+            {
+                return 'READONLY';
+            }
+        };
+        $counter = new RedisCounter($redis, 'k');
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('set failed');
+        $counter->set(1);
+    }
+
     public function testTryConsumeOnRealRedis(): void
     {
         $this->requireRedisExtension();

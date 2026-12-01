@@ -145,6 +145,108 @@ class RedisStateStoreTest extends TestCase
         (new RedisStateStore($redis))->getOpenAt('demo');
     }
 
+    public function testGetAttemptsReturnsZeroWhenKeyMissing(): void
+    {
+        $redis = new class extends \Redis {
+            public function get($key): mixed
+            {
+                return false;
+            }
+
+            public function getLastError(): ?string
+            {
+                return null;
+            }
+        };
+
+        $this->assertSame(0, (new RedisStateStore($redis))->getAttempts('demo'));
+    }
+
+    public function testGetAttemptsReturnsStoredValue(): void
+    {
+        $redis = new class extends \Redis {
+            public function get($key): mixed
+            {
+                return '3';
+            }
+        };
+
+        $this->assertSame(3, (new RedisStateStore($redis))->getAttempts('demo'));
+    }
+
+    public function testGetAttemptsReadFailureThrows(): void
+    {
+        $redis = new class extends \Redis {
+            public function get($key): mixed
+            {
+                return false;
+            }
+
+            public function getLastError(): ?string
+            {
+                return 'WRONGTYPE';
+            }
+        };
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('failed to read attempts');
+        (new RedisStateStore($redis))->getAttempts('demo');
+    }
+
+    public function testGetAttemptsCorruptedValueThrows(): void
+    {
+        // 旧实现走 toInt() 静默归 0，递增退避悄悄失效；现在必须 fail-fast
+        $redis = new class extends \Redis {
+            public function get($key): mixed
+            {
+                return 'garbage';
+            }
+        };
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Corrupted attempts');
+        (new RedisStateStore($redis))->getAttempts('demo');
+    }
+
+    public function testSetAttemptsWriteFailureThrows(): void
+    {
+        // 半开配额回满失败若被静默吞掉，熔断器会永远停在半开
+        $redis = new class extends \Redis {
+            public function set($key, $value, $opt = null): \Redis|string|bool
+            {
+                return false;
+            }
+
+            public function getLastError(): ?string
+            {
+                return 'READONLY';
+            }
+        };
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('failed to write attempts');
+        (new RedisStateStore($redis))->setAttempts('demo', 1);
+    }
+
+    public function testSetStateWriteFailureThrows(): void
+    {
+        $redis = new class extends \Redis {
+            public function mSet($values): \Redis|bool
+            {
+                return false;
+            }
+
+            public function getLastError(): ?string
+            {
+                return 'READONLY';
+            }
+        };
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('failed to write state');
+        (new RedisStateStore($redis))->setState('demo', State::OPEN);
+    }
+
     public function testGetStateIsNotFooledByStaleConnectionError(): void
     {
         // 模拟连接级残留错误：clearLastError() 之后 getLastError 返回 null

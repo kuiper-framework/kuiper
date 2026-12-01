@@ -95,7 +95,9 @@ class RedisStateStore implements StateStore
             $value[$this->keyPrefix.self::OPEN.$name] = $this->clock->getTimeInMillis();
         }
         $this->clearLastError();
-        $this->redis->mSet($value);
+        if (!$this->redis->mSet($value)) {
+            throw new RedisBackendException(sprintf('RedisStateStore failed to write state for "%s": %s', $name, $this->redis->getLastError() ?: 'unknown error'));
+        }
     }
 
     /**
@@ -125,22 +127,29 @@ class RedisStateStore implements StateStore
 
     /**
      * {@inheritDoc}
+     *
+     * 与 getState 一样采用 fail-fast：Redis 读取失败或存储值损坏时抛出
+     * {@see RedisBackendException}，不再静默归 0——后者会让递增退避悄悄失效。
+     * 键不存在是正常情况（尚未记录失败），返回 0。
      */
     public function getAttempts(string $name): int
     {
         $this->clearLastError();
+        $value = $this->redis->get($this->keyPrefix.'attempts'.$name);
+        if (false === $value) {
+            $error = $this->redis->getLastError();
+            if (null !== $error) {
+                throw new RedisBackendException(sprintf('RedisStateStore failed to read attempts for "%s": %s', $name, $error));
+            }
 
-        return $this->toInt($this->redis->get($this->keyPrefix.'attempts'.$name));
-    }
+            // 键不存在：尚未记录过失败
+            return 0;
+        }
+        if (!is_numeric($value)) {
+            throw new RedisBackendException(sprintf('Corrupted attempts value for "%s": %s', $name, get_debug_type($value)));
+        }
 
-    /**
-     * 将存储的原始值转换为整数，无法转换时返回 0.
-     *
-     * @param mixed $value 存储的原始值
-     */
-    private function toInt(mixed $value): int
-    {
-        return is_numeric($value) ? (int) $value : 0;
+        return (int) $value;
     }
 
     /**
@@ -149,7 +158,9 @@ class RedisStateStore implements StateStore
     public function setAttempts(string $name, int $attempts): void
     {
         $this->clearLastError();
-        $this->redis->set($this->keyPrefix.'attempts'.$name, $attempts);
+        if (!$this->redis->set($this->keyPrefix.'attempts'.$name, $attempts)) {
+            throw new RedisBackendException(sprintf('RedisStateStore failed to write attempts for "%s": %s', $name, $this->redis->getLastError() ?: 'unknown error'));
+        }
     }
 
     /**

@@ -106,7 +106,9 @@ LUA;
     public function set(int $value): void
     {
         $this->clearLastError();
-        $this->redis->set($this->key, $value);
+        if (!$this->redis->set($this->key, $value)) {
+            throw new RedisBackendException(sprintf('Redis counter "%s" set failed: %s', $this->key, $this->redis->getLastError() ?: 'unknown error'));
+        }
     }
 
     public function tryConsume(int $n = 1): bool
