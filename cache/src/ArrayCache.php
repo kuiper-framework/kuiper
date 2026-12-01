@@ -213,7 +213,10 @@ class ArrayCache implements CacheInterface
     private function ttlSeconds(\DateInterval|int|null $ttl): int
     {
         if ($ttl instanceof \DateInterval) {
-            return (new \DateTimeImmutable())->add($ttl)->getTimestamp() - time();
+            // 使用注入时钟计算，保证 DateInterval TTL 与其它路径一致可测
+            $now = $this->currentTime();
+
+            return (new \DateTimeImmutable('@'.$now))->add($ttl)->getTimestamp() - $now;
         }
 
         return $ttl ?? $this->ttl;

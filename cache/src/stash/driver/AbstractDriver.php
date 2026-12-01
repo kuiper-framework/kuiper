@@ -19,11 +19,6 @@ use kuiper\cache\stash\KeyValidator;
 abstract class AbstractDriver implements DriverInterface
 {
     /**
-     * @var array<mixed>
-     */
-    protected array $options = [];
-
-    /**
      * Initializes the driver.
      *
      * @param array<mixed> $options
@@ -35,11 +30,15 @@ abstract class AbstractDriver implements DriverInterface
     }
 
     /**
+     * 各驱动解析自己的选项.
+     *
+     * 原实现在此保存 $options 供子类复用，但所有子类都完整覆写本方法、
+     * 从不读取父类保存的选项，故不再保存（避免恒为 [] 的死状态）.
+     *
      * @param array<mixed> $options
      */
     protected function setOptions(array $options = []): void
     {
-        $this->options = $options;
     }
 
     /**

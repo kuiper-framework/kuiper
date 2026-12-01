@@ -84,7 +84,6 @@ class CacheItem implements CacheItemInterface, StashItemInterface
 
         return $this->driver->storeData($this->key, [
             'return' => $this->value,
-            'createOn' => time(),
         ], $expiration);
     }
 

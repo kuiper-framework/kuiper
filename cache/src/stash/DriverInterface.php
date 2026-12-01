@@ -23,7 +23,6 @@ interface DriverInterface
      * @param string $key
      *
      * @return array<mixed>
-     * @return array<mixed>
      */
     public function getData(string $key): array;
 
@@ -78,6 +77,9 @@ interface DriverInterface
      * for other clean up operations that the specific engine needs to handle. This function is generally called outside
      * of user requests as part of a maintenance check, so it is okay if the code in this function takes some time to
      * run,.
+     *
+     * 池层不会自动调度 purge()，需要由应用侧的定时任务（如 cron / Swoole timer）
+     * 周期性调用。
      *
      * @return bool
      */
