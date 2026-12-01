@@ -113,8 +113,11 @@ class CircuitBreakerFactoryImpl implements CircuitBreakerFactory
 
     /**
      * 按名称构建熔断器配置.
+     *
+     * 可见性与 {@see \kuiper\resilience\retry\RetryFactoryImpl::createConfig()} 一致，
+     * 便于子类 / 测试按名称读取解析后的配置。
      */
-    private function createConfig(string $name): CircuitBreakerConfig
+    public function createConfig(string $name): CircuitBreakerConfig
     {
         $options = $this->getOptions($name);
         if (empty($options)) {
