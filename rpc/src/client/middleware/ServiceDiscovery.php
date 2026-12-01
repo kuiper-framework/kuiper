@@ -20,6 +20,7 @@ use kuiper\rpc\message\ServiceLocatorInterface;
 use kuiper\rpc\RpcRequestHandlerInterface;
 use kuiper\rpc\servicediscovery\loadbalance\LoadBalanceAlgorithm;
 use kuiper\rpc\servicediscovery\loadbalance\LoadBalanceInterface;
+use kuiper\rpc\servicediscovery\ServiceCacheKey;
 use kuiper\rpc\servicediscovery\ServiceEndpoint;
 use kuiper\rpc\servicediscovery\ServiceResolverInterface;
 use kuiper\rpc\transporter\Endpoint;
@@ -34,14 +35,19 @@ class ServiceDiscovery implements MiddlewareInterface
 
     /**
      * @param non-empty-string $loadBalance LoadBalanceAlgorithm 的枚举值（round_robin/random/equality）
+     * @param int              $cacheTtl    地址表缓存有效期（秒），必须为正数，避免实例下线后无法自愈
      */
     public function __construct(
         private readonly ServiceResolverInterface $serviceResolver,
         private readonly CacheInterface $cache,
         private readonly string $loadBalance = 'round_robin',
+        private readonly int $cacheTtl = 60,
     ) {
         if (null === LoadBalanceAlgorithm::tryFrom($loadBalance)) {
             throw new \InvalidArgumentException(sprintf('Unknown load balance algorithm "%s", supported: %s', $loadBalance, implode(', ', array_map(static fn (LoadBalanceAlgorithm $case): string => $case->value, LoadBalanceAlgorithm::cases()))));
+        }
+        if ($cacheTtl <= 0) {
+            throw new \InvalidArgumentException(sprintf('Service discovery cache TTL must be positive, %d given', $cacheTtl));
         }
     }
 
@@ -72,7 +78,9 @@ class ServiceDiscovery implements MiddlewareInterface
 
     private function resolve(ServiceLocatorInterface $serviceLocator): Endpoint
     {
-        $key = (string) $serviceLocator;
+        // (string)$locator 形如 ns:name:version，`:` 是 PSR-16 保留字符，
+        // 直接当缓存键会被合规实现拒绝，统一用 ServiceCacheKey 清洗
+        $key = ServiceCacheKey::build($serviceLocator);
 
         // 尝试从缓存获取
         $cached = $this->cache->get($key);
@@ -85,7 +93,8 @@ class ServiceDiscovery implements MiddlewareInterface
                 throw new \InvalidArgumentException("Cannot resolve service $key");
             }
             $endpoints = $serviceEndpoint->getEndpoints();
-            $this->cache->set($key, $serviceEndpoint);
+            // 不传 TTL 的地址表永不过期，实例下线后无法自愈
+            $this->cache->set($key, $serviceEndpoint, $this->cacheTtl);
         }
 
         if (empty($endpoints)) {

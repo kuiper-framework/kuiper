@@ -275,8 +275,14 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
         }
 
         $loadBalance = $settings['load_balance'] ?? 'round_robin';
+        $cacheTtl = $settings['cache_ttl'] ?? 60;
 
-        return new ServiceDiscovery($resolver, $cache, is_string($loadBalance) && '' !== $loadBalance ? $loadBalance : 'round_robin');
+        return new ServiceDiscovery(
+            $resolver,
+            $cache,
+            is_string($loadBalance) && '' !== $loadBalance ? $loadBalance : 'round_robin',
+            is_numeric($cacheTtl) ? max(1, (int) $cacheTtl) : 60,
+        );
     }
 
     /**

@@ -29,8 +29,6 @@ class CachedServiceResolver implements ServiceResolverInterface
 {
     private const CACHE_MISS = "\0kuiper.servicediscovery.miss";
 
-    private const KEY_PREFIX = 'kuiper.servicediscovery.';
-
     /**
      * @param ServiceResolverInterface $resolver 被包装的解析器
      * @param CacheInterface           $cache    PSR-16 缓存
@@ -48,7 +46,7 @@ class CachedServiceResolver implements ServiceResolverInterface
      */
     public function resolve(ServiceLocatorInterface $serviceLocator): ?ServiceEndpoint
     {
-        $key = $this->buildCacheKey($serviceLocator);
+        $key = ServiceCacheKey::build($serviceLocator);
         $cached = $this->cache->get($key, self::CACHE_MISS);
         if (self::CACHE_MISS !== $cached) {
             return $cached instanceof ServiceEndpoint ? $cached : null;
@@ -65,14 +63,6 @@ class CachedServiceResolver implements ServiceResolverInterface
      */
     public function invalidate(ServiceLocatorInterface $serviceLocator): void
     {
-        $this->cache->delete($this->buildCacheKey($serviceLocator));
-    }
-
-    /**
-     * PSR-16 只允许字母、数字、下划线和点，其余字符统一替换成 `-`.
-     */
-    private function buildCacheKey(ServiceLocatorInterface $serviceLocator): string
-    {
-        return self::KEY_PREFIX.preg_replace('/[^A-Za-z0-9_.]/', '-', (string) $serviceLocator);
+        $this->cache->delete(ServiceCacheKey::build($serviceLocator));
     }
 }

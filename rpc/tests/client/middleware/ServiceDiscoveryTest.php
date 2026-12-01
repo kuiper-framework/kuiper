@@ -84,6 +84,27 @@ class ServiceDiscoveryTest extends TestCase
         new ServiceDiscovery($handler->resolver, $this->createNullCache(), 'least_conn');
     }
 
+    public function testCacheKeyIsPsr16CompliantAndSetCarriesTtl(): void
+    {
+        // 服务定位器形如 ns:name:version，`:` 是 PSR-16 保留字符，直接作键会被合规实现拒绝；
+        // set 不带 TTL 的地址表永不过期，实例下线后无法自愈
+        $handler = $this->createHandler(new Endpoint('http', '10.0.0.10', 8080));
+        $cache = $this->createMock(CacheInterface::class);
+        $cache->method('get')->willReturn(null);
+        $cache->expects($this->once())
+            ->method('set')
+            ->with(
+                // 只允许 PSR-16 非保留字符（`-` 为清洗后的替代符，`:` 等保留字符不得出现）
+                $this->callback(static fn ($key): bool => is_string($key) && 1 === preg_match('/^[A-Za-z0-9_.-]+$/', $key)),
+                $this->isInstanceOf(ServiceEndpoint::class),
+                60
+            );
+
+        $middleware = new ServiceDiscovery($handler->resolver, $cache);
+
+        $middleware->process($this->createRequest(Endpoint::fromString('http://127.0.0.1:8080')), $handler);
+    }
+
     /**
      * @return RpcRequestInterface 传给下游 handler 的请求
      */
