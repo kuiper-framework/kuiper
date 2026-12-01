@@ -48,9 +48,8 @@ class LogStatementQuery implements EventListenerInterface, LoggerAwareInterface
             $sql = substr($sql, 0, 500).sprintf('...(with %d chars)', strlen($sql));
         }
         $this->logger?->$level(self::TAG.$message.sprintf(' %s in %.2fms', $sql, $time), [
-            'params' => count($stmt->getBindValues()) > 10
-                ? array_slice($stmt->getBindValues(), 0, 10)
-                : $stmt->getBindValues(),
+            // 绑定参数可能含口令/令牌，默认只记录数量，避免明文落盘
+            'params_count' => count($stmt->getBindValues()),
         ]);
     }
 
