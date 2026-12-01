@@ -59,7 +59,9 @@ class StaticClassAnalyzer
 
         // Ensure path is within allowed base directory if configured
         if (null !== $this->allowedBasePath) {
-            if (0 !== strpos($realPath, $this->allowedBasePath)) {
+            // 必须按目录边界匹配：裸前缀 strpos 会让 /app/src-evil 通过 /app/src 的白名单
+            $basePath = rtrim($this->allowedBasePath, '/').'/';
+            if (!str_starts_with($realPath, $basePath)) {
                 $this->logger->error('File path outside allowed directory', [
                     'path' => $filePath,
                     'realPath' => $realPath,
