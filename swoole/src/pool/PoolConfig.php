@@ -91,52 +91,102 @@ class PoolConfig
     private ?ConnectionWarmupInterface $warmup = null;
 
     /**
+     * 选项规格表：键名（camelCase，与属性名一致）=> [type, 校验器, 提示语] 或 [class].
+     *
+     * 构造函数解析与 validate() 共用同一张表，新增选项只改一处。
+     * type 为 int/float 的标量选项在构造时做类型转换；
+     * 带 class 的对象选项要求实现指定接口。
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private static function optionSpecs(): array
+    {
+        return [
+            'minConnections' => [
+                'type' => 'int',
+                'validator' => static fn ($v) => $v >= 0 && $v <= 1000,
+                'message' => 'minConnections must be between 0 and 1000',
+            ],
+            'maxConnections' => [
+                'type' => 'int',
+                'validator' => static fn ($v) => $v > 0 && $v <= 10000,
+                'message' => 'maxConnections must be between 1 and 10000',
+            ],
+            'connectTimeout' => [
+                'type' => 'float',
+                'validator' => static fn ($v) => $v > 0.0 && $v <= 300.0,
+                'message' => 'connectTimeout must be greater than 0 and at most 300 seconds',
+            ],
+            'waitTimeout' => [
+                'type' => 'float',
+                'validator' => static fn ($v) => $v > 0.0 && $v <= 300.0,
+                'message' => 'waitTimeout must be greater than 0 and at most 300 seconds',
+            ],
+            'heartbeat' => [
+                'type' => 'float',
+                'validator' => static fn ($v) => -1 == $v || ($v > 0 && $v <= 86400),
+                'message' => 'heartbeat must be -1 or between 1 and 86400 seconds',
+            ],
+            'maxIdleTime' => [
+                'type' => 'float',
+                'validator' => static fn ($v) => -1 == $v || ($v > 0 && $v <= 86400),
+                'message' => 'maxIdleTime must be -1 or between 1 and 86400 seconds',
+            ],
+            'agedTimeout' => [
+                'type' => 'float',
+                'validator' => static fn ($v) => -1 == $v || ($v > 0 && $v <= 86400),
+                'message' => 'agedTimeout must be -1 or between 1 and 86400 seconds',
+            ],
+            'healthCheck' => [
+                'class' => ConnectionHealthCheckInterface::class,
+            ],
+            'warmup' => [
+                'class' => ConnectionWarmupInterface::class,
+            ],
+        ];
+    }
+
+    /**
      * PoolConfig constructor.
      * options:
      *  - min_connections: int (default: 1)
      *  - max_connections: int (default: 10)
-     *  - connect_timeout: float (default: 10.0)
+     *  - connect_timeout: float (default: 10.0，预留：当前池实现未消费)
      *  - wait_timeout: float (default: 3.0)
-     *  - heartbeat: float (default: -1)
-     *  - max_idle_time: float (default: -1)
-     *  - aged_timeout: float (default: -1).
+     *  - heartbeat: float (default: -1，预留：当前池实现未消费)
+     *  - max_idle_time: float (default: -1，预留：当前池实现未消费)
+     *  - aged_timeout: float (default: 300)
+     *  - health_check: ConnectionHealthCheckInterface
+     *  - warmup: ConnectionWarmupInterface.
      *
      * @param array<mixed> $options
      *
-     * @throws \InvalidArgumentException
+     * @throws \InvalidArgumentException unknown option / type mismatch / invalid value
      */
     public function __construct(array $options = [])
     {
+        $specs = self::optionSpecs();
         foreach ($options as $key => $value) {
             $key = lcfirst(Text::camelCase($key, '_-'));
-            if ('maxConnections' === $key) {
-                $this->maxConnections = self::toInt($value, $this->maxConnections);
-            } elseif ('waitTimeout' === $key) {
-                $this->waitTimeout = self::toFloat($value, $this->waitTimeout);
-            } elseif ('agedTimeout' === $key) {
-                $this->agedTimeout = self::toFloat($value, $this->agedTimeout);
-            } elseif ('minConnections' === $key) {
-                $this->minConnections = self::toInt($value, $this->minConnections);
-            } elseif ('connectTimeout' === $key) {
-                $this->connectTimeout = self::toFloat($value, $this->connectTimeout);
-            } elseif ('heartbeat' === $key) {
-                $this->heartbeat = self::toFloat($value, $this->heartbeat);
-            } elseif ('maxIdleTime' === $key) {
-                $this->maxIdleTime = self::toFloat($value, $this->maxIdleTime);
-            } elseif ('healthCheck' === $key) {
-                if (!$value instanceof ConnectionHealthCheckInterface) {
-                    throw new \InvalidArgumentException(sprintf('healthCheck must implement %s, got %s', ConnectionHealthCheckInterface::class, get_debug_type($value)));
-                }
-                $this->healthCheck = $value;
-            } elseif ('warmup' === $key) {
-                if (!$value instanceof ConnectionWarmupInterface) {
-                    throw new \InvalidArgumentException(sprintf('warmup must implement %s, got %s', ConnectionWarmupInterface::class, get_debug_type($value)));
-                }
-                $this->warmup = $value;
-            } else {
+            if (!isset($specs[$key])) {
                 // 配置错误必须显式暴露，静默忽略会让用户误以为配置已生效
                 throw new \InvalidArgumentException(sprintf('Unknown pool option: "%s"', $key));
             }
+
+            $spec = $specs[$key];
+            $class = $spec['class'] ?? null;
+            if (is_string($class)) {
+                if (!is_object($value) || !is_a($value, $class)) {
+                    throw new \InvalidArgumentException(sprintf('%s must implement %s, got %s', $key, $class, get_debug_type($value)));
+                }
+                $this->{$key} = $value;
+
+                continue;
+            }
+
+            $this->{$key} = 'int' === $spec['type']
+                ? self::toInt($value, $this->{$key})
+                : self::toFloat($value, $this->{$key});
         }
 
         $this->validate();
@@ -144,47 +194,15 @@ class PoolConfig
 
     private function validate(): void
     {
-        $validators = [
-            'minConnections' => [
-                'value' => $this->minConnections,
-                'validator' => fn ($v) => $v >= 0 && $v <= 1000,
-                'message' => 'minConnections must be between 0 and 1000',
-            ],
-            'maxConnections' => [
-                'value' => $this->maxConnections,
-                'validator' => fn ($v) => $v > 0 && $v <= 10000,
-                'message' => 'maxConnections must be between 1 and 10000',
-            ],
-            'connectTimeout' => [
-                'value' => $this->connectTimeout,
-                'validator' => fn ($v) => $v > 0.0 && $v <= 300.0,
-                'message' => 'connectTimeout must be between 0 and 300 seconds',
-            ],
-            'waitTimeout' => [
-                'value' => $this->waitTimeout,
-                'validator' => fn ($v) => $v > 0.0 && $v <= 300.0,
-                'message' => 'waitTimeout must be between 0 and 300 seconds',
-            ],
-            'heartbeat' => [
-                'value' => $this->heartbeat,
-                'validator' => fn ($v) => -1 == $v || ($v > 0 && $v <= 86400),
-                'message' => 'heartbeat must be -1 or between 0 and 86400 seconds',
-            ],
-            'maxIdleTime' => [
-                'value' => $this->maxIdleTime,
-                'validator' => fn ($v) => -1 == $v || ($v > 0 && $v <= 86400),
-                'message' => 'maxIdleTime must be -1 or between 0 and 86400 seconds',
-            ],
-            'agedTimeout' => [
-                'value' => $this->agedTimeout,
-                'validator' => fn ($v) => -1 == $v || ($v > 0 && $v <= 86400),
-                'message' => 'agedTimeout must be -1 or between 0 and 86400 seconds',
-            ],
-        ];
-
-        foreach ($validators as $key => $config) {
-            if (!($config['validator'])($config['value'])) {
-                throw new \InvalidArgumentException(sprintf('Invalid value for %s: %s. %s', $key, $config['value'], $config['message']));
+        foreach (self::optionSpecs() as $key => $spec) {
+            $validator = $spec['validator'] ?? null;
+            $message = $spec['message'] ?? '';
+            if (!is_callable($validator) || !is_string($message)) {
+                continue;
+            }
+            $value = $this->{$key};
+            if (!$validator($value)) {
+                throw new \InvalidArgumentException(sprintf('Invalid value for %s: %s. %s', $key, is_scalar($value) ? (string) $value : get_debug_type($value), $message));
             }
         }
 
