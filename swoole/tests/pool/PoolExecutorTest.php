@@ -15,7 +15,7 @@ namespace kuiper\swoole\pool;
 
 use PHPUnit\Framework\TestCase;
 
-class PoolHelperTest extends TestCase
+class PoolExecutorTest extends TestCase
 {
     public function testCallReturnsValue(): void
     {
@@ -35,7 +35,7 @@ class PoolHelperTest extends TestCase
             return $expectedResult;
         };
 
-        $result = PoolHelper::call($pool, $callback);
+        $result = PoolExecutor::withConnection($pool, $callback);
 
         $this->assertEquals($expectedResult, $result);
     }
@@ -60,7 +60,7 @@ class PoolHelperTest extends TestCase
             return 'result';
         };
 
-        PoolHelper::call($pool, $callback);
+        PoolExecutor::withConnection($pool, $callback);
 
         $this->assertSame($expectedConnection, $actualConnection);
     }
@@ -82,7 +82,7 @@ class PoolHelperTest extends TestCase
             return 'success';
         };
 
-        PoolHelper::call($pool, $callback);
+        PoolExecutor::withConnection($pool, $callback);
     }
 
     public function testCallDiscardsConnectionOnException(): void
@@ -104,7 +104,7 @@ class PoolHelperTest extends TestCase
         };
 
         try {
-            PoolHelper::call($pool, $callback);
+            PoolExecutor::withConnection($pool, $callback);
             $this->fail('Expected exception to be thrown');
         } catch (\RuntimeException $e) {
             $this->assertSame($exception, $e);
@@ -128,7 +128,7 @@ class PoolHelperTest extends TestCase
             return null;
         };
 
-        $result = PoolHelper::call($pool, $callback);
+        $result = PoolExecutor::withConnection($pool, $callback);
 
         $this->assertNull($result);
     }
@@ -153,8 +153,8 @@ class PoolHelperTest extends TestCase
             return $conn->id;
         };
 
-        $result1 = PoolHelper::call($pool, $callback);
-        $result2 = PoolHelper::call($pool, $callback);
+        $result1 = PoolExecutor::withConnection($pool, $callback);
+        $result2 = PoolExecutor::withConnection($pool, $callback);
 
         $this->assertEquals('conn-1', $result1);
         $this->assertEquals('conn-2', $result2);
@@ -175,7 +175,7 @@ class PoolHelperTest extends TestCase
         };
 
         try {
-            PoolHelper::call($pool, $callback);
+            PoolExecutor::withConnection($pool, $callback);
             $this->fail('Expected InvalidArgumentException to be thrown');
         } catch (\InvalidArgumentException $e) {
             $this->assertSame($exception, $e);
@@ -208,7 +208,7 @@ class PoolHelperTest extends TestCase
         });
 
         try {
-            PoolHelper::call($pool, $callback);
+            PoolExecutor::withConnection($pool, $callback);
             $this->fail('Expected ErrorException to be thrown');
         } catch (\ErrorException $e) {
             $this->assertStringContainsString('User error', $e->getMessage());
@@ -234,7 +234,7 @@ class PoolHelperTest extends TestCase
             return $expectedResult;
         };
 
-        $result = PoolHelper::call($pool, $callback);
+        $result = PoolExecutor::withConnection($pool, $callback);
 
         $this->assertEquals($expectedResult, $result);
     }
@@ -263,8 +263,28 @@ class PoolHelperTest extends TestCase
             return $conn->query('SELECT * FROM users');
         };
 
-        $result = PoolHelper::call($pool, $callback);
+        $result = PoolExecutor::withConnection($pool, $callback);
 
         $this->assertEquals(['user1', 'user2'], $result);
+    }
+
+    /**
+     * @deprecated 的 PoolHelper::call 必须与 withConnection 行为完全一致（纯转发）
+     */
+    public function testLegacyPoolHelperCallForwardsToWithConnection(): void
+    {
+        $expectedConnection = (object) ['id' => 'test-conn'];
+
+        $pool = $this->createMock(PoolInterface::class);
+        $pool->expects($this->once())
+            ->method('take')
+            ->willReturn($expectedConnection);
+        $pool->expects($this->once())
+            ->method('release')
+            ->with($this->identicalTo($expectedConnection));
+
+        $result = PoolHelper::call($pool, static fn ($conn) => 'legacy-ok');
+
+        $this->assertSame('legacy-ok', $result);
     }
 }

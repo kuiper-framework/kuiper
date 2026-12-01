@@ -211,7 +211,7 @@ class ConnectionProxyGenerator
         $isReadonly = \PHP_VERSION_ID >= 80200 && $reflection->isReadOnly();
 
         $code = "namespace {$namespace};\n\n";
-        $code .= 'use '.PoolHelper::class.";\n";
+        $code .= 'use '.PoolExecutor::class.";\n";
         $code .= 'use '.PoolInterface::class.";\n\n";
 
         $code .= $this->buildClassDeclaration($reflection, $className, $shortClassName, $isReadonly);
@@ -283,7 +283,7 @@ class ConnectionProxyGenerator
     {
         return "    public function __call(string \$method, array \$args)\n"
             ."    {\n"
-            ."        return PoolHelper::call(\$this->pool, function (\$conn) use (\$method, \$args) {\n"
+            ."        return PoolExecutor::withConnection(\$this->pool, function (\$conn) use (\$method, \$args) {\n"
             ."            return \$conn->\$method(...\$args);\n"
             ."        });\n"
             ."    }\n";
@@ -375,7 +375,7 @@ class ConnectionProxyGenerator
     }
 
     /**
-     * 拼装代理方法体：经 PoolHelper::call 借出连接后转发调用.
+     * 拼装代理方法体：经 PoolExecutor::withConnection 借出连接后转发调用.
      */
     private function buildMethodBody(\ReflectionMethod $method): string
     {
@@ -400,7 +400,7 @@ class ConnectionProxyGenerator
         $returnTypeName = $method->getReturnType()?->__toString();
         $returnsValue = 'void' !== $returnTypeName && 'never' !== $returnTypeName;
 
-        return ($returnsValue ? 'return ' : '').'PoolHelper::call($this->pool, function ('.$closureParam.')'.$useClause.' {'."\n"
+        return ($returnsValue ? 'return ' : '').'PoolExecutor::withConnection($this->pool, function ('.$closureParam.')'.$useClause.' {'."\n"
             .($returnsValue ? '    return ' : '    ').$closureParam."->$methodName($args);\n"
             .'});';
     }

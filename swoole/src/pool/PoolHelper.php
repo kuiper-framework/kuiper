@@ -13,21 +13,17 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\pool;
 
+/**
+ * @deprecated 泛化 Helper 命名且类内只有一个静态方法，请改用
+ *             {@see PoolExecutor::withConnection()}，将在下个大版本移除
+ */
 class PoolHelper
 {
+    /**
+     * @deprecated 请改用 {@see PoolExecutor::withConnection()}，行为完全一致
+     */
     public static function call(PoolInterface $pool, callable $call): mixed
     {
-        $conn = $pool->take();
-        try {
-            $result = $call($conn);
-        } catch (\Throwable $e) {
-            // 连接可能已损坏，丢弃后重新创建，避免长驻 worker 复用坏连接
-            $pool->discard($conn);
-
-            throw $e;
-        }
-        $pool->release($conn);
-
-        return $result;
+        return PoolExecutor::withConnection($pool, $call);
     }
 }
