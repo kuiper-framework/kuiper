@@ -59,19 +59,27 @@ class ExceptionConverter
         }
         $message = $data['message'] ?? '';
         $code = $data['code'] ?? 0;
+        // payload 可能被篡改，构造前校验参数类型
+        if (!is_string($message)) {
+            throw new \InvalidArgumentException('Invalid exception payload: message must be a string');
+        }
+        if (!is_int($code)) {
+            throw new \InvalidArgumentException('Invalid exception payload: code must be an integer');
+        }
 
         // 验证类是否存在
         if (!class_exists($className) && !interface_exists($className)) {
             throw new \InvalidArgumentException("Class '$className' does not exist");
         }
 
-        try {
-            $exception = new $className($message, $code);
-            if (!$exception instanceof \Exception) {
-                throw new \InvalidArgumentException("Class '$className' is not an Exception");
-            }
+        // 构造前把关：payload 里的任意存在类都会先执行构造器，
+        // 必须在实例化前确认它确实是异常类型
+        if (!is_a($className, \Exception::class, true)) {
+            throw new \InvalidArgumentException("Class '$className' is not an Exception");
+        }
 
-            return $exception;
+        try {
+            return new $className($message, $code);
         } catch (\Throwable $e) {
             throw new \InvalidArgumentException("Failed to reconstruct exception $className: ".$e->getMessage());
         }

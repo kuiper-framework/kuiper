@@ -121,18 +121,19 @@ class ClassMetadata
      */
     public function __unserialize(array $data): void
     {
-        $this->className = is_scalar($data['className']) ? (string) $data['className'] : '';
-        foreach ((array) $data['getters'] as $field) {
+        $className = $data['className'] ?? '';
+        $this->className = is_scalar($className) ? (string) $className : '';
+        foreach ((array) ($data['getters'] ?? []) as $field) {
             if ($field instanceof Field) {
                 $this->getters[$field->getName()] = $field;
             }
         }
-        foreach ((array) $data['setters'] as $field) {
+        foreach ((array) ($data['setters'] ?? []) as $field) {
             if ($field instanceof Field) {
                 $this->setters[$field->getName()] = $field;
             }
         }
-        foreach ((array) $data['constructorArgs'] as $field) {
+        foreach ((array) ($data['constructorArgs'] ?? []) as $field) {
             if ($field instanceof Field) {
                 $this->constructorArgs[$field->getName()] = $field;
             }

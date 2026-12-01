@@ -4,19 +4,29 @@ declare(strict_types=1);
 
 namespace kuiper\reflection\analysis;
 
+use kuiper\reflection\exception\ClassNotFoundException;
 use kuiper\reflection\ReflectionAttributeInterface;
 use kuiper\reflection\ReflectionClassInterface;
 
 /**
  * Lightweight class metadata extracted from AST.
  * Contains only basic information without executing class code.
+ *
+ * 例外：getAttributes(..., IS_INSTANCEOF) 会按需 autoload 属性类以判断
+ * 继承关系（见 isInstanceOf）；isInstantiable 只对已加载类检查构造器
+ * 可见性，不主动加载。
  */
 class ClassMetadata implements ReflectionClassInterface
 {
+    public const TYPE_CLASS = 'class';
+    public const TYPE_INTERFACE = 'interface';
+    public const TYPE_TRAIT = 'trait';
+
     private string $className;
     private string $namespace;
     private string $fileName;
-    private string $type; // 'class', 'interface', 'trait'
+    /** @var self::TYPE_* */
+    private string $type;
     private ?string $parentClass;
     /** @var string[] */
     private array $interfaces;
@@ -32,12 +42,13 @@ class ClassMetadata implements ReflectionClassInterface
      * @param array<string>                       $traits
      * @param array<ReflectionAttributeInterface> $attributes
      * @param array<string>                       $interfaces
+     * @param self::TYPE_*                        $type
      */
     public function __construct(
         string $className,
         string $namespace,
         string $fileName,
-        string $type = 'class',
+        string $type = self::TYPE_CLASS,
         ?string $parentClass = null,
         array $interfaces = [],
         array $traits = [],
@@ -59,6 +70,9 @@ class ClassMetadata implements ReflectionClassInterface
         $this->attributes = $attributes;
     }
 
+    /**
+     * @deprecated 0.9 使用 {@see getName()}
+     */
     public function getClassName(): string
     {
         return $this->getName();
@@ -69,6 +83,9 @@ class ClassMetadata implements ReflectionClassInterface
         return $this->className;
     }
 
+    /**
+     * @deprecated 0.9 使用 {@see getNamespaceName()}
+     */
     public function getNamespace(): string
     {
         return $this->getNamespaceName();
@@ -84,6 +101,9 @@ class ClassMetadata implements ReflectionClassInterface
         return $this->fileName;
     }
 
+    /**
+     * @return self::TYPE_*
+     */
     public function getType(): string
     {
         return $this->type;
@@ -91,12 +111,12 @@ class ClassMetadata implements ReflectionClassInterface
 
     public function isInterface(): bool
     {
-        return 'interface' === $this->type;
+        return self::TYPE_INTERFACE === $this->type;
     }
 
     public function isTrait(): bool
     {
-        return 'trait' === $this->type;
+        return self::TYPE_TRAIT === $this->type;
     }
 
     public function getParentClass(): ?string
@@ -106,6 +126,8 @@ class ClassMetadata implements ReflectionClassInterface
 
     /**
      * @return string[]
+     *
+     * @deprecated 0.9 使用 {@see getInterfaceNames()}
      */
     public function getInterfaces(): array
     {
@@ -122,6 +144,8 @@ class ClassMetadata implements ReflectionClassInterface
 
     /**
      * @return string[]
+     *
+     * @deprecated 0.9 使用 {@see getTraitNames()}
      */
     public function getTraits(): array
     {
@@ -157,9 +181,11 @@ class ClassMetadata implements ReflectionClassInterface
             return false;
         }
 
-        // 如果类已加载，检查构造函数是否为 public
+        // 只对已加载的类补充构造器可见性检查（autoload=false），
+        // 保持"静态分析不执行类代码"的承诺；未加载类的构造器可见性
+        // 由调用方在 toReflectionClass() 之后判断
         $className = $this->getName();
-        if (class_exists($className)) {
+        if (class_exists($className, false)) {
             $reflection = new \ReflectionClass($className);
             $constructor = $reflection->getConstructor();
             if ($constructor && !$constructor->isPublic()) {
@@ -205,6 +231,13 @@ class ClassMetadata implements ReflectionClassInterface
      *
      * @return bool
      */
+    /**
+     * 判断属性类是否继承自指定类/实现指定接口.
+     *
+     * 注意：属性类未加载时会通过 autoload 加载（会执行类文件），
+     * 这是 IS_INSTANCEOF 属性过滤的固有代价——继承链无法只靠当前
+     * 类的 AST 元数据得知。调用方要求零加载时应避免使用 IS_INSTANCEOF。
+     */
     private function isInstanceOf(string $attributeClassName, string $parentClassName): bool
     {
         // Direct name match
@@ -217,7 +250,7 @@ class ClassMetadata implements ReflectionClassInterface
             try {
                 // Load the attribute class file
                 $this->loadClass($attributeClassName);
-            } catch (\Throwable $e) {
+            } catch (\ReflectionException $e) {
                 // If we can't load it, we can't check instanceof
                 return false;
             }
@@ -267,11 +300,17 @@ class ClassMetadata implements ReflectionClassInterface
     /**
      * Converts to ReflectionClass lazily.
      * This is the ONLY point where class is actually loaded.
+     *
+     * @throws ClassNotFoundException 源文件未知（如 fromArray 兜底出空文件名）时
      */
     public function toReflectionClass(): \ReflectionClass
     {
         // Load the class file first
         if (!class_exists($this->className, false) && !interface_exists($this->className, false) && !trait_exists($this->className, false)) {
+            if ('' === $this->fileName) {
+                // require_once '' 会以当前文件为目标，静默"加载"错误的文件
+                throw new ClassNotFoundException("Cannot load '{$this->className}': source file unknown");
+            }
             require_once $this->fileName;
         }
 
@@ -322,7 +361,7 @@ class ClassMetadata implements ReflectionClassInterface
         $className = $data['className'] ?? '';
         $namespace = $data['namespace'] ?? '';
         $fileName = $data['fileName'] ?? '';
-        $type = $data['type'] ?? 'class';
+        $type = $data['type'] ?? self::TYPE_CLASS;
         $parentClass = $data['parentClass'] ?? null;
         $interfaces = $data['interfaces'] ?? [];
         $traits = $data['traits'] ?? [];
@@ -331,7 +370,7 @@ class ClassMetadata implements ReflectionClassInterface
             is_string($className) ? $className : '',
             is_string($namespace) ? $namespace : '',
             is_string($fileName) ? $fileName : '',
-            is_string($type) ? $type : 'class',
+            is_string($type) && in_array($type, [self::TYPE_CLASS, self::TYPE_INTERFACE, self::TYPE_TRAIT], true) ? $type : self::TYPE_CLASS,
             is_string($parentClass) ? $parentClass : null,
             is_array($interfaces) ? array_values(array_filter($interfaces, 'is_string')) : [],
             is_array($traits) ? array_values(array_filter($traits, 'is_string')) : [],

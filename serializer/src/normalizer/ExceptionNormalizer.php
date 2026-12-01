@@ -26,15 +26,8 @@ class ExceptionNormalizer implements NormalizerInterface
     {
         $exception = $object;
 
-        // 统一使用 JSON 格式序列化
         if ($exception instanceof \Throwable) {
-            // 对于 Serializable 异常，提取关键信息
-            // 不输出 file/line：异常会随 RPC 响应下发，泄露服务器绝对路径
-            $data = [
-                'class' => get_class($exception),
-                'message' => $exception->getMessage(),
-                'code' => $exception->getCode(),
-            ];
+            $data = self::payload($exception);
         } else {
             // 非 Throwable 对象/其他类型，尽量提取可用信息
             $data = [
@@ -48,6 +41,22 @@ class ExceptionNormalizer implements NormalizerInterface
         $json = json_encode($data);
 
         return base64_encode(false === $json ? '' : $json);
+    }
+
+    /**
+     * 构造异常 payload（Kuiper/Valinor 两条序列化路径共用）.
+     *
+     * 不输出 file/line：异常会随 RPC 响应下发，泄露服务器绝对路径。
+     *
+     * @return array{class: string, message: string, code: int|string}
+     */
+    public static function payload(\Throwable $exception): array
+    {
+        return [
+            'class' => get_class($exception),
+            'message' => $exception->getMessage(),
+            'code' => $exception->getCode(),
+        ];
     }
 
     /**

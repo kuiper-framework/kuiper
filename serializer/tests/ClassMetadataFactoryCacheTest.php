@@ -4,13 +4,10 @@ declare(strict_types=1);
 
 namespace kuiper\serializer;
 
-use kuiper\serializer\ArrayCachePool;
 use kuiper\cache\ArrayCache;
 use kuiper\reflection\ReflectionDocBlockFactory;
 use kuiper\reflection\ReflectionDocBlockFactoryInterface;
 use kuiper\reflection\resolution\UseStatementCache;
-use kuiper\serializer\ClassMetadata;
-use kuiper\serializer\ClassMetadataFactory;
 use kuiper\serializer\fixtures\TestClass;
 use PHPUnit\Framework\TestCase;
 
@@ -56,7 +53,10 @@ class ClassMetadataFactoryCacheTest extends TestCase
         $metadata = $factory->create(TestClass::class);
 
         // 直接从缓存读取
-        $cacheKey = 'class_metadata_'.str_replace('\\', '_', TestClass::class);
+        // 缓存键实现细节从 str_replace 改为 sha256（修复 A\B_C 与 A_B\C 碰撞），
+        // 此处同步改为复用工厂实现
+        $getCacheKey = new \ReflectionMethod(ClassMetadataFactory::class, 'getCacheKey');
+        $cacheKey = $getCacheKey->invoke($factory, TestClass::class);
         $cachedData = $arrayCache->get($cacheKey);
 
         $this->assertIsArray($cachedData);
@@ -65,7 +65,6 @@ class ClassMetadataFactoryCacheTest extends TestCase
         $this->assertArrayHasKey('setters', $cachedData);
         $this->assertArrayHasKey('constructorArgs', $cachedData);
         $this->assertSame(TestClass::class, $cachedData['className']);
-
     }
 
     public function testCacheWithoutCache()

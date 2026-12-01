@@ -21,6 +21,7 @@ use kuiper\reflection\filter\CompositeTypeFilter;
 use kuiper\reflection\filter\FloatTypeFilter;
 use kuiper\reflection\filter\IntegerTypeFilter;
 use kuiper\reflection\filter\IterableTypeFilter;
+use kuiper\reflection\filter\MapTypeFilter;
 use kuiper\reflection\filter\NullTypeFilter;
 use kuiper\reflection\filter\ObjectTypeFilter;
 use kuiper\reflection\filter\ResourceTypeFilter;
@@ -33,6 +34,7 @@ use kuiper\reflection\type\CompositeType;
 use kuiper\reflection\type\FloatType;
 use kuiper\reflection\type\IntegerType;
 use kuiper\reflection\type\IterableType;
+use kuiper\reflection\type\MapType;
 use kuiper\reflection\type\NullType;
 use kuiper\reflection\type\ObjectType;
 use kuiper\reflection\type\ResourceType;
@@ -75,6 +77,7 @@ class DefaultTypeFilterRegistry implements TypeFilterRegistryInterface
             FloatType::class => FloatTypeFilter::class,
             IntegerType::class => IntegerTypeFilter::class,
             IterableType::class => IterableTypeFilter::class,
+            MapType::class => MapTypeFilter::class,
             NullType::class => NullTypeFilter::class,
             ObjectType::class => ObjectTypeFilter::class,
             ResourceType::class => ResourceTypeFilter::class,
@@ -139,8 +142,8 @@ class DefaultTypeFilterRegistry implements TypeFilterRegistryInterface
     /**
      * Determines if a filter class is stateless (can be cached as singleton).
      *
-     * Stateless filters don't depend on the type instance for their behavior,
-     * only for validation/sanitization logic which is type-independent.
+     * 无状态过滤器通过实现 StatelessTypeFilterInterface 声明，避免新增
+     * 过滤器时忘记同步硬编码列表。
      *
      * @param string $filterClass The filter class name
      *
@@ -148,20 +151,6 @@ class DefaultTypeFilterRegistry implements TypeFilterRegistryInterface
      */
     private function isStatelessFilter(string $filterClass): bool
     {
-        // These filters have no internal state beyond the type instance
-        // and their behavior is consistent across instances of the same type
-        $statelessFilters = [
-            StringTypeFilter::class,
-            IntegerTypeFilter::class,
-            FloatTypeFilter::class,
-            BooleanTypeFilter::class,
-            NullTypeFilter::class,
-            ObjectTypeFilter::class,
-            ResourceTypeFilter::class,
-            CallableTypeFilter::class,
-            IterableTypeFilter::class,
-        ];
-
-        return in_array($filterClass, $statelessFilters, true);
+        return is_subclass_of($filterClass, StatelessTypeFilterInterface::class);
     }
 }

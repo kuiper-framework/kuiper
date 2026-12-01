@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace kuiper\reflection\analysis;
 
+use kuiper\reflection\exception\InvalidTokenException;
 use kuiper\reflection\ReflectionClassInterface;
+use kuiper\reflection\resolution\UseStatementCollector;
 use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
@@ -23,7 +25,6 @@ use PhpParser\Node\Stmt\Namespace_;
 use PhpParser\Node\Stmt\Trait_;
 use PhpParser\Node\Stmt\TraitUse;
 use PhpParser\Node\Stmt\Use_;
-use PhpParser\Node\UseItem;
 use PhpParser\NodeVisitorAbstract;
 
 /**
@@ -56,15 +57,14 @@ class ClassNodeVisitor extends NodeVisitorAbstract
 
         // Track use statements
         if ($node instanceof Use_) {
-            $this->addUseStatements($node->uses, null);
+            $this->useStatements = array_merge($this->useStatements, UseStatementCollector::collect($node->uses));
 
             return null;
         }
 
         // Track group use statements (e.g., use Symfony\Component\Console\{Command, Output})
         if ($node instanceof GroupUse) {
-            $prefix = $node->prefix->toString();
-            $this->addUseStatements($node->uses, $prefix);
+            $this->useStatements = array_merge($this->useStatements, UseStatementCollector::collect($node->uses, $node->prefix->toString()));
 
             return null;
         }
@@ -78,24 +78,6 @@ class ClassNodeVisitor extends NodeVisitorAbstract
     }
 
     /**
-     * Add use statements to the map.
-     *
-     * @param array<UseItem> $uses
-     * @param string|null    $prefix Prefix for group use statements
-     */
-    private function addUseStatements(array $uses, ?string $prefix): void
-    {
-        foreach ($uses as $use) {
-            $name = $use->name->toString();
-            if ($prefix) {
-                $name = $prefix.'\\'.$name;
-            }
-            $alias = $use->alias ? $use->alias->toString() : $use->name->getLast();
-            $this->useStatements[$alias] = $name;
-        }
-    }
-
-    /**
      * @return ReflectionClassInterface[]
      */
     public function getClasses(): array
@@ -106,7 +88,7 @@ class ClassNodeVisitor extends NodeVisitorAbstract
     /**
      * @param Class_|Interface_|Trait_ $node
      */
-    private function extractClassInfo($node): void
+    private function extractClassInfo(Class_|Interface_|Trait_ $node): void
     {
         if (!$node->name) {
             return; // Anonymous class
@@ -118,8 +100,8 @@ class ClassNodeVisitor extends NodeVisitorAbstract
             : $className;
 
         // Determine type
-        $type = $node instanceof Interface_ ? 'interface'
-            : ($node instanceof Trait_ ? 'trait' : 'class');
+        $type = $node instanceof Interface_ ? ClassMetadata::TYPE_INTERFACE
+            : ($node instanceof Trait_ ? ClassMetadata::TYPE_TRAIT : ClassMetadata::TYPE_CLASS);
 
         // Extract parent class
         $parentClass = null;
@@ -219,11 +201,9 @@ class ClassNodeVisitor extends NodeVisitorAbstract
     /**
      * Parses a PHP-Parser Attribute node into AttributeMetadata.
      *
-     * @param Node\Attribute $attrNode
-     *
      * @return AttributeMetadata
      */
-    private function parseAttribute($attrNode): AttributeMetadata
+    private function parseAttribute(Node\Attribute $attrNode): AttributeMetadata
     {
         // Resolve attribute class name
         $name = $this->resolveName($attrNode->name);
@@ -299,7 +279,7 @@ class ClassNodeVisitor extends NodeVisitorAbstract
         if ($name instanceof Node\Identifier) {
             return $name->toString();
         }
-        throw new \InvalidArgumentException('Unsupported constant name type: '.$name->getType());
+        throw new InvalidTokenException('Unsupported constant name type: '.$name->getType());
     }
 
     /**
@@ -307,8 +287,7 @@ class ClassNodeVisitor extends NodeVisitorAbstract
      *
      * @param Array_ $array
      *
-     * @return array<mixed>
-     * @return array<mixed>
+     * @return array<mixed> 仅支持标量键，非标量键的数组项被跳过
      */
     private function parseArray(Array_ $array): array
     {

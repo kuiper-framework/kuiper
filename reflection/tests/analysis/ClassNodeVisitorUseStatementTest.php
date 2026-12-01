@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace kuiper\reflection\analysis;
 
-use kuiper\reflection\analysis\ClassNodeVisitor;
 use kuiper\reflection\resolution\UseStatementMap;
 use PhpParser\NodeTraverser;
 use PhpParser\ParserFactory;
@@ -93,8 +92,8 @@ PHP;
         $classes = $this->parseCode($code, null);
 
         $this->assertCount(1, $classes);
-        $this->assertEquals('MyAttribute', $classes[0]->getClassName());
-        $this->assertEquals('', $classes[0]->getNamespace());
+        $this->assertEquals('MyAttribute', $classes[0]->getName());
+        $this->assertEquals('', $classes[0]->getNamespaceName());
 
         $attributes = $classes[0]->getAttributes();
         $this->assertCount(1, $attributes);
@@ -119,7 +118,7 @@ PHP;
 
         $this->assertCount(1, $classes);
         $this->assertEquals('App\\Models\\Base\\BaseModel', $classes[0]->getParentClass());
-        $this->assertEquals(['Global\\UserInterface'], $classes[0]->getInterfaces());
-        $this->assertEquals(['Global\\Loggable'], $classes[0]->getTraits());
+        $this->assertEquals(['Global\\UserInterface'], $classes[0]->getInterfaceNames());
+        $this->assertEquals(['Global\\Loggable'], $classes[0]->getTraitNames());
     }
 }

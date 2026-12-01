@@ -21,6 +21,7 @@ use kuiper\reflection\type\ArrayType;
 use kuiper\reflection\type\CompositeType;
 use kuiper\reflection\type\MapType;
 use kuiper\serializer\compiler\CompiledTypeValidator;
+use kuiper\serializer\exception\MalformedJsonException;
 use kuiper\serializer\exception\SerializeException;
 use kuiper\serializer\exception\TypeException;
 use kuiper\serializer\exception\UnexpectedValueException;
@@ -30,6 +31,13 @@ class Serializer implements SerializerInterface
 {
     private const MAX_RECURSION_DEPTH = 256;
     private const MAX_JSON_SIZE = 10485760; // 10MB
+
+    /**
+     * 兜底 ReflectionDocBlockFactory 的缓存大小，与 ReflectionConfiguration
+     * 的 doc_block_cache_size 默认值保持一致（reflection 包未向 serializer
+     * 暴露该常量，两处各自维护）.
+     */
+    public const DEFAULT_DOC_BLOCK_CACHE_SIZE = 1000;
 
     /**
      * @var ObjectNormalizer
@@ -63,14 +71,18 @@ class Serializer implements SerializerInterface
         // 如果没有提供 ClassMetadataFactory，创建一个默认的
         if (null === $classMetadataFactory) {
             $classMetadataFactory = new ClassMetadataFactory(
-                new ReflectionDocBlockFactory(1000, new UseStatementCache()),
+                new ReflectionDocBlockFactory(self::DEFAULT_DOC_BLOCK_CACHE_SIZE, new UseStatementCache()),
             );
         }
 
         $this->objectNormalizer = new ObjectNormalizer($classMetadataFactory, $this);
         foreach ($normalizers as $className => $normalizer) {
-            if (!is_string($className) || !$normalizer instanceof NormalizerInterface) {
-                continue;
+            // 注入配置错误静默 continue 会让 normalizer 悄悄失效，显式报错
+            if (!is_string($className)) {
+                throw new \InvalidArgumentException(sprintf('Normalizer map key must be a class name string, got %s', get_debug_type($className)));
+            }
+            if (!$normalizer instanceof NormalizerInterface) {
+                throw new \InvalidArgumentException(sprintf('Normalizer for "%s" must implement NormalizerInterface', $className));
             }
             $this->addObjectNormalizer($className, $normalizer);
         }
@@ -81,9 +93,13 @@ class Serializer implements SerializerInterface
      */
     public function toJson($data, int $options = 0): string
     {
-        $json = json_encode($this->normalize($data), $options);
-
-        return false === $json ? '' : $json;
+        // 编码失败（非法 UTF-8、INF/NAN 等）静默返回 '' 是数据丢失，
+        // 接口契约要求抛 SerializeException
+        try {
+            return json_encode($this->normalize($data), $options | JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            throw new SerializeException('Failed to encode JSON', 0, $e);
+        }
     }
 
     /**
@@ -93,11 +109,11 @@ class Serializer implements SerializerInterface
     {
         // 输入验证
         if (empty($jsonString)) {
-            throw new \InvalidArgumentException('JSON string cannot be empty');
+            throw new MalformedJsonException('JSON string cannot be empty');
         }
 
         if (strlen($jsonString) > self::MAX_JSON_SIZE) {
-            throw new \InvalidArgumentException('JSON string exceeds maximum size of '.self::MAX_JSON_SIZE.' bytes');
+            throw new MalformedJsonException('JSON string exceeds maximum size of '.self::MAX_JSON_SIZE.' bytes');
         }
 
         return $this->denormalize(self::decodeJson($jsonString), self::normalizeDataType($type));
@@ -184,8 +200,18 @@ class Serializer implements SerializerInterface
         }
 
         // 使用编译后的验证器进行类型检查（跳过类类型，由反序列化过程验证）
-        if ($this->typeValidator && !$type->isClass() && !$this->typeValidator->validate($type, $value)) {
-            throw new TypeException('Value does not match type '.$type->getName());
+        if (!$type->isClass()) {
+            if (null !== $this->typeValidator) {
+                $valid = $this->typeValidator->validate($type, $value);
+            } else {
+                // validator 缺席（如 new Serializer() 直接实例化的调用方）时
+                // 回退 reflection filter 校验；不回退的话下方标量分支的
+                // sanitize 会把不匹配值静默强转（string filter 把数组变 ''）
+                $valid = $type->isValid($value);
+            }
+            if (!$valid) {
+                throw new TypeException('Value does not match type '.$type->getName());
+            }
         }
 
         if ($type->isClass()) {
@@ -266,7 +292,10 @@ class Serializer implements SerializerInterface
         }
 
         if ($object instanceof \JsonSerializable) {
-            return $object->jsonSerialize();
+            // jsonSerialize() 的产物仍可能包含嵌套对象（DateTime 等），
+            // 原样返回会让它们绕过 normalizer（DateTime 变成
+            // {"date":...,"timezone_type":...} 而非 RFC3339）
+            return $this->normalizeWithDepth($object->jsonSerialize(), $depth + 1);
         }
         foreach ($this->normalizers as $className => $normalizer) {
             if (is_string($className) && $object instanceof $className) {
@@ -366,14 +395,16 @@ class Serializer implements SerializerInterface
     }
 
     /**
-     * @throws \JsonException
+     * @throws MalformedJsonException
      */
     public static function decodeJson(string $json): mixed
     {
-        // Use JSON_THROW_ON_ERROR to handle malformed JSON
-        // Note: json_decode('false', true) returns false which is a valid decoded value
-        // The JSON_THROW_ON_ERROR flag ensures exceptions are thrown for actual errors
-        return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        try {
+            return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            // 包内异常词汇统一：调用方无需 catch 全局 \JsonException
+            throw new MalformedJsonException('Malformed JSON: '.$e->getMessage(), 0, $e);
+        }
     }
 
     public static function getMaxJsonSize(): int

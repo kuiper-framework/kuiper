@@ -129,143 +129,18 @@ class LRUCache
 
     /**
      * Evicts least recently used cache entries.
-     *
-     * Uses selection algorithm to find the $evictCount smallest items
-     * without fully sorting all entries.
      */
     private function evict(): void
     {
         // Calculate number of entries to evict
         $evictCount = (int) ceil($this->maxSize * $this->evictionRatio);
 
-        // Build array of [key, timestamp] pairs
-        $items = [];
-        foreach ($this->timestamps as $key => $timestamp) {
-            $items[] = [$key, $timestamp];
-        }
-
-        // Partial selection: find $evictCount smallest timestamps
-        // This is O(n + k log n) instead of O(n log n)
-        $this->partialSelection($items, 0, count($items) - 1, $evictCount);
-
-        // Evict the first $evictCount items (oldest)
-        for ($i = 0; $i < $evictCount && $i < count($items); ++$i) {
-            $key = $items[$i][0];
+        // 按时间戳升序排序后淘汰最旧的若干项。缓存规模 ≤ maxSize（默认 1000），
+        // 全排序成本可忽略，此前为此手写的 quickselect 属过度工程。
+        asort($this->timestamps);
+        foreach (array_slice(array_keys($this->timestamps), 0, $evictCount) as $key) {
             unset($this->cache[$key], $this->timestamps[$key]);
             --$this->size;
         }
-    }
-
-    /**
-     * Partial selection algorithm (quickselect variant).
-     *
-     * Partitions array so that first $k elements are the smallest,
-     * without fully sorting. Average: O(n), Worst: O(n²)
-     *
-     * @param array<array{string, int}> $items Array of [key, timestamp] pairs
-     * @param int                       $left  Left boundary
-     * @param int                       $right Right boundary
-     * @param int                       $k     Number of smallest elements to select
-     */
-    private function partialSelection(array &$items, int $left, int $right, int $k): void
-    {
-        while ($left < $right) {
-            if ($right - $left < 10) {
-                // For small arrays, use simple insertion sort
-                $this->insertionSort($items, $left, $right);
-
-                return;
-            }
-
-            $pivotIndex = $this->partition($items, $left, $right);
-
-            if ($pivotIndex < $k - 1) {
-                $left = $pivotIndex + 1;
-            } elseif ($pivotIndex > $k - 1) {
-                $right = $pivotIndex - 1;
-            } else {
-                return;
-            }
-        }
-    }
-
-    /**
-     * Partitions array around a pivot.
-     *
-     * @param array<array{string, int}> $items
-     *
-     * @return int Final pivot position
-     */
-    private function partition(array &$items, int $left, int $right): int
-    {
-        // Use median-of-three pivot selection
-        $mid = $left + (int) (($right - $left) / 2);
-
-        // Sort left, mid, right to get median
-        if ($items[$left][1] > $items[$mid][1]) {
-            $this->swap($items, $left, $mid);
-        }
-        if ($items[$left][1] > $items[$right][1]) {
-            $this->swap($items, $left, $right);
-        }
-        if ($items[$mid][1] > $items[$right][1]) {
-            $this->swap($items, $mid, $right);
-        }
-
-        // Use mid as pivot
-        $this->swap($items, $mid, $right - 1);
-        $pivot = $items[$right - 1][1];
-
-        $i = $left;
-        $j = $right - 1;
-
-        while (true) {
-            while ($items[++$i][1] < $pivot) {
-            }
-            while ($items[--$j][1] > $pivot) {
-            }
-
-            if ($i >= $j) {
-                break;
-            }
-
-            $this->swap($items, $i, $j);
-        }
-
-        $this->swap($items, $i, $right - 1);
-
-        return $i;
-    }
-
-    /**
-     * Insertion sort for small arrays.
-     *
-     * @param array<array{string, int}> $items
-     */
-    private function insertionSort(array &$items, int $left, int $right): void
-    {
-        for ($i = $left + 1; $i <= $right; ++$i) {
-            $key = $items[$i];
-            $j = $i - 1;
-
-            while ($j >= $left && $items[$j][1] > $key[1]) {
-                $items[$j + 1] = $items[$j];
-                --$j;
-            }
-
-            $items[$j + 1] = $key;
-        }
-    }
-
-    /**
-     * Swaps two elements in array.
-     *
-     * @param array<array{string, int}> $items
-     */
-    private function swap(array &$items, int $i, int $j): void
-    {
-        $temp = $items[$i];
-        $items[$i] = $items[$j];
-        $items[$j] = $temp;
     }
 }

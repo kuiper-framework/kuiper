@@ -6,18 +6,24 @@ namespace kuiper\reflection\resolution;
 
 use PhpParser\NodeTraverser;
 use PhpParser\Parser;
+use Psr\Log\LoggerAwareInterface;
+use Psr\Log\LoggerAwareTrait;
+use Psr\Log\NullLogger;
 
 /**
  * Parses use statements from PHP file content.
  * Uses PHP-Parser to extract use declarations.
  */
-class UseStatementParser
+class UseStatementParser implements LoggerAwareInterface
 {
+    use LoggerAwareTrait;
+
     private Parser $parser;
 
     public function __construct(?Parser $parser = null)
     {
         $this->parser = $parser ?? $this->createDefaultParser();
+        $this->logger = new NullLogger();
     }
 
     /**
@@ -42,7 +48,12 @@ class UseStatementParser
 
             return $visitor->getUseStatementMap();
         } catch (\PhpParser\Error $e) {
-            // Return empty map on parse error
+            // 语法错误静默变成"无 use 语句"会让下游 FQCN 解析错到别的类，
+            // 至少记录警告带出根因
+            $this->logger?->warning('Failed to parse use statements, falling back to empty map', [
+                'error' => $e->getMessage(),
+            ]);
+
             return UseStatementMap::empty();
         }
     }

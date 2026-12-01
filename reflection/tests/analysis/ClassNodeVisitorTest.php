@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace kuiper\reflection\analysis;
 
-use kuiper\reflection\analysis\ClassNodeVisitor;
-use kuiper\reflection\analysis\ClassMetadata;
 use PhpParser\NodeTraverser;
 use PhpParser\ParserFactory;
 use PhpParser\PhpVersion;
@@ -46,8 +44,8 @@ PHP;
         $classes = $this->parseCode($code, '/path/to/User.php');
 
         $this->assertCount(1, $classes);
-        $this->assertEquals('App\Models\User', $classes[0]->getClassName());
-        $this->assertEquals('App\Models', $classes[0]->getNamespace());
+        $this->assertEquals('App\Models\User', $classes[0]->getName());
+        $this->assertEquals('App\Models', $classes[0]->getNamespaceName());
         $this->assertEquals('/path/to/User.php', $classes[0]->getFileName());
         $this->assertEquals('class', $classes[0]->getType());
     }
@@ -66,7 +64,7 @@ PHP;
         $classes = $this->parseCode($code);
 
         $this->assertCount(1, $classes);
-        $this->assertEquals('App\Models\Admin', $classes[0]->getClassName());
+        $this->assertEquals('App\Models\Admin', $classes[0]->getName());
         $this->assertEquals('App\Models\User', $classes[0]->getParentClass());
     }
 
@@ -84,7 +82,7 @@ PHP;
         $classes = $this->parseCode($code);
 
         $this->assertCount(1, $classes);
-        $this->assertEquals(['App\Models\Serializable', 'App\Models\JsonSerializable'], $classes[0]->getInterfaces());
+        $this->assertEquals(['App\Models\Serializable', 'App\Models\JsonSerializable'], $classes[0]->getInterfaceNames());
     }
 
     public function testExtractInterface(): void
@@ -101,7 +99,7 @@ PHP;
         $classes = $this->parseCode($code);
 
         $this->assertCount(1, $classes);
-        $this->assertEquals('App\Contracts\UserRepositoryInterface', $classes[0]->getClassName());
+        $this->assertEquals('App\Contracts\UserRepositoryInterface', $classes[0]->getName());
         $this->assertEquals('interface', $classes[0]->getType());
     }
 
@@ -119,7 +117,7 @@ PHP;
         $classes = $this->parseCode($code);
 
         $this->assertCount(1, $classes);
-        $this->assertEquals('App\Traits\Loggable', $classes[0]->getClassName());
+        $this->assertEquals('App\Traits\Loggable', $classes[0]->getName());
         $this->assertEquals('trait', $classes[0]->getType());
     }
 
@@ -139,7 +137,7 @@ PHP;
         $classes = $this->parseCode($code);
 
         $this->assertCount(1, $classes);
-        $this->assertEquals(['App\Models\Loggable', 'App\Models\Serializable'], $classes[0]->getTraits());
+        $this->assertEquals(['App\Models\Loggable', 'App\Models\Serializable'], $classes[0]->getTraitNames());
     }
 
     public function testExtractAbstractClass(): void
@@ -206,8 +204,8 @@ PHP;
         $classes = $this->parseCode($code);
 
         $this->assertCount(1, $classes);
-        $this->assertEquals('GlobalClass', $classes[0]->getClassName());
-        $this->assertEquals('', $classes[0]->getNamespace());
+        $this->assertEquals('GlobalClass', $classes[0]->getName());
+        $this->assertEquals('', $classes[0]->getNamespaceName());
     }
 
     public function testExtractMultipleClassesInSameFile(): void
@@ -228,8 +226,8 @@ PHP;
         $classes = $this->parseCode($code);
 
         $this->assertCount(2, $classes);
-        $this->assertEquals('App\Models\User', $classes[0]->getClassName());
-        $this->assertEquals('App\Models\Admin', $classes[1]->getClassName());
+        $this->assertEquals('App\Models\User', $classes[0]->getName());
+        $this->assertEquals('App\Models\Admin', $classes[1]->getName());
     }
 
     public function testIgnoreAnonymousClass(): void
@@ -253,7 +251,7 @@ PHP;
 
         // Should only extract Factory, not the anonymous class
         $this->assertCount(1, $classes);
-        $this->assertEquals('App\Factory', $classes[0]->getClassName());
+        $this->assertEquals('App\Factory', $classes[0]->getName());
     }
 
     public function testExtractFullyQualifiedParent(): void
@@ -287,7 +285,7 @@ PHP;
         $classes = $this->parseCode($code);
 
         $this->assertCount(1, $classes);
-        $this->assertEquals(['Global\Serializable'], $classes[0]->getInterfaces());
+        $this->assertEquals(['Global\Serializable'], $classes[0]->getInterfaceNames());
     }
 
     public function testGetClassesReturnsEmptyArrayInitially(): void
@@ -311,6 +309,6 @@ PHP;
         $classes = $this->parseCode($code);
 
         $this->assertCount(1, $classes);
-        $this->assertEquals(['Global\Loggable'], $classes[0]->getTraits());
+        $this->assertEquals(['Global\Loggable'], $classes[0]->getTraitNames());
     }
 }

@@ -16,12 +16,9 @@ namespace kuiper\serializer;
 use kuiper\serializer\exception\MalformedJsonException;
 use kuiper\serializer\exception\SerializeException;
 use kuiper\serializer\exception\TypeException;
-use kuiper\serializer\exception\UnexpectedValueException;
 use kuiper\serializer\normalizer\DateTimeNormalizer;
 use kuiper\serializer\normalizer\ExceptionNormalizer;
 use kuiper\serializer\normalizer\PhpEnumNormalizer;
-use kuiper\serializer\NormalizerInterface;
-use kuiper\serializer\Serializer;
 use PHPUnit\Framework\TestCase;
 
 class SerializerTest extends TestCase
@@ -97,6 +94,30 @@ class SerializerTest extends TestCase
         ];
         $result = $this->serializer->normalize($data);
         $this->assertSame($data, $result);
+    }
+
+    /**
+     * 回归：JsonSerializable 的产物曾原样返回，嵌套对象绕过 normalizer
+     * （DateTime 输出 {"date":...,"timezone_type":...} 而非 RFC3339）.
+     */
+    public function testJsonSerializableResultIsNormalizedRecursively(): void
+    {
+        $wrapped = new class(new \DateTime('2026-01-02 03:04:05', new \DateTimeZone('UTC'))) implements \JsonSerializable {
+            public function __construct(private \DateTime $when)
+            {
+            }
+
+            public function jsonSerialize(): mixed
+            {
+                return ['when' => $this->when];
+            }
+        };
+
+        $json = $this->serializer->toJson($wrapped);
+        $this->assertSame(
+            ['when' => '2026-01-02T03:04:05+00:00'],
+            json_decode($json, true, 512, JSON_THROW_ON_ERROR)
+        );
     }
 
     // ========== 对象序列化测试 ==========
@@ -224,7 +245,7 @@ class SerializerTest extends TestCase
 
     public function testFromJsonWithEmptyString(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(MalformedJsonException::class);
         $this->expectExceptionMessage('JSON string cannot be empty');
         $this->serializer->fromJson('', 'string');
     }
@@ -232,14 +253,14 @@ class SerializerTest extends TestCase
     public function testFromJsonWithTooLargeJson(): void
     {
         $largeJson = str_repeat('a', 11_000_000); // > 10MB
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(MalformedJsonException::class);
         $this->expectExceptionMessage('exceeds maximum size');
         $this->serializer->fromJson($largeJson, 'string');
     }
 
     public function testFromJsonWithInvalidJson(): void
     {
-        $this->expectException(\JsonException::class);
+        $this->expectException(MalformedJsonException::class);
         $this->serializer->fromJson('{invalid json}', 'array');
     }
 
@@ -252,7 +273,10 @@ class SerializerTest extends TestCase
 
     public function testDenormalizeWithInvalidValue(): void
     {
-        $this->expectException(UnexpectedValueException::class);
+        // 原期望 UnexpectedValueException 固化了裸路径的拦截时机：数组类型
+        // 校验回退 isValid 后由统一的 TypeException 提前拦截（两者同属
+        // SerializeException 层级，TypeException 语义更准确）
+        $this->expectException(TypeException::class);
         $this->serializer->denormalize('not an array', 'array');
     }
 
@@ -263,7 +287,7 @@ class SerializerTest extends TestCase
         // 创建深度嵌套的数组
         $data = [];
         $current = &$data;
-        for ($i = 0; $i < 100; $i++) {
+        for ($i = 0; $i < 100; ++$i) {
             $current['nested'] = [];
             $current = &$current['nested'];
         }
@@ -279,7 +303,7 @@ class SerializerTest extends TestCase
         // 创建超过 MAX_RECURSION_DEPTH (256) 的深度
         $data = [];
         $current = &$data;
-        for ($i = 0; $i < 300; $i++) {
+        for ($i = 0; $i < 300; ++$i) {
             $current['nested'] = [];
             $current = &$current['nested'];
         }
@@ -293,7 +317,7 @@ class SerializerTest extends TestCase
 
     public function testCustomNormalizer(): void
     {
-        $customNormalizer = new class() implements NormalizerInterface {
+        $customNormalizer = new class implements NormalizerInterface {
             public function normalize(mixed $data): mixed
             {
                 if ($data instanceof \DateTime) {
@@ -395,8 +419,11 @@ class SerializerTest extends TestCase
 
     public function testDenormalizeIntToString(): void
     {
-        $result = $this->serializer->denormalize(123, 'string');
-        $this->assertSame('123', $result);
+        // 原断言 assertSame('123', ...) 固化了裸路径（validator 缺席）静默强转
+        // int→string 的缺陷：与编译 validator 路径（string 仅接受 is_string）
+        // 不一致。回退 isValid 后两条路径行为一致，数字不再被静默转成字符串
+        $this->expectException(TypeException::class);
+        $this->serializer->denormalize(123, 'string');
     }
 
     public function testDenormalizeStringToInt(): void

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace kuiper\reflection\analysis;
 
-use kuiper\reflection\analysis\ClassMetadata;
 use PHPUnit\Framework\TestCase;
 
 class ClassMetadataTest extends TestCase
@@ -17,13 +16,13 @@ class ClassMetadataTest extends TestCase
             '/path/to/TestClass.php'
         );
 
-        $this->assertEquals('TestClass', $metadata->getClassName());
-        $this->assertEquals('TestNamespace', $metadata->getNamespace());
+        $this->assertEquals('TestClass', $metadata->getName());
+        $this->assertEquals('TestNamespace', $metadata->getNamespaceName());
         $this->assertEquals('/path/to/TestClass.php', $metadata->getFileName());
         $this->assertEquals('class', $metadata->getType());
         $this->assertNull($metadata->getParentClass());
-        $this->assertEquals([], $metadata->getInterfaces());
-        $this->assertEquals([], $metadata->getTraits());
+        $this->assertEquals([], $metadata->getInterfaceNames());
+        $this->assertEquals([], $metadata->getTraitNames());
         $this->assertFalse($metadata->isAbstract());
         $this->assertFalse($metadata->isFinal());
         $this->assertFalse($metadata->isReadonly());
@@ -44,10 +43,10 @@ class ClassMetadataTest extends TestCase
             false
         );
 
-        $this->assertEquals('TestChildClass', $metadata->getClassName());
+        $this->assertEquals('TestChildClass', $metadata->getName());
         $this->assertEquals('TestParentClass', $metadata->getParentClass());
-        $this->assertEquals(['Interface1', 'Interface2'], $metadata->getInterfaces());
-        $this->assertEquals(['Trait1', 'Trait2'], $metadata->getTraits());
+        $this->assertEquals(['Interface1', 'Interface2'], $metadata->getInterfaceNames());
+        $this->assertEquals(['Trait1', 'Trait2'], $metadata->getTraitNames());
         $this->assertTrue($metadata->isAbstract());
         $this->assertFalse($metadata->isFinal());
         $this->assertFalse($metadata->isReadonly());
@@ -156,8 +155,8 @@ class ClassMetadataTest extends TestCase
 
         $metadata = ClassMetadata::fromArray($data);
 
-        $this->assertEquals('TestClass', $metadata->getClassName());
-        $this->assertEquals('TestNamespace', $metadata->getNamespace());
+        $this->assertEquals('TestClass', $metadata->getName());
+        $this->assertEquals('TestNamespace', $metadata->getNamespaceName());
         $this->assertEquals('/path/to/TestClass.php', $metadata->getFileName());
         $this->assertEquals('interface', $metadata->getType());
         $this->assertTrue($metadata->isFinal());
@@ -175,8 +174,8 @@ class ClassMetadataTest extends TestCase
         $metadata = ClassMetadata::fromArray($data);
 
         $this->assertNull($metadata->getParentClass());
-        $this->assertEquals([], $metadata->getInterfaces());
-        $this->assertEquals([], $metadata->getTraits());
+        $this->assertEquals([], $metadata->getInterfaceNames());
+        $this->assertEquals([], $metadata->getTraitNames());
         $this->assertFalse($metadata->isAbstract());
         $this->assertFalse($metadata->isFinal());
         $this->assertFalse($metadata->isReadonly());
@@ -199,13 +198,13 @@ class ClassMetadataTest extends TestCase
 
         $restored = ClassMetadata::fromArray($original->toArray());
 
-        $this->assertEquals($original->getClassName(), $restored->getClassName());
-        $this->assertEquals($original->getNamespace(), $restored->getNamespace());
+        $this->assertEquals($original->getName(), $restored->getName());
+        $this->assertEquals($original->getNamespaceName(), $restored->getNamespaceName());
         $this->assertEquals($original->getFileName(), $restored->getFileName());
         $this->assertEquals($original->getType(), $restored->getType());
         $this->assertEquals($original->getParentClass(), $restored->getParentClass());
-        $this->assertEquals($original->getInterfaces(), $restored->getInterfaces());
-        $this->assertEquals($original->getTraits(), $restored->getTraits());
+        $this->assertEquals($original->getInterfaceNames(), $restored->getInterfaceNames());
+        $this->assertEquals($original->getTraitNames(), $restored->getTraitNames());
         $this->assertEquals($original->isAbstract(), $restored->isAbstract());
         $this->assertEquals($original->isFinal(), $restored->isFinal());
         $this->assertEquals($original->isReadonly(), $restored->isReadonly());

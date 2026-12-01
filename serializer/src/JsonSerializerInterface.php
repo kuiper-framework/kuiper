@@ -33,8 +33,8 @@ interface JsonSerializerInterface
      *
      * @return mixed
      *
+     * @throws exception\MalformedJsonException 格式非法/输入超限
      * @throws exception\SerializeException
-     * @throws \JsonException
      */
     public function fromJson(string $jsonString, string|object $type): mixed;
 }

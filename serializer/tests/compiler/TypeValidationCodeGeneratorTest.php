@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace kuiper\serializer\compiler;
 
 use kuiper\reflection\parser\PhpstanTypeParser;
-use kuiper\serializer\compiler\TypeValidationCodeGenerator;
 use PHPUnit\Framework\TestCase;
 
 class TypeValidationCodeGeneratorTest extends TestCase

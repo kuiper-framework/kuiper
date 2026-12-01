@@ -13,7 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\serializer;
 
-use kuiper\serializer\Serializer;
+use kuiper\serializer\exception\MalformedJsonException;
+use kuiper\serializer\exception\TypeException;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -230,8 +231,10 @@ class SerializerComprehensiveTest extends TestCase
 
     public function testDenormalizeIntToString(): void
     {
-        $result = $this->serializer->denormalize(123, 'string');
-        $this->assertSame('123', $result);
+        // 原断言固化了裸路径（validator 缺席）静默强转 int→string 的缺陷，
+        // 与编译 validator 路径（string 仅接受 is_string）不一致
+        $this->expectException(TypeException::class);
+        $this->serializer->denormalize(123, 'string');
     }
 
     public function testDenormalizeStringToInt(): void
@@ -256,34 +259,34 @@ class SerializerComprehensiveTest extends TestCase
 
     public function testFromJsonWithEmptyString(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(MalformedJsonException::class);
         $this->expectExceptionMessage('JSON string cannot be empty');
         $this->serializer->fromJson('', 'string');
     }
 
     public function testFromJsonWithWhitespaceOnly(): void
     {
-        $this->expectException(\JsonException::class);
+        $this->expectException(MalformedJsonException::class);
         $this->serializer->fromJson('   ', 'string');
     }
 
     public function testFromJsonWithTooLargeJson(): void
     {
         $largeJson = str_repeat('a', 11_000_000); // > 10MB
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(MalformedJsonException::class);
         $this->expectExceptionMessage('exceeds maximum size');
         $this->serializer->fromJson($largeJson, 'string');
     }
 
     public function testFromJsonWithInvalidJson(): void
     {
-        $this->expectException(\JsonException::class);
+        $this->expectException(MalformedJsonException::class);
         $this->serializer->fromJson('{invalid json}', 'array');
     }
 
     public function testFromJsonWithMalformedJson(): void
     {
-        $this->expectException(\JsonException::class);
+        $this->expectException(MalformedJsonException::class);
         $this->serializer->fromJson('{"unclosed": true', 'array');
     }
 
@@ -294,7 +297,7 @@ class SerializerComprehensiveTest extends TestCase
         // 创建100层深度的数组
         $data = [];
         $current = &$data;
-        for ($i = 0; $i < 100; $i++) {
+        for ($i = 0; $i < 100; ++$i) {
             $current['nested'] = [];
             $current = &$current['nested'];
         }
@@ -310,7 +313,7 @@ class SerializerComprehensiveTest extends TestCase
         // 创建接近限制(256)的深度
         $data = [];
         $current = &$data;
-        for ($i = 0; $i < 250; $i++) {
+        for ($i = 0; $i < 250; ++$i) {
             $current['nested'] = [];
             $current = &$current['nested'];
         }
@@ -326,12 +329,12 @@ class SerializerComprehensiveTest extends TestCase
         // 创建超过 MAX_RECURSION_DEPTH (256) 的深度
         $data = [];
         $current = &$data;
-        for ($i = 0; $i < 300; $i++) {
+        for ($i = 0; $i < 300; ++$i) {
             $current['nested'] = [];
             $current = &$current['nested'];
         }
 
-        $this->expectException(\kuiper\serializer\exception\SerializeException::class);
+        $this->expectException(exception\SerializeException::class);
         $this->expectExceptionMessage('Maximum recursion depth');
         $this->serializer->normalize($data);
     }

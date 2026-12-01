@@ -21,8 +21,7 @@ namespace kuiper\serializer\adapter\valinor;
 class DateTimeConverter
 {
     /**
-     * @param \DateTimeInterface|\DateTime|\DateTimeImmutable|string|array $value
-     * @param array<mixed>                                                 $value
+     * @param \DateTimeInterface|string|array<mixed> $value
      */
     public function __invoke(mixed $value, callable $next): mixed
     {

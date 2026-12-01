@@ -13,9 +13,9 @@ declare(strict_types=1);
 
 namespace kuiper\reflection\filter;
 
-use kuiper\reflection\TypeFilterInterface;
+use kuiper\reflection\StatelessTypeFilterInterface;
 
-class CallableTypeFilter implements TypeFilterInterface
+class CallableTypeFilter implements StatelessTypeFilterInterface
 {
     public function isValid(mixed $value): bool
     {

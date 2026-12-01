@@ -97,6 +97,48 @@ class StaticClassAnalysisSecurityTest extends TestCase
         $this->assertCount(0, $classes);
     }
 
+    /**
+     * 目录白名单必须按目录边界匹配：/app/src-evil 与 /app/src 只是共享字符串
+     * 前缀，裸前缀匹配会让白名单失效。
+     */
+    public function testRejectsSiblingDirectorySharingPrefix(): void
+    {
+        $baseDir = sys_get_temp_dir().'/sec-base-'.uniqid();
+        $siblingDir = $baseDir.'-evil';
+        mkdir($baseDir, 0777, true);
+        mkdir($siblingDir, 0777, true);
+        file_put_contents($siblingDir.'/Evil.php', '<?php namespace SecEvil; class Evil {}');
+        register_shutdown_function(function () use ($baseDir, $siblingDir) {
+            @unlink($siblingDir.'/Evil.php');
+            @unlink($baseDir);
+            @rmdir($siblingDir);
+        });
+
+        $analyzer = new StaticClassAnalyzer(allowedBasePath: $baseDir);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $analyzer->analyzeFile($siblingDir.'/Evil.php');
+    }
+
+    public function testAllowsFileInsideBasePath(): void
+    {
+        $baseDir = sys_get_temp_dir().'/sec-base-'.uniqid();
+        $subDir = $baseDir.'/src';
+        mkdir($subDir, 0777, true);
+        file_put_contents($subDir.'/Good.php', '<?php namespace SecGood; class Good {}');
+        register_shutdown_function(function () use ($baseDir, $subDir) {
+            @unlink($subDir.'/Good.php');
+            @rmdir($subDir);
+            @rmdir($baseDir);
+        });
+
+        $analyzer = new StaticClassAnalyzer(allowedBasePath: $baseDir);
+
+        $classes = $analyzer->analyzeFile($subDir.'/Good.php');
+        $this->assertCount(1, $classes);
+        $this->assertEquals('SecGood\\Good', $classes[0]->getClassName());
+    }
+
     public function testDoesNotExecuteEvalInCode(): void
     {
         $code = '<?php

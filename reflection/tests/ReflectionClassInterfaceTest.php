@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace kuiper\reflection;
 
 use kuiper\reflection\analysis\ClassMetadata;
-use kuiper\reflection\ReflectionClassInterface;
 use PHPUnit\Framework\TestCase;
 
 class ReflectionClassInterfaceTest extends TestCase
@@ -28,10 +27,10 @@ class ReflectionClassInterfaceTest extends TestCase
         $this->assertSame(['Trait1', 'Trait2'], $metadata->getTraitNames());
 
         // 测试向后兼容：旧方法仍可用
-        $this->assertSame('MyClass', $metadata->getClassName());
-        $this->assertSame('My\Namespace', $metadata->getNamespace());
-        $this->assertSame(['Interface1', 'Interface2'], $metadata->getInterfaces());
-        $this->assertSame(['Trait1', 'Trait2'], $metadata->getTraits());
+        $this->assertSame('MyClass', $metadata->getName());
+        $this->assertSame('My\Namespace', $metadata->getNamespaceName());
+        $this->assertSame(['Interface1', 'Interface2'], $metadata->getInterfaceNames());
+        $this->assertSame(['Trait1', 'Trait2'], $metadata->getTraitNames());
     }
 
     public function testIsMethodsConsistentWithReflectionClass(): void
@@ -171,11 +170,11 @@ class ReflectionClassInterfaceTest extends TestCase
         $this->assertSame($original->getTraitNames(), $restored->getTraitNames());
 
         // 测试向后兼容：旧方法仍可用
-        $this->assertSame($original->getClassName(), $restored->getClassName());
-        $this->assertSame($original->getNamespace(), $restored->getNamespace());
+        $this->assertSame($original->getName(), $restored->getName());
+        $this->assertSame($original->getNamespaceName(), $restored->getNamespaceName());
         $this->assertSame($original->getType(), $restored->getType());
-        $this->assertSame($original->getInterfaces(), $restored->getInterfaces());
-        $this->assertSame($original->getTraits(), $restored->getTraits());
+        $this->assertSame($original->getInterfaceNames(), $restored->getInterfaceNames());
+        $this->assertSame($original->getTraitNames(), $restored->getTraitNames());
         $this->assertSame($original->isReadonly(), $restored->isReadonly());
     }
 

@@ -52,50 +52,30 @@ class UseStatementVisitor extends NodeVisitorAbstract
 
     private function parseUseStatement(UseStatement $node): void
     {
-        $type = $node->type;
-
-        foreach ($node->uses as $use) {
-            $fqcn = $use->name->toString();
-
-            // Handle alias: use App\Models\User as UserModel;
-            $alias = $use->alias ? $use->alias->toString() : $use->name->getLast();
-
-            // Categorize by type
-            if (UseStatement::TYPE_FUNCTION === $type) {
-                $this->functions[$alias] = $fqcn;
-            } elseif (UseStatement::TYPE_CONSTANT === $type) {
-                $this->constants[$alias] = $fqcn;
-            } else {
-                // TYPE_NORMAL (class, interface, trait)
-                $this->classes[$alias] = $fqcn;
-            }
-        }
+        $this->addByType(UseStatementCollector::collect($node->uses), $node->type);
     }
 
     private function parseGroupUseStatement(Node\Stmt\GroupUse $node): void
     {
         // For grouped imports like: use App\Models\{User, Product}
-        // $node->prefix is 'App\Models'
-        // $node->uses contains the individual imports (User, Product)
-        $prefix = $node->prefix->toString();
-        $type = $node->type;
+        $this->addByType(
+            UseStatementCollector::collect($node->uses, $node->prefix->toString()),
+            $node->type
+        );
+    }
 
-        foreach ($node->uses as $use) {
-            // Build the full qualified name: prefix + use name
-            $fqcn = $prefix.'\\'.$use->name->toString();
-
-            // Handle alias: use App\Models\{User as UserModel}
-            $alias = $use->alias ? $use->alias->toString() : $use->name->toString();
-
-            // Categorize by type
-            if (UseStatement::TYPE_FUNCTION === $type) {
-                $this->functions[$alias] = $fqcn;
-            } elseif (UseStatement::TYPE_CONSTANT === $type) {
-                $this->constants[$alias] = $fqcn;
-            } else {
-                // TYPE_NORMAL (class, interface, trait)
-                $this->classes[$alias] = $fqcn;
-            }
+    /**
+     * @param array<string, string> $map alias => 全限定名
+     */
+    private function addByType(array $map, int $type): void
+    {
+        if (UseStatement::TYPE_FUNCTION === $type) {
+            $this->functions = array_merge($this->functions, $map);
+        } elseif (UseStatement::TYPE_CONSTANT === $type) {
+            $this->constants = array_merge($this->constants, $map);
+        } else {
+            // TYPE_NORMAL (class, interface, trait)
+            $this->classes = array_merge($this->classes, $map);
         }
     }
 
