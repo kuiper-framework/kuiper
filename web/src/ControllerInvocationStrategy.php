@@ -35,9 +35,10 @@ class ControllerInvocationStrategy implements RequestHandlerInvocationStrategyIn
     }
 
     /**
-     * @param array<mixed> $routeArguments
+     * @param array{0: object, 1: string} $callable
+     * @param array<mixed>                $routeArguments
      */
-    private function invokeAction(ControllerInterface $controller, callable $callable, ServerRequestInterface $request, ResponseInterface $response, array $routeArguments): ResponseInterface
+    private function invokeAction(ControllerInterface $controller, array $callable, ServerRequestInterface $request, ResponseInterface $response, array $routeArguments): ResponseInterface
     {
         $controller = $controller->withRequest($request)
             ->withResponse($response);
@@ -50,8 +51,9 @@ class ControllerInvocationStrategy implements RequestHandlerInvocationStrategyIn
             throw new \BadMethodCallException(sprintf('%s::initialize() should return %s, got %s', get_class($controller), ResponseInterface::class, get_debug_type($initResult)));
         }
 
-        // $callable 已由 PHP 保证是 callable，数组形式必然是 [对象/类名, 方法名字符串]
-        $methodName = is_array($callable) ? $callable[1] : '';
+        // invokeAction() 只在 __invoke() 判定 is_array($callable) 后才被调用，
+        // 参数类型已声明为 array{0: object, 1: string}
+        $methodName = $callable[1];
         $handler = [$controller, $methodName];
         if (!is_callable($handler)) {
             throw new \BadMethodCallException(sprintf('%s::%s() is not callable', get_class($controller), $methodName));
