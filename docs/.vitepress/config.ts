@@ -87,6 +87,7 @@ export default withMermaid({
         { text: 'PSR 实现', link: '/modules/cache/psr-implementation' },
         { text: '缓存驱动', link: '/modules/cache/cache-drivers' },
         { text: '多级缓存', link: '/modules/cache/multi-level-cache' },
+        { text: '跨进程一致性', link: '/modules/cache/consistency' },
         { text: '测试', link: '/modules/cache/testing' },
       ],
       '/modules/serializer/': [
