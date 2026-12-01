@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\runtime;
 
+use function kuiper\helper\describe_error;
+
 use kuiper\runtime\event\RequestFinished;
 use kuiper\runtime\event\RequestStarted;
 use Psr\EventDispatcher\EventDispatcherInterface;
@@ -45,7 +47,7 @@ trait RequestLifecycleTrait
         try {
             $dispatcher->dispatch(new RequestStarted($request, $runtime));
         } catch (\Throwable $e) {
-            error_log('[kuiper\runtime] dispatch RequestStarted failed: '.$e->getMessage());
+            error_log('[kuiper\runtime] dispatch RequestStarted failed: '.describe_error($e));
         }
     }
 
@@ -67,7 +69,7 @@ trait RequestLifecycleTrait
         try {
             $dispatcher->dispatch(new RequestFinished($request, $response, $exception, $duration, $runtime));
         } catch (\Throwable $e) {
-            error_log('[kuiper\runtime] dispatch RequestFinished failed: '.$e->getMessage());
+            error_log('[kuiper\runtime] dispatch RequestFinished failed: '.describe_error($e));
         }
     }
 
