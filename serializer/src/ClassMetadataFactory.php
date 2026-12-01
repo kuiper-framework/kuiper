@@ -339,7 +339,7 @@ class ClassMetadataFactory implements LoggerAwareInterface
             throw new ClassNotFoundException("Class '{$className}' does not exist");
         }
 
-        // 3. 验证字段数据
+        // 3. 验证字段数据（__unserialize 只重建不校验，入口处统一把关）
         foreach (['getters', 'setters', 'constructorArgs'] as $fieldType) {
             if (isset($data[$fieldType]) && is_array($data[$fieldType])) {
                 foreach ($data[$fieldType] as $field) {
@@ -350,25 +350,9 @@ class ClassMetadataFactory implements LoggerAwareInterface
             }
         }
 
-        // 4. 创建元数据对象
+        // 重建逻辑统一走 ClassMetadata::__unserialize，避免两份手写实现漂移
         $metadata = new ClassMetadata($className);
-
-        // 手动设置字段
-        foreach (is_array($data['getters'] ?? null) ? $data['getters'] : [] as $field) {
-            if ($field instanceof Field) {
-                $metadata->addGetter($field);
-            }
-        }
-        foreach (is_array($data['setters'] ?? null) ? $data['setters'] : [] as $field) {
-            if ($field instanceof Field) {
-                $metadata->addSetter($field);
-            }
-        }
-        foreach (is_array($data['constructorArgs'] ?? null) ? $data['constructorArgs'] : [] as $field) {
-            if ($field instanceof Field) {
-                $metadata->addConstructorArg($field);
-            }
-        }
+        $metadata->__unserialize($data);
 
         return $metadata;
     }
