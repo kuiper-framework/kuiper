@@ -270,7 +270,10 @@ class Serializer implements SerializerInterface
         }
 
         if ($object instanceof \JsonSerializable) {
-            return $object->jsonSerialize();
+            // jsonSerialize() 的产物仍可能包含嵌套对象（DateTime 等），
+            // 原样返回会让它们绕过 normalizer（DateTime 变成
+            // {"date":...,"timezone_type":...} 而非 RFC3339）
+            return $this->normalizeWithDepth($object->jsonSerialize(), $depth + 1);
         }
         foreach ($this->normalizers as $className => $normalizer) {
             if (is_string($className) && $object instanceof $className) {

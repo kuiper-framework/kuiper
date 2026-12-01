@@ -13,15 +13,12 @@ declare(strict_types=1);
 
 namespace kuiper\serializer;
 
-use kuiper\serializer\exception\MalformedJsonException;
 use kuiper\serializer\exception\SerializeException;
 use kuiper\serializer\exception\TypeException;
 use kuiper\serializer\exception\UnexpectedValueException;
 use kuiper\serializer\normalizer\DateTimeNormalizer;
 use kuiper\serializer\normalizer\ExceptionNormalizer;
 use kuiper\serializer\normalizer\PhpEnumNormalizer;
-use kuiper\serializer\NormalizerInterface;
-use kuiper\serializer\Serializer;
 use PHPUnit\Framework\TestCase;
 
 class SerializerTest extends TestCase
@@ -97,6 +94,30 @@ class SerializerTest extends TestCase
         ];
         $result = $this->serializer->normalize($data);
         $this->assertSame($data, $result);
+    }
+
+    /**
+     * 回归：JsonSerializable 的产物曾原样返回，嵌套对象绕过 normalizer
+     * （DateTime 输出 {"date":...,"timezone_type":...} 而非 RFC3339）.
+     */
+    public function testJsonSerializableResultIsNormalizedRecursively(): void
+    {
+        $wrapped = new class(new \DateTime('2026-01-02 03:04:05', new \DateTimeZone('UTC'))) implements \JsonSerializable {
+            public function __construct(private \DateTime $when)
+            {
+            }
+
+            public function jsonSerialize(): mixed
+            {
+                return ['when' => $this->when];
+            }
+        };
+
+        $json = $this->serializer->toJson($wrapped);
+        $this->assertSame(
+            ['when' => '2026-01-02T03:04:05+00:00'],
+            json_decode($json, true, 512, JSON_THROW_ON_ERROR)
+        );
     }
 
     // ========== 对象序列化测试 ==========
@@ -263,7 +284,7 @@ class SerializerTest extends TestCase
         // 创建深度嵌套的数组
         $data = [];
         $current = &$data;
-        for ($i = 0; $i < 100; $i++) {
+        for ($i = 0; $i < 100; ++$i) {
             $current['nested'] = [];
             $current = &$current['nested'];
         }
@@ -279,7 +300,7 @@ class SerializerTest extends TestCase
         // 创建超过 MAX_RECURSION_DEPTH (256) 的深度
         $data = [];
         $current = &$data;
-        for ($i = 0; $i < 300; $i++) {
+        for ($i = 0; $i < 300; ++$i) {
             $current['nested'] = [];
             $current = &$current['nested'];
         }
@@ -293,7 +314,7 @@ class SerializerTest extends TestCase
 
     public function testCustomNormalizer(): void
     {
-        $customNormalizer = new class() implements NormalizerInterface {
+        $customNormalizer = new class implements NormalizerInterface {
             public function normalize(mixed $data): mixed
             {
                 if ($data instanceof \DateTime) {
