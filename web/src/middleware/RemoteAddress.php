@@ -61,6 +61,49 @@ class RemoteAddress implements MiddlewareInterface
     }
 
     /**
+     * 解析真实客户端 IP.
+     *
+     * 与 {@see getAll()} 的区别：不排除私有/保留地址——k8s 内 Pod IP 等内网
+     * 客户端本身就是私网地址，过滤后所有 Pod 会聚合成同一个限流桶。
+     *
+     * 解析规则：只有当 REMOTE_ADDR 本身是可信代理时才采信 X-Forwarded-For；
+     * 采信时从右向左遍历（nginx 的 proxy_add_x_forwarded_for 是追加语义，
+     * 客户端可伪造最左侧的值），跳过可信代理链，取首个非可信地址作为客户端 IP。
+     */
+    public static function getClientIp(ServerRequestInterface $request): ?string
+    {
+        $server = $request->getServerParams();
+        $remoteAddr = $server['REMOTE_ADDR'] ?? null;
+        $remoteAddr = is_string($remoteAddr) ? $remoteAddr : null;
+
+        if (null !== $remoteAddr && self::isTrustedProxy($remoteAddr)) {
+            $header = $request->getHeaderLine('X-Forwarded-For');
+            if ('' !== $header) {
+                $ips = array_reverse(array_map('trim', explode(',', $header)));
+                foreach ($ips as $ip) {
+                    if ('' === $ip || !filter_var($ip, FILTER_VALIDATE_IP)) {
+                        continue;
+                    }
+                    if (self::isTrustedProxy($ip)) {
+                        // 可信代理链上的地址：继续往左找真正的客户端
+                        continue;
+                    }
+
+                    return $ip;
+                }
+            }
+        }
+
+        // 未配置可信代理、请求不来自可信代理或链路里没有可信信息：
+        // 只能使用 REMOTE_ADDR
+        if (null !== $remoteAddr && filter_var($remoteAddr, FILTER_VALIDATE_IP)) {
+            return $remoteAddr;
+        }
+
+        return null;
+    }
+
+    /**
      * @return array<mixed>
      */
     public static function getAll(ServerRequestInterface $request): array
@@ -78,7 +121,11 @@ class RemoteAddress implements MiddlewareInterface
         if (is_string($remoteAddr) && self::isTrustedProxy($remoteAddr)) {
             $header = $request->getHeaderLine('X-Forwarded-For');
             if (!empty($header)) {
-                foreach (array_map('trim', explode(',', $header)) as $ip) {
+                $forwarded = array_map('trim', explode(',', $header));
+                // 真实客户端 IP 放在首位（调用方取 [0] 作为客户端 IP）
+                $clientIp = self::resolveClientIpFromForwarded($forwarded);
+                $candidates = null !== $clientIp ? array_merge([$clientIp], $forwarded) : $forwarded;
+                foreach ($candidates as $ip) {
                     // 验证 IP 地址并排除私有地址和保留地址
                     if ((!in_array($ip, $ipList, true))
                         && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
@@ -94,6 +141,29 @@ class RemoteAddress implements MiddlewareInterface
         }
 
         return $ipList;
+    }
+
+    /**
+     * 从 X-Forwarded-For 列表（原始顺序）解析真实客户端 IP.
+     *
+     * 从右向左遍历，跳过可信代理链，取首个非可信地址。
+     *
+     * @param array<int, string> $forwarded
+     */
+    private static function resolveClientIpFromForwarded(array $forwarded): ?string
+    {
+        foreach (array_reverse($forwarded) as $ip) {
+            if ('' === $ip || !filter_var($ip, FILTER_VALIDATE_IP)) {
+                continue;
+            }
+            if (self::isTrustedProxy($ip)) {
+                continue;
+            }
+
+            return $ip;
+        }
+
+        return null;
     }
 
     /**

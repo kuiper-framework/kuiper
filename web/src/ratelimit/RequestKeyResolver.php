@@ -64,9 +64,10 @@ class RequestKeyResolver implements RequestKeyResolverInterface
 
     private function getClientIp(ServerRequestInterface $request): string
     {
-        // 只信任 REMOTE_ADDR，或在配置了可信代理时由 RemoteAddress 解析出的真实客户端 IP，
-        // 避免客户端伪造 X-Forwarded-For 等请求头获得不同的限流键绕过限流。
-        return RemoteAddress::get($request) ?? '0.0.0.0';
+        // getClientIp：配置可信代理时从右向左解析真实客户端 IP（最左侧的
+        // XFF 值可伪造）；且不做私网过滤——k8s 内 Pod IP 等内网客户端本身
+        // 是私网地址，过滤后所有 Pod 会聚合成同一个限流桶
+        return RemoteAddress::getClientIp($request) ?? '0.0.0.0';
     }
 
     private function getUserId(ServerRequestInterface $request): ?string
