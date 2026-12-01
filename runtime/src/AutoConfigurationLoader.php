@@ -123,27 +123,38 @@ final class AutoConfigurationLoader
      */
     public static function aggregate(array $rootExtra, array $packages): array
     {
-        /** @var array<string, true> $configurations */
-        $configurations = [];
         /** @var list<string> $frameworkConfigurations kuiper\ 前缀，框架默认装配 */
         $frameworkConfigurations = [];
+        /** @var list<string> $packageConfigurations 非框架类与根包声明的配置类 */
+        $packageConfigurations = [];
+        /** @var array<string, true> $seenConfigurations 保证同一配置类只出现一次 */
+        $seenConfigurations = [];
         /** @var array<string, true> $componentScan */
         $componentScan = [];
 
-        $collect = static function (array $extra) use (&$configurations, &$frameworkConfigurations, &$componentScan): void {
+        /**
+         * 收集一份 extra.kuiper 声明.
+         *
+         * $frameworkAware 为 true 时把 kuiper\ 前缀的类记入框架列表（排最前），
+         * 根包的声明不做这种区分（应用配置排在框架默认之后）.
+         */
+        $collect = static function (array $extra, bool $frameworkAware) use (&$frameworkConfigurations, &$packageConfigurations, &$seenConfigurations, &$componentScan): void {
             $declared = $extra['configuration'] ?? [];
             foreach (is_array($declared) ? $declared : [] as $configurationClass) {
                 if (!is_string($configurationClass) || '' === $configurationClass) {
                     continue;
                 }
                 $configurationClass = ltrim($configurationClass, '\\');
-                if (str_starts_with($configurationClass, 'kuiper\\')) {
-                    if (!isset($configurations[$configurationClass])) {
-                        $configurations[$configurationClass] = true;
-                        $frameworkConfigurations[] = $configurationClass;
-                    }
-                } elseif (!isset($configurations[$configurationClass])) {
-                    $configurations[$configurationClass] = true;
+                // vendor 包与根包同时声明同一配置类时只保留一次，
+                // 避免 Runtime 对同一配置类重复执行 getDefinitions() 副作用
+                if (isset($seenConfigurations[$configurationClass])) {
+                    continue;
+                }
+                $seenConfigurations[$configurationClass] = true;
+                if ($frameworkAware && str_starts_with($configurationClass, 'kuiper\\')) {
+                    $frameworkConfigurations[] = $configurationClass;
+                } else {
+                    $packageConfigurations[] = $configurationClass;
                 }
             }
 
@@ -171,42 +182,20 @@ final class AutoConfigurationLoader
             }
             $kuiperExtra = $extra['kuiper'] ?? [];
             if (is_array($kuiperExtra)) {
-                $collect($kuiperExtra);
+                $collect($kuiperExtra, true);
             }
         }
 
         // 根包（应用自身）的声明视为应用配置，排在第三方之后
-        $rootConfigurations = [];
-        $rootScan = [];
-        $collectRoot = static function (array $extra) use (&$rootConfigurations, &$rootScan): void {
-            $declared = $extra['configuration'] ?? [];
-            foreach (is_array($declared) ? $declared : [] as $configurationClass) {
-                if (is_string($configurationClass) && '' !== $configurationClass) {
-                    $rootConfigurations[ltrim($configurationClass, '\\')] = true;
-                }
-            }
-            $declaredScan = $extra['component-scan'] ?? [];
-            foreach (is_array($declaredScan) ? $declaredScan : [] as $namespace) {
-                if (is_string($namespace) && '' !== $namespace) {
-                    $rootScan[rtrim($namespace, '\\').'\\'] = true;
-                }
-            }
-        };
-        $collectRoot($rootExtra);
+        $collect($rootExtra, false);
 
-        $nonFramework = array_diff(array_keys($configurations), $frameworkConfigurations);
-        sort($nonFramework);
+        sort($packageConfigurations);
 
-        $mergedScan = array_merge(array_keys($componentScan), array_keys($rootScan));
-        $mergedScan = array_values(array_unique($mergedScan));
+        $mergedScan = array_keys($componentScan);
         sort($mergedScan);
 
         return [
-            'configuration' => array_values(array_merge(
-                $frameworkConfigurations,
-                $nonFramework,
-                array_keys($rootConfigurations)
-            )),
+            'configuration' => array_merge($frameworkConfigurations, $packageConfigurations),
             'component_scan' => $mergedScan,
         ];
     }
