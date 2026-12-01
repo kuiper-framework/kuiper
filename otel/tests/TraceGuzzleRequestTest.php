@@ -90,11 +90,23 @@ class TraceGuzzleRequestTest extends TestCase
 
     public function testDisabledTelemetryPassesThroughWithoutHeaders(): void
     {
-        Telemetry::setInstance(new Telemetry(false, null, null, null, TraceContextPropagator::getInstance()));
+        // 旧实现开关判断读静态 Telemetry::isEnabled()，此测试靠替换静态实例、
+        // 却给 middleware 注入 enabled 实例来模拟「关闭」——这恰是静态开关与
+        // 注入实例脱节的缺陷模式。现在开关跟随注入实例，关闭场景直接注入
+        // disabled 的 Telemetry
+        $telemetry = new Telemetry(false, null, null, null, TraceContextPropagator::getInstance());
+        Telemetry::setInstance($telemetry);
+        $middleware = new TraceGuzzleRequest($telemetry, new TelemetryMetrics($telemetry));
 
         $request = new \GuzzleHttp\Psr7\Request('GET', 'http://example.com/api');
         $response = new \GuzzleHttp\Psr7\Response(200);
-        $seen = $this->runRequest($request, $response);
+        $seen = [];
+        $handler = static function (RequestInterface $req) use (&$seen, $response): PromiseInterface {
+            $seen[] = $req;
+
+            return Create::promiseFor($response);
+        };
+        $middleware($handler)($request, [])->wait();
 
         $this->assertCount(1, $seen);
         $this->assertFalse($seen[0]->hasHeader('traceparent'));

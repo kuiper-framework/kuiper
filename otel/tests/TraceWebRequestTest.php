@@ -122,11 +122,17 @@ class TraceWebRequestTest extends TestCase
 
     public function testDisabledTelemetryPassesThrough(): void
     {
-        Telemetry::setInstance(new Telemetry(false, null, null, null, TraceContextPropagator::getInstance()));
+        // 旧实现开关判断读静态 Telemetry::isEnabled()，此测试靠替换静态实例、
+        // 却给 middleware 注入 enabled 实例来模拟「关闭」——这恰是静态开关与
+        // 注入实例脱节的缺陷模式。现在开关跟随注入实例，关闭场景直接注入
+        // disabled 的 Telemetry
+        $telemetry = new Telemetry(false, null, null, null, TraceContextPropagator::getInstance());
+        Telemetry::setInstance($telemetry);
+        $middleware = new TraceWebRequest($telemetry, new TelemetryMetrics($telemetry));
 
         $request = new \GuzzleHttp\Psr7\ServerRequest('GET', 'http://127.0.0.1/');
         $response = new \GuzzleHttp\Psr7\Response(204);
-        $result = $this->middleware->process($request, $this->createHandler($response));
+        $result = $middleware->process($request, $this->createHandler($response));
 
         $this->assertSame($response, $result);
         $this->assertEmpty($this->storage->getSpans());
