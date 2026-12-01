@@ -9,7 +9,6 @@ use kuiper\web\security\UserIdentity;
 use kuiper\web\session\SessionInterface;
 use Laminas\Diactoros\ServerRequest;
 use Laminas\Diactoros\Uri;
-use Mockery;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
 use PHPUnit\Framework\MockObject\MockObject;
 use Psr\Http\Message\ResponseInterface;
@@ -85,28 +84,6 @@ abstract class WebTestCase extends TestCase
     }
 
     /**
-     * 使用 Mockery 创建 Mock 会话.
-     */
-    protected function mockSession(array $data = []): SessionInterface
-    {
-        $session = \Mockery::mock(SessionInterface::class);
-
-        // Mockery 按注册顺序匹配期望：先注册具体 key 的期望，使其优先于后面的通配默认行为
-        // （Prophecy 按匹配精度择优，与注册顺序无关；迁移到 Mockery 必须调整注册顺序）
-        foreach ($data as $key => $value) {
-            $session->shouldReceive('has')->with($key)->andReturn(true);
-            $session->shouldReceive('get')->with($key)->andReturn($value);
-        }
-
-        // 设置默认行为
-        $session->shouldReceive('has')->with(\Mockery::type('string'))->andReturn(false);
-        $session->shouldReceive('get')->with(\Mockery::type('string'))->andReturn(null);
-        $session->shouldReceive('get')->with(\Mockery::type('string'), \Mockery::any())->andReturn(null);
-
-        return $session;
-    }
-
-    /**
      * 创建 Mock 用户身份.
      *
      * @param int    $id    用户 ID（仅用于兼容，不会在接口中使用）
@@ -120,24 +97,6 @@ abstract class WebTestCase extends TestCase
         // 只配置接口中存在的方法
         $identity->method('getUsername')->willReturn($name);
         $identity->method('getAuthorities')->willReturn($roles);
-
-        return $identity;
-    }
-
-    /**
-     * 使用 Mockery 创建 Mock 用户身份.
-     *
-     * @param int    $id    用户 ID（仅用于兼容，不会在接口中使用）
-     * @param string $name  用户名称（将用作 username）
-     * @param array  $roles 角色列表（将用作 authorities）
-     */
-    protected function mockUserIdentity(int $id = 1, string $name = 'test', array $roles = []): UserIdentity
-    {
-        $identity = \Mockery::mock(UserIdentity::class);
-
-        // 只配置接口中存在的方法（与 createMockUserIdentity 保持一致）
-        $identity->shouldReceive('getUsername')->andReturn($name);
-        $identity->shouldReceive('getAuthorities')->andReturn($roles);
 
         return $identity;
     }
