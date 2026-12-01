@@ -212,7 +212,12 @@ class ContainerBuilder implements ContainerBuilderInterface
 
     public function hasDefinition(string $name): bool
     {
-        foreach (array_reverse($this->definitionSources) as $source) {
+        // 与 build() 的 SourceChain 顺序一致：用户定义在前，框架内部定义在后。
+        // internalSources 必须参与判断：12d85c15 把配置类 Bean 定义从
+        // definitionSources 拆到 internalSources 后，#[ConditionalOnMissingBean]
+        // 查不到其它配置类（及本配置类之前已装配的）Bean，跨配置类的兜底判断
+        // 全部失效（兜底 Bean 会覆盖真实实现）
+        foreach (array_merge(array_reverse($this->definitionSources), array_reverse($this->internalSources)) as $source) {
             if (is_array($source) && array_key_exists($name, $source)) {
                 return true;
             }

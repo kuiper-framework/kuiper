@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace kuiper\di;
 
+use DI\Definition\Exception\InvalidDefinition;
 use kuiper\di\attribute\Bean;
 use kuiper\di\attribute\ConditionalOnClass;
 use kuiper\di\attribute\ConditionalOnMissingBean;
@@ -57,6 +58,32 @@ class ConditionalBeanTest extends TestCase
 
         $this->assertArrayNotHasKey(ConditionalPresentBean::class, $definitions);
         $this->assertArrayHasKey(ConditionalMissingBean::class, $definitions);
+    }
+
+    /**
+     * #[ConditionalOnMissingBean] 跨配置类：真实实现来自先注册的配置 A（落
+     * internalSources），兜底配置 B 的条件必须能看到它，否则兜底 Bean 覆盖
+     * 真实实现（12d85c15 后 hasDefinition 看不到 internalSources，实测
+     * BASE=A、HEAD=B-fallback）.
+     */
+    public function testConditionalOnMissingBeanSeesBeansFromEarlierConfiguration(): void
+    {
+        $builder = new ContainerBuilder($this->createMock(\Composer\Autoload\ClassLoader::class), \kuiper\helper\Config::create([]));
+        $builder->addConfiguration(new CrossConfigPrimaryConfiguration());
+        $builder->addConfiguration(new CrossConfigFallbackConfiguration());
+        $container = $builder->build();
+
+        // 配置 A 的真实实现正常注册
+        $this->assertInstanceOf(ConditionalPresentBean::class, $container->get(ConditionalPresentBean::class));
+
+        // 配置 B 的兜底 Bean 被条件抑制：CrossConfigFallbackBean 的构造参数
+        // string 无默认值，无法 autowire——若兜底定义存在则工厂可正常创建
+        try {
+            $bean = $container->get(CrossConfigFallbackBean::class);
+            $this->fail(sprintf('Fallback bean should be suppressed, got %s', get_class($bean)));
+        } catch (InvalidDefinition $e) {
+            $this->assertStringContainsString('no value defined or guessable', $e->getMessage());
+        }
     }
 
     /**
@@ -178,4 +205,35 @@ class ConditionalEnabledBean
 
 class ConditionalDisabledBean
 {
+}
+
+class CrossConfigPrimaryConfiguration
+{
+    #[Bean]
+    public function primary(): ConditionalPresentBean
+    {
+        return new ConditionalPresentBean();
+    }
+}
+
+class CrossConfigFallbackConfiguration
+{
+    #[Bean]
+    #[ConditionalOnMissingBean(ConditionalPresentBean::class)]
+    public function fallback(): CrossConfigFallbackBean
+    {
+        return new CrossConfigFallbackBean('from-fallback');
+    }
+}
+
+class CrossConfigFallbackBean
+{
+    public function __construct(private readonly string $required)
+    {
+    }
+
+    public function getRequired(): string
+    {
+        return $this->required;
+    }
 }
