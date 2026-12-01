@@ -195,7 +195,13 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
         if (null !== $logger) {
             $handler->setLogger($logger);
         }
-        foreach ((array) $this->config->get('application.rpc.server.middleware', []) as $middleware) {
+        // 客户端配置键是复数 middlewares，服务端历史上是单数 middleware；
+        // 统一为复数并迁移期兼容读取单数键（单数键计划下个大版本移除）
+        $middlewares = $this->config->get('application.rpc.server.middlewares');
+        if (null === $middlewares) {
+            $middlewares = $this->config->get('application.rpc.server.middleware', []);
+        }
+        foreach ((array) $middlewares as $middleware) {
             $resolved = $middleware instanceof middleware\MiddlewareInterface
                 ? $middleware
                 : (is_string($middleware) ? $container->get($middleware) : null);
@@ -292,6 +298,7 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
     private function registerOtelMiddleware(): void
     {
         // 客户端/服务端注册逻辑共用 RpcTraceSupport（历史上复制了两份）
-        RpcTraceSupport::registerOtelMiddleware($this->config, 'server', 'middleware', TraceRpcServer::class, true);
+        // 与客户端键名统一为复数 middlewares（读取端兼容旧的单数 middleware）
+        RpcTraceSupport::registerOtelMiddleware($this->config, 'server', 'middlewares', TraceRpcServer::class, true);
     }
 }
