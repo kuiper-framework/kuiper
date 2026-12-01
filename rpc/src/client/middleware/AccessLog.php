@@ -15,6 +15,7 @@ namespace kuiper\rpc\client\middleware;
 
 use kuiper\rpc\message\RpcRequestInterface;
 use kuiper\rpc\message\RpcResponseInterface;
+use kuiper\rpc\middleware\MiddlewareInterface;
 use kuiper\rpc\RpcRequestHandlerInterface;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;

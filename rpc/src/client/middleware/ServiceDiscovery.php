@@ -17,6 +17,7 @@ use kuiper\rpc\exception\ResolveAddressFailedException;
 use kuiper\rpc\message\RpcRequestInterface;
 use kuiper\rpc\message\RpcResponseInterface;
 use kuiper\rpc\message\ServiceLocatorInterface;
+use kuiper\rpc\middleware\MiddlewareInterface;
 use kuiper\rpc\RpcRequestHandlerInterface;
 use kuiper\rpc\servicediscovery\loadbalance\LoadBalanceAlgorithm;
 use kuiper\rpc\servicediscovery\loadbalance\LoadBalanceInterface;

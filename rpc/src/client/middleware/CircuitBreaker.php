@@ -17,6 +17,7 @@ use kuiper\rpc\exception\ConnectionException;
 use kuiper\rpc\exception\RequestException;
 use kuiper\rpc\message\RpcRequestInterface;
 use kuiper\rpc\message\RpcResponseInterface;
+use kuiper\rpc\middleware\MiddlewareInterface;
 use kuiper\rpc\RpcRequestHandlerInterface;
 
 /**
