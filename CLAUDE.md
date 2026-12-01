@@ -353,7 +353,7 @@ return [
 - 请求生命周期事件：`event/RequestStarted`、`event/RequestFinished`
 
 #### 控制台 (`console/src/`)
-- `ConsoleApplicationConfiguration`：注册 `#[AsCommand]`（Symfony Console 7.1+）
+- `ConsoleApplicationConfiguration`：注册 `#[AsCommand]`（Symfony Console 6.4 / 7.x 通用）
   命令，同时兼容 v0.8 的 `kuiper\di\attribute\Command`（`configure()`/`execute()` 写法）
 
 #### 工具包 (`helper/src/`)
