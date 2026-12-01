@@ -18,6 +18,11 @@ use kuiper\resilience\core\SimpleClock;
 
 /**
  * 基于 Redis 的状态存储，可在多个进程间共享熔断器状态.
+ *
+ * 失败策略是 fail-fast：键不存在时视为 CLOSED（正常初始化），但 Redis
+ * 读取失败（如 WRONGTYPE）或存储的值损坏时抛出 {@see \RuntimeException}，
+ * 不把错误静默当成"未熔断"——那会让熔断状态被悄悄重置且无任何痕迹。
+ * 需要降级的调用方应捕获该异常并自行决定兜底行为。
  */
 class RedisStateStore implements StateStore
 {
@@ -51,9 +56,27 @@ class RedisStateStore implements StateStore
      */
     public function getState(string $name): State
     {
-        $value = $this->toInt($this->redis->get($this->keyPrefix.$name));
+        $value = $this->redis->get($this->keyPrefix.$name);
+        if (false === $value) {
+            $error = $this->redis->getLastError();
+            if (null !== $error) {
+                $this->redis->clearLastError();
 
-        return State::tryFrom($value) ?? State::CLOSED;
+                throw new \RuntimeException(sprintf('RedisStateStore failed to read state for "%s": %s', $name, $error));
+            }
+
+            // 键不存在：该熔断器从未进入过非默认状态
+            return State::CLOSED;
+        }
+        if (!is_numeric($value)) {
+            throw new \RuntimeException(sprintf('Corrupted state value for "%s": %s', $name, get_debug_type($value)));
+        }
+        $state = State::tryFrom((int) $value);
+        if (null === $state) {
+            throw new \RuntimeException(sprintf('Unknown state value %s for "%s"', $value, $name));
+        }
+
+        return $state;
     }
 
     /**
@@ -79,12 +102,18 @@ class RedisStateStore implements StateStore
             $this->keyPrefix.$name,
             $this->keyPrefix.self::OPEN.$name,
         ]);
-        if (!is_array($values) || !isset($values[0], $values[1])) {
-            return 0;
+        if (false === $values) {
+            $error = $this->redis->getLastError();
+            if (null !== $error) {
+                $this->redis->clearLastError();
+            }
+
+            throw new \RuntimeException(sprintf('RedisStateStore failed to read open time for "%s": %s', $name, $error ?? 'unknown error'));
         }
-        $state = $values[0];
-        $openAt = $values[1];
+        $state = $values[0] ?? null;
+        $openAt = $values[1] ?? null;
         if (!is_numeric($state) || State::OPEN->value !== (int) $state) {
+            // 状态键不存在或不是 OPEN
             return 0;
         }
 
