@@ -61,6 +61,9 @@ class AccessLogTest extends TestCase
             null,
             0.0 // 0% 采样率
         );
+        // 必须注入 logger：middleware 的 logger 为 null 时，即便实现错误地
+        // 记录了日志，never() 断言也无从察觉（null 静默吞掉调用）
+        $middleware->setLogger($logger);
 
         $request = $this->createMock(ServerRequestInterface::class);
         $response = $this->createMock(ResponseInterface::class);
