@@ -48,6 +48,10 @@ interface CrudRepositoryInterface
     /**
      * Batch update entities.
      *
+     * 与 {@see update()} 一致：实体属性值为 null（或 typed property 未赋值）时
+     * 该列保持数据库原值，不会被写入 NULL。需要把列置为 NULL 时请使用
+     * {@see updateBy()} 或自定义 SQL。
+     *
      * @param array<int, object> $entities
      *
      * @return array<object>

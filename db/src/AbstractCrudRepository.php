@@ -689,7 +689,9 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         $bindValues = [];
         foreach ($entities as $i => $entity) {
             $this->setUpdateTimestamp($entity);
-            $cols = $this->metaModel->freeze($entity);
+            // 与单条 update()（freeze 默认 ignoreNull=true 跳过 null 列）保持一致：
+            // 每行列集合必须齐备，null 值在 CASE 中用 coalesce 保持原值
+            $cols = $this->metaModel->freeze($entity, false);
             unset($cols[$idColumn]);
             if (empty($fields)) {
                 $fields = array_keys($cols);
@@ -704,7 +706,8 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
             foreach ($idValues as $idValue) {
                 $v1 = 'i'.($i++);
                 $v2 = 'i'.($i++);
-                $caseExp[] = sprintf('when :%s then :%s', $v1, $v2);
+                // null 表示实体该属性未赋值，保持列原值，避免批量更新静默清空字段
+                $caseExp[] = sprintf('when :%s then coalesce(:%s, `%s`)', $v1, $v2, $field);
                 $bindValues[$v1] = $idValue;
                 $bindValues[$v2] = $rows[Arrays::toArrayKey($idValue)][$field] ?? null;
             }
