@@ -517,6 +517,29 @@ class RedisDriverTest extends TestCase
     }
 
     /**
+     * PSR-16 契约：delete 不存在的键必须返回 true（此前 del 返回 0 被误报为失败）.
+     */
+    public function testDeleteMissingKeyReturnsTrue(): void
+    {
+        $driver = $this->createDriver();
+
+        $this->assertTrue($driver->delete('never-stored'));
+        $this->assertSame([], $driver->getData('never-stored'));
+    }
+
+    /**
+     * delete 命中存在的键时删除生效.
+     */
+    public function testDeleteExistingKeyRemovesIt(): void
+    {
+        $driver = $this->createDriver();
+        $driver->storeData('gone', ['v' => 1], time() + 60);
+
+        $this->assertTrue($driver->delete('gone'));
+        $this->assertSame([], $driver->getData('gone'));
+    }
+
+    /**
      * 需要真实 Redis 服务的用例，默认跳过.
      *
      * 前置条件：环境变量 REDIS_HOST / REDIS_PORT 指向一个可连接的 Redis 实例。

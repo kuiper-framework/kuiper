@@ -175,12 +175,35 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
 
     /**
      * 精确删除单个键（不做分组级联失效，级联失效属于 clear() 的键树语义）.
+     *
+     * 删除不存在的键也算成功：PSR-16 规定 delete() 对不存在的键必须返回 true
+     * （删除操作的目标是「键不存在」这个状态，已达成即成功）。
      */
     public function delete(string $key): bool
     {
         $this->assertValidKey($key);
 
-        return (bool) $this->redis->del($this->makeKeyString($key));
+        try {
+            $deleted = $this->redis->del($this->makeKeyString($key));
+        } catch (\Throwable $e) {
+            if ($this->logger) {
+                $this->logger->warning('Redis cache delete failed', [
+                    'key' => $key,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
+            return false;
+        }
+
+        if (0 === (int) $deleted && $this->logger) {
+            // 键不存在不是错误，但对「删了没删掉」的排查有价值
+            $this->logger->debug('Redis cache delete target did not exist', [
+                'key' => $key,
+            ]);
+        }
+
+        return true;
     }
 
     public function clear(?string $key = null): bool
