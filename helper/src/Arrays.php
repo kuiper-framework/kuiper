@@ -154,6 +154,9 @@ class Arrays
     }
 
     /**
+     * @deprecated assoc() 的逐字别名（同一实现、无差异语义），保留仅为兼容；
+     *             请改用 {@see assoc()}。待确认无外部使用者后在主版本移除
+     *
      * @param iterable<mixed> $arr
      *
      * @return array<mixed>
@@ -481,21 +484,14 @@ class Arrays
      *
      * Borrow from yii\helper\ArrayHelper
      *
-     * @param array<mixed> $args arrays to be merged
+     * @param array<mixed> ...$args arrays to be merged
      *
      * @return array<mixed> the merged array (the original arrays are not changed.)
      */
-    public static function merge(...$args): array
+    public static function merge(array ...$args): array
     {
-        $res = array_shift($args);
-        if (!is_array($res)) {
-            $res = [];
-        }
-        while (!empty($args)) {
-            $next = array_shift($args);
-            if (!is_array($next)) {
-                continue;
-            }
+        $res = [];
+        foreach ($args as $next) {
             foreach ($next as $k => $v) {
                 if (is_int($k)) {
                     if (isset($res[$k])) {
