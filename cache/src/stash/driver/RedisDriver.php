@@ -14,10 +14,14 @@ declare(strict_types=1);
 namespace kuiper\cache\stash\driver;
 
 use kuiper\cache\ArrayCache;
+use Psr\Log\LoggerAwareInterface;
+use Psr\Log\LoggerAwareTrait;
 use Redis;
 
-class RedisDriver extends AbstractDriver
+class RedisDriver extends AbstractDriver implements LoggerAwareInterface
 {
+    use LoggerAwareTrait;
+
     public const GROUP_KEY_PREFIX = 'group.';
 
     private \Redis $redis;
@@ -60,17 +64,37 @@ class RedisDriver extends AbstractDriver
     public function getData(string $key): array
     {
         $this->assertValidKey($key);
-        $data = $this->redis->get($this->makeKeyString($key));
+        try {
+            $data = $this->redis->get($this->makeKeyString($key));
+        } catch (\Throwable $e) {
+            // 读失败与写失败策略一致：按 miss 处理并记录日志，
+            // 而不是把 RedisException 直接抛给业务调用方
+            if ($this->logger) {
+                $this->logger->warning('Redis cache read failed', [
+                    'key' => $key,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
+            return [];
+        }
         if (!is_string($data)) {
             return [];
         }
 
         try {
-            $unserialized = unserialize($data, ['allowed_classes' => $this->allowedClasses]);
+            // 反序列化失败（损坏数据或 __wakeup 抛异常）按 miss 处理并记录日志
+            $unserialized = @unserialize($data, ['allowed_classes' => $this->allowedClasses]);
 
             return is_array($unserialized) ? $unserialized : [];
-        } catch (\Exception $e) {
-            // 反序列化失败，返回空数组
+        } catch (\Throwable $e) {
+            if ($this->logger) {
+                $this->logger->warning('Redis cache unserialize failed', [
+                    'key' => $key,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
             return [];
         }
     }
