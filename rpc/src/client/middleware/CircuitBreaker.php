@@ -57,12 +57,14 @@ class CircuitBreaker implements MiddlewareInterface
     {
         // 只在读写熔断器状态的临界区加锁；远程调用本身在锁外执行，
         // 全程持锁会把同一服务的所有并发请求完全串行化，熔断器变成吞吐瓶颈
+        $probeReserved = false;
         $this->lock();
         try {
             $this->checkPermission();
             if (self::STATE_HALF_OPEN === $this->state) {
                 // 预占 half-open 探测名额，防止并发探测同时穿透
                 ++$this->successCount;
+                $probeReserved = true;
             }
         } finally {
             $this->unlock();
@@ -89,6 +91,30 @@ class CircuitBreaker implements MiddlewareInterface
             }
 
             throw $e;
+        } catch (\Throwable $e) {
+            // 其余异常（序列化、地址解析等非传输层错误）不计熔断失败，
+            // 但必须归还 half-open 预占的探测名额：否则预占计数永远停在上限，
+            // 熔断器会永久卡在 half-open 拒绝所有请求
+            if ($probeReserved) {
+                $this->lock();
+                try {
+                    $this->releaseProbeSlot();
+                } finally {
+                    $this->unlock();
+                }
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
+     * 归还 half-open 预占的探测名额.
+     */
+    private function releaseProbeSlot(): void
+    {
+        if (self::STATE_HALF_OPEN === $this->state && $this->successCount > 0) {
+            --$this->successCount;
         }
     }
 

@@ -113,4 +113,51 @@ class CircuitBreakerTest extends TestCase
 
         $this->assertEquals(['success' => true], $response->getResult());
     }
+
+    public function testHalfOpenProbeBusinessExceptionReleasesSlot(): void
+    {
+        // half-open 探测抛非传输层异常（如 JsonException / 序列化异常 /
+        // ResolveAddressFailedException）时不计熔断失败，但必须归还预占的探测
+        // 名额，否则熔断器永久卡在 half-open 拒绝所有请求
+        $calls = 0;
+        $handler = $this->createMock(RequestHandlerInterface::class);
+        $handler->expects($this->exactly(3))
+            ->method('handle')
+            ->willReturnCallback(function () use (&$calls) {
+                ++$calls;
+                if (1 === $calls) {
+                    throw new ConnectionException(new \kuiper\rpc\transporter\GuzzleHttpTransporter(new \GuzzleHttp\Client()), 'connection refused');
+                }
+                if (2 === $calls) {
+                    throw new \JsonException('payload broken');
+                }
+
+                return new RpcResponse($this->request, ['success' => true]);
+            });
+
+        // recoveryTimeout=0：OPEN 后下一次调用立即进入 half-open 探测
+        $breaker = new CircuitBreaker('UserService', 1, 0);
+
+        // 第一次调用：传输层失败，熔断打开
+        try {
+            $breaker->process($this->request, $handler);
+            self::fail('expected ConnectionException to propagate');
+        } catch (ConnectionException) {
+        }
+        $this->assertSame(CircuitBreaker::STATE_OPEN, $breaker->getState());
+
+        // 第二次调用：half-open 探测遇业务异常，异常照常冒泡但名额应归还
+        try {
+            $breaker->process($this->request, $handler);
+            self::fail('expected JsonException to propagate');
+        } catch (\JsonException $e) {
+            $this->assertSame('payload broken', $e->getMessage());
+        }
+        $this->assertSame(CircuitBreaker::STATE_HALF_OPEN, $breaker->getState());
+
+        // 第三次调用：名额已归还，可以再次探测且成功后回到 CLOSED
+        $response = $breaker->process($this->request, $handler);
+        $this->assertEquals(['success' => true], $response->getResult());
+        $this->assertSame(CircuitBreaker::STATE_CLOSED, $breaker->getState());
+    }
 }
