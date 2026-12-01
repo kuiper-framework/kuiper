@@ -18,7 +18,11 @@ use kuiper\db\DbConfiguration;
 use kuiper\db\converter\DateTimeConverter;
 use kuiper\db\metadata\NamingStrategy;
 use kuiper\db\metadata\NamingStrategyInterface;
+use kuiper\db\otel\TraceDbQuery;
 use kuiper\helper\Config;
+use kuiper\otel\Telemetry;
+use kuiper\otel\TelemetryMetrics;
+use OpenTelemetry\API\Trace\Propagation\TraceContextPropagator;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -45,6 +49,24 @@ class DbConfigurationTest extends TestCase
             }
         }
         $this->envBackup = [];
+    }
+
+    /**
+     * OTel 埋点 Bean 不依赖 LoggerInterface 绑定：未注册 LoggerConfiguration
+     * 的容器编译期拿不到 logger，必须以 NullLogger 兜底（此前硬依赖会让
+     * 这类应用容器编译失败）.
+     */
+    public function testTraceDbQueryBeanWorksWithoutLoggerBinding(): void
+    {
+        $telemetry = new Telemetry(false, null, null, null, TraceContextPropagator::getInstance());
+
+        $configuration = new DbConfiguration();
+        $listener = $configuration->traceDbQuery($telemetry, new TelemetryMetrics($telemetry), null);
+
+        $this->assertInstanceOf(TraceDbQuery::class, $listener);
+
+        $readLogger = \Closure::bind(static fn ($obj) => $obj->logger, null, TraceDbQuery::class);
+        $this->assertInstanceOf(\Psr\Log\NullLogger::class, $readLogger($listener));
     }
 
     public function testDefinitionsMapCoreInterfaces(): void
