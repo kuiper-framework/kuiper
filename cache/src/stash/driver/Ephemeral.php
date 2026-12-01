@@ -127,6 +127,14 @@ class Ephemeral extends AbstractDriver
         return true;
     }
 
+    public function delete(string $key): bool
+    {
+        $this->assertValidKey($key);
+        unset($this->store[$key]);
+
+        return true;
+    }
+
     public function clear(?string $key = null): bool
     {
         if (!isset($key)) {
@@ -134,7 +142,9 @@ class Ephemeral extends AbstractDriver
         } else {
             $this->assertValidKey($key);
             foreach ($this->store as $k => $v) {
-                if (str_starts_with($k, $key)) {
+                // 键树语义：仅删除 key 本身及其 '/'-分隔的子键，
+                // 不能用裸前缀匹配（否则 clear('a') 会误删 'ab'/'ac'）
+                if ($k === $key || str_starts_with($k, $key.'/')) {
                     unset($this->store[$k]);
                 }
             }

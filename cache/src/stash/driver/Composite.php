@@ -83,6 +83,16 @@ class Composite extends AbstractDriver
         return $this->actOnAll('storeData', [$key, $data, $expiration]);
     }
 
+    public function delete(string $key): bool
+    {
+        $return = true;
+        foreach (array_reverse($this->drivers) as $driver) {
+            $return = $driver->delete($key) && $return;
+        }
+
+        return $return;
+    }
+
     public function clear(?string $key = null): bool
     {
         return $this->actOnAll('clear', [$key]);

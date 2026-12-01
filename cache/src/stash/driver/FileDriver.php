@@ -149,6 +149,16 @@ class FileDriver extends AbstractDriver
     }
 
     /**
+     * 精确删除单个键.
+     */
+    public function delete(string $key): bool
+    {
+        $this->assertValidKey($key);
+
+        return $this->clear($key);
+    }
+
+    /**
      * 清除缓存.
      *
      * @param string|null $key 缓存键，null 表示清空所有缓存

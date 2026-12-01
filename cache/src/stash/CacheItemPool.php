@@ -171,7 +171,9 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
             'method' => 'deleteItem',
         ]);
 
-        $result = $this->driver->clear($key);
+        // deleteItem 是精确删除单个条目，不能走 clear($key) 的键树语义
+        // （clear 的前缀/子键级联会误删同前缀的兄弟键）
+        $result = $this->driver->delete($key);
         $duration = microtime(true) - $start;
 
         $this->logInfo('Cache item deleted', [

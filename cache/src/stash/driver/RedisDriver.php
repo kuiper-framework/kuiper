@@ -96,6 +96,16 @@ class RedisDriver extends AbstractDriver
         }
     }
 
+    /**
+     * 精确删除单个键（不做分组级联失效，级联失效属于 clear() 的键树语义）.
+     */
+    public function delete(string $key): bool
+    {
+        $this->assertValidKey($key);
+
+        return (bool) $this->redis->del($this->makeKeyString($key));
+    }
+
     public function clear(?string $key = null): bool
     {
         if (is_null($key)) {

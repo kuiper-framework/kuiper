@@ -212,7 +212,10 @@ class CacheItemPoolTest extends TestCase
         $this->pool->save($item);
 
         $this->assertTrue($this->pool->deleteItems(['a', 'b']));
-        $this->assertSame(['a', 'b'], $this->driver->cleared);
+        // 原断言固化了 deleteItem(s) 走 clear($key) 的缺陷：clear 是键树语义，
+        // 同一驱动的 clear('a') 会把 'ab'/'ac' 等兄弟键一并删除
+        $this->assertSame(['a', 'b'], $this->driver->deleted);
+        $this->assertSame([], $this->driver->cleared);
     }
 
     public function testDeleteItemsWithEmptyListSucceeds(): void

@@ -50,6 +50,19 @@ interface DriverInterface
     public function storeData(string $key, mixed $data, int $expiration): bool;
 
     /**
+     * 精确删除单个键（不做键树/前缀级联）.
+     *
+     * 与 {@see clear()} 的区别：clear($key) 是「键树」语义（删除该键及其子键，
+     * 供 PSR-6 的 clear 类操作使用），本方法只删除 key 本身，供
+     * {@see CacheItemPool::deleteItem()} 使用。
+     *
+     * @param string $key
+     *
+     * @return bool 删除是否成功（键不存在视为成功）
+     */
+    public function delete(string $key): bool;
+
+    /**
      * Clears the cache tree using the key array provided as the key. If called with no arguments the entire cache gets
      * cleared.
      *
