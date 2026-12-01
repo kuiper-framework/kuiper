@@ -48,22 +48,9 @@ class FixedSizeSlidingWindowMetrics implements Metrics
         CounterFactory $counterFactory,
     ) {
         foreach (range(0, $this->windowSize - 1) as $i) {
-            $prefix = $name.'_'.$i;
-            $this->measurements[] = new Measurement(
-                $counterFactory->create($prefix.'.duration'),
-                $counterFactory->create($prefix.'.slow_calls'),
-                $counterFactory->create($prefix.'.slow_failed_calls'),
-                $counterFactory->create($prefix.'.failed_calls'),
-                $counterFactory->create($prefix.'.calls')
-            );
+            $this->measurements[] = new Measurement(CounterSet::create($counterFactory, $name.'_'.$i));
         }
-        $this->totalAggregation = new TotalAggregation(
-            $counterFactory->create($name.'.duration'),
-            $counterFactory->create($name.'.slow_calls'),
-            $counterFactory->create($name.'.slow_failed_calls'),
-            $counterFactory->create($name.'.failed_calls'),
-            $counterFactory->create($name.'.calls')
-        );
+        $this->totalAggregation = new TotalAggregation(CounterSet::create($counterFactory, $name));
     }
 
     public function record(int $duration, Outcome $outcome): Snapshot

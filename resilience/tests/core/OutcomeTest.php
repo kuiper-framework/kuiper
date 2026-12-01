@@ -26,13 +26,13 @@ class OutcomeTest extends TestCase
     public function testAggregationAndEphemeralMeasureUseSameOutcomeMapping(): void
     {
         $counterFactory = new SimpleCounterFactory();
-        $aggregation = new Measurement(
+        $aggregation = new Measurement(new CounterSet(
             $counterFactory->create('duration'),
             $counterFactory->create('slow'),
             $counterFactory->create('slow_failed'),
             $counterFactory->create('failed'),
             $counterFactory->create('calls')
-        );
+        ));
         $outcomes = [Outcome::SUCCESS, Outcome::ERROR, Outcome::SLOW_SUCCESS, Outcome::SLOW_ERROR, Outcome::SLOW_ERROR];
 
         $ephemeral = new EphemeralMeasure();

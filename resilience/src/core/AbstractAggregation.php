@@ -19,18 +19,10 @@ namespace kuiper\resilience\core;
 abstract class AbstractAggregation
 {
     /**
-     * @param Counter $totalDuration                总耗时计数器
-     * @param Counter $totalNumberOfSlowCalls       慢调用次数计数器
-     * @param Counter $totalNumberOfSlowFailedCalls 慢失败次数计数器
-     * @param Counter $totalNumberOfFailedCalls     失败次数计数器
-     * @param Counter $totalNumberOfCalls           总调用次数计数器
+     * @param CounterSet $counters 滑动窗口统计计数器集合
      */
     public function __construct(
-        protected readonly Counter $totalDuration,
-        protected readonly Counter $totalNumberOfSlowCalls,
-        protected readonly Counter $totalNumberOfSlowFailedCalls,
-        protected readonly Counter $totalNumberOfFailedCalls,
-        protected readonly Counter $totalNumberOfCalls,
+        protected readonly CounterSet $counters,
     ) {
     }
 
@@ -45,16 +37,16 @@ abstract class AbstractAggregation
      */
     public function record(int $duration, Outcome $outcome): void
     {
-        $this->totalNumberOfCalls->increment();
-        $this->totalDuration->increment($duration);
+        $this->counters->totalNumberOfCalls->increment();
+        $this->counters->totalDuration->increment($duration);
         if ($outcome->isSlowCall()) {
-            $this->totalNumberOfSlowCalls->increment();
+            $this->counters->totalNumberOfSlowCalls->increment();
         }
         if ($outcome->isError()) {
-            $this->totalNumberOfFailedCalls->increment();
+            $this->counters->totalNumberOfFailedCalls->increment();
         }
         if ($outcome->isSlowCall() && $outcome->isError()) {
-            $this->totalNumberOfSlowFailedCalls->increment();
+            $this->counters->totalNumberOfSlowFailedCalls->increment();
         }
     }
 
@@ -63,35 +55,35 @@ abstract class AbstractAggregation
      */
     public function reset(): void
     {
-        $this->totalDuration->set(0);
-        $this->totalNumberOfSlowCalls->set(0);
-        $this->totalNumberOfSlowFailedCalls->set(0);
-        $this->totalNumberOfFailedCalls->set(0);
-        $this->totalNumberOfCalls->set(0);
+        $this->counters->totalDuration->set(0);
+        $this->counters->totalNumberOfSlowCalls->set(0);
+        $this->counters->totalNumberOfSlowFailedCalls->set(0);
+        $this->counters->totalNumberOfFailedCalls->set(0);
+        $this->counters->totalNumberOfCalls->set(0);
     }
 
     public function getTotalDuration(): int
     {
-        return $this->totalDuration->get();
+        return $this->counters->totalDuration->get();
     }
 
     public function getTotalNumberOfSlowCalls(): int
     {
-        return $this->totalNumberOfSlowCalls->get();
+        return $this->counters->totalNumberOfSlowCalls->get();
     }
 
     public function getTotalNumberOfSlowFailedCalls(): int
     {
-        return $this->totalNumberOfSlowFailedCalls->get();
+        return $this->counters->totalNumberOfSlowFailedCalls->get();
     }
 
     public function getTotalNumberOfFailedCalls(): int
     {
-        return $this->totalNumberOfFailedCalls->get();
+        return $this->counters->totalNumberOfFailedCalls->get();
     }
 
     public function getTotalNumberOfCalls(): int
     {
-        return $this->totalNumberOfCalls->get();
+        return $this->counters->totalNumberOfCalls->get();
     }
 }

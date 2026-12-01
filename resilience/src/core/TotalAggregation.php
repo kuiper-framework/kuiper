@@ -25,10 +25,10 @@ class TotalAggregation extends AbstractAggregation
      */
     public function aggregate(EphemeralMeasure $bucket): void
     {
-        $this->totalDuration->increment($bucket->getTotalDuration());
-        $this->totalNumberOfSlowCalls->increment($bucket->getTotalNumberOfSlowCalls());
-        $this->totalNumberOfSlowFailedCalls->increment($bucket->getTotalNumberOfSlowFailedCalls());
-        $this->totalNumberOfFailedCalls->increment($bucket->getTotalNumberOfFailedCalls());
-        $this->totalNumberOfCalls->increment($bucket->getTotalNumberOfCalls());
+        $this->counters->totalDuration->increment($bucket->getTotalDuration());
+        $this->counters->totalNumberOfSlowCalls->increment($bucket->getTotalNumberOfSlowCalls());
+        $this->counters->totalNumberOfSlowFailedCalls->increment($bucket->getTotalNumberOfSlowFailedCalls());
+        $this->counters->totalNumberOfFailedCalls->increment($bucket->getTotalNumberOfFailedCalls());
+        $this->counters->totalNumberOfCalls->increment($bucket->getTotalNumberOfCalls());
     }
 }

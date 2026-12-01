@@ -54,22 +54,9 @@ class SlidingTimeWindowMetrics implements Metrics
             $prefix = $name.'_'.$i;
             $epochSecondCounter = $counterFactory->create($prefix.'.time');
             $epochSecondCounter->set($epochSecond);
-            $this->measurements[] = new PartialAggregation(
-                $counterFactory->create($prefix.'.duration'),
-                $counterFactory->create($prefix.'.slow_calls'),
-                $counterFactory->create($prefix.'.slow_failed_calls'),
-                $counterFactory->create($prefix.'.failed_calls'),
-                $counterFactory->create($prefix.'.calls'),
-                $epochSecondCounter
-            );
+            $this->measurements[] = new PartialAggregation(CounterSet::create($counterFactory, $prefix), $epochSecondCounter);
         }
-        $this->totalAggregation = new TotalAggregation(
-            $counterFactory->create($name.'.duration'),
-            $counterFactory->create($name.'.slow_calls'),
-            $counterFactory->create($name.'.slow_failed_calls'),
-            $counterFactory->create($name.'.failed_calls'),
-            $counterFactory->create($name.'.calls')
-        );
+        $this->totalAggregation = new TotalAggregation(CounterSet::create($counterFactory, $name));
     }
 
     /**
