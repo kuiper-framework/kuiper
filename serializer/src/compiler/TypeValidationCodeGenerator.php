@@ -137,8 +137,16 @@ class TypeValidationCodeGenerator
 
     private function generateMapValidator(MapType $type): callable
     {
+        // 与 ArrayType 分支一致：元素（值）是类类型或 mixed 时，元素结构
+        // 由 denormalize 阶段验证——原始 JSON 元素是 array 而不是对象实例，
+        // 逐元素 instanceof 校验会把合法载荷误杀
+        $valueType = $type->getValueType();
+        if ($valueType->isClass() || $valueType->isUnknown()) {
+            return static fn (mixed $value): bool => is_array($value);
+        }
+
         $keyValidator = $this->generateValidator($type->getKeyType());
-        $valueValidator = $this->generateValidator($type->getValueType());
+        $valueValidator = $this->generateValidator($valueType);
 
         return static function (mixed $value) use ($keyValidator, $valueValidator): bool {
             if (!is_array($value)) {

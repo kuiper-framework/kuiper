@@ -83,6 +83,18 @@ class CompositeType extends ReflectionType
         }, $this->types));
     }
 
+    /**
+     * 成员按各自的字符串化（含自身可空标记）拼接——不能走基类默认的
+     * getName() 拼接，否则 ArrayType 成员会显示成 mixed[] 而非 array；
+     * 联合类型自身的可空 '?' 由基类 __toString() 统一加前缀.
+     */
+    protected function getDisplayString(): string
+    {
+        return implode('|', array_map(static function (ReflectionTypeInterface $type): string {
+            return (string) $type;
+        }, $this->types));
+    }
+
     public function isComposite(): bool
     {
         return true;

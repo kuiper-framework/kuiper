@@ -207,7 +207,7 @@ class Serializer implements SerializerInterface
                 // validator 缺席（如 new Serializer() 直接实例化的调用方）时
                 // 回退 reflection filter 校验；不回退的话下方标量分支的
                 // sanitize 会把不匹配值静默强转（string filter 把数组变 ''）
-                $valid = $type->isValid($value);
+                $valid = $this->isValidFallback($type, $value);
             }
             if (!$valid) {
                 throw new TypeException('Value does not match type '.$type->getName());
@@ -259,6 +259,25 @@ class Serializer implements SerializerInterface
         }
 
         throw new UnexpectedValueException("Expects '$type', got ".ReflectionType::describe($value));
+    }
+
+    /**
+     * validator 缺席时的回退校验，与编译验证器（TypeValidationCodeGenerator
+     * ::generateValidator）语义对齐：数组元素是类类型或 mixed 时，元素结构
+     * 由 denormalize 阶段验证——原始 JSON 元素是 array 而不是对象实例，
+     * 直接走 reflection filter 会把合法载荷误杀（ClassType::isValid 只认实例）.
+     */
+    private function isValidFallback(ReflectionTypeInterface $type, mixed $value): bool
+    {
+        if ($type->isArray() && is_array($value)
+            && ($type instanceof ArrayType || $type instanceof MapType)) {
+            $elementType = $type->getValueType();
+            if ($elementType->isClass() || $elementType->isUnknown()) {
+                return true;
+            }
+        }
+
+        return $type->isValid($value);
     }
 
     /**
