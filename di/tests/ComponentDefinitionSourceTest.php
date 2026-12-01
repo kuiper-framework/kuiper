@@ -75,6 +75,40 @@ class ComponentDefinitionSourceTest extends TestCase
         $this->assertInstanceOf(Reference::class, $definitions['kuiper\\di\\tests\\TestComponentInterface5']);
     }
 
+    public function testGetDefinitionsThrowsWhenTwoComponentsShareInterface(): void
+    {
+        // 此前后注册的组件静默覆盖接口别名，解析结果取决于扫描顺序；
+        // 现在应显式抛异常并列出两个候选类
+        eval('namespace kuiper\\di\\tests; interface TestAmbiguousInterface6 { public function test(): void; }');
+        eval('namespace kuiper\\di\\tests; class TestAmbiguousA6 implements TestAmbiguousInterface6 { public function test(): void {} }');
+        eval('namespace kuiper\\di\\tests; class TestAmbiguousB6 implements TestAmbiguousInterface6 { public function test(): void {} }');
+
+        $this->componentCollection->addComponent(
+            new ComponentEntity(new Component(), $this->createClassMetadata('kuiper\\di\\tests\\TestAmbiguousA6'))
+        );
+        $this->componentCollection->addComponent(
+            new ComponentEntity(new Component(), $this->createClassMetadata('kuiper\\di\\tests\\TestAmbiguousB6'))
+        );
+
+        $this->expectException(InvalidAttribute::class);
+        $this->expectExceptionMessage('TestAmbiguousInterface6');
+        $this->source->getDefinitions();
+    }
+
+    public function testGetDefinitionsAllowsDuplicateComponentOfSameClass(): void
+    {
+        // 同一个类重复注册时不应误报冲突
+        eval('namespace kuiper\\di\\tests; interface TestDupInterface7 { public function test(): void; }');
+        eval('namespace kuiper\\di\\tests; class TestDupImpl7 implements TestDupInterface7 { public function test(): void {} }');
+
+        $metadata = $this->createClassMetadata('kuiper\\di\\tests\\TestDupImpl7');
+        $this->componentCollection->addComponent(new ComponentEntity(new Component(), $metadata));
+        $this->componentCollection->addComponent(new ComponentEntity(new Component(), $metadata));
+
+        $definitions = $this->source->getDefinitions();
+        $this->assertInstanceOf(Reference::class, $definitions['kuiper\\di\\tests\\TestDupInterface7']);
+    }
+
     public function testGetDefinitionsReturnsDefinitionForExistent(): void
     {
         eval('namespace kuiper\\di\\tests; class TestExistentComponent4 { public function __construct() {} }');

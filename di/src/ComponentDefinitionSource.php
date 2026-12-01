@@ -55,6 +55,12 @@ class ComponentDefinitionSource implements DefinitionSource
                 } else {
                     // 没有 value 时，使用接口名作为别名
                     foreach ($componentClass->getInterfaceNames() as $interfaceName) {
+                        $existing = $this->definitions[$interfaceName] ?? null;
+                        if ($existing instanceof Reference && $existing->getTargetEntryName() !== $className) {
+                            // 两个组件实现同一接口时，此前后者静默覆盖前者，
+                            // 解析结果取决于扫描顺序；显式报错让使用者决定别名
+                            throw new InvalidAttribute(sprintf('Ambiguous components for interface %s: both %s and %s declare it. Use #[Component(value: ...)] on one of them to disambiguate.', $interfaceName, $existing->getTargetEntryName(), $className));
+                        }
                         $this->definitions[$interfaceName] = $this->reference($interfaceName, $className);
                     }
                 }
