@@ -31,6 +31,7 @@ class RateLimit extends AbstractMiddlewareFactory
     public function create(ContainerInterface $container): MiddlewareInterface
     {
         $limiter = $container->get(RateLimiterInterface::class);
+        // PSR-11 的 get() 返回 mixed，instanceof 是静态类型收窄（非运行时防御）
         if (!$limiter instanceof RateLimiterInterface) {
             throw new \RuntimeException('RateLimiterInterface is not available');
         }
