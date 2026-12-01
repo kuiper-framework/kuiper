@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\runtime;
 
+use function kuiper\helper\describe_error;
+
 use kuiper\runtime\event\RequestFinished;
 use kuiper\runtime\event\RequestStarted;
 use Psr\EventDispatcher\EventDispatcherInterface;
@@ -45,7 +47,7 @@ trait RequestLifecycleTrait
         try {
             $dispatcher->dispatch(new RequestStarted($request, $runtime));
         } catch (\Throwable $e) {
-            error_log('[kuiper\runtime] dispatch RequestStarted failed: '.$e->getMessage());
+            error_log('[kuiper\runtime] dispatch RequestStarted failed: '.describe_error($e));
         }
     }
 
@@ -67,7 +69,7 @@ trait RequestLifecycleTrait
         try {
             $dispatcher->dispatch(new RequestFinished($request, $response, $exception, $duration, $runtime));
         } catch (\Throwable $e) {
-            error_log('[kuiper\runtime] dispatch RequestFinished failed: '.$e->getMessage());
+            error_log('[kuiper\runtime] dispatch RequestFinished failed: '.describe_error($e));
         }
     }
 
@@ -77,5 +79,23 @@ trait RequestLifecycleTrait
     protected function elapsedSeconds(float $startNanos): float
     {
         return (hrtime(true) - $startNanos) / 1_000_000_000;
+    }
+
+    /**
+     * 输出 PSR-7 响应（状态码 + 逐个 header + body）.
+     *
+     * 供 PHP 内置 server / FrankenPHP worker 两个 runner 共用，
+     * 避免 emit 逻辑两份实现互相漂移.
+     */
+    protected function emitResponse(ResponseInterface $response): void
+    {
+        $statusCode = $response->getStatusCode();
+        http_response_code($statusCode);
+        foreach ($response->getHeaders() as $name => $values) {
+            foreach ($values as $value) {
+                header(sprintf('%s: %s', $name, $value), false, $statusCode);
+            }
+        }
+        echo (string) $response->getBody();
     }
 }

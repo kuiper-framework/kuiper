@@ -99,6 +99,18 @@ class OtelConfigurationTest extends TestCase
         $this->applyConfiguration();
     }
 
+    public function testEnabledAcceptsUpperCaseLiteral(): void
+    {
+        // 此前 'true' === env('OTEL_ENABLED') 大小写敏感，TRUE 会让整个
+        // OTel 静默关闭且无任何日志
+        $_ENV['OTEL_ENABLED'] = 'TRUE';
+        $_ENV['OTEL_SERVICE_NAME'] = 'demo';
+
+        $config = $this->applyConfiguration();
+
+        $this->assertContains(TraceWebRequest::class, $config->get('application.web.middleware'));
+    }
+
     public function testEnabledMountsWebMiddlewareInFront(): void
     {
         $_ENV['OTEL_ENABLED'] = 'true';

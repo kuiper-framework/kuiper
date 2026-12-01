@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace kuiper\runtime;
 
+use function kuiper\helper\describe_error;
 use function kuiper\helper\env;
 
 use Nyholm\Psr7Server\ServerRequestCreator;
@@ -115,7 +116,7 @@ final class SwooleHttpRunner implements RunnerInterface
                     $this->elapsedSeconds($startNanos),
                     self::RUNTIME_SWOOLE
                 );
-                error_log(sprintf('swoole request failed: %s: %s in %s:%d', get_class($e), $e->getMessage(), $e->getFile(), $e->getLine()));
+                error_log('swoole request failed: '.describe_error($e));
                 $response->status(500);
                 $response->header('Content-Type', 'text/plain; charset=utf-8');
                 $response->end('Internal Server Error');
@@ -158,7 +159,8 @@ final class SwooleHttpRunner implements RunnerInterface
         $_POST = $request->post ?? [];
         $_COOKIE = $request->cookie ?? [];
         $_FILES = $request->files ?? [];
-        $_REQUEST = $_GET + $_POST;
+        // 与 PHP 原生 request_order=GP 一致：POST 覆盖 GET
+        $_REQUEST = $_POST + $_GET;
     }
 
     private function toPsrRequest(ServerRequestCreator $creator, SwooleRequest $request): ServerRequestInterface

@@ -8,11 +8,15 @@ use Composer\Autoload\ClassLoader;
 use kuiper\cache\stash\CacheItemPool;
 use kuiper\cache\stash\driver\Ephemeral;
 use kuiper\cache\stash\driver\FileDriver;
+use kuiper\di\ComponentCollection;
 use kuiper\di\ContainerBuilder;
+use kuiper\di\ContainerRegistry;
 use kuiper\helper\ComposerJson;
 use kuiper\helper\Config;
 
+use function kuiper\helper\describe_error;
 use function kuiper\helper\env;
+use function kuiper\helper\env_bool;
 
 use kuiper\logger\LoggerConfiguration;
 use Nyholm\Psr7Server\ServerRequestCreator;
@@ -71,16 +75,30 @@ class Runtime extends SymfonyRuntime
     {
         // Symfony Runtime 7.4 起原生支持 project_dir_var 选项：把 project_dir
         // 暴露成 $_SERVER/$_ENV 环境变量（默认名 APP_PROJECT_DIR）。
-        // 旧版本（6.4~7.3）完全忽略该选项，这里在父类构造前补齐同样的行为。
-        // 已装 7.4+ 时重复赋同一个值，语义不变（原生路径也是在 dotenv 之前赋值）。
+        // 旧版本（6.4~7.3）完全忽略该选项，这里只在旧版本补齐同样的行为；
+        // 7.4+ 原生路径也是在 dotenv 之前赋值，语义一致，无需重复
         if (isset($options['project_dir']) && $projectDirVar = $options['project_dir_var'] ?? 'APP_PROJECT_DIR') {
-            $_SERVER[$projectDirVar] = $_ENV[$projectDirVar] = $options['project_dir'];
-            if ($options['use_putenv'] ?? false) {
-                putenv($projectDirVar.'='.$options['project_dir']);
+            if (self::isLegacySymfonyRuntime()) {
+                $_SERVER[$projectDirVar] = $_ENV[$projectDirVar] = $options['project_dir'];
+                if ($options['use_putenv'] ?? false) {
+                    putenv($projectDirVar.'='.$options['project_dir']);
+                }
             }
         }
 
         parent::__construct($options);
+    }
+
+    /**
+     * 是否为缺少 project_dir_var 原生支持的旧版 symfony/runtime（< 7.4）.
+     */
+    private static function isLegacySymfonyRuntime(): bool
+    {
+        if (!class_exists(\Composer\InstalledVersions::class)) {
+            return true;
+        }
+
+        return version_compare((string) \Composer\InstalledVersions::getPrettyVersion('symfony/runtime'), '7.4', '<');
     }
 
     public function getContainer(): ContainerInterface
@@ -181,11 +199,14 @@ class Runtime extends SymfonyRuntime
                     throw new \UnexpectedValueException(sprintf('Container entry %s is not a %s', $handlerClass, RequestHandlerInterface::class));
                 }
             } catch (\Throwable $e) {
-                // 显式允许时才回退，避免掩盖配置错误
-                if ('true' !== env('SWOOLE_ALLOW_FORK_FALLBACK', 'false')) {
+                // 默认直接抛出（与上面「不能回退到 fork 前的主进程容器」的原则一致）。
+                // SWOOLE_ALLOW_FORK_FALLBACK=true 是显式、不推荐的逃生舱：允许复用
+                // fork 副本让服务至少能跑，但可能复用主进程已建立的 DB/Redis 连接，
+                // 存在连接状态不一致的风险，只应在排障时临时开启。
+                if (!env_bool('SWOOLE_ALLOW_FORK_FALLBACK', false)) {
                     throw $e;
                 }
-                error_log(sprintf('swoole worker fallback to forked handler: %s: %s', get_class($e), $e->getMessage()));
+                error_log('swoole worker fallback to forked handler: '.describe_error($e));
 
                 return [$application, $this->createServerRequestCreator($this->getContainer()), $this->createEventDispatcher()];
             }
@@ -271,7 +292,15 @@ class Runtime extends SymfonyRuntime
 
     private function getBasePath(): string
     {
-        return $this->options['project_dir'];
+        // SymfonyRuntime/GenericRuntime 都不为 project_dir 提供默认值；
+        // 直接取值会得到 Undefined array key 警告 + TypeError，与真正原因
+        // （缺少 runtime 选项）毫无关联，故显式校验并给出可读错误
+        $dir = $this->options['project_dir'] ?? null;
+        if (!is_string($dir) || '' === $dir) {
+            throw new \RuntimeException('Runtime option "project_dir" is required (e.g. $_SERVER["APP_RUNTIME_OPTIONS"] = \'{"project_dir":"..."}\')');
+        }
+
+        return $dir;
     }
 
     private function createContainer(): ContainerInterface
@@ -290,9 +319,8 @@ class Runtime extends SymfonyRuntime
 
         // Configure default component scan cache and logger based on environment variable
         $this->configureComponentScanCache($builder);
-        if (null !== $logger) {
-            $builder->setComponentScanLogger($logger);
-        }
+        // setComponentScanLogger() 本身接受 null，无需外层判断
+        $builder->setComponentScanLogger($logger);
 
         if (file_exists($containerConfigFile)) {
             $containerConfig = require $containerConfigFile;
@@ -365,6 +393,14 @@ class Runtime extends SymfonyRuntime
      */
     private function createComponentScanLogger(Config $config, ClassLoader $classLoader): ?LoggerInterface
     {
+        // 临时容器的 build() 会无条件覆盖 ComponentCollection 与 ContainerRegistry
+        // 两个进程级全局状态（见 ContainerBuilder::build()），不恢复会让此前通过
+        // ComponentCollection::register() 静态登记的组件被清空、全局容器被替换。
+        // 先保存两个状态并在 finally 恢复。
+        // 注：为拿一个 logger 构建完整容器成本较高；彻底修复需要 LoggerConfiguration
+        // 提供不依赖容器的静态工厂（涉及 logger 包，建议单独立项）。
+        $previousComponentCollection = ComponentCollection::getInstance();
+        $previousContainer = ContainerRegistry::get();
         try {
             $loggerBuilder = new ContainerBuilder($classLoader, $config);
             $loggerBuilder->addConfiguration(new LoggerConfiguration());
@@ -373,8 +409,13 @@ class Runtime extends SymfonyRuntime
 
             return $logger instanceof LoggerInterface ? $logger : null;
         } catch (\Throwable $e) {
-            // If logger creation fails, return null to disable component scan logging
+            // 日志创建失败不应阻止启动，但必须留下痕迹便于排查
+            error_log('Cannot create component scan logger: '.describe_error($e));
+
             return null;
+        } finally {
+            ComponentCollection::setInstance($previousComponentCollection);
+            ContainerRegistry::set($previousContainer);
         }
     }
 
@@ -382,17 +423,17 @@ class Runtime extends SymfonyRuntime
      * Configure default component scan cache based on environment variables.
      *
      * Environment variables:
-     * - COMPONENT_SCAN_CACHE_ENABLED: "true" to enable caching (default: "true")
+     * - COMPONENT_SCAN_CACHE_ENABLED: boolean literal to enable caching (default: true)
      * - COMPONENT_SCAN_CACHE_TYPE: "ephemeral" (memory) or "file" (default: "ephemeral")
      * - COMPONENT_SCAN_CACHE_DIR: Directory for file cache (default: sys_get_temp_dir()/kuiper-component-scan)
-     */
-    /**
+     *
      * @param ContainerBuilder<\DI\Container> $builder
      */
     private function configureComponentScanCache(ContainerBuilder $builder): void
     {
-        // Check if caching is enabled via environment variable (default: true)
-        $cacheEnabled = 'true' === env('COMPONENT_SCAN_CACHE_ENABLED', 'true');
+        // env_bool 对大小写不敏感并对非法值抛异常；此前 'true' === env(...) 使
+        // COMPONENT_SCAN_CACHE_ENABLED=TRUE 静默关闭缓存
+        $cacheEnabled = env_bool('COMPONENT_SCAN_CACHE_ENABLED', true);
 
         if (!$cacheEnabled) {
             // Explicitly disable caching by setting null
@@ -404,9 +445,11 @@ class Runtime extends SymfonyRuntime
         // Determine cache type (default: ephemeral/memory)
         $cacheType = env('COMPONENT_SCAN_CACHE_TYPE', 'ephemeral');
 
+        // 此前任何未知类型都静默落到内存缓存，用户以为配了文件缓存其实没有
         $cache = match ($cacheType) {
             'file' => $this->createFileCache(),
-            default => $this->createEphemeralCache(),
+            'ephemeral' => $this->createEphemeralCache(),
+            default => throw new \InvalidArgumentException(sprintf('Unknown COMPONENT_SCAN_CACHE_TYPE "%s", expected "file" or "ephemeral"', (string) $cacheType)),
         };
 
         $builder->setComponentScanCache($cache);

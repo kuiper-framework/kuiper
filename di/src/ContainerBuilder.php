@@ -52,6 +52,14 @@ class ContainerBuilder implements ContainerBuilderInterface
     private array $definitionSources = [];
 
     /**
+     * build() 期间框架内部生成的定义源（组件扫描、配置类 Bean、ConfigDefinitionSource、
+     * ConfigInterface/ComponentCollection 值绑定）。优先级低于用户显式注册的定义.
+     *
+     * @var list<DefinitionSource|array<mixed>>
+     */
+    private array $internalSources = [];
+
+    /**
      * Whether the container has already been built.
      */
     private bool $locked = false;
@@ -113,7 +121,7 @@ class ContainerBuilder implements ContainerBuilderInterface
     /**
      * Enable or disable the use of PHP 8 attributes to configure injections.
      *
-     * Disabled by default.
+     * Enabled by default.
      *
      * @return $this
      */
@@ -132,6 +140,10 @@ class ContainerBuilder implements ContainerBuilderInterface
      * For dev environment, use `writeProxiesToFile(false)` (default configuration)
      * For production environment, use `writeProxiesToFile(true, 'tmp/proxies')`
      *
+     * On PHP >= 8.4 proxies are never written to disk: PHP-DI switches to
+     * NativeProxyFactory (native lazy proxies), so calling this with `true`
+     * is rejected instead of silently ignoring the proxy directory.
+     *
      * @see https://php-di.org/doc/lazy-injection.html
      *
      * @param bool        $writeToFile    If true, write the proxies to disk to improve performances
@@ -139,14 +151,20 @@ class ContainerBuilder implements ContainerBuilderInterface
      *
      * @return $this
      *
-     * @throws \InvalidArgumentException when writeToFile is set to true and the proxy directory is null
+     * @throws \InvalidArgumentException when writeToFile is set to true and the proxy directory is null,
+     *                                   or on PHP >= 8.4 where proxies cannot be written to disk
      */
     public function writeProxiesToFile(bool $writeToFile, ?string $proxyDirectory = null): self
     {
         $this->ensureNotLocked();
 
-        if ($writeToFile && null === $proxyDirectory) {
-            throw new \InvalidArgumentException('The proxy directory must be specified if you want to write proxies on disk');
+        if ($writeToFile) {
+            if (null === $proxyDirectory) {
+                throw new \InvalidArgumentException('The proxy directory must be specified if you want to write proxies on disk');
+            }
+            if (\PHP_VERSION_ID >= 80400) {
+                throw new \InvalidArgumentException('writeProxiesToFile() is not supported on PHP >= 8.4: proxies use native lazy loading and are never written to disk');
+            }
         }
         $this->proxyDirectory = $writeToFile ? $proxyDirectory : null;
 
@@ -170,6 +188,9 @@ class ContainerBuilder implements ContainerBuilderInterface
 
     /**
      * Add definitions to the container.
+     *
+     * 用户显式注册的定义优先级高于框架自动生成的定义（组件扫描、配置类 Bean 等）；
+     * 同一批定义中后注册者优先（同名定义以最后注册者为准）.
      *
      * @param string|array|DefinitionSource ...$definitions Can be an array of definitions, the
      *                                                      name of a file containing definitions
@@ -216,14 +237,16 @@ class ContainerBuilder implements ContainerBuilderInterface
     /**
      * Add a configuration object to the container.
      *
+     * @return ContainerBuilder<ContainerClass>
+     *
      * @throws \RuntimeException         if circular dependency is detected
      * @throws \InvalidArgumentException if a dependent configuration class is invalid
-     */
-    /**
-     * @return ContainerBuilder<ContainerClass>
+     * @throws \LogicException           if the container has already been built
      */
     public function addConfiguration(object $configuration): self
     {
+        $this->ensureNotLocked();
+
         $configClass = get_class($configuration);
 
         // Detect circular dependency
@@ -342,9 +365,6 @@ class ContainerBuilder implements ContainerBuilderInterface
     }
 
     /**
-     * @param array<mixed> $namespaces
-     */
-    /**
      * @param array<int, string> $namespaces
      *
      * @return ContainerBuilder<ContainerClass>
@@ -428,7 +448,7 @@ class ContainerBuilder implements ContainerBuilderInterface
         if (!empty($this->configurations)) {
             $definitionLoader = new ConfigurationDefinitionLoader($this->config, $this);
             foreach ($this->configurations as $configuration) {
-                $this->addDefinitions($definitionLoader->getDefinitions($configuration));
+                $this->internalSources[] = $definitionLoader->getDefinitions($configuration);
             }
         }
     }
@@ -445,19 +465,27 @@ class ContainerBuilder implements ContainerBuilderInterface
 
         $this->registerConfigurations($componentCollection);
 
-        // Add ComponentDefinitionSource if there are scanned components
+        // 框架内部生成的定义源：优先级低于用户显式定义（见 internalSources 属性注释）
         if ($componentCollection->hasComponents()) {
-            $this->addDefinitions(new ComponentDefinitionSource($componentCollection));
+            $this->internalSources[] = new ComponentDefinitionSource($componentCollection);
         }
-        $this->addDefinitions(new ConfigDefinitionSource($this->config));
+        $this->internalSources[] = new ConfigDefinitionSource($this->config);
 
         // Register ComponentCollection in the container
-        $this->addDefinitions([
+        $this->internalSources[] = [
             ConfigInterface::class => \DI\value($this->config),
             ComponentCollection::class => \DI\value($componentCollection),
-        ]);
+        ];
 
-        $sources = array_reverse($this->definitionSources);
+        // SourceChain 先命中者优先：用户定义（同批内后注册者优先）提到链首，
+        // 其后是框架内部定义（保持原有相对顺序：配置类定义后注册者优先，
+        // 即应用显式配置类覆盖自动装配类）。此前内部定义被追加到用户定义
+        // 之后再整体反转，导致用户通过 addDefinitions() 显式覆盖的绑定被
+        // 扫描结果静默覆盖
+        $sources = array_merge(
+            array_reverse($this->definitionSources),
+            array_reverse($this->internalSources)
+        );
 
         if ($this->useAttributes) {
             $this->autowiring->setAutowiring(new AttributeBasedAutowiring());
@@ -493,7 +521,8 @@ class ContainerBuilder implements ContainerBuilderInterface
         $containerClass = $this->containerClass;
 
         $container = new $containerClass($source, $proxyFactory, $this->wrapperContainer);
-        // 保存最近构建的容器，供无法注入容器的静态 API（如 Pinyin::getInstance()）懒解析服务
+        // 保存最近构建的容器到全局注册表，供无法注入容器的遗留静态代码兜底懒解析；
+        // 新代码应通过依赖注入获取服务（见 ContainerRegistry 类注释）
         ContainerRegistry::set($container);
 
         return $container;

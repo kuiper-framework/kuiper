@@ -47,12 +47,14 @@ use function kuiper\helper\env;
  * 配置类是否真正生效仍由 `#[ConditionalOnClass]` 等运行时条件决定：
  * 依赖的可选包未安装时，对应配置类整体跳过，不会报"类不存在"。
  *
- * 聚合结果缓存到系统临时目录，`installed.json` / 根 `composer.json` 变化时
- * 自动失效；设环境变量 `AUTO_CONFIGURATION_ENABLED=false` 可整体关闭。
+ * 聚合结果缓存到项目自有目录 `<projectDir>/cache/`（以 JSON 存储，读取时
+ * 不执行任何代码），`installed.json` / 根 `composer.json` 变化时自动失效；
+ * 设环境变量 `AUTO_CONFIGURATION_ENABLED=false` 可整体关闭。
  */
 final class AutoConfigurationLoader
 {
-    private const CACHE_FILE_FORMAT = 'kuiper-auto-configuration-%s.php';
+    private const CACHE_DIR = 'cache';
+    private const CACHE_FILE = 'kuiper-auto-configuration.json';
 
     /**
      * 聚合自动装配清单.
@@ -121,27 +123,38 @@ final class AutoConfigurationLoader
      */
     public static function aggregate(array $rootExtra, array $packages): array
     {
-        /** @var array<string, true> $configurations */
-        $configurations = [];
         /** @var list<string> $frameworkConfigurations kuiper\ 前缀，框架默认装配 */
         $frameworkConfigurations = [];
+        /** @var list<string> $packageConfigurations 非框架类与根包声明的配置类 */
+        $packageConfigurations = [];
+        /** @var array<string, true> $seenConfigurations 保证同一配置类只出现一次 */
+        $seenConfigurations = [];
         /** @var array<string, true> $componentScan */
         $componentScan = [];
 
-        $collect = static function (array $extra) use (&$configurations, &$frameworkConfigurations, &$componentScan): void {
+        /**
+         * 收集一份 extra.kuiper 声明.
+         *
+         * $frameworkAware 为 true 时把 kuiper\ 前缀的类记入框架列表（排最前），
+         * 根包的声明不做这种区分（应用配置排在框架默认之后）.
+         */
+        $collect = static function (array $extra, bool $frameworkAware) use (&$frameworkConfigurations, &$packageConfigurations, &$seenConfigurations, &$componentScan): void {
             $declared = $extra['configuration'] ?? [];
             foreach (is_array($declared) ? $declared : [] as $configurationClass) {
                 if (!is_string($configurationClass) || '' === $configurationClass) {
                     continue;
                 }
                 $configurationClass = ltrim($configurationClass, '\\');
-                if (str_starts_with($configurationClass, 'kuiper\\')) {
-                    if (!isset($configurations[$configurationClass])) {
-                        $configurations[$configurationClass] = true;
-                        $frameworkConfigurations[] = $configurationClass;
-                    }
-                } elseif (!isset($configurations[$configurationClass])) {
-                    $configurations[$configurationClass] = true;
+                // vendor 包与根包同时声明同一配置类时只保留一次，
+                // 避免 Runtime 对同一配置类重复执行 getDefinitions() 副作用
+                if (isset($seenConfigurations[$configurationClass])) {
+                    continue;
+                }
+                $seenConfigurations[$configurationClass] = true;
+                if ($frameworkAware && str_starts_with($configurationClass, 'kuiper\\')) {
+                    $frameworkConfigurations[] = $configurationClass;
+                } else {
+                    $packageConfigurations[] = $configurationClass;
                 }
             }
 
@@ -169,42 +182,20 @@ final class AutoConfigurationLoader
             }
             $kuiperExtra = $extra['kuiper'] ?? [];
             if (is_array($kuiperExtra)) {
-                $collect($kuiperExtra);
+                $collect($kuiperExtra, true);
             }
         }
 
         // 根包（应用自身）的声明视为应用配置，排在第三方之后
-        $rootConfigurations = [];
-        $rootScan = [];
-        $collectRoot = static function (array $extra) use (&$rootConfigurations, &$rootScan): void {
-            $declared = $extra['configuration'] ?? [];
-            foreach (is_array($declared) ? $declared : [] as $configurationClass) {
-                if (is_string($configurationClass) && '' !== $configurationClass) {
-                    $rootConfigurations[ltrim($configurationClass, '\\')] = true;
-                }
-            }
-            $declaredScan = $extra['component-scan'] ?? [];
-            foreach (is_array($declaredScan) ? $declaredScan : [] as $namespace) {
-                if (is_string($namespace) && '' !== $namespace) {
-                    $rootScan[rtrim($namespace, '\\').'\\'] = true;
-                }
-            }
-        };
-        $collectRoot($rootExtra);
+        $collect($rootExtra, false);
 
-        $nonFramework = array_diff(array_keys($configurations), $frameworkConfigurations);
-        sort($nonFramework);
+        sort($packageConfigurations);
 
-        $mergedScan = array_merge(array_keys($componentScan), array_keys($rootScan));
-        $mergedScan = array_values(array_unique($mergedScan));
+        $mergedScan = array_keys($componentScan);
         sort($mergedScan);
 
         return [
-            'configuration' => array_values(array_merge(
-                $frameworkConfigurations,
-                $nonFramework,
-                array_keys($rootConfigurations)
-            )),
+            'configuration' => array_merge($frameworkConfigurations, $packageConfigurations),
             'component_scan' => $mergedScan,
         ];
     }
@@ -238,35 +229,51 @@ final class AutoConfigurationLoader
         return array_merge($merged, array_keys($explicitClasses));
     }
 
+    /**
+     * 缓存文件放在项目自有目录而非系统临时目录：临时目录世界可写且跨用户共享，
+     * 若缓存内容可执行（如 include 一个 PHP 文件），本地攻击者预置同名文件
+     * 即可在应用启动时获得代码执行。目录与文件权限收紧到仅属主可访问.
+     */
     private function cacheFile(string $projectDir): ?string
     {
-        $dir = sys_get_temp_dir();
-        if (!is_dir($dir) && !@mkdir($dir, 0777, true) && !is_dir($dir)) {
+        $dir = $projectDir.'/'.self::CACHE_DIR;
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+            return null;
+        }
+        if (!@chmod($dir, 0700)) {
             return null;
         }
 
-        return $dir.'/'.sprintf(self::CACHE_FILE_FORMAT, md5($projectDir));
+        return $dir.'/'.self::CACHE_FILE;
     }
 
     /**
      * 读取缓存文件.
      *
-     * 缓存文件损坏（例如并发写入留下的半截文件）时返回 null，
-     * 由调用方重新聚合，而不是直接抛 Parse Error.
+     * 缓存以 JSON 存储、用 json_decode 读取，不执行缓存文件中的任何代码；
+     * 文件损坏（例如并发写入留下的半截文件）时返回 null，
+     * 由调用方重新聚合.
      *
      * @return array{configuration: list<string>, component_scan: list<string>}|null
      */
     private function readCache(string $cacheFile): ?array
     {
-        try {
-            /** @var mixed $cached */
-            $cached = include $cacheFile;
-        } catch (\Throwable) {
-            // 文件不完整或语法错误：当作没有缓存
+        $content = @file_get_contents($cacheFile);
+        if (false === $content) {
             return null;
         }
-        if (is_array($cached) && isset($cached['configuration'], $cached['component_scan'])) {
-            return $cached;
+        /** @var mixed $cached */
+        $cached = json_decode($content, true);
+        if (is_array($cached)
+            && isset($cached['configuration'], $cached['component_scan'])
+            && is_array($cached['configuration'])
+            && is_array($cached['component_scan'])
+        ) {
+            // 非字符串条目视为缓存损坏的一部分，直接丢弃
+            return [
+                'configuration' => array_values(array_filter($cached['configuration'], 'is_string')),
+                'component_scan' => array_values(array_filter($cached['component_scan'], 'is_string')),
+            ];
         }
 
         return null;
@@ -277,18 +284,19 @@ final class AutoConfigurationLoader
      */
     private function writeCache(string $cacheFile, array $aggregate): void
     {
-        $export = var_export($aggregate, true);
-        // 缓存文件只是聚合清单的镜像（不含任何用户数据），失败时降级为不缓存
-        $content = "<?php\n\nreturn ".$export.";\n";
+        $content = json_encode($aggregate, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        if (false === $content) {
+            return;
+        }
+
+        // 缓存文件只是聚合清单的镜像（不含任何用户数据），失败时降级为不缓存。
         // 先写临时文件再 rename：同一文件系统上的 rename 是原子操作，
         // 并发冷启动时不会读到写了一半的缓存文件
         $tmpFile = $cacheFile.'.'.getmypid().'.tmp';
-        if (false === @file_put_contents($tmpFile, $content)) {
-            @unlink($tmpFile);
-
-            return;
-        }
-        if (!@rename($tmpFile, $cacheFile)) {
+        if (false === @file_put_contents($tmpFile, $content)
+            || !@chmod($tmpFile, 0600)
+            || !@rename($tmpFile, $cacheFile)
+        ) {
             @unlink($tmpFile);
         }
     }

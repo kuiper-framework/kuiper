@@ -107,6 +107,11 @@ class Arrays
     /**
      * Creates associated array.
      *
+     * 第二参数为字符串时按字段名解释；只有非字符串的 callable（Closure、
+     * 可调用对象）才作为回调执行。字符串不能当作 callable：PHP 内置函数名
+     * （sort/date/key 等）本身就是合法 callable，字段名恰好叫 sort 时会把
+     * 元素当参数传给内置函数，产生错误结果或 TypeError.
+     *
      * @param iterable<mixed, mixed> $arr
      * @param callable|string        $name
      *
@@ -117,7 +122,7 @@ class Arrays
         $ret = [];
 
         foreach ($arr as $elem) {
-            if (is_callable($name)) {
+            if (!is_string($name)) {
                 $ret[$name($elem)] = $elem;
             } elseif (is_object($elem)) {
                 $method = 'get'.$name;
@@ -149,6 +154,9 @@ class Arrays
     }
 
     /**
+     * @deprecated assoc() 的逐字别名（同一实现、无差异语义），保留仅为兼容；
+     *             请改用 {@see assoc()}。待确认无外部使用者后在主版本移除
+     *
      * @param iterable<mixed> $arr
      *
      * @return array<mixed>
@@ -159,11 +167,9 @@ class Arrays
     }
 
     /**
-     * @param iterable<mixed> $arr
+     * 第二参数为字符串时按字段名解释（与 assoc() 相同的约定：字符串不作
+     * callable 执行，避免内置函数名撞上字段名）.
      *
-     * @return array<mixed>
-     */
-    /**
      * @template T
      *
      * @param iterable<T> $arr
@@ -177,7 +183,7 @@ class Arrays
             // 用副本做类型判断，避免窄化 $elem 导致返回值类型丢失模板参数
             $item = $elem;
             $key = null;
-            if (is_callable($groupBy)) {
+            if (!is_string($groupBy)) {
                 $key = $groupBy($item);
             } elseif (is_object($item)) {
                 $method = 'get'.$groupBy;
@@ -296,11 +302,6 @@ class Arrays
      * @param mixed        $arr
      * @param array<mixed> $includedKeys
      *
-     * @return array<mixed>
-     */
-    /**
-     * @param array<mixed> $includedKeys
-     *
      * @return array<string, mixed>
      */
     public static function select(mixed $arr, array $includedKeys): array
@@ -399,17 +400,17 @@ class Arrays
                 }
             }
             if (!$onlyPublic && !empty($failed)) {
-                try {
-                    $class = new \ReflectionClass($bean);
-                    foreach ($failed as $name => $val) {
-                        if (!$class->hasProperty($name)) {
-                            continue;
-                        }
-                        $property = $class->getProperty($name);
-                        $property->setValue($bean, $val);
+                $class = new \ReflectionClass($bean);
+                foreach ($failed as $name => $val) {
+                    if (!$class->hasProperty($name)) {
+                        continue;
                     }
-                } catch (\ReflectionException $e) {
-                    trigger_error('Cannot assign attributes to bean: '.$e->getMessage());
+                    // 逐属性捕获：单个属性反射失败不应中断其余属性赋值
+                    try {
+                        $class->getProperty($name)->setValue($bean, $val);
+                    } catch (\ReflectionException $e) {
+                        trigger_error(sprintf('Cannot assign attribute "%s" to bean %s: %s', $name, get_class($bean), $e->getMessage()));
+                    }
                 }
             }
         }
@@ -478,21 +479,14 @@ class Arrays
      *
      * Borrow from yii\helper\ArrayHelper
      *
-     * @param array<mixed> $args arrays to be merged
+     * @param array<mixed> ...$args arrays to be merged
      *
      * @return array<mixed> the merged array (the original arrays are not changed.)
      */
-    public static function merge(...$args): array
+    public static function merge(array ...$args): array
     {
-        $res = array_shift($args);
-        if (!is_array($res)) {
-            $res = [];
-        }
-        while (!empty($args)) {
-            $next = array_shift($args);
-            if (!is_array($next)) {
-                continue;
-            }
+        $res = [];
+        foreach ($args as $next) {
             foreach ($next as $k => $v) {
                 if (is_int($k)) {
                     if (isset($res[$k])) {

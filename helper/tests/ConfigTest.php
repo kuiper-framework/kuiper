@@ -297,6 +297,27 @@ class ConfigTest extends TestCase
         ], $properties->toArray());
     }
 
+    public function testReplacePlaceholderThrowsOnSelfReference(): void
+    {
+        // 原实现是 do-while 循环直到不再匹配占位符，自引用时替换结果永远
+        // 等于输入，进程在启动期静默挂死。现在应快速抛异常
+        $properties = Config::create(['url' => '{url}']);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage("Unresolvable placeholder in config entry 'url'");
+        $properties->replacePlaceholder();
+    }
+
+    public function testReplacePlaceholderThrowsOnCircularReference(): void
+    {
+        // 互相引用时替换值在两个占位符之间来回切换，同样曾经无限循环
+        $properties = Config::create(['a' => '{b}', 'b' => '{a}']);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage("Circular placeholder reference in config entry 'a'");
+        $properties->replacePlaceholder();
+    }
+
     public function testModifyInplace(): void
     {
         $properties = Config::create([
@@ -416,8 +437,9 @@ class ConfigTest extends TestCase
 
     public function testMagicSetThrowsException(): void
     {
+        // 原断言固化了不够明确的错误消息；现在消息指向正确用法 set()
         $this->expectException(\BadMethodCallException::class);
-        $this->expectExceptionMessage('Cannot modify config');
+        $this->expectExceptionMessage('Use Config::set() instead of property assignment');
 
         $config = Config::create([]);
         $config->newProp = 'value';

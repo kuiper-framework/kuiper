@@ -41,7 +41,7 @@ class BeanAwareInjection
      */
     private function validateMethodInjectionFactory(callable $factory): void
     {
-        // Additional safety check for array callables [class, method]
+        // 数组形式的 callable [class, method] 校验
         if (is_array($factory)) {
             [$class, $method] = $factory;
             // PHP 的 callable 数组形式保证方法名为字符串，这里只需校验第一段必须是类名字符串
@@ -72,7 +72,6 @@ class BeanAwareInjection
             }
         }
 
-        // Call the validated factory directly (safer than call_user_func)
         $parameters = ($this->methodInjectionFactory)($definition);
         $definition->addMethodInjection(new MethodInjection($this->setter, $parameters));
     }

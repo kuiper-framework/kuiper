@@ -50,6 +50,13 @@ class ComponentScanner implements LoggerAwareInterface
         $this->logger = $logger ?? new NullLogger();
     }
 
+    /**
+     * 注册额外的组件注解类.
+     *
+     * @deprecated 该方法维护一个进程级可变的静态全局数组，且仓库内外均无调用方；
+     *             扫描注解集合应保持不可变。当前没有等价的公开扩展点，
+     *             如有扩展需求请提出 issue 增加构造参数。
+     */
     public static function register(string $componentClass): void
     {
         if (!in_array($componentClass, self::$COMPONENT_ATTRIBUTES, true)) {
@@ -108,7 +115,9 @@ class ComponentScanner implements LoggerAwareInterface
     private function shouldIgnore(string $className): bool
     {
         foreach ($this->excludedNamespaces as $excludedNamespace) {
-            if (str_starts_with($className, $excludedNamespace)) {
+            // 归一化为命名空间前缀（带尾部反斜杠）再匹配：排除 App\Foo 时
+            // 不能连带排除 App\Foobar（裸前缀匹配的边界错误）
+            if (str_starts_with($className, rtrim($excludedNamespace, '\\').'\\')) {
                 return true;
             }
         }

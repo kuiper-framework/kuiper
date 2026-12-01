@@ -14,13 +14,10 @@ declare(strict_types=1);
 namespace kuiper\web\attribute;
 
 use kuiper\di\attribute\Component;
-use kuiper\di\ComponentTrait;
 
 #[\Attribute(\Attribute::TARGET_CLASS)]
 class ErrorHandler extends Component
 {
-    use ComponentTrait;
-
     /**
      * @param string|string[] $exceptions Exception class name
      */

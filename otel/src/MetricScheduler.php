@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\otel;
 
+use function kuiper\helper\describe_error;
+
 use OpenTelemetry\SDK\Metrics\MetricReaderInterface;
 
 /**
@@ -68,7 +70,7 @@ final class MetricScheduler
             $this->metricReader->collect();
         } catch (\Throwable $e) {
             // 导出失败不应影响业务请求；具体错误由 OTel SDK 内部日志记录
-            error_log('[kuiper\otel] metric export failed: '.$e->getMessage());
+            error_log('[kuiper\otel] metric export failed: '.describe_error($e));
         }
     }
 

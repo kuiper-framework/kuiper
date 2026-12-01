@@ -90,14 +90,56 @@ class TraceGuzzleRequestTest extends TestCase
 
     public function testDisabledTelemetryPassesThroughWithoutHeaders(): void
     {
-        Telemetry::setInstance(new Telemetry(false, null, null, null, TraceContextPropagator::getInstance()));
+        // 旧实现开关判断读静态 Telemetry::isEnabled()，此测试靠替换静态实例、
+        // 却给 middleware 注入 enabled 实例来模拟「关闭」——这恰是静态开关与
+        // 注入实例脱节的缺陷模式。现在开关跟随注入实例，关闭场景直接注入
+        // disabled 的 Telemetry
+        $telemetry = new Telemetry(false, null, null, null, TraceContextPropagator::getInstance());
+        Telemetry::setInstance($telemetry);
+        $middleware = new TraceGuzzleRequest($telemetry, new TelemetryMetrics($telemetry));
 
         $request = new \GuzzleHttp\Psr7\Request('GET', 'http://example.com/api');
         $response = new \GuzzleHttp\Psr7\Response(200);
-        $seen = $this->runRequest($request, $response);
+        $seen = [];
+        $handler = static function (RequestInterface $req) use (&$seen, $response): PromiseInterface {
+            $seen[] = $req;
+
+            return Create::promiseFor($response);
+        };
+        $middleware($handler)($request, [])->wait();
 
         $this->assertCount(1, $seen);
         $this->assertFalse($seen[0]->hasHeader('traceparent'));
         $this->assertEmpty($this->storage->getSpans());
+    }
+
+    public function testSynchronousHandlerExceptionEndsSpanAndDetachesScope(): void
+    {
+        // handler 同步抛异常时，span 必须被结束并导出、激活的上下文必须 detach，
+        // 否则后续 span 会被错误地挂到这条未结束的 CLIENT span 下（span 树污染）
+        $handler = static function (): never {
+            throw new \RuntimeException('sync boom');
+        };
+        $clientHandler = ($this->middleware)($handler);
+        $request = new \GuzzleHttp\Psr7\Request('GET', 'http://example.com/api');
+
+        try {
+            $clientHandler($request, []);
+            $this->fail('异常应原样上抛');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('sync boom', $e->getMessage());
+        }
+
+        $spans = $this->storage->getSpans();
+        $this->assertCount(1, $spans);
+        $this->assertSame('GET example.com', $spans[0]->getName());
+        $this->assertTrue($spans[0]->hasEnded());
+
+        // 上下文已 detach：新建的 span 不应以泄漏的 CLIENT span 为 parent
+        $child = Telemetry::getInstance()->tracer('probe')->spanBuilder('probe-child')->startSpan();
+        $child->end();
+        $all = $this->storage->getSpans();
+        $this->assertSame('probe-child', $all[1]->getName());
+        $this->assertSame('0000000000000000', $all[1]->getParentSpanId());
     }
 }

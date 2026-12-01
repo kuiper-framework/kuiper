@@ -48,7 +48,8 @@ final class RedisTracer
      */
     public function trace(string $command, callable $execute): mixed
     {
-        if (!Telemetry::isEnabled()) {
+        // 用注入的 Telemetry 实例判断，避免静态实例为空时静默跳过埋点
+        if (!$this->telemetry->isStarted()) {
             return $execute();
         }
         $trimmedCommand = trim($command);
