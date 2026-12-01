@@ -17,10 +17,15 @@ use kuiper\reflection\ReflectionClassInterface;
  */
 class ClassMetadata implements ReflectionClassInterface
 {
+    public const TYPE_CLASS = 'class';
+    public const TYPE_INTERFACE = 'interface';
+    public const TYPE_TRAIT = 'trait';
+
     private string $className;
     private string $namespace;
     private string $fileName;
-    private string $type; // 'class', 'interface', 'trait'
+    /** @var self::TYPE_* */
+    private string $type;
     private ?string $parentClass;
     /** @var string[] */
     private array $interfaces;
@@ -36,12 +41,13 @@ class ClassMetadata implements ReflectionClassInterface
      * @param array<string>                       $traits
      * @param array<ReflectionAttributeInterface> $attributes
      * @param array<string>                       $interfaces
+     * @param self::TYPE_*                        $type
      */
     public function __construct(
         string $className,
         string $namespace,
         string $fileName,
-        string $type = 'class',
+        string $type = self::TYPE_CLASS,
         ?string $parentClass = null,
         array $interfaces = [],
         array $traits = [],
@@ -88,6 +94,9 @@ class ClassMetadata implements ReflectionClassInterface
         return $this->fileName;
     }
 
+    /**
+     * @return self::TYPE_*
+     */
     public function getType(): string
     {
         return $this->type;
@@ -95,12 +104,12 @@ class ClassMetadata implements ReflectionClassInterface
 
     public function isInterface(): bool
     {
-        return 'interface' === $this->type;
+        return self::TYPE_INTERFACE === $this->type;
     }
 
     public function isTrait(): bool
     {
-        return 'trait' === $this->type;
+        return self::TYPE_TRAIT === $this->type;
     }
 
     public function getParentClass(): ?string
@@ -335,7 +344,7 @@ class ClassMetadata implements ReflectionClassInterface
         $className = $data['className'] ?? '';
         $namespace = $data['namespace'] ?? '';
         $fileName = $data['fileName'] ?? '';
-        $type = $data['type'] ?? 'class';
+        $type = $data['type'] ?? self::TYPE_CLASS;
         $parentClass = $data['parentClass'] ?? null;
         $interfaces = $data['interfaces'] ?? [];
         $traits = $data['traits'] ?? [];
@@ -344,7 +353,7 @@ class ClassMetadata implements ReflectionClassInterface
             is_string($className) ? $className : '',
             is_string($namespace) ? $namespace : '',
             is_string($fileName) ? $fileName : '',
-            is_string($type) ? $type : 'class',
+            is_string($type) && in_array($type, [self::TYPE_CLASS, self::TYPE_INTERFACE, self::TYPE_TRAIT], true) ? $type : self::TYPE_CLASS,
             is_string($parentClass) ? $parentClass : null,
             is_array($interfaces) ? array_values(array_filter($interfaces, 'is_string')) : [],
             is_array($traits) ? array_values(array_filter($traits, 'is_string')) : [],

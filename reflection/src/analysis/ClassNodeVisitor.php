@@ -118,8 +118,8 @@ class ClassNodeVisitor extends NodeVisitorAbstract
             : $className;
 
         // Determine type
-        $type = $node instanceof Interface_ ? 'interface'
-            : ($node instanceof Trait_ ? 'trait' : 'class');
+        $type = $node instanceof Interface_ ? ClassMetadata::TYPE_INTERFACE
+            : ($node instanceof Trait_ ? ClassMetadata::TYPE_TRAIT : ClassMetadata::TYPE_CLASS);
 
         // Extract parent class
         $parentClass = null;
