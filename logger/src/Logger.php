@@ -44,10 +44,29 @@ class Logger extends AbstractLogger
 
     public function __construct(private readonly LoggerInterface $logger, string $logLevel)
     {
-        if (!isset(self::LEVELS[$logLevel])) {
+        $normalized = self::normalizeLevelName($logLevel);
+        if (null === $normalized) {
             throw new \InvalidArgumentException("Unknown log level '$logLevel'");
         }
-        $this->logLevel = self::LEVELS[$logLevel];
+        $this->logLevel = self::LEVELS[$normalized];
+    }
+
+    /**
+     * 把级别名归一化为 PSR-3 级别名；未知级别返回 null.
+     *
+     * 与 Monolog 的 Level::fromName 保持一致（大小写不敏感）：配置层
+     * （LoggerFactory）用 Level::fromName 校验并放行大写级别名，若这里
+     * 仍按大小写敏感查表，logging.level=DEBUG 会在构造期抛
+     * "Unknown log level"。
+     */
+    private static function normalizeLevelName(string $level): ?string
+    {
+        try {
+            // @phpstan-ignore argument.type (fromName 的 @param 是字面量联合，未知值由 match 抛 UnhandledMatchError)
+            return Level::fromName($level)->toPsrLogLevel();
+        } catch (\UnhandledMatchError) {
+            return null;
+        }
     }
 
     /**
@@ -80,7 +99,9 @@ class Logger extends AbstractLogger
 
     public static function getLevel(string $level): ?int
     {
-        return self::LEVELS[$level] ?? null;
+        $normalized = self::normalizeLevelName($level);
+
+        return null === $normalized ? null : (self::LEVELS[$normalized] ?? null);
     }
 
     public static function nullLogger(): LoggerInterface
