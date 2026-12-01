@@ -39,14 +39,15 @@ class EventDispatcher implements EventDispatcherInterface, NamedEventDispatcherI
      */
     public function dispatch(object $event, ?string $eventName = null): object
     {
+        if ('' === $eventName) {
+            throw new \InvalidArgumentException('Event name must not be empty.');
+        }
         $eventName ??= $event::class;
         // 这里自己遍历监听器而不是直接委托 Symfony 的 dispatch()，
         // 因为 Symfony 只认 PSR-14 的 StoppableEventInterface，
         // 仅使用 StoppableEventTrait 的事件无法中断传播.
         foreach ($this->delegateEventDispatcher->getListeners($eventName) as $listener) {
-            if (!is_callable($listener)) {
-                continue;
-            }
+            /** @var callable(object, string, SymfonyEventDispatcher): mixed $listener */
             if ($this->isPropagationStopped($event)) {
                 break;
             }
@@ -96,8 +97,10 @@ class EventDispatcher implements EventDispatcherInterface, NamedEventDispatcherI
         if ($event instanceof StoppableEventInterface) {
             return $event->isPropagationStopped();
         }
-        if (method_exists($event, 'isPropagationStopped')) {
-            return (bool) $event->isPropagationStopped();
+        // method_exists 对 private/protected 方法也返回 true，直接调用会 Error；
+        // is_callable 从外部作用域判断，私有方法不会被误判
+        if (is_callable([$event, 'isPropagationStopped'])) {
+            return (bool) call_user_func([$event, 'isPropagationStopped']);
         }
 
         return false;

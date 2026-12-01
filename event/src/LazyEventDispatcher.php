@@ -43,9 +43,8 @@ final class LazyEventDispatcher implements EventDispatcherInterface, NamedEventD
     {
         $this->initialize();
 
-        // 只有支持自定义事件名的分发器能接收事件名，PSR-14 的接口没有这个参数
-        if (null !== $eventName && $this->delegate instanceof NamedEventDispatcherInterface) {
-            return $this->delegate->dispatchNamed($event, $eventName);
+        if (null !== $eventName) {
+            return $this->dispatchNamed($event, $eventName);
         }
 
         return $this->delegate->dispatch($event);
@@ -54,18 +53,19 @@ final class LazyEventDispatcher implements EventDispatcherInterface, NamedEventD
     /**
      * 按指定的事件名分发事件.
      *
-     * 委托的分发器不支持自定义事件名时，回退为按事件类名分发
-     * （与 dispatch() 带事件名但委托不支持时的行为一致）.
+     * 委托的分发器不支持自定义事件名时直接报错——静默回退为按类名分发会让
+     * 监听器收不到期望的事件，与 EventConfiguration::createNamedEventDispatcher
+     * 的抛错语义保持一致.
      */
     public function dispatchNamed(object $event, string $eventName): object
     {
         $this->initialize();
 
-        if ($this->delegate instanceof NamedEventDispatcherInterface) {
-            return $this->delegate->dispatchNamed($event, $eventName);
+        if (!$this->delegate instanceof NamedEventDispatcherInterface) {
+            throw new \RuntimeException(sprintf('Event dispatcher %s does not support named dispatch', get_debug_type($this->delegate)));
         }
 
-        return $this->delegate->dispatch($event);
+        return $this->delegate->dispatchNamed($event, $eventName);
     }
 
     private function initialize(): void
