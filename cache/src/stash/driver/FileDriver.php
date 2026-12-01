@@ -33,11 +33,16 @@ class FileDriver extends AbstractDriver
     protected function setOptions(array $options = []): void
     {
         $dir = $options['dir'] ?? null;
-        $this->cacheDir = is_string($dir) ? $dir : sys_get_temp_dir().'/kuiper-cache';
+        // 默认目录按 uid 隔离：共享 /tmp 上的 kuiper-cache 目录
+        // 其他本地用户可读缓存内容
+        $this->cacheDir = is_string($dir)
+            ? $dir
+            : sys_get_temp_dir().'/kuiper-cache-'.(getmyuid() ?: 'anon');
 
         // 创建缓存目录
         // 多线程 worker 可能并发创建目录：抑制 warning 并以最终目录是否存在为准
-        if (!is_dir($this->cacheDir) && !@mkdir($this->cacheDir, 0755, true) && !is_dir($this->cacheDir)) {
+        // 0700：仅本用户可访问缓存内容
+        if (!is_dir($this->cacheDir) && !@mkdir($this->cacheDir, 0700, true) && !is_dir($this->cacheDir)) {
             throw new \RuntimeException(sprintf('无法创建缓存目录: %s', $this->cacheDir));
         }
     }
@@ -139,6 +144,9 @@ class FileDriver extends AbstractDriver
 
             return false;
         }
+
+        // 缓存内容可能包含敏感数据：仅本用户可读写
+        @chmod($tempPath, 0600);
 
         // 原子性重命名（POSIX 下 rename 会覆盖目标）
         if (!@rename($tempPath, $filePath)) {
