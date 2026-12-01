@@ -205,6 +205,8 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
         foreach ($parameters as $name => $parameter) {
             $value = $parameter['value'];
             if ($value instanceof Request) {
+                // request\Request 参数表示「原始 Guzzle 选项」模式：该参数独占本次
+                // 请求的全部选项，其余参数与已收集的 query 一律忽略
                 return $value->getOptions();
             }
             if (is_resource($value) || $value instanceof File) {
