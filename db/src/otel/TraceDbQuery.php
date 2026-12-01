@@ -40,6 +40,9 @@ final class TraceDbQuery implements EventListenerInterface
     /** db.query.text / db.statement 的最大长度，防止把大 SQL 全量上报 */
     private const MAX_STATEMENT_LENGTH = 1000;
 
+    /** 驱动名在每个进程内恒定，首次解析后缓存，避免每次查询借还连接 */
+    private ?string $dbType = null;
+
     public function __construct(
         private readonly Telemetry $telemetry,
         private readonly TelemetryMetrics $metrics,
@@ -71,7 +74,7 @@ final class TraceDbQuery implements EventListenerInterface
 
         $sql = $statement->getStatement();
         $operation = self::extractOperation($sql);
-        $dbType = $this->getDbType($statement);
+        $dbType = $this->dbType ??= $this->resolveDbType($statement);
         $durationSeconds = microtime(true) - $statement->getStartTime();
 
         $tracer = $this->telemetry->tracer('kuiper.db');
@@ -111,16 +114,15 @@ final class TraceDbQuery implements EventListenerInterface
     /**
      * 从连接上读取 PDO 驱动名（mysql、pgsql、sqlite 等）.
      */
-    private function getDbType(Statement $statement): string
+    private function resolveDbType(Statement $statement): string
     {
-        $dbType = null;
+        $dbType = 'other_sql';
         $statement->withConnection(static function ($connection) use (&$dbType): void {
             $driver = $connection->getAttribute(\PDO::ATTR_DRIVER_NAME);
-            $dbType = is_string($driver) && '' !== $driver ? $driver : 'other_sql';
+            if (is_string($driver) && '' !== $driver) {
+                $dbType = $driver;
+            }
         });
-        if (null === $dbType) {
-            throw new \RuntimeException('Cannot determine database driver name');
-        }
 
         return $dbType;
     }
