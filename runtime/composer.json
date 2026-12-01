@@ -24,7 +24,7 @@
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",
         "psr/log": "^3.0",
-        "symfony/runtime": "^6.4 || ^7.0"
+        "symfony/runtime": "^6.4 || ^7.4"
     },
     "autoload": {
         "psr-4": {

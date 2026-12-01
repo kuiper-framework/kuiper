@@ -18,7 +18,7 @@
         "psr/container": "^2.0",
         "psr/event-dispatcher": "^1.0",
         "psr/log": "^3.0",
-        "symfony/event-dispatcher": "^6.4 || ^7.0"
+        "symfony/event-dispatcher": "^6.4 || ^7.4"
     },
     "autoload": {
         "psr-4": {
