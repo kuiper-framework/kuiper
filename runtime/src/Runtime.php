@@ -185,11 +185,14 @@ class Runtime extends SymfonyRuntime
                     throw new \UnexpectedValueException(sprintf('Container entry %s is not a %s', $handlerClass, RequestHandlerInterface::class));
                 }
             } catch (\Throwable $e) {
-                // 显式允许时才回退，避免掩盖配置错误
-                if ('true' !== env('SWOOLE_ALLOW_FORK_FALLBACK', 'false')) {
+                // 默认直接抛出（与上面「不能回退到 fork 前的主进程容器」的原则一致）。
+                // SWOOLE_ALLOW_FORK_FALLBACK=true 是显式、不推荐的逃生舱：允许复用
+                // fork 副本让服务至少能跑，但可能复用主进程已建立的 DB/Redis 连接，
+                // 存在连接状态不一致的风险，只应在排障时临时开启。
+                if (!env_bool('SWOOLE_ALLOW_FORK_FALLBACK', false)) {
                     throw $e;
                 }
-                error_log(sprintf('swoole worker fallback to forked handler: %s: %s', get_class($e), $e->getMessage()));
+                error_log('swoole worker fallback to forked handler: '.describe_error($e));
 
                 return [$application, $this->createServerRequestCreator($this->getContainer()), $this->createEventDispatcher()];
             }
