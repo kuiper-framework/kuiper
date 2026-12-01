@@ -171,15 +171,7 @@ class ConfigurationDefinitionLoader
 
     private function createDefinition(Bean $beanAnnotation, object $configuration, \ReflectionMethod $method): FactoryDefinition
     {
-        $name = $beanAnnotation->getName();
-        if (null === $name) {
-            $returnType = $method->getReturnType();
-            if ($returnType instanceof \ReflectionNamedType && !$returnType->isBuiltin()) {
-                $name = $returnType->getName();
-            } else {
-                $name = $method->getName();
-            }
-        }
+        $name = $this->resolveBeanName($beanAnnotation, $method);
 
         return new FactoryDefinition($name, [$configuration, $method->getName()], $this->resolveMethodParameters($method));
     }
