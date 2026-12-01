@@ -33,10 +33,12 @@ class NamingContextTest extends TestCase
 
     public function testGetEntityClassShortNameThrowsWhenNotSet(): void
     {
+        // 原断言固化了与 getEntityClass() 不一致的异常类型（RuntimeException）
+        // 与文案（首字母大写），现统一为 LogicException
         $context = new NamingContext();
 
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('Entity class is not set');
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('entity class is not set');
 
         $context->getEntityClassShortName();
     }

@@ -152,9 +152,12 @@ class MetaModel implements MetaModelInterface
     {
         $entity = $this->createEntity();
         foreach ($columnValues as $column => $value) {
-            if (isset($this->columns[$column], $value)) {
-                $this->columns[$column]->setValue($entity, $value);
+            // 只跳过未知列；NULL 列值仍要写入实体，否则 nullable 属性会
+            // 停留在声明默认值（如 0）而不是 null，误导后续逻辑
+            if (!isset($this->columns[$column])) {
+                continue;
             }
+            $this->columns[$column]->setValue($entity, $value);
         }
 
         return $entity;
@@ -163,7 +166,7 @@ class MetaModel implements MetaModelInterface
     /**
      * {@inheritdoc}
      */
-    public function getValue($entity, string $columnName): mixed
+    public function getValue(object $entity, string $columnName): mixed
     {
         $this->checkEntityMatch($entity);
         $this->requireColumn($columnName);
@@ -174,7 +177,7 @@ class MetaModel implements MetaModelInterface
     /**
      * {@inheritdoc}
      */
-    public function setValue($entity, string $columnName, $value): void
+    public function setValue(object $entity, string $columnName, $value): void
     {
         $this->checkEntityMatch($entity);
         $this->requireColumn($columnName);
@@ -266,7 +269,10 @@ class MetaModel implements MetaModelInterface
         $this->checkEntityMatch($entity);
         $values = $this->getUniqueKeyValuesByColumns($entity, $this->naturalIdColumns);
         if (null === $values) {
-            throw new \InvalidArgumentException($this->getEntityClass()->getName().' does not has natural id');
+            $message = empty($this->naturalIdColumns)
+                ? ' does not have natural id'
+                : ' natural id values are all null';
+            throw new \InvalidArgumentException($this->getEntityClass()->getName().$message);
         }
 
         // implode 对元素做与 (string) 一致的转换，stringify 复刻该语义
@@ -285,7 +291,7 @@ class MetaModel implements MetaModelInterface
         if (empty($columns)) {
             return null;
         }
-        $values = $this->getColumnValues($entity, $columns) ?? [];
+        $values = $this->getColumnValues($entity, $columns);
         $nonNullValues = Arrays::filter($values);
         if (empty($nonNullValues)) {
             return null;
@@ -338,11 +344,9 @@ class MetaModel implements MetaModelInterface
         if (!isset($this->properties[$parts[0]])) {
             return null;
         }
-        if (1 === count($parts)) {
-            return $this->properties[$propertyPath] ?? null;
-        }
+        $property = $this->properties[$parts[0]];
 
-        return $this->properties[$parts[0]]->getSubProperty($parts[1]);
+        return isset($parts[1]) ? $property->getSubProperty($parts[1]) : $property;
     }
 
     /**
@@ -360,7 +364,7 @@ class MetaModel implements MetaModelInterface
      *
      * @return array<mixed>
      */
-    protected function getColumnValues(object $entity, array $columns): ?array
+    protected function getColumnValues(object $entity, array $columns): array
     {
         $values = [];
         foreach ($columns as $column) {

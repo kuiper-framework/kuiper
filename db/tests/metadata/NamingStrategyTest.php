@@ -69,11 +69,15 @@ class NamingStrategyTest extends TestCase
         $this->assertSame('custom_column', $strategy->toColumnName($context));
     }
 
-    public function testColumnNameWithoutPropertyNameIsEmptyString(): void
+    public function testColumnNameWithoutPropertyNameIsRejected(): void
     {
+        // 原断言固化了「缺失属性名静默产出空列名」：空列名会生成非法 SQL
         $strategy = new NamingStrategy();
 
-        $this->assertSame('', $strategy->toColumnName(new NamingContext()));
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('property name is not set');
+
+        $strategy->toColumnName(new NamingContext());
     }
 
     private function createContext(): NamingContext

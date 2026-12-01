@@ -62,14 +62,6 @@ class MetaModelProperty
         $ancestors = [];
         $metaProperty = $this->parent;
         while (null !== $metaProperty) {
-            if (null === $metaProperty->modelClass) {
-                if (!$metaProperty->type->isClass()) {
-                    throw new MetaModelException($metaProperty->type.' not class');
-                }
-                /** @var class-string $modelClass */
-                $modelClass = $metaProperty->type->getName();
-                $metaProperty->modelClass = new \ReflectionClass($modelClass);
-            }
             $ancestors[] = $metaProperty;
             $metaProperty = $metaProperty->parent;
         }
@@ -164,10 +156,7 @@ class MetaModelProperty
                 ? $path->property->getValue($model)
                 : null;
             if (!is_object($propertyValue)) {
-                if (null === $path->modelClass) {
-                    throw new \RuntimeException('Model class is not resolved');
-                }
-                $propertyValue = $path->modelClass->newInstanceWithoutConstructor();
+                $propertyValue = $path->resolveModelClass()->newInstanceWithoutConstructor();
                 $path->property->setValue($model, $propertyValue);
             }
             $model = $propertyValue;
@@ -191,6 +180,27 @@ class MetaModelProperty
             static fn (MetaModelProperty $child): array => $child->nullColumnValues(),
             array_values($this->children)
         ));
+    }
+
+    /**
+     * 内嵌属性所属类的反射，惰性解析并缓存.
+     *
+     * @return \ReflectionClass<object>
+     *
+     * @throws MetaModelException if the property type is not a class
+     */
+    private function resolveModelClass(): \ReflectionClass
+    {
+        if (null === $this->modelClass) {
+            if (!$this->type->isClass()) {
+                throw new MetaModelException($this->type.' not class');
+            }
+            /** @var class-string $modelClass */
+            $modelClass = $this->type->getName();
+            $this->modelClass = new \ReflectionClass($modelClass);
+        }
+
+        return $this->modelClass;
     }
 
     /**
@@ -264,11 +274,10 @@ class MetaModelProperty
         if (!isset($this->children[$parts[0]])) {
             return null;
         }
-        if (1 === count($parts)) {
-            return $this->children[$path] ?? null;
-        }
 
-        return $this->children[$parts[0]]->getSubProperty($parts[1]);
+        return isset($parts[1])
+            ? $this->children[$parts[0]]->getSubProperty($parts[1])
+            : $this->children[$parts[0]];
     }
 
     public function createColumn(string $columnName, AttributeConverterInterface $attributeConverter): void

@@ -81,6 +81,10 @@ interface MetaModelInterface extends EntityMapperInterface
 
     /**
      * Gets the unique key by join natural id values.
+     *
+     * @param string $joiner     自然键各列值之间的连接符，默认 "\x01"（不可见分隔符，
+     *                           避免与列值内容冲突导致不同实体生成相同键）
+     * @param bool   $ignoreCase 是否对最终键做 strtolower
      */
     public function getUniqueKey(object $entity, string $joiner = "\x01", bool $ignoreCase = true): string;
 

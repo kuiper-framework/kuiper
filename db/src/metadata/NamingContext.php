@@ -47,14 +47,14 @@ class NamingContext
     public function getEntityClassShortName(): string
     {
         if (null === $this->entityClass) {
-            throw new \RuntimeException('Entity class is not set');
+            throw new \LogicException('entity class is not set');
         }
 
         return $this->entityClass->getShortName();
     }
 
     /**
-     * @return string
+     * @return string|null
      */
     public function getAnnotationValue(): ?string
     {
@@ -67,7 +67,7 @@ class NamingContext
     }
 
     /**
-     * @return string
+     * @return string|null
      */
     public function getPropertyName(): ?string
     {

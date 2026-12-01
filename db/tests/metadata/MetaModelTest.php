@@ -70,6 +70,16 @@ class MetaModelTestWithoutNaturalId
     public string $name = '';
 }
 
+#[Entity]
+#[Table('meta_model_null_default')]
+class MetaModelTestNullDefaultEntity
+{
+    #[Id]
+    public int $id = 0;
+
+    public ?int $score = 0;
+}
+
 #[Embeddable]
 class MetaModelTestGeo
 {
@@ -232,7 +242,7 @@ class MetaModelTest extends TestCase
         $model = $factory->create(MetaModelTestWithoutNaturalId::class);
 
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('does not has natural id');
+        $this->expectExceptionMessage('does not have natural id');
 
         $model->getUniqueKey(new MetaModelTestWithoutNaturalId());
     }
@@ -284,6 +294,22 @@ class MetaModelTest extends TestCase
         $this->assertNotNull($user->address);
         $this->assertSame('BJ', $user->address->city);
         $this->assertSame('St', $user->address->street);
+    }
+
+    public function testThawWritesNullValuesIntoNullableProperties(): void
+    {
+        // 原实现 isset($columns[$column], $value) 把「DB 值为 NULL」与
+        // 「未知列」一起吞掉：nullable 属性停留声明默认值（0）而不是 null
+        $factory = new MetaModelFactory(
+            AttributeConverterRegistry::createDefault(),
+            new NamingStrategy(''),
+            ReflectionDocBlockFactory::getInstance()
+        );
+        $metaModel = $factory->create(MetaModelTestNullDefaultEntity::class);
+
+        $entity = $metaModel->thaw(['id' => 1, 'score' => null]);
+
+        $this->assertNull($entity->score);
     }
 
     public function testThawIgnoresUnknownColumns(): void

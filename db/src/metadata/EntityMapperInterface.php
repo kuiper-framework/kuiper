@@ -18,6 +18,9 @@ interface EntityMapperInterface
     /**
      * Converts entity object to database column values.
      *
+     * @param bool $ignoreNull true 时属性值为 null 的列不输出（UPDATE 语义：
+     *                         未赋值字段不改库）；false 时输出 null 值（INSERT 语义）
+     *
      * @return array<mixed>
      */
     public function freeze(object $entity, bool $ignoreNull = true): array;
