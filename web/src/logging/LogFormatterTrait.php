@@ -162,9 +162,10 @@ trait LogFormatterTrait
     {
         $request = $context->getRequest();
         if ($request instanceof ServerRequestInterface) {
-            $address = RemoteAddress::getAll($request)[0] ?? '-';
+            // 输出 X-Forwarded-For 原始值；解析后的客户端 IP 由 remote_addr 字段输出
+            $value = $request->getHeaderLine('X-Forwarded-For');
 
-            return is_string($address) ? $address : '-';
+            return '' !== $value ? $value : '-';
         }
 
         return '-';
