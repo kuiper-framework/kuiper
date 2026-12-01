@@ -11,17 +11,6 @@
 
 ## 未完成
 
-- [ ] #3: **补齐 db 包测试（109 源码 : 2 测试）**（2026-11-30 Ye Wenbin 登记）：
-  - 现状：`db/src/` 109 个 PHP 文件，`db/tests/` 原仅 2 个测试文件（converter、sharding 两个目录）；
-    `AbstractCrudRepository`、`TransactionManager`、`attribute/`（Entity/Column 等 15 个）仍无测试
-  - 需求：按重要性补齐——QueryBuilder/Criteria（已完成，见进展）、AbstractCrudRepository、
-    TransactionManager 优先，attribute 解析次之
-  - 进展（2026-11-30）：CriteriaTest（13 用例）、QueryBuilderTest（7 用例）、
-    SingleConnectionPoolTest（2 用例）已补；测试中发现并修复
-    `Statement::orderBy` 的列方向映射 bug（Aura 期望扁平字符串，
-    原实现传映射导致生成 `ORDER BY DESC` 这种缺列名的坏 SQL）；
-    AbstractCrudRepository 与 TransactionManager 仍待补（需连接层 mock）
-
 ## 已完成
 
 - [x] #1: **适配 v0.8 遗留包到 v0.9 并纳入全量测试**（2026-11-30 Ye Wenbin 登记；2026-11-30，Ye Wenbin 执行）：
@@ -98,3 +87,18 @@
     `normalizeKeys()` 键类型、`setMultiple()` 键类型、`setMultiple()` 值容器类型
   - 测试：SimpleCacheTest 的 2 个类型断言升级为 PSR-16 接口断言，新增
     setMultiple 键类型（Generator 造 float 键）与值容器类型 2 个用例
+- [x] #3: **补齐 db 包测试（109 源码 : 2 测试）**（2026-11-30 Ye Wenbin 登记；2026-12-01，Ye Wenbin 执行）：
+  - 分批完成：CriteriaTest（13 用例）、QueryBuilderTest（7 用例）、
+    SingleConnectionPoolTest（2 用例）；期间发现并修复 `Statement::orderBy`
+    的列方向映射 bug（Aura 期望扁平字符串，原实现传映射导致生成
+    `ORDER BY DESC` 这种缺列名的坏 SQL）
+  - SQLite 内存库真实 SQL 路径（119 用例，7 文件）：Connection、Statement、
+    QueryBuilder、AbstractCrudRepository（含自增主键）、TransactionManager、
+    PooledTransactionManager——覆盖了原"需连接层 mock"的待补项
+  - attribute 解析（11 用例）：新增 db/tests/attribute/DbAttributesTest.php，
+    锁定 15 个实体属性的契约——类级/属性级 Target 标志、全部实现
+    `kuiper\db\attribute\Attribute` 标记接口（Repository 例外，继承 di 的
+    Service）、带参属性（Column/Table/Convert/GeneratedValue/NaturalId/
+    Enumerated）的参数与默认值、注解读回（EntityFixture 实体）
+  - 最终：db 包 452 用例全绿，全部 TODO 优先项（QueryBuilder/Criteria、
+    AbstractCrudRepository、TransactionManager、attribute）均已覆盖
