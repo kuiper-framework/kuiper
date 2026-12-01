@@ -72,7 +72,7 @@ class ObjectNormalizer implements NormalizerInterface
         }
         $metadata = $this->classMetadataFactory->create($className);
         /** @var class-string $className */
-        $class = new \ReflectionClass($className);
+        $class = $this->classMetadataFactory->getReflectionClass($className);
         if ($metadata->hasConstructor()) {
             $args = [];
             foreach ($metadata->getConstructorArgs() as $field) {

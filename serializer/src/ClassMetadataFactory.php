@@ -33,6 +33,11 @@ class ClassMetadataFactory implements LoggerAwareInterface
      */
     private array $memoryCache = [];
 
+    /**
+     * @var array<string, \ReflectionClass<object>>
+     */
+    private array $reflectionClasses = [];
+
     public function __construct(
         private readonly ReflectionDocBlockFactoryInterface $reflectionDocBlockFactory,
         private readonly ?CacheItemPoolInterface $cache = null,
@@ -91,7 +96,7 @@ class ClassMetadataFactory implements LoggerAwareInterface
         // 3. 创建新元数据
         $metadata = new ClassMetadata($className);
         /** @var class-string $className */
-        $class = new \ReflectionClass($className);
+        $class = $this->getReflectionClass($className);
         $this->parseConstructor($class, $metadata);
         $this->parseMethods($class, $metadata);
         $this->parseProperties($class, $metadata);
@@ -117,16 +122,30 @@ class ClassMetadataFactory implements LoggerAwareInterface
         return $this->save($className, $metadata);
     }
 
+    /**
+     * 获取（并缓存）类的反射对象，供反序列化热点复用，避免同一类
+     * 在 ClassMetadataFactory 与 ObjectNormalizer 各构造一次.
+     *
+     * @param class-string $className
+     *
+     * @return \ReflectionClass<object>
+     */
+    public function getReflectionClass(string $className): \ReflectionClass
+    {
+        return $this->reflectionClasses[$className] ??= new \ReflectionClass($className);
+    }
+
     public function clearCache(?string $className = null): void
     {
         if (isset($className)) {
-            unset($this->memoryCache[$className]);
+            unset($this->memoryCache[$className], $this->reflectionClasses[$className]);
             if ($this->cache) {
                 $cacheKey = $this->getCacheKey($className);
                 $this->cache->deleteItem($cacheKey);
             }
         } else {
             $this->memoryCache = [];
+            $this->reflectionClasses = [];
             if ($this->cache) {
                 $this->cache->clear();
             }
