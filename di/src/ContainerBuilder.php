@@ -522,7 +522,8 @@ class ContainerBuilder implements ContainerBuilderInterface
         $containerClass = $this->containerClass;
 
         $container = new $containerClass($source, $proxyFactory, $this->wrapperContainer);
-        // 保存最近构建的容器，供无法注入容器的静态 API（如 Pinyin::getInstance()）懒解析服务
+        // 保存最近构建的容器到全局注册表，供无法注入容器的遗留静态代码兜底懒解析；
+        // 新代码应通过依赖注入获取服务（见 ContainerRegistry 类注释）
         ContainerRegistry::set($container);
 
         return $container;
