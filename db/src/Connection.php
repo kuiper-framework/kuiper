@@ -27,6 +27,14 @@ use kuiper\event\EventDispatcherAwareTrait;
 use kuiper\event\NullEventDispatcher;
 use PDO;
 
+/**
+ * 惰性连接的 PDO 包装.
+ *
+ * 注意：本类继承 \PDO 但构造器不调用 parent::__construct（连接推迟到
+ * 首次使用时建立），因此只有本类覆写/声明的方法可用；直接调用继承来的
+ * 未覆写 PDO 方法（如 sqliteCreateFunction、pgsql* 系列）会操作一个从未
+ * 初始化的父句柄并失败。
+ */
 class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwareInterface, \Stringable
 {
     use EventDispatcherAwareTrait;
@@ -434,9 +442,12 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
         return \PDO::getAvailableDrivers();
     }
 
+    /**
+     * @deprecated 与 {@see ErrorCode::isRetryable()} 逐字重复且生产零调用，
+     *             请直接使用 ErrorCode::isRetryable()
+     */
     public static function isRetryableError(\PDOException $e): bool
     {
-        return isset($e->errorInfo[1])
-            && in_array($e->errorInfo[1], [ErrorCode::CR_SERVER_LOST, ErrorCode::CR_SERVER_GONE_ERROR], true);
+        return ErrorCode::isRetryable($e);
     }
 }
