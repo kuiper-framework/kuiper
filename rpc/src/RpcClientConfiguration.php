@@ -174,7 +174,9 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
         }
         $reflectionFactory = $container->get(ReflectionDocBlockFactoryInterface::class);
         if (!$reflectionFactory instanceof ReflectionDocBlockFactoryInterface) {
-            $reflectionFactory = null;
+            // 配置类 dependsOn ReflectionConfiguration，正常装配一定提供该服务；
+            // 类型不符时抛异常而不是静默置 null 丢掉 docblock 类型信息
+            throw new \RuntimeException('ReflectionDocBlockFactoryInterface is not available');
         }
 
         // 每个 RPC 请求都带上配置的 endpoint，HTTP codec 据此生成请求 URL（host、port、path 都生效）

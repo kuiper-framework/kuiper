@@ -320,8 +320,13 @@ class RpcClientConfigurationTest extends TestCase
         $container = new class implements ContainerInterface {
             public function get(string $id): mixed
             {
-                return \Psr\SimpleCache\CacheInterface::class === $id
-                    ? new \kuiper\cache\ArrayCache()
+                // 测试容器需要提供生产环境由 ReflectionConfiguration 注册的服务
+                if (\Psr\SimpleCache\CacheInterface::class === $id) {
+                    return new \kuiper\cache\ArrayCache();
+                }
+
+                return \kuiper\reflection\ReflectionDocBlockFactoryInterface::class === $id
+                    ? \kuiper\reflection\ReflectionDocBlockFactory::getInstance()
                     : new Serializer();
             }
 
@@ -441,7 +446,10 @@ class RpcClientConfigurationTest extends TestCase
         $container = new class implements ContainerInterface {
             public function get(string $id): mixed
             {
-                return new Serializer();
+                // 测试容器需要提供生产环境由 ReflectionConfiguration 注册的服务
+                return \kuiper\reflection\ReflectionDocBlockFactoryInterface::class === $id
+                    ? \kuiper\reflection\ReflectionDocBlockFactory::getInstance()
+                    : new Serializer();
             }
 
             public function has(string $id): bool
@@ -543,7 +551,10 @@ class RpcClientConfigurationTest extends TestCase
         $container = new class implements ContainerInterface {
             public function get(string $id): mixed
             {
-                return new Serializer();
+                // 测试容器需要提供生产环境由 ReflectionConfiguration 注册的服务
+                return \kuiper\reflection\ReflectionDocBlockFactoryInterface::class === $id
+                    ? \kuiper\reflection\ReflectionDocBlockFactory::getInstance()
+                    : new Serializer();
             }
 
             public function has(string $id): bool

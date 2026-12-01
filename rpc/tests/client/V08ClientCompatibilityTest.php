@@ -123,10 +123,13 @@ class V08ClientCompatibilityTest extends TestCase
         $configuration = new RpcClientConfiguration();
         $configuration->setConfig(Config::create());
         $configuration->getDefinitions();
-        $container = new class() implements ContainerInterface {
+        $container = new class implements ContainerInterface {
             public function get(string $id): mixed
             {
-                return new Serializer();
+                // 测试容器需要提供生产环境由 ReflectionConfiguration 注册的服务
+                return \kuiper\reflection\ReflectionDocBlockFactoryInterface::class === $id
+                    ? \kuiper\reflection\ReflectionDocBlockFactory::getInstance()
+                    : new Serializer();
             }
 
             public function has(string $id): bool
