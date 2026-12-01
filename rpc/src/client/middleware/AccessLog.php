@@ -15,6 +15,7 @@ namespace kuiper\rpc\client\middleware;
 
 use kuiper\rpc\message\RpcRequestInterface;
 use kuiper\rpc\message\RpcResponseInterface;
+use kuiper\rpc\middleware\AccessLogField;
 use kuiper\rpc\middleware\MiddlewareInterface;
 use kuiper\rpc\RpcRequestHandlerInterface;
 use Psr\Log\LoggerAwareInterface;
@@ -48,10 +49,10 @@ class AccessLog implements MiddlewareInterface, LoggerAwareInterface
 
             $this->logger?->info('rpc request', [
                 'endpoint' => $endpoint ? $endpoint->getAddress() : 'unknown',
-                'service' => $serviceLocator->getName(),
-                'method' => $method->getMethodName(),
-                'total_duration_ms' => round($duration, 2),
-                'success' => null === $response->getError(),
+                AccessLogField::SERVICE => $serviceLocator->getName(),
+                AccessLogField::METHOD => $method->getMethodName(),
+                AccessLogField::TOTAL_DURATION_MS => round($duration, 2),
+                AccessLogField::SUCCESS => null === $response->getError(),
             ]);
 
             return $response;
@@ -60,9 +61,9 @@ class AccessLog implements MiddlewareInterface, LoggerAwareInterface
 
             $this->logger?->error('rpc request failed', [
                 'endpoint' => $endpoint ? $endpoint->getAddress() : 'unknown',
-                'service' => $serviceLocator->getName(),
-                'method' => $method->getMethodName(),
-                'total_duration_ms' => round($duration, 2),
+                AccessLogField::SERVICE => $serviceLocator->getName(),
+                AccessLogField::METHOD => $method->getMethodName(),
+                AccessLogField::TOTAL_DURATION_MS => round($duration, 2),
                 'error' => $error->getMessage(),
             ]);
 
