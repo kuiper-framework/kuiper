@@ -238,7 +238,12 @@ final class AutoConfigurationLoader
     {
         $dir = $projectDir.'/'.self::CACHE_DIR;
         if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
-            return null;
+            // 项目目录不可写（如只读镜像里部署）：此前静默放弃缓存，聚合在
+            // 每次启动都重新解析。回退到 uid 隔离的系统临时目录，保持缓存可用
+            $dir = sys_get_temp_dir().'/kuiper-autoconfig-'.(getmyuid() ?: 'anon');
+            if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+                return null;
+            }
         }
         if (!@chmod($dir, 0700)) {
             return null;

@@ -268,6 +268,42 @@ class AutoConfigurationLoaderTest extends TestCase
         }
     }
 
+    /**
+     * 项目目录不可写时（如只读镜像里部署）缓存目录写死 <projectDir>/cache 会
+     * 静默失效：每次启动都重新聚合。必须回退到 uid 隔离的系统临时目录.
+     */
+    public function testLoadFallsBackToTempDirWhenProjectCacheDirIsNotWritable(): void
+    {
+        $projectDir = $this->makeProjectDir([], [
+            ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting']]]],
+        ]);
+        // 用同名文件占位：mkdir 必然失败，模拟项目目录不可写
+        file_put_contents($projectDir.'/cache', 'not a directory');
+
+        $fallbackDir = sys_get_temp_dir().'/kuiper-autoconfig-'.(getmyuid() ?: 'anon');
+        $fallbackFile = $fallbackDir.'/kuiper-auto-configuration.json';
+        $existedBefore = file_exists($fallbackFile);
+
+        try {
+            $aggregate = (new AutoConfigurationLoader())->load($projectDir);
+
+            $this->assertSame(['Acme\\Greeting'], $aggregate['configuration']);
+            $this->assertFileExists($fallbackFile, '项目目录不可写时缓存必须回退到临时目录');
+            /** @var mixed $cached */
+            $cached = json_decode((string) file_get_contents($fallbackFile), true);
+            $this->assertIsArray($cached);
+            $this->assertSame(['Acme\\Greeting'], $cached['configuration']);
+        } finally {
+            @unlink($projectDir.'/cache');
+            @unlink($fallbackFile);
+            @unlink($projectDir.'/composer.json');
+            @unlink($projectDir.'/vendor/composer/installed.json');
+            @rmdir($projectDir.'/vendor/composer');
+            @rmdir($projectDir.'/vendor');
+            @rmdir($projectDir);
+        }
+    }
+
     private function makeProjectDir(array $composerExtra, array $packages): string
     {
         $dir = sys_get_temp_dir().'/kuiper-auto-config-test-'.getmypid().'-'.mt_rand();
