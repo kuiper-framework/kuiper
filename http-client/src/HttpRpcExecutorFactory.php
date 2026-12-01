@@ -270,7 +270,7 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
             // 声明了非空返回类型时空 body 返回 null 会在调用方触发 TypeError；
             // 提前给出更明确的错误（含方法名与返回类型）
             $returnType = $method->getReturnType();
-            if (null !== $returnType && !$returnType->allowsNull()) {
+            if (null !== $returnType && !$returnType->allowsNull() && !$this->isVoidReturnType($returnType)) {
                 throw new \UnexpectedValueException(sprintf('Method %s::%s declares return type %s but got an empty response body', $method->getDeclaringClass()->getName(), $method->getName(), (string) $returnType));
             }
 
@@ -315,6 +315,22 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
         $returnType = $method->getReturnType();
 
         return $returnType instanceof \ReflectionType ? ReflectionType::fromPhpType($returnType) : null;
+    }
+
+    /**
+     * 返回类型是否为 void/never.
+     *
+     * 这类方法没有返回值语义：204/空 body 对它们是正常情况，允许空 body
+     * 返回 null 而不是抛「声明了非空返回类型」异常（allowsNull() 对
+     * void/never 都是 false，无法区分「非空返回」与「无返回」）。
+     */
+    private function isVoidReturnType(\ReflectionType $returnType): bool
+    {
+        if ($returnType instanceof \ReflectionNamedType) {
+            return 'void' === $returnType->getName() || 'never' === $returnType->getName();
+        }
+
+        return false;
     }
 
     /**
