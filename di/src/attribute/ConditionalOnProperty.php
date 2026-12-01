@@ -14,6 +14,10 @@ final class ConditionalOnProperty
 {
     public function __construct(
         public readonly string $name,
+        /**
+         * 期望的配置值；null 表示不校验值（仅要求配置项存在），
+         * 因此无法表达「期望值为 null」的条件.
+         */
         public readonly mixed $hasValue = null,
     ) {
     }

@@ -14,6 +14,10 @@ class Service extends Component
         parent::__construct($value);
     }
 
+    /**
+     * @deprecated 全仓库无调用方；$description 仅作为注解元数据保留。
+     *             待确认无外部使用者后在主版本移除
+     */
     public function getDescription(): ?string
     {
         return $this->description;
