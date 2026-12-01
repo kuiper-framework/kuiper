@@ -94,8 +94,9 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
             $this->setUpdateTimestamp($entity);
             $cols = $this->metaModel->freeze($entity, false);
             if (null !== $autoIncrementColumn && $this->isIdUnset($entity)) {
-                // 自增列尚未赋值时写 NULL，交给数据库生成（各行列集合需保持一致）
-                $cols[$autoIncrementColumn] = null;
+                // 自增列尚未赋值时整列剔除，交给数据库生成。
+                // 不能显式写 NULL：pgsql 的 IDENTITY 列会拒绝
+                unset($cols[$autoIncrementColumn]);
             }
 
             $stmt->addRow($cols);
@@ -104,12 +105,16 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         if (null !== $autoIncrementColumn) {
             $lastInsertId = $stmt->getLastInsertId();
             if (null !== $lastInsertId) {
-                // 批量插入的自增值是连续的：最后一条是 lastInsertId，往前依次递减
+                // 批量插入的自增值是连续的。lastInsertId 指向哪一行随驱动而异：
+                // MySQL 的 LAST_INSERT_ID() 返回第一条生成的值，其余驱动
+                // （pgsql 的 lastval、sqlite 的 last_insert_rowid）返回最后一条
                 $unsetEntities = array_values(array_filter(
                     $entities,
                     fn (object $entity): bool => $this->isIdUnset($entity)
                 ));
-                $firstId = (int) $lastInsertId - count($unsetEntities) + 1;
+                $firstId = $this->lastInsertIdRefersToFirstRow()
+                    ? (int) $lastInsertId
+                    : (int) $lastInsertId - count($unsetEntities) + 1;
                 foreach ($unsetEntities as $i => $entity) {
                     $this->metaModel->setValue($entity, $autoIncrementColumn, $firstId + $i);
                 }
@@ -412,6 +417,25 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
      */
     public function deleteFirstBy($criteria): void
     {
+        // DELETE ... LIMIT 是 MySQL 方言；pgsql/sqlite 等不支持，
+        // 改为查出首行再按主键删除，语义相同（无匹配时不删任何行）
+        $driverName = $this->getPdoDriverName();
+        if (null !== $driverName && 'mysql' !== $driverName) {
+            $stmt = $this->buildQueryStatement($criteria)->limit(1)
+                ->offset(0);
+            $row = $this->doQuery($stmt)->fetch(\PDO::FETCH_ASSOC);
+            if (!is_array($row)) {
+                return;
+            }
+            $idValues = $this->metaModel->getIdValues($this->metaModel->thaw($row));
+            if (null === $idValues) {
+                throw new \InvalidArgumentException('Cannot locate the row to delete by primary key');
+            }
+            $this->deleteAllBy($idValues);
+
+            return;
+        }
+
         $stmt = $this->buildStatement(
             $this->queryBuilder->delete($this->getTableName()),
             $criteria
@@ -638,6 +662,46 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
             ?? $this->metaModel->getNaturalIdValues($entity);
     }
 
+    /**
+     * lastInsertId 在批量插入后指向第一条还是最后一条生成的值.
+     *
+     * MySQL 的 LAST_INSERT_ID() 返回第一条，pgsql/sqlite 等返回最后一条；
+     * 拿不到驱动名时按「最后一条」解释（保持原行为）.
+     */
+    private function lastInsertIdRefersToFirstRow(): bool
+    {
+        return 'mysql' === $this->getPdoDriverName();
+    }
+
+    private function getPdoDriverName(): ?string
+    {
+        if (!$this->queryBuilder instanceof QueryBuilder) {
+            return null;
+        }
+        $pool = $this->queryBuilder->getConnectionPool();
+        $connection = $pool->take();
+        try {
+            $driverName = $connection->getAttribute(\PDO::ATTR_DRIVER_NAME);
+        } finally {
+            $pool->release($connection);
+        }
+
+        return is_string($driverName) ? $driverName : null;
+    }
+
+    /**
+     * 按 SQL 方言引用标识符：mysql 用反引号、其余（pgsql/sqlite）用双引号，
+     * 拿不到驱动名时原样返回。列名小写时双引号与 pgsql 的未引用标识符等价.
+     */
+    private function quoteIdentifier(string $name): string
+    {
+        return match ($this->getPdoDriverName()) {
+            'mysql' => '`'.$name.'`',
+            null => $name,
+            default => '"'.$name.'"',
+        };
+    }
+
     protected function getTableName(): string
     {
         return $this->metaModel->getTable();
@@ -713,13 +777,15 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         }
 
         $i = 1;
+        $quotedIdColumn = $this->quoteIdentifier($idColumn);
         foreach ($fields as $field) {
-            $caseExp = ["case `$idColumn`"];
+            $quotedField = $this->quoteIdentifier($field);
+            $caseExp = ["case $quotedIdColumn"];
             foreach ($idValues as $idValue) {
                 $v1 = 'i'.($i++);
                 $v2 = 'i'.($i++);
                 // null 表示实体该属性未赋值，保持列原值，避免批量更新静默清空字段
-                $caseExp[] = sprintf('when :%s then coalesce(:%s, `%s`)', $v1, $v2, $field);
+                $caseExp[] = sprintf('when :%s then coalesce(:%s, %s)', $v1, $v2, $quotedField);
                 $bindValues[$v1] = $idValue;
                 $bindValues[$v2] = $rows[Arrays::toArrayKey($idValue)][$field] ?? null;
             }
