@@ -105,4 +105,45 @@ class ClassMetadataFactoryCacheTest extends TestCase
         // 不应该是同一个实例
         $this->assertNotSame($metadata1, $metadata2);
     }
+
+    /**
+     * 第二个实例读暖缓存：生产默认 CACHE_METADATA_ENABLED=true，第二个进程
+     * 构建工厂后从持久缓存读取元数据。重建路径此前先 new ClassMetadata($className)
+     * 再调 __unserialize，private readonly $className 被二次赋值抛 \Error
+     * （catch(\Exception) 接不住，进程直接 fatal）。注意不要 clearCache——
+     * clearCache 会连持久缓存一起删，掩盖该路径（原测试盲区）.
+     */
+    public function testSecondFactoryReadsWarmCache(): void
+    {
+        $cache = new ArrayCachePool(new ArrayCache(60, 256));
+        $metadata1 = (new ClassMetadataFactory($this->reflectionDocBlockFactory, $cache))->create(TestClass::class);
+
+        // 新工厂实例：内存缓存为空，必须走持久缓存读取路径
+        $metadata2 = (new ClassMetadataFactory($this->reflectionDocBlockFactory, $cache))->create(TestClass::class);
+
+        $this->assertInstanceOf(ClassMetadata::class, $metadata2);
+        $this->assertEquals($metadata1, $metadata2);
+        $this->assertSame(TestClass::class, $metadata2->getClassName());
+        $this->assertCount(2, $metadata2->getGetters());
+    }
+
+    /**
+     * 暖缓存含损坏数据时按 miss 处理并重建（\Error 也要兜底，不能 fatal）.
+     */
+    public function testCorruptedWarmCacheFallsBackToRebuild(): void
+    {
+        $arrayCache = new ArrayCache(60, 256);
+        $cache = new ArrayCachePool($arrayCache);
+        $factory = new ClassMetadataFactory($this->reflectionDocBlockFactory, $cache);
+        $factory->create(TestClass::class);
+
+        $getCacheKey = new \ReflectionMethod(ClassMetadataFactory::class, 'getCacheKey');
+        // 破坏缓存数据：缺 className 字段（重建入口必须校验并抛异常，
+        // 由 readFromCache 按 miss 兜底）
+        $arrayCache->set($getCacheKey->invoke($factory, TestClass::class), ['getters' => []]);
+
+        $metadata = (new ClassMetadataFactory($this->reflectionDocBlockFactory, $cache))->create(TestClass::class);
+
+        $this->assertSame(TestClass::class, $metadata->getClassName());
+    }
 }
