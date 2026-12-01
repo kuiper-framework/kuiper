@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\web\session;
 
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
 
 class CacheStoreSessionFactory implements SessionFactoryInterface
 {
@@ -75,9 +76,14 @@ class CacheStoreSessionFactory implements SessionFactoryInterface
     private $cookieDomain;
 
     /**
+     * @var LoggerInterface|null
+     */
+    private $logger;
+
+    /**
      * @param array<mixed> $options
      */
-    public function __construct(\SessionHandlerInterface $handler, array $options = [])
+    public function __construct(\SessionHandlerInterface $handler, array $options = [], ?LoggerInterface $logger = null)
     {
         if (isset($options['cookie_lifetime']) && is_numeric($options['cookie_lifetime'])) {
             $this->cookieLifetime = (int) $options['cookie_lifetime'];
@@ -113,6 +119,7 @@ class CacheStoreSessionFactory implements SessionFactoryInterface
         }
 
         $this->sessionHandler = $handler;
+        $this->logger = $logger;
     }
 
     public function create(ServerRequestInterface $request): SessionInterface
@@ -130,6 +137,7 @@ class CacheStoreSessionFactory implements SessionFactoryInterface
             $this->cookieSameSite,
             $this->cookiePath,
             $this->cookieDomain,
+            $this->logger,
         );
     }
 }

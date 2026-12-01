@@ -60,6 +60,7 @@ use kuiper\web\security\AclInterface;
 use kuiper\web\security\UserIdentityNormalizer;
 use kuiper\web\security\UserIdentityNormalizerInterface;
 use kuiper\web\session\CacheSessionHandler;
+use kuiper\web\session\CacheStoreSession;
 use kuiper\web\session\CacheStoreSessionFactory;
 use kuiper\web\session\SessionFactoryInterface;
 use kuiper\web\view\PhpView;
@@ -543,6 +544,7 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
     #[Bean]
     public function sessionFactory(
         CacheItemPoolInterface $cache,
+        ContainerInterface $container,
         #[Inject('application.web.session')]
         ?array $sessionConfig,
     ): SessionFactoryInterface {
@@ -554,7 +556,15 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
             'encryption_key' => $sessionConfig['encryption_key'] ?? null,
         ];
 
-        return new CacheStoreSessionFactory(new CacheSessionHandler($cache, $sessionConfig), $sessionConfig);
+        // 会话数据校验失败时经项目 logger 告警（logger 配置未加载时降级为静默丢弃）
+        $loggerFactory = $container->has(LoggerFactoryInterface::class)
+            ? $container->get(LoggerFactoryInterface::class)
+            : null;
+        $logger = $loggerFactory instanceof LoggerFactoryInterface
+            ? $loggerFactory->create(CacheStoreSession::class)
+            : null;
+
+        return new CacheStoreSessionFactory(new CacheSessionHandler($cache, $sessionConfig), $sessionConfig, $logger);
     }
 
     #[Bean]

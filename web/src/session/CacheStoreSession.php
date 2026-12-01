@@ -16,6 +16,7 @@ namespace kuiper\web\session;
 use kuiper\web\http\ResponseHelper;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
 
 class CacheStoreSession implements SessionInterface
 {
@@ -42,6 +43,7 @@ class CacheStoreSession implements SessionInterface
         private readonly ?string $cookieSameSite = 'Lax',
         private readonly string $cookiePath = '/',
         private readonly ?string $cookieDomain = null,
+        private readonly ?LoggerInterface $logger = null,
     ) {
         $this->validateKeys();
         $this->autoStart = $autoStart;
@@ -306,11 +308,13 @@ class CacheStoreSession implements SessionInterface
 
             return !is_array($sessionData) ? [] : $sessionData;
         } catch (\JsonException $e) {
-            error_log('会话数据解析失败: '.$e->getMessage());
+            // 格式损坏：数据无法解析，丢弃并告警
+            $this->logger?->warning('会话数据格式损坏，已丢弃', ['exception' => $e]);
 
             return [];
         } catch (\RuntimeException $e) {
-            error_log('会话数据验证失败: '.$e->getMessage());
+            // 签名/解密失败意味着数据可能被篡改，按安全事件告警
+            $this->logger?->warning('会话数据校验失败，已丢弃', ['exception' => $e]);
 
             return [];
         }
