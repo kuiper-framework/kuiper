@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace kuiper\swoole\pool;
 
 use kuiper\swoole\pool\fixtures\SelfTypeConnection;
+use kuiper\swoole\pool\fixtures\SelfTypeInterfaceConnection;
+use kuiper\swoole\pool\fixtures\SelfTypeInterfaceConnectionImpl;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -136,7 +138,11 @@ class ConnectionProxyGeneratorTest extends TestCase
     {
         $code = $this->generateMethod('maybeSelf', SelfTypeConnection::class);
 
-        $this->assertStringContainsString(': \kuiper\swoole\pool\fixtures\SelfTypeConnectionBase|string', $code);
+        // union 成员顺序由 PHP 编译期归一化，未来 PHP 调整排序不应让断言脆断
+        $this->assertSameUnionReturnType(
+            ['\kuiper\swoole\pool\fixtures\SelfTypeConnectionBase', 'string'],
+            $code
+        );
         $this->assertStringNotContainsString('self|string', $code);
         $this->assertSame(0, $this->lint($code));
     }
@@ -175,7 +181,8 @@ class ConnectionProxyGeneratorTest extends TestCase
     {
         $code = $this->generateMethod('maybeStatic', SelfTypeConnection::class);
 
-        $this->assertStringContainsString(': static|string', $code);
+        // union 成员顺序由 PHP 编译期归一化，未来 PHP 调整排序不应让断言脆断
+        $this->assertSameUnionReturnType(['static', 'string'], $code);
         $this->assertStringContainsString(
             'instanceof \kuiper\swoole\pool\fixtures\SelfTypeConnectionBase ? $this : $__kuiperResult',
             $code
@@ -281,6 +288,168 @@ class ConnectionProxyGeneratorTest extends TestCase
         $this->assertStringContainsString('|withParent:KuiperGeneratedProxies\SelfTypeConnection_', $output);
     }
 
+    /**
+     * 可空 self 参数：?self 同样按声明方解析.
+     */
+    public function testNullableSelfParameterIsResolvedToDeclaringClass(): void
+    {
+        $code = $this->generateMethod('maybeNullSelf', SelfTypeConnection::class);
+
+        $this->assertStringContainsString('?\kuiper\swoole\pool\fixtures\SelfTypeConnectionBase $other', $code);
+        $this->assertStringNotContainsString('?self', $code);
+        $this->assertSame(0, $this->lint($code));
+    }
+
+    /**
+     * union 里含 self 的参数：与返回类型一样递归解析.
+     */
+    public function testUnionParameterWithSelfIsRecursivelyResolved(): void
+    {
+        $code = $this->generateMethod('unionSelfParam', SelfTypeConnection::class);
+
+        $this->assertSame(
+            ['\kuiper\swoole\pool\fixtures\SelfTypeConnectionBase', 'string'],
+            $this->extractParameterTypes($code)
+        );
+        $this->assertStringNotContainsString('self|string', $code);
+        $this->assertSame(0, $this->lint($code));
+    }
+
+    /**
+     * 接口直代：接口方法声明的 self 解析成接口自身的 FQCN.
+     *
+     * 代理类是接口的实现类，接口的 self 指接口本身（协变），不能解析成
+     * 代理类；static 返回类型则必须保留 static 声明。
+     */
+    public function testInterfaceProxyResolvesSelfAndStaticReturnTypes(): void
+    {
+        // 接口不能实例化，子进程借出连接需要指定连接实现类
+        $code = $this->generateProxySource(SelfTypeInterfaceConnection::class, SelfTypeInterfaceConnectionImpl::class);
+
+        $this->assertStringContainsString(
+            'function interfaceSelfReturn(): \kuiper\swoole\pool\fixtures\SelfTypeInterfaceConnection',
+            $code
+        );
+        $this->assertStringContainsString('function interfaceStaticReturn(): static', $code);
+        // static 返回类型的方法体把连接实例转换成代理自身
+        $this->assertStringContainsString(
+            'instanceof \kuiper\swoole\pool\fixtures\SelfTypeInterfaceConnection ? $this : $__kuiperResult',
+            $code
+        );
+        // union 里的 self 同样解析成接口 FQCN（成员顺序无关）
+        preg_match('/function interfaceUnionSelf\(bool \$flag\): ([^\n]+)/', $code, $members);
+        $actual = array_map('trim', explode('|', $members[1] ?? ''));
+        sort($actual);
+        $expected = ['\kuiper\swoole\pool\fixtures\SelfTypeInterfaceConnection', 'string'];
+        sort($expected);
+        $this->assertSame($expected, $actual);
+        $this->assertSame(0, $this->lintSource($code));
+    }
+
+    /**
+     * 接口直代：代理可加载、实例化并调用（连接实例实现该接口）.
+     */
+    public function testInterfaceProxyCanBeLoadedAndCalled(): void
+    {
+        $probe = <<<'PHP'
+            echo '|selfReturn:'.get_class($proxy->interfaceSelfReturn());
+            echo '|staticReturn:'.get_class($proxy->interfaceStaticReturn());
+            echo '|unionSelf:'.get_class($proxy->interfaceUnionSelf(true));
+            echo '|unionText:'.$proxy->interfaceUnionSelf(false);
+            PHP;
+
+        [$output, $exitCode] = $this->loadProxyInSubprocess(
+            SelfTypeInterfaceConnection::class,
+            $probe,
+            SelfTypeInterfaceConnectionImpl::class
+        );
+
+        $this->assertSame(0, $exitCode, $output);
+        $this->assertStringContainsString('LOADED:pong', $output);
+        $this->assertStringContainsString('|selfReturn:'.SelfTypeInterfaceConnectionImpl::class, $output);
+        // static 返回类型：连接实例实现接口，转换后返回代理自身
+        $this->assertStringContainsString('|staticReturn:KuiperGeneratedProxies\SelfTypeInterfaceConnection_', $output);
+        $this->assertStringContainsString('|unionSelf:'.SelfTypeInterfaceConnectionImpl::class, $output);
+        $this->assertStringContainsString('|unionText:text', $output);
+    }
+
+    /**
+     * readonly 类 + static 返回类型：代理保持 readonly，签名保留 static.
+     *
+     * @requires PHP >= 8.2
+     */
+    public function testReadonlyClassWithStaticReturnTypeKeepsStaticDeclaration(): void
+    {
+        // readonly class 语法在 PHP 8.1 下无法解析，动态定义避免加载测试文件即失败；
+        // 类名带随机后缀，避免同一进程内重复 eval 同一类名
+        $class = 'ProxyReadonlyStaticFixture'.bin2hex(random_bytes(4));
+        eval('readonly class '.$class.' {
+            public function ping(): int { return 1; }
+            public function selfReturn(): static { return $this; }
+        }');
+
+        $cacheDir = sys_get_temp_dir().'/kuiper-proxy-readonly-test-'.bin2hex(random_bytes(6));
+        $generator = new ConnectionProxyGenerator($cacheDir);
+        $proxyClass = $generator->generateProxyClass($class);
+
+        $reflection = new \ReflectionClass($proxyClass);
+        $this->assertTrue($reflection->isReadOnly());
+        $this->assertSame('static', (string) $reflection->getMethod('selfReturn')->getReturnType());
+
+        // static 返回类型的方法体把连接实例转换成代理自身
+        $getProxyFilePath = new \ReflectionMethod(ConnectionProxyGenerator::class, 'getProxyFilePath');
+        $getProxyFilePath->setAccessible(true);
+        $proxyFile = $getProxyFilePath->invoke($generator, $proxyClass);
+        $code = (string) file_get_contents($proxyFile);
+        $this->assertStringContainsString('instanceof \\'.$class.' ? $this : $__kuiperResult', $code);
+        $this->assertSame(0, $this->lintSource($code));
+    }
+
+    /**
+     * 可变参数 / 引用参数 + static 返回类型.
+     */
+    public function testVariadicAndByReferenceParametersWithStaticReturnType(): void
+    {
+        $variadic = $this->generateMethod('variadicStatic', SelfTypeConnection::class);
+        $this->assertStringContainsString('string ...$parts', $variadic);
+        $this->assertStringContainsString(': static', $variadic);
+        $this->assertStringContainsString(
+            'instanceof \kuiper\swoole\pool\fixtures\SelfTypeConnectionBase ? $this : $__kuiperResult',
+            $variadic
+        );
+        $this->assertSame(0, $this->lint($variadic));
+
+        $byReference = $this->generateMethod('byRefStatic', SelfTypeConnection::class);
+        $this->assertStringContainsString('array &$data', $byReference);
+        $this->assertStringContainsString(': static', $byReference);
+        $this->assertStringContainsString(
+            'instanceof \kuiper\swoole\pool\fixtures\SelfTypeConnectionBase ? $this : $__kuiperResult',
+            $byReference
+        );
+        $this->assertSame(0, $this->lint($byReference));
+    }
+
+    /**
+     * 可变参数 / 引用参数 + static 返回类型：代理可加载并实际调用.
+     */
+    public function testProxyWithVariadicAndByReferenceParametersCanBeCalled(): void
+    {
+        $probe = <<<'PHP'
+            echo '|variadic:'.get_class($proxy->variadicStatic('a', 'b'));
+            $data = ['x'];
+            echo '|byRef:'.get_class($proxy->byRefStatic($data));
+            echo '|byRefValue:'.implode(',', $data);
+            PHP;
+
+        [$output, $exitCode] = $this->loadProxyInSubprocess(SelfTypeConnection::class, $probe);
+
+        $this->assertSame(0, $exitCode, $output);
+        $this->assertStringContainsString('|variadic:KuiperGeneratedProxies\SelfTypeConnection_', $output);
+        $this->assertStringContainsString('|byRef:KuiperGeneratedProxies\SelfTypeConnection_', $output);
+        // 引用参数确实透传（闭包 use (&$data)）
+        $this->assertStringContainsString('|byRefValue:x', $output);
+    }
+
     private function generateMethod(string $name, string $class = ProxyTargetFixture::class): string
     {
         $generator = new ConnectionProxyGenerator(sys_get_temp_dir().'/kuiper-proxy-generator-test');
@@ -372,9 +541,9 @@ class ConnectionProxyGeneratorTest extends TestCase
      * 因此不能在测试进程里直读代理文件。子进程每次都重新生成，缓存目录
      * 也每次独立，不会复用旧版本或另一 PHP 版本的代理。
      */
-    private function generateProxySource(string $class): string
+    private function generateProxySource(string $class, ?string $connectionClass = null): string
     {
-        [$output, $exitCode] = $this->loadProxyInSubprocess($class);
+        [$output, $exitCode] = $this->loadProxyInSubprocess($class, '', $connectionClass);
         $this->assertSame(0, $exitCode, $output);
 
         if (!preg_match('/PROXYSOURCE-BEGIN\n(.*)\nPROXYSOURCE-END/s', $output, $matches)) {
@@ -417,6 +586,45 @@ class ConnectionProxyGeneratorTest extends TestCase
     }
 
     /**
+     * 取代理方法签名里的参数类型集合.
+     *
+     * union 成员的顺序由 PHP 编译期归一化（未来 PHP 调整排序也不应让断言
+     * 脆断），因此返回集合而非有序列表。
+     */
+    private function extractParameterTypes(string $methodCode): array
+    {
+        preg_match('/function\s+\w+\(([^)]*)\)/', $methodCode, $matches);
+        $types = [];
+        foreach (explode(',', $matches[1] ?? '') as $param) {
+            $param = trim($param);
+            if ('' === $param) {
+                continue;
+            }
+            // 去掉引用/可变参数前缀与变量名，只留类型部分
+            $type = preg_replace('/(&|\.\.\.)?\$\w+.*$/', '', $param);
+            foreach (explode('|', (string) $type) as $member) {
+                $types[] = trim($member);
+            }
+        }
+
+        sort($types);
+
+        return $types;
+    }
+
+    /**
+     * 断言代理方法的返回类型由给定的 union 成员组成（顺序无关）.
+     */
+    private function assertSameUnionReturnType(array $expected, string $methodCode): void
+    {
+        $actual = explode('|', $this->extractReturnType($methodCode));
+        sort($expected);
+        sort($actual);
+
+        $this->assertSame($expected, $actual);
+    }
+
+    /**
      * 在子进程里生成代理、加载并实际调用一次.
      *
      * 编译期 fatal（如 self 参数类型不兼容）会直接终止当前进程，
@@ -426,9 +634,12 @@ class ConnectionProxyGeneratorTest extends TestCase
      * $probe 是追加到子进程里的探测语句（可直接使用 $proxy / $fixture 变量），
      * 用于断言返回类型转换后的实际返回值。
      *
+     * $connectionClass 是池里借出的连接实例类：被代理目标是接口时接口
+     * 不能实例化，需要指定连接实现类（默认与被代理类相同）。
+     *
      * @return array{0: string, 1: int} 子进程输出与退出码
      */
-    private function loadProxyInSubprocess(string $fixtureClass, string $probe = ''): array
+    private function loadProxyInSubprocess(string $fixtureClass, string $probe = '', ?string $connectionClass = null): array
     {
         $cacheDir = sys_get_temp_dir().'/kuiper-proxy-self-test-'.bin2hex(random_bytes(6));
         $script = sys_get_temp_dir().'/kuiper-proxy-self-test-'.bin2hex(random_bytes(6)).'.php';
@@ -440,6 +651,7 @@ class ConnectionProxyGeneratorTest extends TestCase
             use kuiper\swoole\pool\PoolInterface;
 
             $fixture = $argv[3];
+            $connectionClass = '' !== ($argv[4] ?? '') ? $argv[4] : null;
             $generator = new ConnectionProxyGenerator($argv[2]);
             $proxyClass = $generator->generateProxyClass($fixture);
             $getPath = new ReflectionMethod(ConnectionProxyGenerator::class, 'getProxyFilePath');
@@ -447,7 +659,7 @@ class ConnectionProxyGeneratorTest extends TestCase
             echo "PROXYSOURCE-BEGIN\n"
                 .file_get_contents($getPath->invoke($generator, $proxyClass))
                 ."\nPROXYSOURCE-END\n";
-            $pool = new class($fixture) implements PoolInterface {
+            $pool = new class($connectionClass ?? $fixture) implements PoolInterface {
                 public function __construct(private string $fixture)
                 {
                 }
@@ -486,7 +698,8 @@ class ConnectionProxyGeneratorTest extends TestCase
             escapeshellarg(\PHP_BINARY).' '.escapeshellarg($script).' '
             .escapeshellarg(dirname(__DIR__, 3).'/vendor/autoload.php').' '
             .escapeshellarg($cacheDir).' '
-            .escapeshellarg($fixtureClass)
+            .escapeshellarg($fixtureClass).' '
+            .escapeshellarg($connectionClass ?? '')
             .' 2>&1',
             $output,
             $exitCode

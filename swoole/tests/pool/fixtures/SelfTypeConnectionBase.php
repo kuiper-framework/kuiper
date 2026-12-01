@@ -49,6 +49,36 @@ class SelfTypeConnectionBase extends SelfTypeConnectionRoot
     }
 
     /**
+     * 可空 self 参数：反射给出 allowsNull 的 named type.
+     */
+    public function maybeNullSelf(?self $other): void
+    {
+    }
+
+    /**
+     * union 里含 self 的参数：与返回类型一样需要递归解析.
+     */
+    public function unionSelfParam(self|string $other): void
+    {
+    }
+
+    /**
+     * 可变参数 + static 返回类型.
+     */
+    public function variadicStatic(string ...$parts): static
+    {
+        return $this;
+    }
+
+    /**
+     * 引用参数 + static 返回类型.
+     */
+    public function byRefStatic(array &$data): static
+    {
+        return $this;
+    }
+
+    /**
      * 等价于 PHP 8.6 起反射看到的样子：self 已被解包成具体类名.
      *
      * 用来验证「反射已解析」与「反射仍是 self 字面量」两条分支生成的
