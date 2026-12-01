@@ -38,7 +38,7 @@ class AttributeConverterRegistry
      *
      * 内置转换器同时注册「类型名」键（按属性类型查找）与「类名」键
      * （供 #[Convert(Converter::class)] 显式标注查找）；PrimitiveConverter
-     * 依赖列类型，只注册类型名键，标注时请改用对应类型名或自定义转换器。
+     * 依赖列类型，类名键实例在转换时按列类型解析，行为与类型名键一致。
      *
      * 传入 \$dateTimeFactory 时一并注册日期时间转换器，避免注册逻辑散落
      * 在 DbConfiguration 中导致独立调用 createDefault() 拿不到默认全集。
@@ -53,6 +53,8 @@ class AttributeConverterRegistry
             $type = ReflectionType::parse($typeName);
             $registry->register($type->getName(), new PrimitiveConverter($type));
         }
+        // 类名键：按列类型解析，键空间与其余内置转换器保持一致
+        $registry->register(PrimitiveConverter::class, new PrimitiveConverter());
         $registry->register(JsonConverter::class, new JsonConverter());
         $registry->register(JoinerConverter::class, new JoinerConverter());
         // enum 属性默认走 PhpEnumConverter，按类名键注册以允许使用者覆盖

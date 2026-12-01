@@ -23,6 +23,7 @@ use kuiper\db\attribute\NaturalId;
 use kuiper\db\attribute\Table;
 use kuiper\db\converter\AttributeConverterRegistry;
 use kuiper\db\converter\DateConverter;
+use kuiper\db\converter\PrimitiveConverter;
 use kuiper\db\Criteria;
 use kuiper\db\criteria\Sort;
 use kuiper\db\metadata\MetaModel;
@@ -78,6 +79,17 @@ class MetaModelTestNullDefaultEntity
     public int $id = 0;
 
     public ?int $score = 0;
+}
+
+#[Entity]
+#[Table('meta_model_explicit_primitive')]
+class MetaModelTestExplicitPrimitiveEntity
+{
+    #[Id]
+    public int $id = 0;
+
+    #[Convert(PrimitiveConverter::class)]
+    public int $count = 0;
 }
 
 #[Entity]
@@ -341,6 +353,24 @@ class MetaModelTest extends TestCase
         // 非 null 值仍正常写入
         $entity = $metaModel->thaw(['id' => 1, 'count' => 3]);
         $this->assertSame(3, $entity->count);
+    }
+
+    public function testExplicitPrimitiveConverterAnnotationIsResolved(): void
+    {
+        // 键空间统一前 PrimitiveConverter 只注册类型名键，
+        // #[Convert(PrimitiveConverter::class)] 在 MetaModel 构建期即抛 is not registered
+        $factory = new MetaModelFactory(
+            AttributeConverterRegistry::createDefault(),
+            new NamingStrategy(''),
+            ReflectionDocBlockFactory::getInstance()
+        );
+        $metaModel = $factory->create(MetaModelTestExplicitPrimitiveEntity::class);
+
+        $entity = $metaModel->thaw(['id' => 2, 'count' => '5']);
+        $this->assertSame(5, $entity->count);
+
+        $columnValues = $metaModel->freeze($entity, false);
+        $this->assertSame(5, $columnValues['count']);
     }
 
     public function testThawIgnoresUnknownColumns(): void
