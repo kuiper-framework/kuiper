@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 declare(strict_types=1);
 
 namespace kuiper\console;
@@ -11,6 +20,7 @@ use kuiper\di\ComponentCollection;
 use kuiper\di\DefinitionConfiguration;
 use kuiper\helper\ConfigAwareInterface;
 use kuiper\helper\ConfigAwareTrait;
+use kuiper\reflection\ReflectionClassInterface;
 use Psr\Container\ContainerInterface;
 use Symfony\Component\Console\Application as SymfonyConsoleApplication;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -26,6 +36,9 @@ class ConsoleApplicationConfiguration implements DefinitionConfiguration, Config
     use ConfigAwareTrait;
 
     /**
+     * 命令全部通过 #[Bean]/组件扫描注册，不走定义数组，
+     * 因此该配置类没有额外的 DI 定义.
+     *
      * @return array<mixed>
      */
     public function getDefinitions(): array
@@ -38,66 +51,7 @@ class ConsoleApplicationConfiguration implements DefinitionConfiguration, Config
     {
         $appName = $this->config->get('application.name', 'app');
         $console = new SymfonyConsoleApplication(is_string($appName) ? $appName : 'app');
-
-        $factory = static function ($id) use ($container): callable {
-            return static function () use ($container, $id) {
-                $command = $container->get($id);
-                if ($command instanceof Command) {
-                    self::supportInvokableCommand($command);
-                }
-
-                return $command;
-            };
-        };
-        $commandMap = [];
-        // 组件里声明的命令名优先于配置里的同名条目
-        $componentCommandNames = $this->collectComponentCommandNames();
-        $commands = $this->config->get('application.commands');
-        if (null !== $commands) {
-            if (!is_array($commands)) {
-                throw new \InvalidArgumentException('application.commands should be an array');
-            }
-            foreach ($commands as $name => $id) {
-                $name = (string) $name;
-                if (!is_string($id)) {
-                    throw new \InvalidArgumentException(sprintf('application.commands entry "%s" must be a service id string', $name));
-                }
-                if (!isset($componentCommandNames[$name])) {
-                    // 配置里的键必须与命令自身的名字一致，
-                    // 否则要等到运行时用命令名查找命令时才会以 CommandNotFoundException 暴露
-                    $this->assertCommandName($name, $id);
-                }
-                $commandMap[$name] = $this->createCommandFactory($container, $id, $name);
-            }
-        }
-        foreach (ComponentCollection::getComponents(AsCommand::class, \ReflectionAttribute::IS_INSTANCEOF) as $component) {
-            /** @var AsCommand $attribute */
-            $attribute = $component->getComponentAttribute();
-            $commandMap[$attribute->name] = $factory($component->getComponentClass()->getName());
-        }
-        // v0.8 风格的命令（kuiper\di\attribute\Command + configure/execute）也照常注册，
-        // 让 v0.8 的命令类升级后无需改写。实例创建后补 setName：
-        // Symfony 只从 #[AsCommand]/构造参数取名，LegacyCommand 类自身没有名字
-        foreach (ComponentCollection::getComponents(LegacyCommand::class, \ReflectionAttribute::IS_INSTANCEOF) as $component) {
-            /** @var LegacyCommand $attribute */
-            $attribute = $component->getComponentAttribute();
-            $className = $component->getComponentClass()->getName();
-            $name = $this->resolveLegacyCommandName($className, $attribute);
-            $commandMap[$name] = static function () use ($container, $component, $name) {
-                /** @var Command $command */
-                $command = $container->get($component->getComponentClass()->getName());
-                if (!$command->getName()) {
-                    $command->setName($name);
-                }
-                if ($command->getName() !== $name) {
-                    throw new \InvalidArgumentException(sprintf('Command %s is registered as "%s" but its own name is "%s"', get_class($command), $name, $command->getName()));
-                }
-                self::supportInvokableCommand($command);
-
-                return $command;
-            };
-        }
-        $console->setCommandLoader(new FactoryCommandLoader($commandMap));
+        $console->setCommandLoader(new FactoryCommandLoader($this->collectCommands($container)));
         $defaultCommand = $this->config->getString('application.default_command');
         if ('' !== $defaultCommand) {
             $console->setDefaultCommand($defaultCommand);
@@ -107,25 +61,107 @@ class ConsoleApplicationConfiguration implements DefinitionConfiguration, Config
     }
 
     /**
-     * 组件里声明的命令名.
+     * 合并命令的三个来源：application.commands 配置、#[AsCommand] 组件、
+     * v0.8 legacy 组件；同名时组件命令优先于配置条目，被覆盖的配置条目
+     * 不做名字校验.
      *
-     * @return array<string, true>
+     * @return array<string, callable>
      */
-    private function collectComponentCommandNames(): array
+    private function collectCommands(ContainerInterface $container): array
     {
-        $names = [];
+        $attributeCommands = $this->collectAttributeCommands($container);
+        $legacyCommands = $this->collectLegacyCommands($container);
+
+        return array_merge(
+            $this->collectConfiguredCommands($container, array_fill_keys(array_keys($attributeCommands + $legacyCommands), true)),
+            $attributeCommands,
+            $legacyCommands,
+        );
+    }
+
+    /**
+     * #[AsCommand] 组件命令.
+     *
+     * @return array<string, callable>
+     */
+    private function collectAttributeCommands(ContainerInterface $container): array
+    {
+        $commands = [];
         foreach (ComponentCollection::getComponents(AsCommand::class, \ReflectionAttribute::IS_INSTANCEOF) as $component) {
             /** @var AsCommand $attribute */
             $attribute = $component->getComponentAttribute();
-            $names[$attribute->name] = true;
+            $commands[$attribute->name] = $this->createCommandFactory($container, $component->getComponentClass(), $attribute->name);
         }
+
+        return $commands;
+    }
+
+    /**
+     * v0.8 风格的命令（kuiper\di\attribute\Command + configure/execute）.
+     *
+     * 让 v0.8 的命令类升级后无需改写。实例创建后补 setName：
+     * Symfony 只从 #[AsCommand]/构造参数取名，LegacyCommand 类自身没有名字.
+     *
+     * @return array<string, callable>
+     */
+    private function collectLegacyCommands(ContainerInterface $container): array
+    {
+        $commands = [];
         foreach (ComponentCollection::getComponents(LegacyCommand::class, \ReflectionAttribute::IS_INSTANCEOF) as $component) {
             /** @var LegacyCommand $attribute */
             $attribute = $component->getComponentAttribute();
-            $names[$this->resolveLegacyCommandName($component->getComponentClass()->getName(), $attribute)] = true;
+            $componentClass = $component->getComponentClass();
+            $name = $this->resolveLegacyCommandName($componentClass, $attribute);
+            $commands[$name] = static function () use ($container, $componentClass, $name) {
+                $command = $container->get($componentClass->getName());
+                if (!$command instanceof Command) {
+                    throw new \InvalidArgumentException(sprintf('Command %s must implement %s', $componentClass->getName(), Command::class));
+                }
+                if (!$command->getName()) {
+                    $command->setName($name);
+                }
+                self::assertMatchesName($command->getName(), $name, $command::class);
+                self::supportInvokableCommand($command);
+
+                return $command;
+            };
         }
 
-        return $names;
+        return $commands;
+    }
+
+    /**
+     * application.commands 配置命令.
+     *
+     * @param array<string, true> $componentCommandNames 组件命令名，同名配置条目会被覆盖、跳过校验
+     *
+     * @return array<string, callable>
+     */
+    private function collectConfiguredCommands(ContainerInterface $container, array $componentCommandNames): array
+    {
+        $commands = $this->config->get('application.commands');
+        if (null === $commands) {
+            return [];
+        }
+        if (!is_array($commands)) {
+            throw new \InvalidArgumentException('application.commands should be an array');
+        }
+
+        $map = [];
+        foreach ($commands as $name => $id) {
+            $name = (string) $name;
+            if (!is_string($id)) {
+                throw new \InvalidArgumentException(sprintf('application.commands entry "%s" must be a service id string', $name));
+            }
+            if (!isset($componentCommandNames[$name])) {
+                // 配置里的键必须与命令自身的名字一致，
+                // 否则要等到运行时用命令名查找命令时才会以 CommandNotFoundException 暴露
+                $this->assertCommandName($name, $id);
+            }
+            $map[$name] = $this->createCommandFactory($container, $id, $name);
+        }
+
+        return $map;
     }
 
     /**
@@ -134,38 +170,49 @@ class ConsoleApplicationConfiguration implements DefinitionConfiguration, Config
      * attribute 里没有名字时看类上有没有 #[AsCommand]，
      * 都没有就明确报错，而不是等到实例化时抛一个不含类名的 "Command name "" is invalid".
      */
-    private function resolveLegacyCommandName(string $className, LegacyCommand $attribute): string
+    private function resolveLegacyCommandName(ReflectionClassInterface $componentClass, LegacyCommand $attribute): string
     {
         $name = $attribute->getName();
         if ('' !== $name) {
             return $name;
         }
-        $asCommandName = $this->findAsCommandName($className);
+        $asCommandName = $this->findAsCommandName($componentClass);
         if ('' !== $asCommandName) {
             return $asCommandName;
         }
 
-        throw new \InvalidArgumentException(sprintf('Command %s has no name: declare it with #[AsCommand(name: "...")] or #[Command("...")]', $className));
+        throw new \InvalidArgumentException(sprintf('Command %s has no name: declare it with #[AsCommand(name: "...")] or #[Command("...")]', $componentClass->getName()));
     }
 
     /**
      * 命令类上 #[AsCommand] 声明的命令名，没有则返回空字符串.
+     *
+     * 反射访问统一走 kuiper\reflection 的封装（toReflectionClass()，
+     * 与 AttributeProcessor 一致）；配置命令的服务 id 只能从字符串
+     * 创建原生 ReflectionClass（服务 id 不一定是类名）.
+     *
+     * @param ReflectionClassInterface|string $class 组件反射对象或类名/服务 id
      */
-    private function findAsCommandName(string $className): string
+    private function findAsCommandName(ReflectionClassInterface|string $class): string
     {
-        if (!class_exists($className)) {
+        if (is_string($class) && !class_exists($class)) {
+            // 服务 id 不是类名（DI 别名等）时无从比对
             return '';
         }
-        $attributes = (new \ReflectionClass($className))->getAttributes(AsCommand::class, \ReflectionAttribute::IS_INSTANCEOF);
-        if (0 === count($attributes)) {
-            return '';
-        }
-        $attribute = $attributes[0]->newInstance();
-        if (!$attribute instanceof AsCommand) {
-            return '';
+        // 组件的 ReflectionClassInterface 是扫描期收集的元数据，attribute
+        // 可能不全，转成原生 ReflectionClass 保证与直接实例化一致
+        $reflectionClass = $class instanceof ReflectionClassInterface
+            ? $class->toReflectionClass()
+            : new \ReflectionClass($class);
+        $attributes = $reflectionClass->getAttributes(AsCommand::class, \ReflectionAttribute::IS_INSTANCEOF);
+        foreach ($attributes as $attribute) {
+            $instance = $attribute->newInstance();
+            if ($instance instanceof AsCommand) {
+                return $instance->name;
+            }
         }
 
-        return $attribute->name;
+        return '';
     }
 
     /**
@@ -174,11 +221,24 @@ class ConsoleApplicationConfiguration implements DefinitionConfiguration, Config
     private function assertCommandName(string $name, string $id): void
     {
         $commandName = $this->findAsCommandName($id);
-        if ('' === $commandName || $commandName === $name) {
+        if ('' === $commandName) {
+            // 命令类没有 #[AsCommand]（如 v0.8 legacy 命令经配置注册）时无从比对
             return;
         }
+        self::assertMatchesName($commandName, $name, $id);
+    }
 
-        throw new \InvalidArgumentException(sprintf('application.commands key "%s" does not match the name "%s" of command %s', $name, $commandName, $id));
+    /**
+     * 校验命令自身的名字与注册名一致.
+     */
+    private static function assertMatchesName(?string $actualName, string $expectedName, string $commandClass): void
+    {
+        if (null === $actualName || '' === $actualName) {
+            throw new \InvalidArgumentException(sprintf('Command %s is registered as "%s" but it has no name', $commandClass, $expectedName));
+        }
+        if ($actualName !== $expectedName) {
+            throw new \InvalidArgumentException(sprintf('Command %s is registered as "%s" but its own name is "%s"', $commandClass, $expectedName, $actualName));
+        }
     }
 
     /**
@@ -207,19 +267,15 @@ class ConsoleApplicationConfiguration implements DefinitionConfiguration, Config
 
     /**
      * 创建命令工厂，命令名已知时在实例化后再次校验.
+     *
+     * @param ReflectionClassInterface|string $id 组件反射对象或容器服务 id
      */
-    private function createCommandFactory(ContainerInterface $container, string $id, string $expectedName): callable
+    private function createCommandFactory(ContainerInterface $container, ReflectionClassInterface|string $id, string $expectedName): callable
     {
         return static function () use ($container, $id, $expectedName) {
-            $command = $container->get($id);
+            $command = $container->get($id instanceof ReflectionClassInterface ? $id->getName() : $id);
             if ($command instanceof Command) {
-                $actualName = $command->getName();
-                if (null === $actualName || '' === $actualName) {
-                    throw new \InvalidArgumentException(sprintf('Command %s is registered as "%s" but it has no name', get_class($command), $expectedName));
-                }
-                if ($actualName !== $expectedName) {
-                    throw new \InvalidArgumentException(sprintf('Command %s is registered as "%s" but its own name is "%s"', get_class($command), $expectedName, $actualName));
-                }
+                self::assertMatchesName($command->getName(), $expectedName, $command::class);
                 self::supportInvokableCommand($command);
             }
 

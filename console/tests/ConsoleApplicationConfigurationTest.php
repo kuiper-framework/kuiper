@@ -113,9 +113,12 @@ class ConsoleApplicationConfigurationTest extends TestCase
     {
         // Symfony 的 Application::addCommand() 按命令自身的名字登记，
         // 配置里的键与命令自身名字不一致时取不到命令，
-        // 所以在装配阶段就明确报错，而不是等到运行时才抛 CommandNotFoundException
+        // 所以在装配阶段就明确报错，而不是等到运行时才抛 CommandNotFoundException。
+        // 原断言固化的缺陷：配置期与运行期使用两套等价但文案不同的校验
+        // （"application.commands key ... does not match ..."），现已统一为
+        // 与运行期相同的 assertMatchesName 文案
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('application.commands key "app:other" does not match the name "app:config"');
+        $this->expectExceptionMessage('is registered as "app:other" but its own name is "app:config"');
 
         $this->consoleApplication([
             'application' => [
