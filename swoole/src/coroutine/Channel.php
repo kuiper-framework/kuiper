@@ -56,9 +56,8 @@ class Channel implements ChannelInterface
 
     public function size(): int
     {
-        $size = $this->channel->length();
-
-        return is_int($size) ? $size : 0;
+        // Swoole Channel::length() 恒返回 int，无需防御性转换
+        return $this->channel->length();
     }
 
     /**
@@ -70,11 +69,7 @@ class Channel implements ChannelInterface
     public function waitingConsumers(): int
     {
         $stats = $this->channel->stats();
-        if (!is_array($stats)) {
-            return 0;
-        }
-        $waiting = $stats['consumer_num'] ?? 0;
 
-        return is_numeric($waiting) ? (int) $waiting : 0;
+        return (int) ($stats['consumer_num'] ?? 0);
     }
 }
