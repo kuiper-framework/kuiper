@@ -8,7 +8,7 @@ use kuiper\cache\stash\CacheItemPool;
 use kuiper\cache\stash\driver\Ephemeral;
 use kuiper\web\ratelimit\RateLimitInfo;
 use kuiper\web\ratelimit\RequestKeyResolver;
-use kuiper\web\ratelimit\SlidingWindowRateLimiter;
+use kuiper\web\ratelimit\FixedWindowRateLimiter;
 use kuiper\web\ratelimit\Storage\CacheRateLimitStorage;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
@@ -30,7 +30,7 @@ class RateLimitTest extends TestCase
     public function testSlidingWindowAllowsRequestsWithinLimit(): void
     {
         $storage = new CacheRateLimitStorage($this->cache);
-        $limiter = new SlidingWindowRateLimiter($storage, new RequestKeyResolver('ip'), 60, 10);
+        $limiter = new FixedWindowRateLimiter($storage, new RequestKeyResolver('ip'), 60, 10);
         $request = (new Psr17Factory())->createServerRequest('GET', '/', ['REMOTE_ADDR' => '127.0.0.1']);
 
         // 发送 5 个请求，限制是 10
@@ -45,7 +45,7 @@ class RateLimitTest extends TestCase
     public function testSlidingWindowBlocksRequestsOverLimit(): void
     {
         $storage = new CacheRateLimitStorage($this->cache);
-        $limiter = new SlidingWindowRateLimiter($storage, new RequestKeyResolver('ip'), 60, 10);
+        $limiter = new FixedWindowRateLimiter($storage, new RequestKeyResolver('ip'), 60, 10);
         $request = (new Psr17Factory())->createServerRequest('GET', '/', ['REMOTE_ADDR' => '127.0.0.2']);
 
         // 发送 15 个请求，限制是 10

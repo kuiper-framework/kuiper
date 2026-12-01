@@ -27,13 +27,10 @@ class HttpRedirectHandler extends AbstractErrorHandler
         if (!$exception instanceof RedirectException) {
             return $this->getDefaultErrorHandler()->__invoke($request, $exception, $displayErrorDetails, true, true);
         }
-        /* @var RedirectException $exception */
-        $code = $exception->getCode();
-        if ($code < 300 || $code > 310) {
-            $code = 302;
-        }
 
-        return $this->getResponseFactory()->createResponse($code)
+        /* @var RedirectException $exception */
+        // RedirectException 构造器已校验 300~310，这里无需再次兜底
+        return $this->getResponseFactory()->createResponse($exception->getCode())
             ->withHeader('Location', $exception->getUrl());
     }
 }

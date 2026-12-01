@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\web\ratelimit;
 
+use kuiper\web\middleware\RemoteAddress;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
@@ -47,6 +48,11 @@ class RequestKeyResolver implements RequestKeyResolverInterface
             case self::STRATEGY_PATH:
                 $keyParts[] = 'path:'.$request->getUri()->getPath();
                 break;
+
+            default:
+                // 未知策略回退到 IP，避免 keyParts 为空导致所有请求共用一个限流桶
+                $keyParts[] = $this->getClientIp($request);
+                break;
         }
 
         if ($this->includeMethod) {
@@ -58,19 +64,9 @@ class RequestKeyResolver implements RequestKeyResolverInterface
 
     private function getClientIp(ServerRequestInterface $request): string
     {
-        $serverParams = $request->getServerParams();
-        $headers = ['HTTP_X_FORWARDED_FOR', 'HTTP_CLIENT_IP', 'HTTP_X_REAL_IP', 'REMOTE_ADDR'];
-
-        foreach ($headers as $header) {
-            if (isset($serverParams[$header])) {
-                $ip = trim(explode(',', $serverParams[$header])[0]);
-                if (filter_var($ip, FILTER_VALIDATE_IP)) {
-                    return $ip;
-                }
-            }
-        }
-
-        return '0.0.0.0';
+        // 只信任 REMOTE_ADDR，或在配置了可信代理时由 RemoteAddress 解析出的真实客户端 IP，
+        // 避免客户端伪造 X-Forwarded-For 等请求头获得不同的限流键绕过限流。
+        return RemoteAddress::get($request) ?? '0.0.0.0';
     }
 
     private function getUserId(ServerRequestInterface $request): ?string

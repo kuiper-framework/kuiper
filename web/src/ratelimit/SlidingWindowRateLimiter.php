@@ -13,40 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\web\ratelimit;
 
-use kuiper\web\ratelimit\Storage\RateLimitStorageInterface;
-use Psr\Http\Message\ServerRequestInterface;
-
 /**
  * 滑动窗口速率限制器.
+ *
+ * @deprecated 实现的是固定窗口而非滑动窗口，为修正名实不符已改名为
+ *             {@see FixedWindowRateLimiter}，行为与本类完全一致。
+ *             请改用 FixedWindowRateLimiter；本类仅保留兼容，未来版本移除。
  */
-class SlidingWindowRateLimiter implements RateLimiterInterface
+class SlidingWindowRateLimiter extends FixedWindowRateLimiter
 {
-    /**
-     * @param RateLimitStorageInterface   $storage     速率限制存储
-     * @param RequestKeyResolverInterface $keyResolver 键解析器
-     * @param int                         $window      时间窗口大小（秒）
-     * @param int                         $limit       时间窗口内允许的最大请求数
-     */
-    public function __construct(
-        private readonly RateLimitStorageInterface $storage,
-        private readonly RequestKeyResolverInterface $keyResolver,
-        private readonly int $window = 60,
-        private readonly int $limit = 100,
-    ) {
-    }
-
-    public function limit(ServerRequestInterface $request): RateLimitInfo
-    {
-        $now = microtime(true);
-        $windowStart = (int) floor($now / $this->window) * $this->window;
-
-        $windowKey = $this->keyResolver->resolve($request).':'.$windowStart;
-        $count = $this->storage->increment($windowKey, 1, $this->window);
-
-        $remaining = max(0, $this->limit - $count);
-        $allowed = $count <= $this->limit;
-        $reset = (int) ceil($windowStart + $this->window);
-
-        return new RateLimitInfo($allowed, $this->limit, $remaining, $reset);
-    }
 }

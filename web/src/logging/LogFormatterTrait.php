@@ -39,13 +39,13 @@ trait LogFormatterTrait
     }
 
     /**
-     * 初始化字段处理器.
+     * 默认日志字段与其取值器的映射.
      *
-     * @param string[]|null $fieldNames 要初始化的字段名列表，null 表示使用所有默认字段
+     * @return array<string, callable>
      */
-    protected function initializeDefaultFields(?array $fieldNames = null): void
+    private function defaultFieldMap(): array
     {
-        $defaults = [
+        return [
             'remote_addr' => [$this, 'getRemoteAddress'],
             'remote_user' => [$this, 'getRemoteUser'],
             'time_local' => [$this, 'getTimeLocal'],
@@ -61,6 +61,16 @@ trait LogFormatterTrait
             'request_time' => [$this, 'getRequestTime'],
             'extra' => [$this, 'getExtra'],
         ];
+    }
+
+    /**
+     * 初始化字段处理器.
+     *
+     * @param string[]|null $fieldNames 要初始化的字段名列表，null 表示使用所有默认字段
+     */
+    protected function initializeDefaultFields(?array $fieldNames = null): void
+    {
+        $defaults = $this->defaultFieldMap();
         if (null === $fieldNames) {
             foreach ($defaults as $k => $v) {
                 $this->fields[$k] = $v;
@@ -93,25 +103,7 @@ trait LogFormatterTrait
      */
     private function setFields(array $fields): void
     {
-        $selectedFields = Arrays::select(
-            [
-                'remote_addr' => [$this, 'getRemoteAddress'],
-                'remote_user' => [$this, 'getRemoteUser'],
-                'time_local' => [$this, 'getTimeLocal'],
-                'request_method' => [$this, 'getRequestMethod'],
-                'request_uri' => [$this, 'getRequestUri'],
-                'request' => [$this, 'getRequestString'],
-                'status' => [$this, 'getStatusCode'],
-                'body_bytes_sent' => [$this, 'getResponseSize'],
-                'body_bytes_recv' => [$this, 'getRequestSize'],
-                'http_referer' => $this->getRequestHeaderLine('Referer'),
-                'http_user_agent' => $this->getRequestHeaderLine('User-Agent'),
-                'http_x_forwarded_for' => [$this, 'getHttpXForwardedFor'],
-                'request_time' => [$this, 'getRequestTime'],
-                'extra' => [$this, 'getExtra'],
-            ],
-            $fields
-        );
+        $selectedFields = Arrays::select($this->defaultFieldMap(), $fields);
         /** @var array<string, callable> $filteredFields */
         $filteredFields = array_filter($selectedFields, static fn ($field): bool => is_callable($field));
         $this->fields = $filteredFields;
@@ -146,7 +138,14 @@ trait LogFormatterTrait
 
     private function getRemoteUser(LogContextInterface $context): string
     {
-        return $context->getRequest()->getUri()->getUserInfo();
+        $userInfo = $context->getRequest()->getUri()->getUserInfo();
+        if ('' === $userInfo) {
+            return '-';
+        }
+        // 只保留用户名，绝不把 URI 中 user:password 的密码部分写入访问日志
+        $separator = strpos($userInfo, ':');
+
+        return false === $separator ? $userInfo : substr($userInfo, 0, $separator);
     }
 
     private function getTimeLocal(LogContextInterface $context): string
@@ -170,9 +169,10 @@ trait LogFormatterTrait
     {
         $request = $context->getRequest();
         if ($request instanceof ServerRequestInterface) {
-            $address = RemoteAddress::getAll($request)[0] ?? '-';
+            // 输出 X-Forwarded-For 原始值；解析后的客户端 IP 由 remote_addr 字段输出
+            $value = $request->getHeaderLine('X-Forwarded-For');
 
-            return is_string($address) ? $address : '-';
+            return '' !== $value ? $value : '-';
         }
 
         return '-';
@@ -226,7 +226,7 @@ trait LogFormatterTrait
             'query' => [$this, 'getQueryString'],
             'body' => [$this, 'getRequestBody'],
             'headers' => [$this, 'getRequestHeaders'],
-            'cookies' => $this->getRequestHeaderLine('cookies'),
+            'cookies' => [$this, 'getRequestCookies'],
             'jwt' => [$this, 'getJwtPayload'],
             'pid' => [$this, 'getPid'],
         ], $extra);
@@ -273,6 +273,25 @@ trait LogFormatterTrait
 
         /** @var array<string, list<string>> $headers */
         return $headers;
+    }
+
+    /**
+     * Cookie 只记录键名，值统一脱敏，避免会话 ID 等敏感凭据进入访问日志.
+     *
+     * @return array<string, string>
+     */
+    private function getRequestCookies(LogContextInterface $context): array
+    {
+        $request = $context->getRequest();
+        if (!$request instanceof ServerRequestInterface) {
+            return [];
+        }
+        $masked = [];
+        foreach ($request->getCookieParams() as $name => $value) {
+            $masked[(string) $name] = '***';
+        }
+
+        return $masked;
     }
 
     private function getRequestHeaderLine(string $name): callable

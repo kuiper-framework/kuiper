@@ -31,10 +31,12 @@ use kuiper\helper\ConfigAwareInterface;
 use kuiper\helper\ConfigAwareTrait;
 
 use function kuiper\helper\env;
+use function kuiper\helper\env_bool;
 
 use kuiper\logger\LoggerConfiguration;
 use kuiper\logger\LoggerFactoryInterface;
 use kuiper\serializer\SerializerInterface;
+use kuiper\swoole\concurrency\ConcurrencyFactory;
 use kuiper\web\exception\RedirectException;
 use kuiper\web\exception\UnauthorizedException;
 use kuiper\web\handler\DefaultLoginUrlBuilder;
@@ -50,15 +52,17 @@ use kuiper\web\logging\TextFormatter;
 use kuiper\web\middleware\AccessLog;
 use kuiper\web\middleware\HealthyStatus;
 use kuiper\web\middleware\Session;
+use kuiper\web\ratelimit\FixedWindowRateLimiter;
 use kuiper\web\ratelimit\RateLimiterInterface;
 use kuiper\web\ratelimit\RequestKeyResolver;
-use kuiper\web\ratelimit\SlidingWindowRateLimiter;
 use kuiper\web\ratelimit\Storage\CacheRateLimitStorage;
 use kuiper\web\security\Acl;
 use kuiper\web\security\AclInterface;
+use kuiper\web\security\SecurityContext;
 use kuiper\web\security\UserIdentityNormalizer;
 use kuiper\web\security\UserIdentityNormalizerInterface;
 use kuiper\web\session\CacheSessionHandler;
+use kuiper\web\session\CacheStoreSession;
 use kuiper\web\session\CacheStoreSessionFactory;
 use kuiper\web\session\SessionFactoryInterface;
 use kuiper\web\view\PhpView;
@@ -166,16 +170,16 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
             'application' => [
                 'web' => [
                     'log_file' => env('WEB_LOG_FILE', '{application.logging.path}/access.log'),
-                    'log_post_body' => 'true' === env('WEB_LOG_POST_BODY'),
+                    'log_post_body' => env_bool('WEB_LOG_POST_BODY'),
                     'log_max_body_size' => (int) env('WEB_LOG_MAX_BODY_SIZE', '1024'), // 默认 1KB
                     'log_sample_rate' => (float) env('WEB_LOG_SAMPLE_RATE', '1.0'),
                     'namespace' => env('WEB_NAMESPACE'),
                     'context_url' => env('WEB_CONTEXT_URL', ''),
-                    'health_check_enabled' => 'true' === env('WEB_HEALTH_CHECK_ENABLED'),
-                    'access_log_enabled' => 'true' === env('WEB_ACCESS_LOG_ENABLED', 'true'),
+                    'health_check_enabled' => env_bool('WEB_HEALTH_CHECK_ENABLED'),
+                    'access_log_enabled' => env_bool('WEB_ACCESS_LOG_ENABLED', true),
                     'error' => [
-                        'display' => 'true' === env('WEB_ERROR_DISPLAY'),
-                        'logging' => 'true' === env('WEB_ERROR_LOGGING', 'true'),
+                        'display' => env_bool('WEB_ERROR_DISPLAY'),
+                        'logging' => env_bool('WEB_ERROR_LOGGING', true),
                         'include_stacktrace' => env('WEB_ERROR_INCLUDE_STACKTRACE', 'on_trace_param'),
                         'handlers' => [
                             RedirectException::class => HttpRedirectHandler::class,
@@ -188,13 +192,22 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
                         'path' => env('WEB_VIEW_PATH', '{application.base_path}/resources/views'),
                     ],
                     'session' => [
-                        'enabled' => 'true' === env('WEB_SESSION_ENABLED'),
+                        'enabled' => env_bool('WEB_SESSION_ENABLED'),
                         'prefix' => env('WEB_SESSION_PREFIX'),
                         'cookie_name' => env('WEB_SESSION_COOKIE_NAME'),
                         'cookie_lifetime' => (int) env('WEB_SESSION_COOKIE_LIFETIME', '1800'),
+                        // 会话 Cookie 安全属性：显式配置，不依赖 PHP 原生 session ini
+                        'cookie_httponly' => env_bool('WEB_SESSION_COOKIE_HTTPONLY', true),
+                        // null 表示按请求是否 https 自动决定
+                        'cookie_secure' => null === env('WEB_SESSION_COOKIE_SECURE')
+                            ? null
+                            : env_bool('WEB_SESSION_COOKIE_SECURE'),
+                        'cookie_samesite' => env('WEB_SESSION_COOKIE_SAMESITE', 'Lax'),
+                        'cookie_path' => env('WEB_SESSION_COOKIE_PATH', '/'),
+                        'cookie_domain' => env('WEB_SESSION_COOKIE_DOMAIN'),
                     ],
                     'rate_limit' => [
-                        'enabled' => 'true' === env('WEB_RATE_LIMIT_ENABLED'),
+                        'enabled' => env_bool('WEB_RATE_LIMIT_ENABLED'),
                         'request_key' => env('WEB_RATE_LIMIT_REQUEST_KEY', 'ip'),
                         'window' => (int) env('WEB_RATE_LIMIT_WINDOW', '60'),
                         'limit' => (int) env('WEB_RATE_LIMIT_LIMIT', '100'),
@@ -212,6 +225,12 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
         ]);
         $this->validateConfig();
         $this->addMiddleware();
+
+        // 安全组件实现可通过 application.web.security.components 在装配期声明替换
+        $securityComponents = $this->config->get('application.web.security.components', []);
+        if (is_array($securityComponents)) {
+            SecurityContext::setComponents($securityComponents);
+        }
 
         $definitions = [
             ErrorRendererInterface::class => autowire(LogErrorRenderer::class),
@@ -280,23 +299,18 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
         return $log;
     }
 
-    /**
-     * @param array<mixed> $rateLimitConfig
-     */
     #[Bean]
-    public function rateLimiter(CacheItemPoolInterface $cache, #[Inject('application.web.rate_limit')] ?array $rateLimitConfig): RateLimiterInterface
+    public function rateLimiter(CacheItemPoolInterface $cache): RateLimiterInterface
     {
-        $storage = new CacheRateLimitStorage($cache);
-        $config = $rateLimitConfig ?? [];
-        $requestKey = $config['request_key'] ?? 'ip';
-        $window = $config['window'] ?? 60;
-        $limit = $config['limit'] ?? 100;
+        $storage = new CacheRateLimitStorage($cache, ConcurrencyFactory::createLock());
+        // 默认值由配置层统一提供，这里经 Config 类型化 getter 取值并强转
+        // （注入的数组可能被外部配置覆盖为字符串）
 
-        return new SlidingWindowRateLimiter(
+        return new FixedWindowRateLimiter(
             $storage,
-            new RequestKeyResolver(is_string($requestKey) ? $requestKey : 'ip', true),
-            is_numeric($window) ? (int) $window : 60,
-            is_numeric($limit) ? (int) $limit : 100
+            new RequestKeyResolver($this->config->getString('application.web.rate_limit.request_key', 'ip'), true),
+            $this->config->getInt('application.web.rate_limit.window', 60),
+            $this->config->getInt('application.web.rate_limit.limit', 100)
         );
     }
 
@@ -429,28 +443,24 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
      */
     private function determineIncludeStacktraceStrategy(?string $configuredStrategy): string
     {
-        // 如果已明确配置，验证安全性
-        if (null !== $configuredStrategy) {
-            // 生产环境安全检查
-            if (!$this->isDevelopmentEnvironment() && IncludeStacktrace::NEVER !== $configuredStrategy) {
+        // 生产环境强制 NEVER：堆栈可能包含文件路径、SQL、密钥等敏感信息，
+        // 配置为非 never 时仅告警，但最终策略仍强制为 NEVER
+        if (!$this->isDevelopmentEnvironment()) {
+            if (null !== $configuredStrategy && IncludeStacktrace::NEVER !== $configuredStrategy) {
                 @trigger_error(
                     \sprintf(
-                        '生产环境不应该启用堆栈跟踪显示 (当前值: %s)。为了安全，建议设置为 "never"。',
+                        '生产环境不允许启用堆栈跟踪显示 (当前值: %s)，已强制为 "never"。',
                         $configuredStrategy
                     ),
                     E_USER_WARNING
                 );
             }
 
-            return $configuredStrategy;
+            return IncludeStacktrace::NEVER;
         }
 
-        // 未配置时，根据环境自动判断
-        if ($this->isDevelopmentEnvironment()) {
-            return IncludeStacktrace::ON_TRACE_PARAM;
-        }
-
-        return IncludeStacktrace::NEVER;
+        // 开发环境允许任意策略；未配置时默认在带 trace 参数时显示堆栈
+        return $configuredStrategy ?? IncludeStacktrace::ON_TRACE_PARAM;
     }
 
     /**
@@ -460,14 +470,11 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
      */
     private function isDevelopmentEnvironment(): bool
     {
-        // 检查常见的开发环境标识
-        $env = $_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? 'production';
-        $debug = $_ENV['APP_DEBUG'] ?? $_SERVER['APP_DEBUG'] ?? 'false';
-
-        $envName = is_string($env) ? strtolower($env) : '';
+        // 检查常见的开发环境标识（统一走 env() 入口，便于测试覆盖）
+        $envName = strtolower((string) env('APP_ENV', 'production'));
 
         return in_array($envName, ['dev', 'development', 'local'], true)
-            || (is_scalar($debug) && 'true' === strtolower((string) $debug));
+            || env_bool('APP_DEBUG', false);
     }
 
     #[Bean]
@@ -533,18 +540,25 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
     #[Bean]
     public function sessionFactory(
         CacheItemPoolInterface $cache,
+        ContainerInterface $container,
         #[Inject('application.web.session')]
         ?array $sessionConfig,
     ): SessionFactoryInterface {
+        // 缺省填充：+ 号左侧优先，只需补 auto_start 与 CacheSessionHandler 读取的 lifetime 键
         $sessionConfig = ($sessionConfig ?? []) + [
             'auto_start' => true,
             'lifetime' => $sessionConfig['cookie_lifetime'] ?? null,
-            // 从配置中读取密钥
-            'signing_key' => $sessionConfig['signing_key'] ?? null,
-            'encryption_key' => $sessionConfig['encryption_key'] ?? null,
         ];
 
-        return new CacheStoreSessionFactory(new CacheSessionHandler($cache, $sessionConfig), $sessionConfig);
+        // 会话数据校验失败时经项目 logger 告警（logger 配置未加载时降级为静默丢弃）
+        $loggerFactory = $container->has(LoggerFactoryInterface::class)
+            ? $container->get(LoggerFactoryInterface::class)
+            : null;
+        $logger = $loggerFactory instanceof LoggerFactoryInterface
+            ? $loggerFactory->create(CacheStoreSession::class)
+            : null;
+
+        return new CacheStoreSessionFactory(new CacheSessionHandler($cache, $sessionConfig), $sessionConfig, $logger);
     }
 
     #[Bean]

@@ -80,7 +80,7 @@ class AccessLog implements MiddlewareInterface, LoggerAwareInterface
             $this->log($context);
 
             return $response;
-        } catch (\Exception $error) {
+        } catch (\Throwable $error) {
             $context->update(null, $error);
             $this->log($context);
             throw $error;

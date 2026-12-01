@@ -39,6 +39,7 @@ class PreAuthorize extends AbstractMiddlewareFactory
     public function create(ContainerInterface $container): MiddlewareInterface
     {
         $acl = $container->get(AclInterface::class);
+        // PSR-11 的 get() 返回 mixed，instanceof 是静态类型收窄（非运行时防御）
         if (!$acl instanceof AclInterface) {
             throw new \RuntimeException('AclInterface is not available');
         }

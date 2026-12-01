@@ -43,16 +43,40 @@ class HttpMessageFactoryConfiguration implements DefinitionConfiguration, Config
     {
         $factories = [
             'slim' => [
+                // 用于检测该实现是否已安装
                 'class' => \Slim\Psr7\Factory\ResponseFactory::class,
-                'separate' => true,
+                // 显式列出各 PSR-17 接口对应的工厂类，不靠命名约定推导
+                'factories' => [
+                    RequestFactoryInterface::class => \Slim\Psr7\Factory\RequestFactory::class,
+                    ResponseFactoryInterface::class => \Slim\Psr7\Factory\ResponseFactory::class,
+                    StreamFactoryInterface::class => \Slim\Psr7\Factory\StreamFactory::class,
+                    UriFactoryInterface::class => \Slim\Psr7\Factory\UriFactory::class,
+                    UploadedFileFactoryInterface::class => \Slim\Psr7\Factory\UploadedFileFactory::class,
+                    ServerRequestFactoryInterface::class => \Slim\Psr7\Factory\ServerRequestFactory::class,
+                ],
             ],
             'nyholm' => [
                 'class' => \Nyholm\Psr7\Factory\Psr17Factory::class,
-                'separate' => false,
+                // 单一工厂类实现所有接口
+                'factories' => [
+                    RequestFactoryInterface::class => \Nyholm\Psr7\Factory\Psr17Factory::class,
+                    ResponseFactoryInterface::class => \Nyholm\Psr7\Factory\Psr17Factory::class,
+                    StreamFactoryInterface::class => \Nyholm\Psr7\Factory\Psr17Factory::class,
+                    UriFactoryInterface::class => \Nyholm\Psr7\Factory\Psr17Factory::class,
+                    UploadedFileFactoryInterface::class => \Nyholm\Psr7\Factory\Psr17Factory::class,
+                    ServerRequestFactoryInterface::class => \Nyholm\Psr7\Factory\Psr17Factory::class,
+                ],
             ],
             'laminas-diactoros' => [
                 'class' => ResponseFactory::class,
-                'separate' => true,
+                'factories' => [
+                    RequestFactoryInterface::class => \Laminas\Diactoros\RequestFactory::class,
+                    ResponseFactoryInterface::class => ResponseFactory::class,
+                    StreamFactoryInterface::class => \Laminas\Diactoros\StreamFactory::class,
+                    UriFactoryInterface::class => \Laminas\Diactoros\UriFactory::class,
+                    UploadedFileFactoryInterface::class => \Laminas\Diactoros\UploadedFileFactory::class,
+                    ServerRequestFactoryInterface::class => \Laminas\Diactoros\ServerRequestFactory::class,
+                ],
             ],
         ];
 
@@ -121,32 +145,18 @@ class HttpMessageFactoryConfiguration implements DefinitionConfiguration, Config
      */
     private function createFactoryDefinitions(array $config): array
     {
-        if ($config['separate']) {
-            // 每个接口有独立的工厂类
-            $baseClass = $config['class'] ?? '';
-            $position = is_string($baseClass) ? strrpos($baseClass, '\\') : false;
-            $namespace = false === $position || !is_string($baseClass) ? '' : substr($baseClass, 0, $position);
-
-            return [
-                RequestFactoryInterface::class => get($namespace.'\\RequestFactory'),
-                ResponseFactoryInterface::class => get($namespace.'\\ResponseFactory'),
-                StreamFactoryInterface::class => get($namespace.'\\StreamFactory'),
-                UriFactoryInterface::class => get($namespace.'\\UriFactory'),
-                UploadedFileFactoryInterface::class => get($namespace.'\\UploadedFileFactory'),
-                ServerRequestFactoryInterface::class => get($namespace.'\\ServerRequestFactory'),
-            ];
+        $factories = $config['factories'] ?? [];
+        if (!is_array($factories)) {
+            throw new \InvalidArgumentException('PSR-7 factory config must contain a factories map');
         }
 
-        // 单一工厂类实现所有接口
-        $def = get(is_string($config['class'] ?? null) ? $config['class'] : '');
+        $definitions = [];
+        foreach ($factories as $interface => $class) {
+            if (is_string($interface) && is_string($class)) {
+                $definitions[$interface] = get($class);
+            }
+        }
 
-        return [
-            RequestFactoryInterface::class => $def,
-            ResponseFactoryInterface::class => $def,
-            StreamFactoryInterface::class => $def,
-            UriFactoryInterface::class => $def,
-            UploadedFileFactoryInterface::class => $def,
-            ServerRequestFactoryInterface::class => $def,
-        ];
+        return $definitions;
     }
 }

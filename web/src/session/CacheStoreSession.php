@@ -16,6 +16,7 @@ namespace kuiper\web\session;
 use kuiper\web\http\ResponseHelper;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
 
 class CacheStoreSession implements SessionInterface
 {
@@ -30,13 +31,19 @@ class CacheStoreSession implements SessionInterface
     private ?string $originalDataHash = null;
 
     public function __construct(
-        private readonly \SessionHandlerInterface $sessionHandler,
+        private readonly \SessionHandlerInterface&\SessionIdInterface $sessionHandler,
         private readonly ServerRequestInterface $request,
         private readonly string $cookieName,
         private readonly int $cookieLifetime,
         bool $autoStart,
         private readonly ?string $signingKey = null,
         private readonly ?string $encryptionKey = null,
+        private readonly ?bool $cookieSecure = null,
+        private readonly bool $cookieHttpOnly = true,
+        private readonly ?string $cookieSameSite = 'Lax',
+        private readonly string $cookiePath = '/',
+        private readonly ?string $cookieDomain = null,
+        private readonly ?LoggerInterface $logger = null,
     ) {
         $this->validateKeys();
         $this->autoStart = $autoStart;
@@ -132,9 +139,6 @@ class CacheStoreSession implements SessionInterface
     {
         $this->checkStart();
         if (null === $this->sessionId) {
-            if (!$this->sessionHandler instanceof \SessionIdInterface) {
-                throw new \RuntimeException('Session handler must implement SessionIdInterface');
-            }
             $this->sessionId = $this->sessionHandler->create_sid();
         }
 
@@ -222,14 +226,7 @@ class CacheStoreSession implements SessionInterface
 
     protected function validateSessionId(string $sid): bool
     {
-        // 验证长度和字符集 (PHP 默认 session.sid_length=40, hash_function=sha256)
-        $len = strlen($sid);
-        if ($len < 32 || $len > 128) {
-            return false;
-        }
-
-        // 允许字母、数字、连字符、下划线和逗号
-        return (bool) preg_match('/^[0-9a-zA-Z\-_,]+$/', $sid);
+        return SessionIdValidator::isValid($sid);
     }
 
     /**
@@ -263,10 +260,11 @@ class CacheStoreSession implements SessionInterface
             return [];
         }
 
-        // 不安全模式：使用 unserialize（向后兼容）
+        // 不安全模式：使用 unserialize（向后兼容）。禁止对象实例化，
+        // 避免会话存储中的恶意 payload 触发任意类的 __destruct/__wakeup
         if (null === $this->signingKey && null === $this->encryptionKey) {
             $sessionData = @unserialize($data, [
-                'allowed_classes' => true,
+                'allowed_classes' => false,
             ]);
 
             return !is_array($sessionData) ? [] : $sessionData;
@@ -301,11 +299,13 @@ class CacheStoreSession implements SessionInterface
 
             return !is_array($sessionData) ? [] : $sessionData;
         } catch (\JsonException $e) {
-            error_log('会话数据解析失败: '.$e->getMessage());
+            // 格式损坏：数据无法解析，丢弃并告警
+            $this->logger?->warning('会话数据格式损坏，已丢弃', ['exception' => $e]);
 
             return [];
         } catch (\RuntimeException $e) {
-            error_log('会话数据验证失败: '.$e->getMessage());
+            // 签名/解密失败意味着数据可能被篡改，按安全事件告警
+            $this->logger?->warning('会话数据校验失败，已丢弃', ['exception' => $e]);
 
             return [];
         }
@@ -399,24 +399,18 @@ class CacheStoreSession implements SessionInterface
      */
     private function decryptData(string $encryptedData): string
     {
-        $iv = null;
-        $tag = null;
-        $ciphertext = null;
-        if (str_contains($encryptedData, ':')) {
-            $parts = explode(':', $encryptedData, 3);
-            if (3 !== count($parts)) {
-                throw new \RuntimeException('无效的加密数据格式');
-            }
-
-            [$ivBase64, $tagBase64, $ciphertextBase64] = $parts;
-            $iv = base64_decode($ivBase64, true);
-            $tag = base64_decode($tagBase64, true);
-            $ciphertext = base64_decode($ciphertextBase64, true);
-            if (false === $iv || false === $tag || false === $ciphertext) {
-                throw new \RuntimeException('会话数据 Base64 解码失败');
-            }
-        } else {
+        // 格式: {base64(iv)}:{base64(tag)}:{base64(ciphertext)}
+        $parts = explode(':', $encryptedData, 3);
+        if (3 !== count($parts)) {
             throw new \RuntimeException('无效的加密数据格式');
+        }
+
+        [$ivBase64, $tagBase64, $ciphertextBase64] = $parts;
+        $iv = base64_decode($ivBase64, true);
+        $tag = base64_decode($tagBase64, true);
+        $ciphertext = base64_decode($ciphertextBase64, true);
+        if (false === $iv || false === $tag || false === $ciphertext) {
+            throw new \RuntimeException('会话数据 Base64 解码失败');
         }
 
         if (null === $this->encryptionKey) {
@@ -441,13 +435,31 @@ class CacheStoreSession implements SessionInterface
     /**
      * 计算会话数据的哈希值，用于检测数据变化.
      *
-     * 使用 serialize 确保相同数据结构总是产生相同哈希，不受数组键顺序影响
+     * 键序无关的稳定序列化：serialize() 保留键顺序，先递归 ksort 使
+     * 键序不同的相同数据产生相同哈希
      *
      * @param array<mixed> $data
      */
     private function calculateDataHash(array $data): string
     {
-        return hash('sha256', serialize($data));
+        return hash('sha256', serialize($this->sortKeysRecursively($data)));
+    }
+
+    /**
+     * @param array<mixed> $data
+     *
+     * @return array<mixed>
+     */
+    private function sortKeysRecursively(array $data): array
+    {
+        ksort($data);
+        foreach ($data as &$value) {
+            if (is_array($value)) {
+                $value = $this->sortKeysRecursively($value);
+            }
+        }
+
+        return $data;
     }
 
     /**
@@ -464,29 +476,25 @@ class CacheStoreSession implements SessionInterface
                 $this->sessionHandler->write($sid, $sessionDataWrite);
                 $this->originalDataHash = $currentHash;
             }
-            $attributes = ['Path' => ini_get('session.cookie_path')];
-            $domain = ini_get('session.cookie_domain');
-            if (!empty($domain)) {
-                $attributes['Domain'] = $domain;
+            // 安全属性来自显式配置，不再依赖 PHP 原生 session ini（本组件不使用原生 session）
+            $attributes = ['Path' => $this->cookiePath];
+            if (null !== $this->cookieDomain && '' !== $this->cookieDomain) {
+                $attributes['Domain'] = $this->cookieDomain;
             }
-            $httpOnly = ini_get('session.cookie_httponly');
-            if ($httpOnly) {
-                $attributes['HttpOnly'] = (bool) $httpOnly;
+            if ($this->cookieHttpOnly) {
+                $attributes['HttpOnly'] = true;
             }
             if ($this->cookieLifetime > 0) {
                 $attributes['Expires'] = gmdate('D, d M Y H:i:s T', time() + $this->cookieLifetime);
             }
-            $secure = ini_get('session.cookie_secure');
-            if ($secure) {
-                $attributes['Secure'] = (bool) $secure;
+            // cookieSecure 为 null 时按请求是否 https 自动决定；显式配置优先
+            if ($this->cookieSecure ?? ('https' === $this->request->getUri()->getScheme())) {
+                $attributes['Secure'] = true;
             }
-            // 添加 SameSite 属性以防止 CSRF 攻击
-            $sameSite = ini_get('session.cookie_samesite');
-            if (!empty($sameSite) && 'none' !== strtolower($sameSite)) {
-                $attributes['SameSite'] = $sameSite;
-            } elseif (empty($sameSite)) {
-                // 默认使用 Lax 策略以平衡安全性和功能性
-                $attributes['SameSite'] = 'Lax';
+            // SameSite=None 必须配合 Secure，配置为 None 时不输出该属性以避免 Cookie 被浏览器丢弃
+            if (null !== $this->cookieSameSite && '' !== $this->cookieSameSite
+                && 'none' !== strtolower($this->cookieSameSite)) {
+                $attributes['SameSite'] = $this->cookieSameSite;
             }
 
             $cookies[$this->cookieName] = ResponseHelper::buildSetCookie($this->cookieName, $sid, $attributes);

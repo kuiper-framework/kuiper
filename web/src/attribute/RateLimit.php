@@ -1,7 +1,5 @@
 <?php
 
-declare(strict_types=1);
-
 /*
  * This file is part of the Kuiper package.
  *
@@ -10,6 +8,8 @@ declare(strict_types=1);
  * For the full copyright and license information, please view the LICENSE
  * file that was distributed with this source code.
  */
+
+declare(strict_types=1);
 
 namespace kuiper\web\attribute;
 
@@ -31,6 +31,7 @@ class RateLimit extends AbstractMiddlewareFactory
     public function create(ContainerInterface $container): MiddlewareInterface
     {
         $limiter = $container->get(RateLimiterInterface::class);
+        // PSR-11 的 get() 返回 mixed，instanceof 是静态类型收窄（非运行时防御）
         if (!$limiter instanceof RateLimiterInterface) {
             throw new \RuntimeException('RateLimiterInterface is not available');
         }

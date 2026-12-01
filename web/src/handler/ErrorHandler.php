@@ -168,8 +168,9 @@ class ErrorHandler implements ErrorHandlerInterface, LoggerAwareInterface
         if (str_contains($acceptHeader, ';')) {
             [$acceptHeader] = explode(';', $acceptHeader, 2);
         }
+        // 对每段做 trim：标准 Accept 头第二段常带前导空格，如 "text/plain, application/json"
         $selectedContentTypes = array_intersect(
-            explode(',', $acceptHeader),
+            array_map('trim', explode(',', $acceptHeader)),
             $contentTypes
         );
         $count = count($selectedContentTypes);

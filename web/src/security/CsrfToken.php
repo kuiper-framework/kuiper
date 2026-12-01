@@ -120,17 +120,11 @@ class CsrfToken implements CsrfTokenInterface
 
     protected function generateRandomString(int $bytes): string
     {
-        if (!function_exists('openssl_random_pseudo_bytes')) {
-            throw new \RuntimeException('openssl extension must be loaded');
+        if ($bytes < 1) {
+            throw new \InvalidArgumentException('随机字节数必须大于 0');
         }
-        $randBytes = openssl_random_pseudo_bytes($bytes, $strong);
-        if (!$strong) {
-            throw new \RuntimeException('Failed to generate secure random bytes');
-        }
-        // @phpstan-ignore identical.alwaysFalse
-        if (false === $randBytes) {
-            throw new \RuntimeException('Failed to generate secure random bytes');
-        }
+        // random_bytes() 失败即抛异常且是强随机源，无需 openssl 三重防御
+        $randBytes = random_bytes($bytes);
 
         // 使用 strtr 替换 base64 中的特殊字符,比正则表达式更快
         // base64 编码包含 +, /, = 字符,需要转换为 URL 安全字符
