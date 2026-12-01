@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace kuiper\reflection;
 
 use kuiper\reflection\parser\PhpstanTypeParser;
+use kuiper\reflection\type\ArrayType;
+use kuiper\reflection\type\MapType;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
@@ -134,6 +136,33 @@ class PhpstanTypeParserTest extends TestCase
         $parser = new PhpstanTypeParser();
         $type = $parser->parse('iterable');
         $this->assertEquals('iterable', $type->getName());
+    }
+
+    /**
+     * iterable<T> 映射为 ArrayType(T)：IterableType 不携带元素类型，
+     * Serializer::toType 无该分支，@param iterable<string> 的 denormalize 必抛.
+     */
+    public function testParseGenericIterableWithValueType(): void
+    {
+        $parser = new PhpstanTypeParser();
+        $type = $parser->parse('iterable<string>');
+
+        $this->assertInstanceOf(ArrayType::class, $type);
+        $this->assertSame('string', $type->getValueType()->getName());
+    }
+
+    /**
+     * iterable<K,V> 映射为 MapType：此前落 MixedType，与 isSpecificArrayType
+     * 「iterable<...> 是比 array 更具体的类型」的口径矛盾.
+     */
+    public function testParseGenericIterableWithKeyAndValueType(): void
+    {
+        $parser = new PhpstanTypeParser();
+        $type = $parser->parse('iterable<string, int>');
+
+        $this->assertInstanceOf(MapType::class, $type);
+        $this->assertSame('string', $type->getKeyType()->getName());
+        $this->assertSame('int', $type->getValueType()->getName());
     }
 
     public function testParseObjectType(): void

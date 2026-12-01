@@ -33,7 +33,10 @@ class ComponentScannerBuilder
     public function __construct(
         private readonly ClassLoader $classLoader,
     ) {
-        $this->componentCollection = new ComponentCollection();
+        // 以进程级全局集合为初始集合：ComponentCollection::register() 静态
+        // 登记的组件先进全局集合，此前这里 new 一个空集合，静态登记的组件
+        // 带不进主容器（a66852c6 只恢复了全局状态，没修这里）
+        $this->componentCollection = ComponentCollection::getInstance();
     }
 
     /**

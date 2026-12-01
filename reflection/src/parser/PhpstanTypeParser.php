@@ -17,7 +17,6 @@ use kuiper\reflection\exception\SyntaxErrorException;
 use kuiper\reflection\ReflectionTypeInterface;
 use kuiper\reflection\type\ArrayType;
 use kuiper\reflection\type\CompositeType;
-use kuiper\reflection\type\IterableType;
 use kuiper\reflection\type\MapType;
 use kuiper\reflection\type\MixedType;
 use kuiper\reflection\type\ObjectShapeType;
@@ -148,8 +147,15 @@ class PhpstanTypeParser implements TypeParserInterface
                 return null;
             case 'iterable':
                 if (1 === count($genericTypes)) {
-                    // IterableType 不携带元素类型，只保证"可遍历"语义，比 mixed 更精确
-                    return new IterableType();
+                    // iterable<T> 映射为 ArrayType(T)：IterableType 不携带元素
+                    // 类型，Serializer::toType 无该分支会直接抛
+                    // UnexpectedValueException（@param iterable<string> 的
+                    // denormalize 必抛）。与 isSpecificArrayType 的口径对齐：
+                    // iterable<...> 按「比 array 更具体的元素类型」处理
+                    return ArrayType::create($genericTypes[0]);
+                }
+                if (2 === count($genericTypes)) {
+                    return new MapType($genericTypes[0], $genericTypes[1]);
                 }
 
                 return null;

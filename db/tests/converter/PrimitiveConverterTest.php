@@ -89,8 +89,37 @@ class PrimitiveConverterTest extends TestCase
         $this->assertSame(1.5, $converter->convertToEntityAttribute('1.5', $this->createColumn()));
     }
 
+    /**
+     * 类名键注册的实例不绑定类型：转换时按列类型解析，行为与类型名键一致.
+     */
+    public function testColumnTypeDrivenInstanceResolvesTypeFromColumn(): void
+    {
+        $converter = new PrimitiveConverter();
+
+        $this->assertSame(12, $converter->convertToEntityAttribute('12', $this->createTypedColumn('int')));
+        $this->assertSame('12', $converter->convertToEntityAttribute(12, $this->createTypedColumn('string')));
+    }
+
+    public function testColumnTypeDrivenInstanceRejectsInvalidValue(): void
+    {
+        $converter = new PrimitiveConverter();
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Cannot convert array to int');
+
+        $converter->convertToDatabaseColumn([1, 2], $this->createTypedColumn('int'));
+    }
+
     private function createColumn(): ColumnInterface
     {
         return $this->createStub(ColumnInterface::class);
+    }
+
+    private function createTypedColumn(string $type): ColumnInterface
+    {
+        $column = $this->createStub(ColumnInterface::class);
+        $column->method('getType')->willReturn(ReflectionType::parse($type));
+
+        return $column;
     }
 }

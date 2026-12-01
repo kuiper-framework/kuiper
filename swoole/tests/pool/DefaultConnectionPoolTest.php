@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\pool;
 
+use kuiper\swoole\coroutine\ChannelInterface;
 use kuiper\swoole\exception\ConnectionException;
 use kuiper\swoole\pool\PoolConfig;
 use kuiper\swoole\pool\DefaultConnectionPool;
@@ -181,5 +182,94 @@ class DefaultConnectionPoolTest extends TestCase
         $conn2 = $pool->take();
 
         $this->assertEquals(2, $connectionsCreated, 'Should create a new connection for aged connection');
+    }
+
+    /**
+     * discard 必须关闭底层资源，并把连接从注册表注销（统计自洽）.
+     */
+    public function testDiscardClosesResourceAndUnregistersConnection(): void
+    {
+        $resource = new PoolTestCloseableResource();
+        $factory = static fn (): PoolTestCloseableResource => $resource;
+        $config = new PoolConfig(['min_connections' => 1, 'max_connections' => 2]);
+        $pool = new DefaultConnectionPool('test', $factory, $config);
+
+        $taken = $pool->take();
+        $this->assertSame($resource, $taken);
+        $this->assertFalse($resource->closed);
+        $this->assertCount(1, $pool->getConnections());
+
+        $pool->discard($taken);
+
+        $this->assertTrue($resource->closed, 'discard 必须关闭底层 resource');
+        $this->assertCount(0, $pool->getConnections(), 'discard 后连接必须从注册表注销');
+        $this->assertSame(0, $pool->getIdleConnections());
+        $this->assertSame(1, $pool->getTotalDestroyed(), 'discard 的连接应计入 destroyed 统计');
+    }
+
+    /**
+     * release 归还通道失败（push 超时/已满）时连接必须关闭并注销，
+     * 不能无声泄漏（push 永远 false 的通道替身模拟超时失败）.
+     */
+    public function testReleaseClosesConnectionWhenChannelPushTimesOut(): void
+    {
+        $resource = new PoolTestCloseableResource();
+        $factory = static fn (): PoolTestCloseableResource => $resource;
+        $config = new PoolConfig(['min_connections' => 0, 'max_connections' => 2]);
+        $pool = new class('test', $factory, $config) extends DefaultConnectionPool {
+            protected function getChannel(): ChannelInterface
+            {
+                return new PoolTestNeverPushChannel();
+            }
+        };
+
+        $taken = $pool->take();
+        $this->assertSame($resource, $taken);
+        $this->assertFalse($resource->closed);
+
+        $pool->release($taken);
+
+        $this->assertTrue($resource->closed, 'push 失败的连接必须关闭，避免泄漏');
+        $this->assertCount(0, $pool->getConnections(), 'push 失败的连接必须从注册表注销');
+        $this->assertSame(1, $pool->getTotalDestroyed());
+    }
+}
+
+/**
+ * 带 close() 方法的资源替身：Connection::close() 会调用它的 close().
+ */
+final class PoolTestCloseableResource
+{
+    public bool $closed = false;
+
+    public function close(): void
+    {
+        $this->closed = true;
+    }
+}
+
+/**
+ * push 永远失败的通道替身，模拟 Swoole Channel::push 超时.
+ */
+final class PoolTestNeverPushChannel implements ChannelInterface
+{
+    public function push($data, ?float $timeout = null): bool
+    {
+        return false;
+    }
+
+    public function pop(?float $timeout = null)
+    {
+        return false;
+    }
+
+    public function size(): int
+    {
+        return 0;
+    }
+
+    public function waitingConsumers(): int
+    {
+        return 0;
     }
 }

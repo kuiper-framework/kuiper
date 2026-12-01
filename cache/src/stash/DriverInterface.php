@@ -55,6 +55,9 @@ interface DriverInterface
      * 供 PSR-6 的 clear 类操作使用），本方法只删除 key 本身，供
      * {@see CacheItemPool::deleteItem()} 使用。
      *
+     * 继承 {@see driver\AbstractDriver} 的驱动无需实现本方法：
+     * 基类提供 clear($key) 兜底的默认实现，直接实现本接口的驱动必须覆写。
+     *
      * @param string $key
      *
      * @return bool 删除是否成功（键不存在视为成功）

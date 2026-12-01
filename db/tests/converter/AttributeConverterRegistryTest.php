@@ -50,6 +50,16 @@ class AttributeConverterRegistryTest extends TestCase
         }
     }
 
+    /**
+     * 键空间统一：类名键也要注册，#[Convert(PrimitiveConverter::class)] 不再抛 is not registered.
+     */
+    public function testDefaultRegistryContainsPrimitiveConverterClassKey(): void
+    {
+        $registry = AttributeConverterRegistry::createDefault();
+
+        $this->assertInstanceOf(PrimitiveConverter::class, $registry->get(PrimitiveConverter::class));
+    }
+
     public function testDefaultRegistryContainsJsonAndJoinerConverters(): void
     {
         $registry = AttributeConverterRegistry::createDefault();

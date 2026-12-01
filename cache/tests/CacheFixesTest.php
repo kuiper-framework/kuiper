@@ -219,4 +219,55 @@ class CacheFixesTest extends TestCase
         $this->assertTrue($result);
         $this->assertTrue($pool->hasItem('test_key'));
     }
+    /**
+     * setMultiple / deleteMultiple 必须传播子调用失败（此前恒 true）.
+     */
+    public function testChainedCacheSetMultiplePropagatesFailure(): void
+    {
+        $failing = new class() implements \Psr\SimpleCache\CacheInterface {
+            public function get(string $key, mixed $default = null): mixed
+            {
+                return $default;
+            }
+
+            public function set(string $key, mixed $value, int|\DateInterval|null $ttl = null): bool
+            {
+                return false;
+            }
+
+            public function delete(string $key): bool
+            {
+                return false;
+            }
+
+            public function clear(): bool
+            {
+                return false;
+            }
+
+            public function getMultiple(iterable $keys, mixed $default = null): iterable
+            {
+                return array_fill_keys(is_array($keys) ? $keys : iterator_to_array($keys), $default);
+            }
+
+            public function setMultiple(iterable $values, int|\DateInterval|null $ttl = null): bool
+            {
+                return false;
+            }
+
+            public function deleteMultiple(iterable $keys): bool
+            {
+                return false;
+            }
+
+            public function has(string $key): bool
+            {
+                return false;
+            }
+        };
+        $chained = new ChainedCache([new ArrayCache(), $failing]);
+
+        $this->assertFalse($chained->setMultiple(['a' => 1, 'b' => 2]));
+        $this->assertFalse($chained->deleteMultiple(['a', 'b']));
+    }
 }

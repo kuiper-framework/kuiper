@@ -25,6 +25,12 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
 
     public const GROUP_KEY_PREFIX = 'group.';
 
+    /**
+     * Redis SETEX 的 TTL 上限（秒）：Redis 用 int32 承载 EX，
+     * 超过 2147483647 会报 "invalid expire time" 并让写入失败.
+     */
+    private const MAX_SETEX_TTL = 2147483647;
+
     private \Redis $redis;
 
     private string $prefix = '';
@@ -90,8 +96,6 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
         try {
             // 反序列化失败（损坏数据或 __wakeup 抛异常）按 miss 处理并记录日志
             $unserialized = @unserialize($data, ['allowed_classes' => $this->allowedClasses]);
-
-            return is_array($unserialized) ? $unserialized : [];
         } catch (\Throwable $e) {
             if ($this->logger) {
                 $this->logger->warning('Redis cache unserialize failed', [
@@ -102,6 +106,26 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
 
             return [];
         }
+
+        if (!is_array($unserialized)) {
+            return [];
+        }
+
+        // allowed_classes=false（或白名单外）时，对象会反序列化成
+        // __PHP_Incomplete_Class（含嵌套在数组里的实例）。这类条目对外毫无
+        // 用处：值是不可读的哑对象，还可能被误当数组使用。按 miss 处理并
+        // 记录日志，提示调用方配置 allowed_classes 白名单。
+        if (self::containsIncompleteClass($unserialized)) {
+            if ($this->logger) {
+                $this->logger->warning('Redis cache entry contains __PHP_Incomplete_Class (object was written without an allowed_classes whitelist); treating as a cache miss', [
+                    'key' => $key,
+                ]);
+            }
+
+            return [];
+        }
+
+        return $unserialized;
     }
 
     public function storeData(string $key, mixed $data, int $expiration): bool
@@ -122,21 +146,69 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
                 return true;
             }
 
-            return $this->redis->setex($this->makeKeyString($key), $ttl, $store);
-        } catch (\Exception $e) {
+            if ($ttl > self::MAX_SETEX_TTL) {
+                // 永久条目（PSR-6：未设置过期时间时 CacheItem 传入 PHP_INT_MAX）
+                // 不能走 SETEX：Redis 的 EX 用 int32 承载，超过上限会报
+                // "invalid expire time" 并让整条写入失败。改用不带 EX 的 SET：
+                // Redis 侧是永久键，payload 里仍记录真实 expiration，
+                // 读取侧按 expiration 判定过期，语义不变。
+                $written = $this->redis->set($this->makeKeyString($key), $store);
+                if (false === $written) {
+                    $this->logWriteFailure($key, 'set');
+
+                    return false;
+                }
+
+                return true;
+            }
+
+            $written = $this->redis->setex($this->makeKeyString($key), $ttl, $store);
+            if (false === $written) {
+                $this->logWriteFailure($key, 'setex');
+
+                return false;
+            }
+
+            return true;
+        } catch (\Throwable $e) {
             // 序列化或 Redis 操作失败
+            $this->logWriteFailure($key, $e->getMessage());
+
             return false;
         }
     }
 
     /**
      * 精确删除单个键（不做分组级联失效，级联失效属于 clear() 的键树语义）.
+     *
+     * 删除不存在的键也算成功：PSR-16 规定 delete() 对不存在的键必须返回 true
+     * （删除操作的目标是「键不存在」这个状态，已达成即成功）。
      */
     public function delete(string $key): bool
     {
         $this->assertValidKey($key);
 
-        return (bool) $this->redis->del($this->makeKeyString($key));
+        try {
+            $deleted = $this->redis->del($this->makeKeyString($key));
+        } catch (\Throwable $e) {
+            if ($this->logger) {
+                $this->logger->warning('Redis cache delete failed', [
+                    'key' => $key,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
+            return false;
+        }
+
+        if (0 === (int) $deleted && $this->logger) {
+            // 键不存在不是错误，但对「删了没删掉」的排查有价值
+            $this->logger->debug('Redis cache delete target did not exist', [
+                'key' => $key,
+            ]);
+        }
+
+        return true;
     }
 
     public function clear(?string $key = null): bool
@@ -310,5 +382,53 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
     private function isGroupKey(string $key): bool
     {
         return str_starts_with($key, self::GROUP_KEY_PREFIX);
+    }
+
+    /**
+     * 载荷里是否含有 __PHP_Incomplete_Class（含嵌套在数组/对象属性里的）.
+     *
+     * allowed_classes=false 或白名单外的类在反序列化后变成
+     * __PHP_Incomplete_Class：这种值对业务毫无意义，必须按未命中处理。
+     */
+    private static function containsIncompleteClass(mixed $value, int $depth = 0): bool
+    {
+        if ($value instanceof \__PHP_Incomplete_Class) {
+            return true;
+        }
+        // 防御性上限：避免异常结构导致的无限递归
+        if ($depth > 8) {
+            return false;
+        }
+        if (is_array($value)) {
+            foreach ($value as $item) {
+                if (self::containsIncompleteClass($item, $depth + 1)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        if ($value instanceof \stdClass) {
+            foreach (get_object_vars($value) as $item) {
+                if (self::containsIncompleteClass($item, $depth + 1)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * 记录写入失败（未注入 logger 时静默跳过）.
+     */
+    private function logWriteFailure(string $key, string $reason): void
+    {
+        if ($this->logger) {
+            $this->logger->warning('Redis cache write failed', [
+                'key' => $key,
+                'error' => $reason,
+            ]);
+        }
     }
 }

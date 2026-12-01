@@ -19,8 +19,20 @@ use kuiper\reflection\ReflectionTypeInterface;
 
 class PrimitiveConverter implements AttributeConverterInterface
 {
-    public function __construct(private readonly ReflectionTypeInterface $type)
+    /**
+     * @param ReflectionTypeInterface|null $type null 表示按列类型解析（类名键注册时用），
+     *                                           此时转换行为与「按类型名键注册」的实例一致
+     */
+    public function __construct(private readonly ?ReflectionTypeInterface $type = null)
     {
+    }
+
+    /**
+     * 解析本次转换使用的类型：显式指定优先，否则取列（属性）自身的类型.
+     */
+    private function resolveType(ColumnInterface $column): ReflectionTypeInterface
+    {
+        return $this->type ?? $column->getType();
     }
 
     /**
@@ -29,8 +41,9 @@ class PrimitiveConverter implements AttributeConverterInterface
     public function convertToDatabaseColumn(mixed $attribute, ColumnInterface $column): mixed
     {
         // 只挡非标量会让 int 列收到 'abc' 原样写库，与读路径的 sanitize 强转不对称
-        if (null !== $attribute && !$this->type->isValid($attribute)) {
-            throw new \InvalidArgumentException(sprintf('Cannot convert %s to %s', ReflectionType::describe($attribute), $this->type->getName()));
+        $type = $this->resolveType($column);
+        if (null !== $attribute && !$type->isValid($attribute)) {
+            throw new \InvalidArgumentException(sprintf('Cannot convert %s to %s', ReflectionType::describe($attribute), $type->getName()));
         }
 
         return $attribute;
@@ -41,6 +54,6 @@ class PrimitiveConverter implements AttributeConverterInterface
      */
     public function convertToEntityAttribute(mixed $dbData, ColumnInterface $column): mixed
     {
-        return $this->type->sanitize($dbData);
+        return $this->resolveType($column)->sanitize($dbData);
     }
 }

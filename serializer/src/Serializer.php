@@ -269,6 +269,19 @@ class Serializer implements SerializerInterface
      */
     private function isValidFallback(ReflectionTypeInterface $type, mixed $value): bool
     {
+        if ($type instanceof CompositeType) {
+            // 联合类型的语义是「任一成员匹配」：成员必须递归走 isValidFallback，
+            // 否则 Foo[]|Bar[] 这类 composite 会落到 CompositeTypeFilter 的
+            // 成员 isValid——原始 JSON 元素是 array 而不是对象实例，合法载荷被误杀
+            foreach ($type->getTypes() as $subType) {
+                if ($this->isValidFallback($subType, $value)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         if ($type->isArray() && is_array($value)
             && ($type instanceof ArrayType || $type instanceof MapType)) {
             $elementType = $type->getValueType();

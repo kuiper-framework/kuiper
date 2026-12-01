@@ -45,6 +45,7 @@ class EnumHelper
      * @return \UnitEnum|null
      *
      * @throws \ReflectionException
+     * @throws \InvalidArgumentException 枚举不是 backed 枚举时抛出
      */
     public static function tryFrom(string $enumClass, string|int $value, $default = null)
     {

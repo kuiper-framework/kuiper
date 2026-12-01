@@ -87,7 +87,9 @@ class ClassMetadataFactory implements LoggerAwareInterface
 
                         return $this->unserializeMetadata($normalized);
                     }
-                } catch (\Exception $e) {
+                } catch (\Throwable $e) {
+                    // \Error（如 readonly 属性二次赋值）同样要兜底：
+                    // catch(\Exception) 接不住，会让整个进程 fatal
                     $this->logger?->warning('Failed to read cached metadata', [
                         'exception' => $e->getMessage(),
                         'cache_key' => $cacheKey,
@@ -95,7 +97,7 @@ class ClassMetadataFactory implements LoggerAwareInterface
                     ]);
                 }
             }
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->logger?->warning('Failed to get cache item', [
                 'exception' => $e->getMessage(),
                 'cache_key' => $cacheKey,
@@ -396,8 +398,13 @@ class ClassMetadataFactory implements LoggerAwareInterface
             }
         }
 
-        // 重建逻辑统一走 ClassMetadata::__unserialize，避免两份手写实现漂移
-        $metadata = new ClassMetadata($className);
+        // 重建逻辑统一走 ClassMetadata::__unserialize，避免两份手写实现漂移。
+        // 注意不能先 new ClassMetadata($className)：className 是 private readonly，
+        // 构造器已初始化后再由 __unserialize 赋值会抛 \Error（catch(\Exception)
+        // 接不住，生产默认 CACHE_METADATA_ENABLED=true 下第二个读暖缓存的进程
+        // 直接 fatal）。newInstanceWithoutConstructor() 生成未初始化实例，
+        // readonly 属性由 __unserialize 在类作用域内的首次赋值完成初始化。
+        $metadata = (new \ReflectionClass(ClassMetadata::class))->newInstanceWithoutConstructor();
         $metadata->__unserialize($data);
 
         return $metadata;

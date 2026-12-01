@@ -15,6 +15,7 @@ namespace kuiper\cache\tests\stash\driver;
 
 use kuiper\cache\stash\driver\RedisDriver;
 use kuiper\cache\support\FakeRedis;
+use kuiper\cache\support\RecordingLogger;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -435,19 +436,29 @@ class RedisDriverTest extends TestCase
         $this->assertSame(md5('cache:::'.md5('group.foo').'_1:::'), $secondKey);
     }
 
-    public function testAllowedClassesFalseReplacesObjectsWithIncompleteClass(): void
+    /**
+     * allowed_classes=false 时对象会被反序列化为 __PHP_Incomplete_Class：
+     * 该值对业务不可用，读取必须按 miss 处理（并记录告警），而不是把哑对象返回.
+     */
+    public function testAllowedClassesFalseTreatsObjectEntryAsMiss(): void
     {
+        $logger = new RecordingLogger();
         $driver = $this->createDriver(['allowed_classes' => false]);
+        $driver->setLogger($logger);
         $object = new \stdClass();
         $object->x = 1;
 
         $driver->storeData('obj', ['o' => $object], time() + 60);
         $data = $driver->getData('obj');
 
-        $this->assertInstanceOf(\__PHP_Incomplete_Class::class, $data['data']['o'] ?? null);
+        $this->assertSame([], $data);
+        $this->assertTrue($logger->hasRecord('warning', '__PHP_Incomplete_Class'));
     }
 
-    public function testAllowedClassesListReplacesOtherObjectsWithIncompleteClass(): void
+    /**
+     * 白名单外的类同样退化为 __PHP_Incomplete_Class → 按 miss 处理.
+     */
+    public function testAllowedClassesListTreatsOtherObjectsAsMiss(): void
     {
         $driver = $this->createDriver(['allowed_classes' => [\DateTimeImmutable::class]]);
         $object = new \stdClass();
@@ -455,7 +466,21 @@ class RedisDriverTest extends TestCase
         $driver->storeData('obj', ['o' => $object], time() + 60);
         $data = $driver->getData('obj');
 
-        $this->assertInstanceOf(\__PHP_Incomplete_Class::class, $data['data']['o'] ?? null);
+        $this->assertSame([], $data);
+    }
+
+    /**
+     * 白名单内的类正常还原，不受 Incomplete-Class 检测影响.
+     */
+    public function testAllowedClassesListRestoresWhitelistedClass(): void
+    {
+        $driver = $this->createDriver(['allowed_classes' => [\DateTimeImmutable::class]]);
+        $date = new \DateTimeImmutable('2026-01-01 00:00:00');
+
+        $driver->storeData('date', ['d' => $date], time() + 60);
+        $data = $driver->getData('date');
+
+        $this->assertInstanceOf(\DateTimeImmutable::class, $data['data']['d'] ?? null);
     }
 
     public function testPlainPayloadRoundTripsWithRestrictedAllowedClasses(): void
@@ -465,6 +490,108 @@ class RedisDriverTest extends TestCase
         $driver->storeData('plain', ['a' => 1, 'b' => 'x'], time() + 60);
 
         $this->assertSame(['a' => 1, 'b' => 'x'], $driver->getData('plain')['data'] ?? null);
+    }
+
+    /**
+     * 永久条目（expiresAfter(null) → expiration = PHP_INT_MAX）不能走 SETEX：
+     * Redis 的 EX 用 int32 承载，超大 TTL 服务端报 invalid expire time，
+     * 写入直接失败、读回为空。必须改用不带 EX 的 SET，且读取能命中.
+     */
+    public function testPermanentEntryIsStoredWithoutExpiry(): void
+    {
+        $driver = $this->createDriver();
+
+        $this->assertTrue($driver->storeData('forever', ['v' => 1], PHP_INT_MAX));
+
+        // 不应再调用 setex
+        $this->assertSame([], $this->redis->callsOf('setex'));
+        // 走不带 EX 的 set
+        $set = $this->redis->lastCall('set');
+        $this->assertNotNull($set);
+        $this->assertSame(md5(md5('forever')), $set['key']);
+
+        // 条目可读回（expiration 保持 PHP_INT_MAX，不会过期）
+        $data = $driver->getData('forever');
+        $this->assertSame(['v' => 1], $data['data'] ?? null);
+        $this->assertSame(PHP_INT_MAX, $data['expiration'] ?? null);
+    }
+
+    /**
+     * 写失败必须返回 false 并记录告警（此前静默吞掉，缓存丢失无从排查）.
+     */
+    public function testWriteFailureIsLoggedAndReturnsFalse(): void
+    {
+        $logger = new RecordingLogger();
+
+        // SETEX 路径（命令失败 / 连接异常）
+        $redis = new FakeRedis();
+        $redis->failSetex = true;
+        $driver = new RedisDriver(['redis' => $redis]);
+        $driver->setLogger($logger);
+        $this->assertFalse($driver->storeData('doomed', ['v' => 1], time() + 60));
+
+        // SET 路径（永久条目）
+        $redis = new FakeRedis();
+        $redis->failSet = true;
+        $driver = new RedisDriver(['redis' => $redis]);
+        $driver->setLogger($logger);
+        $this->assertFalse($driver->storeData('doomed-forever', ['v' => 1], PHP_INT_MAX));
+
+        $this->assertTrue($logger->hasRecord('warning', 'Redis cache write failed'));
+    }
+
+    /**
+     * PSR-16 契约：delete 不存在的键必须返回 true（此前 del 返回 0 被误报为失败）.
+     */
+    public function testDeleteMissingKeyReturnsTrue(): void
+    {
+        $driver = $this->createDriver();
+
+        $this->assertTrue($driver->delete('never-stored'));
+        $this->assertSame([], $driver->getData('never-stored'));
+    }
+
+    /**
+     * delete 命中存在的键时删除生效.
+     */
+    public function testDeleteExistingKeyRemovesIt(): void
+    {
+        $driver = $this->createDriver();
+        $driver->storeData('gone', ['v' => 1], time() + 60);
+
+        $this->assertTrue($driver->delete('gone'));
+        $this->assertSame([], $driver->getData('gone'));
+    }
+
+    /**
+     * 对象条目在 allowed_classes=false 下退化为 __PHP_Incomplete_Class（含嵌套）：
+     * 读取必须按 miss 处理并记录告警，而不是把不可用的哑对象返回给调用方.
+     */
+    public function testIncompleteClassEntryIsTreatedAsMissWithWarning(): void
+    {
+        $logger = new RecordingLogger();
+        $driver = $this->createDriver(['allowed_classes' => false]);
+        $driver->setLogger($logger);
+
+        $object = new \stdClass();
+        $object->nested = ['deep' => new \DateTimeImmutable()];
+        $driver->storeData('obj', ['payload' => $object], time() + 60);
+
+        // 对象反序列化为 __PHP_Incomplete_Class → 按 miss 处理
+        $this->assertSame([], $driver->getData('obj'));
+        $this->assertTrue($logger->hasRecord('warning', '__PHP_Incomplete_Class'));
+    }
+
+    /**
+     * 普通标量条目不受 Incomplete-Class 检测影响，正常读取.
+     */
+    public function testPlainEntryIsNotAffectedByIncompleteClassCheck(): void
+    {
+        $driver = $this->createDriver(['allowed_classes' => false]);
+
+        $driver->storeData('plain', ['a' => 1, 'b' => ['x' => 'y']], time() + 60);
+
+        $this->assertSame(['a' => 1, 'b' => ['x' => 'y']], $driver->getData('plain')['data'] ?? null);
     }
 
     /**
@@ -490,6 +617,11 @@ class RedisDriverTest extends TestCase
         $driver->clear('real-key');
         $this->assertTrue($driver->storeData('real-key', ['v' => 1], time() + 60));
         $this->assertSame(['v' => 1], $driver->getData('real-key')['data'] ?? null);
+        // 永久条目走不带 EX 的 SET 写入（真实服务端不接受超大 TTL 的 SETEX）
+        $driver->clear('real-permanent');
+        $this->assertTrue($driver->storeData('real-permanent', ['v' => 2], PHP_INT_MAX));
+        $this->assertSame(['v' => 2], $driver->getData('real-permanent')['data'] ?? null);
+        $this->assertTrue($driver->clear('real-permanent'));
         $this->assertTrue($driver->clear('real-key'));
         $this->assertSame([], $driver->getData('real-key'));
     }

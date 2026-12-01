@@ -45,6 +45,7 @@ use kuiper\swoole\Application;
 use kuiper\swoole\pool\PoolFactoryInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Swoole\Coroutine\Channel;
 
 #[Configuration]
@@ -197,9 +198,12 @@ class DbConfiguration implements DefinitionConfiguration, ConfigAwareInterface
      */
     #[Bean]
     #[ConditionalOnClass(Telemetry::class)]
-    public function traceDbQuery(Telemetry $telemetry, TelemetryMetrics $metrics, LoggerInterface $logger): TraceDbQuery
+    public function traceDbQuery(Telemetry $telemetry, TelemetryMetrics $metrics, ?LoggerInterface $logger = null): TraceDbQuery
     {
-        return new TraceDbQuery($telemetry, $metrics, $logger);
+        // logger 是可选项：未注册 LoggerConfiguration 的应用容器（无
+        // LoggerInterface 绑定）编译期拿不到 logger，不能让 OTel 埋点把
+        // 容器编译打挂，缺失时用 NullLogger 兜底
+        return new TraceDbQuery($telemetry, $metrics, $logger ?? new NullLogger());
     }
 
     /**

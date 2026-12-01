@@ -47,6 +47,20 @@ class CompiledTypeValidatorTest extends TestCase
         $this->assertFalse($this->validator->validate($type, 'not-array'));
     }
 
+    /**
+     * 含 null 的联合类型此前恒真（null 没有分支，落到兜底 true），
+     * 任何值都通过验证.
+     */
+    public function testValidateUnionTypeWithNull(): void
+    {
+        $type = ReflectionType::parse('int|string|null');
+
+        $this->assertTrue($this->validator->validate($type, 42));
+        $this->assertTrue($this->validator->validate($type, 'text'));
+        $this->assertTrue($this->validator->validate($type, null));
+        $this->assertFalse($this->validator->validate($type, ['x']));
+    }
+
     public function testValidateScalarAndArray(): void
     {
         $this->assertTrue($this->validator->validate(ReflectionType::parse('int'), 42));

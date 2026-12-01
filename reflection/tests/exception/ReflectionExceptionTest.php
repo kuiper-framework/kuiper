@@ -153,6 +153,26 @@ class ReflectionExceptionTest extends TestCase
         $this->assertInstanceOf(\Exception::class, $exception);
     }
 
+    /**
+     * 基类必须继承 \RuntimeException：解析类异常（SyntaxErrorException 等）
+     * 是调用方可恢复的输入错误，rpc/db 按 \RuntimeException 捕获的位置要能接住，
+     * 不能从参数解析路径逃逸.
+     */
+    public function testReflectionExceptionExtendsRuntimeException(): void
+    {
+        $exception = new ReflectionException('test');
+        $this->assertInstanceOf(\RuntimeException::class, $exception);
+    }
+
+    public function testSyntaxErrorExceptionIsCatchableAsRuntimeException(): void
+    {
+        try {
+            throw new SyntaxErrorException('unsupported intersection type');
+        } catch (\RuntimeException $e) {
+            $this->assertInstanceOf(SyntaxErrorException::class, $e);
+        }
+    }
+
     public function testSyntaxErrorExceptionExtendsReflectionException(): void
     {
         $exception = new SyntaxErrorException('test');

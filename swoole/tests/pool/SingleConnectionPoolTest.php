@@ -265,6 +265,37 @@ class SingleConnectionPoolTest extends TestCase
         $pool->take();
     }
 
+    /**
+     * 工厂抛 \Error（如构造器 TypeError）同样要包装成 ConnectionException：
+     * 只 catch (\Exception) 会把裸 Error 泄漏给调用方.
+     */
+    public function testFactoryThrowsErrorIsWrappedAsConnectionException(): void
+    {
+        $calls = 0;
+        $factory = function () use (&$calls) {
+            if (0 === $calls++) {
+                throw new \Error('Type error inside factory');
+            }
+            $conn = new \stdClass();
+
+            return $conn;
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('test', $factory, $config);
+
+        try {
+            $pool->take();
+            $this->fail('Expected ConnectionException');
+        } catch (ConnectionException $e) {
+            // 包装为 factoryFailed，且原始 Error 可追溯
+            $this->assertStringContainsString('Failed to create connection for pool "test" (id: 1)', $e->getMessage());
+            $this->assertSame('Type error inside factory', $e->getPrevious()?->getMessage());
+        }
+        // 抛错后锁必须已释放（finally 语义）：再次 take 仍可正常工作
+        $this->assertNotNull($pool->take());
+    }
+
     public function testAgedTimeoutIsDisabledByDefault(): void
     {
         $factory = function ($id) {

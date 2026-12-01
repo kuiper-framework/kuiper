@@ -12,6 +12,8 @@ use kuiper\di\attribute\Service;
 use kuiper\di\Component as ComponentEntity;
 use kuiper\di\ComponentCollection;
 use kuiper\di\ComponentDefinitionSource;
+use kuiper\di\ContainerBuilder;
+use kuiper\di\MetadataComponentInterface;
 use kuiper\reflection\analysis\ClassMetadata;
 use PHPUnit\Framework\TestCase;
 
@@ -280,6 +282,69 @@ class ComponentDefinitionSourceTest extends TestCase
      *
      * @return ClassMetadata
      */
+    /**
+     * 静态登记（ComponentCollection::register）的组件必须能进主容器：
+     * 扫描器此前用空的 ComponentCollection 初始化，静态登记的组件被丢弃.
+     */
+    public function testStaticallyRegisteredComponentReachesContainer(): void
+    {
+        ComponentCollection::clearInstance();
+        eval('namespace kuiper\di\tests; class TestStaticComponent9 { public function __construct() {} }');
+        $classMetadata = $this->createClassMetadata('kuiper\di\tests\TestStaticComponent9');
+        ComponentCollection::register(new ComponentEntity(new Component(), $classMetadata));
+
+        $classLoader = require dirname(__DIR__, 2).'/vendor/autoload.php';
+        $builder = new ContainerBuilder($classLoader, \kuiper\helper\Config::create([]));
+        // 真实装配路径都会配置组件扫描：扫描器以全局集合为初始集合，
+        // 静态登记的组件随之进入主容器
+        $builder->componentScan(['kuiper\di\fixtures\scan']);
+        $container = $builder->build();
+
+        // 主容器绑定的组件集合必须包含静态登记的组件
+        $collection = $container->get(ComponentCollection::class);
+        $this->assertInstanceOf(ComponentCollection::class, $collection);
+        $components = $collection->get(\kuiper\di\attribute\Component::class, \ReflectionAttribute::IS_INSTANCEOF);
+        $this->assertGreaterThanOrEqual(1, count($components));
+        $staticComponent = null;
+        foreach ($components as $candidate) {
+            if ('kuiper\di\tests\TestStaticComponent9' === $candidate->getComponentClass()->getName()) {
+                $staticComponent = $candidate;
+            }
+        }
+        $this->assertNotNull($staticComponent, '静态登记的组件必须进入主容器');
+        $this->assertSame(
+            'kuiper\di\tests\TestStaticComponent9',
+            $staticComponent->getComponentClass()->getName()
+        );
+    }
+
+    /**
+     * 元数据属性的跳过必须限定在「元数据语义」场景：接口/抽象类（无法实例化）
+     * 与 #[Configuration] 配置类。标注在具体类上的元数据属性（如实现类上的
+     * #[RpcService]）此前被无条件跳过，该类失去容器定义——container->get 只能
+     * 靠 autowiring 现场解析，#[Inject]/BeanAware 注入全部失效.
+     */
+    public function testMetadataAttributeOnConcreteClassStillCreatesDefinition(): void
+    {
+        eval('namespace kuiper\di\tests; class TestMetadataConcrete10 { public function __construct() {} }');
+        eval('namespace kuiper\di\tests; interface TestMetadataInterface10 { public function test(): void; }');
+
+        $collection = new ComponentCollection();
+        $collection->addComponent(new ComponentEntity(
+            new TestMetadataComponentAttribute(),
+            $this->createClassMetadata('kuiper\di\tests\TestMetadataConcrete10')
+        ));
+        $collection->addComponent(new ComponentEntity(
+            new TestMetadataComponentAttribute(),
+            $this->createClassMetadata('kuiper\di\tests\TestMetadataInterface10')
+        ));
+
+        $definitions = (new ComponentDefinitionSource($collection))->getDefinitions();
+
+        $this->assertArrayHasKey('kuiper\di\tests\TestMetadataConcrete10', $definitions);
+        $this->assertArrayNotHasKey('kuiper\di\tests\TestMetadataInterface10', $definitions);
+    }
+
     private function createClassMetadata(string $className): ClassMetadata
     {
         $reflection = new \ReflectionClass($className);
@@ -305,4 +370,9 @@ class ComponentDefinitionSourceTest extends TestCase
             method_exists($reflection, 'isReadOnly') ? $reflection->isReadOnly() : false
         );
     }
+}
+
+#[\Attribute(\Attribute::TARGET_CLASS)]
+class TestMetadataComponentAttribute extends \kuiper\di\attribute\Component implements MetadataComponentInterface
+{
 }
