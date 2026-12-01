@@ -134,11 +134,7 @@ class RetryImpl implements Retry, EventDispatcherAwareInterface
         }
         if ($currentNumOfAttempts >= $this->config->getMaxAttempts()) {
             // 达到最大次数，结果依然不满足重试条件
-            $this->failedAfterRetryCounter->increment();
-            $this->dispatch(new RetryOnError($this, $currentNumOfAttempts, $state->lastException));
-            if ($this->config->isFailAfterMaxAttempts()) {
-                throw new MaxRetriesExceededException(sprintf('Max attempts %d reached for retry "%s"', $this->config->getMaxAttempts(), $this->name), 0, $state->lastException);
-            }
+            $this->failAfterMaxAttempts($currentNumOfAttempts, $state->lastException);
 
             return;
         }
@@ -183,14 +179,25 @@ class RetryImpl implements Retry, EventDispatcherAwareInterface
         $state->lastException = $exception;
         $currentNumOfAttempts = ++$state->numOfAttempts;
         if ($currentNumOfAttempts >= $this->config->getMaxAttempts()) {
-            $this->failedAfterRetryCounter->increment();
-            $this->dispatch(new RetryOnError($this, $currentNumOfAttempts, $exception));
-            if ($this->config->isFailAfterMaxAttempts()) {
-                throw new MaxRetriesExceededException(sprintf('Max attempts %d reached for retry "%s"', $this->config->getMaxAttempts(), $this->name), 0, $exception);
-            }
+            $this->failAfterMaxAttempts($currentNumOfAttempts, $exception);
             throw $exception;
         }
         $this->waitIntervalAfterFailure($currentNumOfAttempts, $exception, null);
+    }
+
+    /**
+     * 重试耗尽后的统一处理：计数、分发 RetryOnError，
+     * failAfterMaxAttempts 开启时抛 MaxRetriesExceededException.
+     *
+     * @throws MaxRetriesExceededException 配置开启 failAfterMaxAttempts 时抛出
+     */
+    private function failAfterMaxAttempts(int $attempts, ?\Throwable $exception): void
+    {
+        $this->failedAfterRetryCounter->increment();
+        $this->dispatch(new RetryOnError($this, $attempts, $exception));
+        if ($this->config->isFailAfterMaxAttempts()) {
+            throw new MaxRetriesExceededException(sprintf('Max attempts %d reached for retry "%s"', $this->config->getMaxAttempts(), $this->name), 0, $exception);
+        }
     }
 
     /**
