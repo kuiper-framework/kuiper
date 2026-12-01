@@ -21,10 +21,14 @@ use kuiper\swoole\pool\PoolFactory;
 use kuiper\swoole\pool\PoolFactoryInterface;
 
 /**
- * 为不依赖 Swoole 协程的运行环境提供默认连接池配置.
+ * 按运行环境提供默认的连接池工厂.
  *
- * FrankenPHP、php-fpm 等环境没有 Swoole 协程，使用 SingleConnectionPool
- * 复用单个连接即可，避免 HttpClientConfiguration 因缺少 PoolFactory 而失败。
+ * Swoole 扩展可用时使用 DefaultConnectionPool（协程下支持并发等待），
+ * 否则使用 SingleConnectionPool 复用单个连接，避免
+ * HttpClientConfiguration 因缺少 PoolFactory 而失败。
+ *
+ * 原实现无条件传入 coroutineEnabled=false，导致即使 Swoole 服务内
+ * 也只会拿到 SingleConnectionPool，DefaultConnectionPool 永远不会被 DI 使用。
  */
 #[Configuration]
 class PoolConfiguration implements DefinitionConfiguration
@@ -32,7 +36,7 @@ class PoolConfiguration implements DefinitionConfiguration
     public function getDefinitions(): array
     {
         return [
-            PoolFactoryInterface::class => factory(static fn (): PoolFactoryInterface => new PoolFactory(false)),
+            PoolFactoryInterface::class => factory(static fn (): PoolFactoryInterface => new PoolFactory(SwooleHelper::isEnabled())),
         ];
     }
 }

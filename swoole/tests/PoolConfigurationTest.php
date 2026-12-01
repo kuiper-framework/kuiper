@@ -15,6 +15,7 @@ namespace kuiper\swoole;
 
 use DI\Definition\FactoryDefinition;
 use DI\Definition\Helper\FactoryDefinitionHelper;
+use kuiper\swoole\pool\DefaultConnectionPool;
 use kuiper\swoole\pool\PoolFactory;
 use kuiper\swoole\pool\PoolFactoryInterface;
 use kuiper\swoole\pool\PoolInterface;
@@ -22,7 +23,7 @@ use kuiper\swoole\pool\SingleConnectionPool;
 use PHPUnit\Framework\TestCase;
 
 /**
- * PoolConfiguration：DI 定义必须提供 PoolFactoryInterface，且默认不启用协程连接池.
+ * PoolConfiguration：DI 定义必须提供 PoolFactoryInterface，且池实现随 Swoole 可用性选择.
  */
 class PoolConfigurationTest extends TestCase
 {
@@ -34,7 +35,7 @@ class PoolConfigurationTest extends TestCase
         $this->assertInstanceOf(FactoryDefinitionHelper::class, $definitions[PoolFactoryInterface::class]);
     }
 
-    public function testFactoryProducesPoolFactoryWithCoroutineDisabled(): void
+    public function testFactoryProducesPoolFactory(): void
     {
         $factory = $this->createPoolFactory();
 
@@ -42,14 +43,18 @@ class PoolConfigurationTest extends TestCase
         $this->assertInstanceOf(PoolFactoryInterface::class, $factory);
     }
 
-    public function testCreatedPoolIsSingleConnectionPool(): void
+    public function testCreatedPoolMatchesSwooleAvailability(): void
     {
         $factory = $this->createPoolFactory();
 
         $pool = $factory->create('test-pool', static fn () => new \stdClass());
 
         $this->assertInstanceOf(PoolInterface::class, $pool);
-        $this->assertInstanceOf(SingleConnectionPool::class, $pool);
+        // 原断言无条件要求 SingleConnectionPool，固化了"即使 Swoole 可用也只拿到
+        // 单连接池、DefaultConnectionPool 永远不会被 DI 使用"的缺陷；
+        // 修复后池实现随 Swoole 扩展可用性选择
+        $expectedClass = SwooleHelper::isEnabled() ? DefaultConnectionPool::class : SingleConnectionPool::class;
+        $this->assertInstanceOf($expectedClass, $pool);
     }
 
     public function testPoolNameIsKept(): void
