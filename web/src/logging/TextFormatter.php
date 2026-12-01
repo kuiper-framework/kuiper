@@ -28,7 +28,7 @@ class TextFormatter implements LogFormatterInterface
     private $template;
 
     /**
-     * AccessLog constructor.
+     * TextFormatter constructor.
      *
      * @param string|callable               $template
      * @param string[]                      $extra       放到 extra 中变量，可选值 query, body, jwt, cookies, headers, header.{name}.
