@@ -7,34 +7,34 @@ namespace kuiper\web\test\middleware;
 use kuiper\web\logging\LogContext;
 use kuiper\web\logging\LogFormatterInterface;
 use kuiper\web\middleware\AccessLog;
+use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
 use PHPUnit\Framework\TestCase;
-use Prophecy\PhpUnit\ProphecyTrait;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\LoggerInterface;
-use Psr\Log\LogLevel;
 
 class AccessLogTest extends TestCase
 {
-    use ProphecyTrait;
+    use MockeryPHPUnitIntegration;
 
     public function testProcessWithDefaultSampleRate()
     {
-        $formatter = $this->prophesize(LogFormatterInterface::class);
-        $formatter->format(\Prophecy\Argument::type(LogContext::class))
-            ->willReturn(['message'])
-            ->shouldBeCalledOnce();
+        $formatter = \Mockery::mock(LogFormatterInterface::class);
+        $formatter->shouldReceive('format')
+            ->with(\Mockery::type(LogContext::class))
+            ->andReturn(['message'])
+            ->once();
 
-        $logger = $this->prophesize(LoggerInterface::class);
-        $logger->info('message')->shouldBeCalledOnce();
+        $logger = \Mockery::mock(LoggerInterface::class);
+        $logger->shouldReceive('info')->with('message')->once();
 
         $middleware = new AccessLog(
-            $formatter->reveal(),
+            $formatter,
             null,
             1.0 // 100% 采样率
         );
-        $middleware->setLogger($logger->reveal());
+        $middleware->setLogger($logger);
 
         $request = $this->createMock(ServerRequestInterface::class);
         $response = $this->createMock(ResponseInterface::class);
@@ -47,16 +47,17 @@ class AccessLogTest extends TestCase
 
     public function testProcessWithZeroSampleRate()
     {
-        $formatter = $this->prophesize(LogFormatterInterface::class);
-        $formatter->format(\Prophecy\Argument::type(LogContext::class))
-            ->willReturn(['message'])
-            ->shouldNotBeCalled();
+        $formatter = \Mockery::mock(LogFormatterInterface::class);
+        $formatter->shouldReceive('format')
+            ->with(\Mockery::type(LogContext::class))
+            ->andReturn(['message'])
+            ->never();
 
-        $logger = $this->prophesize(LoggerInterface::class);
-        $logger->info(\Prophecy\Argument::any())->shouldNotBeCalled();
+        $logger = \Mockery::mock(LoggerInterface::class);
+        $logger->shouldReceive('info')->with(\Mockery::any())->never();
 
         $middleware = new AccessLog(
-            $formatter->reveal(),
+            $formatter,
             null,
             0.0 // 0% 采样率
         );
@@ -72,21 +73,23 @@ class AccessLogTest extends TestCase
 
     public function testProcessWithRequestFilter()
     {
-        $formatter = $this->prophesize(LogFormatterInterface::class);
-        $formatter->format(\Prophecy\Argument::type(LogContext::class))
-            ->willReturn(['message'])
-            ->shouldNotBeCalled();
+        $formatter = \Mockery::mock(LogFormatterInterface::class);
+        $formatter->shouldReceive('format')
+            ->with(\Mockery::type(LogContext::class))
+            ->andReturn(['message'])
+            ->never();
 
-        $logger = $this->prophesize(LoggerInterface::class);
+        $logger = \Mockery::mock(LoggerInterface::class);
 
         $filterCalled = false;
         $filter = function ($request, $response) use (&$filterCalled) {
             $filterCalled = true;
+
             return false; // 不记录日志
         };
 
         $middleware = new AccessLog(
-            $formatter->reveal(),
+            $formatter,
             $filter,
             1.0
         );
@@ -103,19 +106,20 @@ class AccessLogTest extends TestCase
 
     public function testProcessWithValidSampleRate()
     {
-        $formatter = $this->prophesize(LogFormatterInterface::class);
-        $formatter->format(\Prophecy\Argument::type(LogContext::class))
-            ->willReturn(['message']);
+        $formatter = \Mockery::mock(LogFormatterInterface::class);
+        $formatter->shouldReceive('format')
+            ->with(\Mockery::type(LogContext::class))
+            ->andReturn(['message']);
 
-        $logger = $this->prophesize(LoggerInterface::class);
-        $logger->info('message');
+        $logger = \Mockery::mock(LoggerInterface::class);
+        $logger->shouldReceive('info')->with('message');
 
         $middleware = new AccessLog(
-            $formatter->reveal(),
+            $formatter,
             null,
             0.5 // 50% 采样率
         );
-        $middleware->setLogger($logger->reveal());
+        $middleware->setLogger($logger);
 
         $request = $this->createMock(ServerRequestInterface::class);
         $response = $this->createMock(ResponseInterface::class);
@@ -131,8 +135,8 @@ class AccessLogTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('sampleRate must be between 0.0 and 1.0');
 
-        $formatter = $this->prophesize(LogFormatterInterface::class);
-        new AccessLog($formatter->reveal(), null, 1.5);
+        $formatter = \Mockery::mock(LogFormatterInterface::class);
+        new AccessLog($formatter, null, 1.5);
     }
 
     public function testConstructWithNegativeSampleRate()
@@ -140,16 +144,14 @@ class AccessLogTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('sampleRate must be between 0.0 and 1.0');
 
-        $formatter = $this->prophesize(LogFormatterInterface::class);
-        new AccessLog($formatter->reveal(), null, -0.1);
+        $formatter = \Mockery::mock(LogFormatterInterface::class);
+        new AccessLog($formatter, null, -0.1);
     }
 
     public function testShouldSampleBoundaryConditions()
     {
-        $formatter = $this->prophesize(LogFormatterInterface::class);
-        $formatter->format(\Prophecy\Argument::any())->willReturn(['test']);
-
-        $logger = $this->prophesize(LoggerInterface::class);
+        $formatter = \Mockery::mock(LogFormatterInterface::class);
+        $formatter->shouldReceive('format')->with(\Mockery::any())->andReturn(['test']);
 
         // 测试采样率边界
         $testCases = [
@@ -158,8 +160,18 @@ class AccessLogTest extends TestCase
         ];
 
         foreach ($testCases as [$sampleRate, $shouldLog]) {
+            // 每轮使用独立的 logger mock：Prophecy 中同一个 prophecy 的多次
+            // should()/shouldNotBeCalled() 会相互覆盖，只有最后一次断言生效；
+            // 这里拆成独立 mock，才能对每一轮独立断言"该轮是否记录日志"
+            $logger = \Mockery::mock(LoggerInterface::class);
+            if ($shouldLog) {
+                $logger->shouldReceive('info')->with('test')->atLeast()->once();
+            } else {
+                $logger->shouldReceive('info')->with('test')->never();
+            }
+
             $middleware = new AccessLog(
-                $formatter->reveal(),
+                $formatter,
                 null,
                 $sampleRate
             );
@@ -169,13 +181,7 @@ class AccessLogTest extends TestCase
             $handler = $this->createMock(RequestHandlerInterface::class);
             $handler->method('handle')->willReturn($response);
 
-            if ($shouldLog) {
-                $logger->info('test')->shouldBeCalled();
-            } else {
-                $logger->info('test')->shouldNotBeCalled();
-            }
-
-            $middleware->setLogger($logger->reveal());
+            $middleware->setLogger($logger);
             $middleware->process($request, $handler);
         }
     }

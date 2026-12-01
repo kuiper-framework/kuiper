@@ -5,75 +5,70 @@ declare(strict_types=1);
 namespace kuiper\web\test;
 
 use kuiper\di\ComponentCollection;
-use kuiper\web\attribute\Controller;
 use kuiper\web\AttributeProcessor;
+use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
 use PHPUnit\Framework\TestCase;
-use Prophecy\PhpUnit\ProphecyTrait;
 use Psr\Container\ContainerInterface;
 use Slim\Interfaces\RouteCollectorProxyInterface;
 use Slim\Interfaces\RouteInterface;
 
 class AttributeProcessorTest extends TestCase
 {
-    use ProphecyTrait;
+    use MockeryPHPUnitIntegration;
 
     private function createMockContainer(): ContainerInterface
     {
-        $container = $this->prophesize(ContainerInterface::class);
-        $container->get(\Prophecy\Argument::type('string'))->will(function ($args) {
-            // 返回一个简单的 mock controller
-            return new class($args[0]) {
-                public function __construct(private readonly string $className)
-                {
-                }
+        $container = \Mockery::mock(ContainerInterface::class);
+        $container->shouldReceive('get')
+            ->with(\Mockery::type('string'))
+            ->andReturnUsing(function (string $className) {
+                // 返回一个简单的 mock controller
+                return new class($className) {
+                    public function __construct(private readonly string $className)
+                    {
+                    }
 
-                public function __call($method, $args)
-                {
-                    return null;
-                }
-            };
-        });
+                    public function __call($method, $args)
+                    {
+                        return null;
+                    }
+                };
+            });
 
-        return $container->reveal();
+        return $container;
     }
 
     private function createMockRouteCollector(): RouteCollectorProxyInterface
     {
-        $collector = $this->prophesize(RouteCollectorProxyInterface::class);
+        $collector = \Mockery::mock(RouteCollectorProxyInterface::class);
 
-        $collector->group(\Prophecy\Argument::type('string'), \Prophecy\Argument::type('callable'))
-            ->will(function ($args) {
-                $callback = $args[1];
-                $group = $args[0]; // 路径前缀
-
+        $collector->shouldReceive('group')
+            ->with(\Mockery::type('string'), \Mockery::type('callable'))
+            ->andReturnUsing(function (string $prefix, callable $callback) {
                 // 创建一个子 collector 用于回调
-                $subCollector = $this->prophesize(RouteCollectorProxyInterface::class);
-                $subCollector->map(\Prophecy\Argument::cetera())
-                    ->willReturn($this->createMockRoute());
-                $subCollector->any(\Prophecy\Argument::cetera())
-                    ->willReturn($this->createMockRoute());
+                $subCollector = \Mockery::mock(RouteCollectorProxyInterface::class);
+                $subCollector->shouldReceive('map')->andReturn($this->createMockRoute());
+                $subCollector->shouldReceive('any')->andReturn($this->createMockRoute());
 
                 // 执行回调
-                $callback($subCollector->reveal());
+                $callback($subCollector);
 
-                return $subCollector->reveal();
+                return $subCollector;
             });
 
-        $collector->map(\Prophecy\Argument::cetera())
-            ->willReturn($this->createMockRoute());
-        $collector->any(\Prophecy\Argument::cetera())
-            ->willReturn($this->createMockRoute());
+        $collector->shouldReceive('map')->andReturn($this->createMockRoute());
+        $collector->shouldReceive('any')->andReturn($this->createMockRoute());
 
-        return $collector->reveal();
+        return $collector;
     }
 
     private function createMockRoute(): RouteInterface
     {
-        $route = $this->prophesize(RouteInterface::class);
-        $route->add(\Prophecy\Argument::any())->willReturn($route);
-        $route->setName(\Prophecy\Argument::type('string'))->willReturn($route);
+        $route = \Mockery::mock(RouteInterface::class);
+        $route->shouldReceive('add')->with(\Mockery::any())->andReturnSelf();
+        $route->shouldReceive('setName')->with(\Mockery::type('string'))->andReturnSelf();
 
-        return $route->reveal();
+        return $route;
     }
 
     public function testProcessWithNoControllers()

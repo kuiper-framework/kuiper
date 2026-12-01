@@ -10,8 +10,6 @@ use kuiper\web\security\SecurityContext;
 use kuiper\web\security\UserIdentity;
 use kuiper\web\session\EphemeralSession;
 use kuiper\web\test\WebTestCase;
-use Prophecy\Argument;
-use Prophecy\PhpUnit\ProphecyTrait;
 use Psr\Http\Server\RequestHandlerInterface;
 use Slim\Exception\HttpForbiddenException;
 use Slim\Exception\HttpUnauthorizedException;
@@ -23,8 +21,6 @@ use Slim\Exception\HttpUnauthorizedException;
  */
 class PreAuthorizeTest extends WebTestCase
 {
-    use ProphecyTrait;
-
     /**
      * 创建带有用户会话的请求.
      *
@@ -55,11 +51,11 @@ class PreAuthorizeTest extends WebTestCase
         $handler = $this->createMock(RequestHandlerInterface::class);
         $handler->method('handle')->willReturn($response);
 
-        $acl = $this->prophesize(AclInterface::class);
+        $acl = \Mockery::mock(AclInterface::class);
         // PermissionEvaluator calls isAllowed with role and authority strings
-        $acl->isAllowed('admin', 'admin')->willReturn(true);
+        $acl->shouldReceive('isAllowed')->with('admin', 'admin')->andReturn(true);
 
-        $middleware = new PreAuthorize($acl->reveal(), ['admin'], []);
+        $middleware = new PreAuthorize($acl, ['admin'], []);
 
         // Act
         $result = $middleware->process($request, $handler);
@@ -78,11 +74,11 @@ class PreAuthorizeTest extends WebTestCase
         $request = $this->createRequestWithUser($user);
         $handler = $this->createMock(RequestHandlerInterface::class);
 
-        $acl = $this->prophesize(AclInterface::class);
+        $acl = \Mockery::mock(AclInterface::class);
         // PermissionEvaluator calls isAllowed with role and authority strings
-        $acl->isAllowed('user', 'admin')->willReturn(false);
+        $acl->shouldReceive('isAllowed')->with('user', 'admin')->andReturn(false);
 
-        $middleware = new PreAuthorize($acl->reveal(), ['admin'], []);
+        $middleware = new PreAuthorize($acl, ['admin'], []);
 
         // Assert & Act
         $this->expectException(HttpForbiddenException::class);
@@ -98,9 +94,9 @@ class PreAuthorizeTest extends WebTestCase
         $request = $this->createRequestWithUser(null);
         $handler = $this->createMock(RequestHandlerInterface::class);
 
-        $acl = $this->prophesize(AclInterface::class);
+        $acl = \Mockery::mock(AclInterface::class);
 
-        $middleware = new PreAuthorize($acl->reveal(), ['admin'], []);
+        $middleware = new PreAuthorize($acl, ['admin'], []);
 
         // Assert & Act
         $this->expectException(HttpUnauthorizedException::class);
@@ -119,14 +115,14 @@ class PreAuthorizeTest extends WebTestCase
         $handler = $this->createMock(RequestHandlerInterface::class);
         $handler->method('handle')->willReturn($response);
 
-        $acl = $this->prophesize(AclInterface::class);
+        $acl = \Mockery::mock(AclInterface::class);
         // PermissionEvaluator calls isAllowed with role and authority strings
         // For any authorities, it checks each authority until one matches
-        $acl->isAllowed('editor', 'admin')->willReturn(false);
-        $acl->isAllowed('editor', 'editor')->willReturn(true);
-        $acl->isAllowed('editor', 'user')->willReturn(false);
+        $acl->shouldReceive('isAllowed')->with('editor', 'admin')->andReturn(false);
+        $acl->shouldReceive('isAllowed')->with('editor', 'editor')->andReturn(true);
+        $acl->shouldReceive('isAllowed')->with('editor', 'user')->andReturn(false);
 
-        $middleware = new PreAuthorize($acl->reveal(), [], ['admin', 'editor', 'user']);
+        $middleware = new PreAuthorize($acl, [], ['admin', 'editor', 'user']);
 
         // Act
         $result = $middleware->process($request, $handler);
@@ -147,9 +143,9 @@ class PreAuthorizeTest extends WebTestCase
         $handler = $this->createMock(RequestHandlerInterface::class);
         $handler->method('handle')->willReturn($response);
 
-        $acl = $this->prophesize(AclInterface::class);
+        $acl = \Mockery::mock(AclInterface::class);
 
-        $middleware = new PreAuthorize($acl->reveal(), [], []);
+        $middleware = new PreAuthorize($acl, [], []);
 
         // Act
         $result = $middleware->process($request, $handler);
@@ -157,6 +153,6 @@ class PreAuthorizeTest extends WebTestCase
         // Assert
         $this->assertSame($response, $result);
         // 确保 ACL 未被调用
-        $acl->isAllowed(Argument::cetera())->shouldNotHaveBeenCalled();
+        $acl->shouldNotReceive('isAllowed');
     }
 }

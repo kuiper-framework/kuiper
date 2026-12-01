@@ -6,38 +6,41 @@ namespace kuiper\web\test\security;
 
 use kuiper\web\security\CsrfToken;
 use kuiper\web\session\SessionInterface;
+use Mockery;
+use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
 use PHPUnit\Framework\TestCase;
-use Prophecy\PhpUnit\ProphecyTrait;
 use Psr\Http\Message\ServerRequestInterface;
 
 class CsrfTokenTest extends TestCase
 {
-    use ProphecyTrait;
+    use MockeryPHPUnitIntegration;
 
     private function createSession(array $data = []): SessionInterface
     {
-        $session = $this->prophesize(SessionInterface::class);
+        $session = \Mockery::mock(SessionInterface::class);
         $sessionData = [];
 
+        // Mockery 按注册顺序匹配期望：先注册具体 key 的期望，使其优先于后面的通配闭包
+        // （Prophecy 按匹配精度择优，与注册顺序无关；迁移到 Mockery 必须调整注册顺序）
         foreach ($data as $key => $value) {
             $sessionData[$key] = $value;
-            $session->get($key)->willReturn($value);
-            $session->has($key)->willReturn(true);
+            $session->shouldReceive('get')->with($key)->andReturn($value);
+            $session->shouldReceive('has')->with($key)->andReturn(true);
         }
 
-        $session->get(\Prophecy\Argument::type('string'))->will(function ($args) use (&$sessionData) {
-            return $sessionData[$args[0]] ?? null;
+        $session->shouldReceive('get')->with(\Mockery::type('string'))->andReturnUsing(function (string $key) use (&$sessionData) {
+            return $sessionData[$key] ?? null;
         });
 
-        $session->set(\Prophecy\Argument::type('string'), \Prophecy\Argument::any())->will(function ($args) use (&$sessionData) {
-            $sessionData[$args[0]] = $args[1];
+        $session->shouldReceive('set')->with(\Mockery::type('string'), \Mockery::any())->andReturnUsing(function (string $key, $value) use (&$sessionData) {
+            $sessionData[$key] = $value;
         });
 
-        $session->remove(\Prophecy\Argument::type('string'))->will(function ($args) use (&$sessionData) {
-            unset($sessionData[$args[0]]);
+        $session->shouldReceive('remove')->with(\Mockery::type('string'))->andReturnUsing(function (string $key) use (&$sessionData) {
+            unset($sessionData[$key]);
         });
 
-        return $session->reveal();
+        return $session;
     }
 
     public function testGetTokenGeneratesNewToken()
@@ -194,7 +197,7 @@ class CsrfTokenTest extends TestCase
         $invalidToken = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
         // 多次验证以确保时间一致
-        for ($i = 0; $i < 10; $i++) {
+        for ($i = 0; $i < 10; ++$i) {
             $this->assertTrue($csrf->checkToken($validToken, false));
             $this->assertFalse($csrf->checkToken($invalidToken, false));
         }
