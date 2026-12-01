@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace kuiper\integration\cache;
 
 use kuiper\cache\ArrayCache;
+use kuiper\cache\atomic\AtomicCache;
 use kuiper\cache\ChainedCache;
+use kuiper\cache\invalidation\InvalidationBroadcaster;
+use kuiper\cache\invalidation\InvalidationSubscriber;
 use kuiper\cache\SimpleCache;
+use kuiper\cache\singleflight\SingleFlightCache;
 use kuiper\cache\stash\CacheItemPool;
 use kuiper\cache\stash\driver\RedisDriver;
 use PHPUnit\Framework\TestCase;
@@ -145,8 +149,9 @@ final class CacheConcurrencyIntegrationTest extends TestCase
 
     public function testConcurrentReadModifyWriteLosesUpdatesWithoutLock(): void
     {
-        // 现状语义：PSR-16 没有 CAS/原子 RMW API，8 进程 × 50 次 get→+1→set
-        // 必然丢更新。断言「结果有界且值完整」；丢失量打印供报告引用。
+        // 对照用例（保留现状语义）：PSR-16 的 get→改→set 路径没有原子性，
+        // 8 进程 × 50 次必然丢更新（改前实测 76-79%）。
+        // 框架解决方案是 AtomicCache::increment（见 testConcurrentIncrementHasNoLostUpdates）。
         $workers = 8;
         $increments = 50;
         $total = $workers * $increments;
@@ -164,15 +169,95 @@ final class CacheConcurrencyIntegrationTest extends TestCase
         $this->assertGreaterThanOrEqual(1, $final, '计数至少被写入过一次');
         $this->assertLessThanOrEqual($total, $final, '计数不能超过总写入次数');
         if ($final < $total) {
-            fwrite(STDERR, sprintf('[lost-update] final=%d total=%d lost=%d (%.1f%%)%s', $final, $total, $total - $final, 100.0 * ($total - $final) / $total, "\n"));
+            fwrite(STDERR, sprintf('[lost-update-psr16] final=%d total=%d lost=%d (%.1f%%)%s', $final, $total, $total - $final, 100.0 * ($total - $final) / $total, "\n"));
         }
     }
 
-    public function testExpiryHerdHasNoSingleFlight(): void
+    public function testConcurrentIncrementHasNoLostUpdates(): void
     {
-        // 现状语义：热点 key 过期瞬间没有单飞（mutex/SETNX/Lua）保护，
-        // 所有并发进程都会 miss 并各自回填（后端请求数 = 进程数）。
-        // 用回填计数器作为「到达后端的请求数」代理：断言 == 进程数即证明无单飞。
+        // 新保证：AtomicCache::increment 基于 Redis 原子 INCRBY + Lua，
+        // 同样的并发规模下计数零丢失
+        $workers = 8;
+        $increments = 50;
+        $total = $workers * $increments;
+
+        $this->forkWorkers($workers, function () use ($increments): void {
+            $atomic = new AtomicCache(RedisTestSupport::newRedis(), self::PREFIX.'atomic:');
+            for ($j = 0; $j < $increments; ++$j) {
+                $atomic->increment('rmw/atomic-counter', 1);
+            }
+        });
+
+        $atomic = new AtomicCache(RedisTestSupport::newRedis(), self::PREFIX.'atomic:');
+        $final = $atomic->getCounter('rmw/atomic-counter');
+        $this->assertSame($total, $final, '原子递增在 8 进程并发下必须零丢失');
+    }
+
+    public function testConcurrentCasLoopIsLossFree(): void
+    {
+        // 新保证：compare-and-set 循环（lock-free 累加）在并发下零丢失——
+        // 每个 CAS 都在 Lua 内原子完成「比对 + 写入」，失败即重读重试
+        $workers = 8;
+        $increments = 30;
+        $total = $workers * $increments;
+
+        $this->forkWorkers($workers, function () use ($increments): void {
+            $atomic = new AtomicCache(RedisTestSupport::newRedis(), self::PREFIX.'atomic:');
+            for ($j = 0; $j < $increments; ++$j) {
+                do {
+                    // get 未命中返回 null：CAS 的 expected=null 表示「键必须不存在」，
+                    // 首次累加恰好用它；新值 = (current ?? 0) + 1
+                    $current = $atomic->get('rmw/cas-counter');
+                } while (!$atomic->compareAndSet('rmw/cas-counter', $current, ((int) ($current ?? 0)) + 1));
+            }
+        });
+
+        $atomic = new AtomicCache(RedisTestSupport::newRedis(), self::PREFIX.'atomic:');
+        $final = $atomic->get('rmw/cas-counter');
+        $this->assertSame($total, $final, 'CAS 循环在 8 进程并发下必须零丢失');
+    }
+
+    public function testExpiryHerdWithSingleFlightBackfillsOnce(): void
+    {
+        // 新保证：SingleFlightCache::getOrCreate 让并发回源只发生一次——
+        // 8 个进程在 key 不存在时同时 getOrCreate，回源计数器必须 == 1。
+        // （改前对照见 testExpiryHerdWithoutSingleFlight：全部 8 个进程各自回填）
+        $workers = 8;
+
+        $this->forkWorkers($workers, function (int $i) use ($workers): void {
+            $dataRedis = RedisTestSupport::newRedis();
+            $dataRedis->setOption(\Redis::OPT_PREFIX, self::PREFIX);
+            $psr16 = new SimpleCache(new CacheItemPool(
+                new RedisDriver(['redis' => $dataRedis, 'prefix' => self::PREFIX, 'allowed_classes' => false])
+            ));
+            $sf = new SingleFlightCache($psr16, RedisTestSupport::newRedis(), self::PREFIX.'sf:');
+
+            $value = $sf->getOrCreate('sf/value', static function () use ($dataRedis, $i): string {
+                $dataRedis->incr('sf/backfills');
+
+                return 'produced-'.$i;
+            }, 60, 10.0);
+
+            // 等待中的进程要么拿到值（占位进程写好了），要么超时兜底自己回源
+            $this->assertTrue(true);
+            $barrier = RedisTestSupport::newRedis();
+            $barrier->setOption(\Redis::OPT_PREFIX, self::PREFIX);
+            $barrier->incr('sf/done');
+            $this->barrier($barrier, 'sf/done', $workers);
+            if (!\is_string($value)) {
+                fwrite(STDERR, 'worker '.$i.' got non-string value'.\PHP_EOL);
+                exit(1);
+            }
+        });
+
+        $backfills = (int) $this->redis->get(self::PREFIX.'sf/backfills');
+        $this->assertSame(1, $backfills, '单飞必须保证并发回源只发生一次（占位锁 + 双检 + 等待重读）');
+    }
+
+    public function testExpiryHerdWithoutSingleFlight(): void
+    {
+        // 对照用例（改前现状）：普通 PSR-16 get+set 路径没有单飞，
+        // 热点过期瞬间所有进程都会 miss 并各自回填（后端请求数 = 进程数）
         $workers = 8;
         $this->redis->set(self::PREFIX.'herd/value', serialize(['data' => 'v1', 'expiration' => time() + 1]));
         sleep(2); // 1 秒 TTL 稳定过期
@@ -223,56 +308,143 @@ final class CacheConcurrencyIntegrationTest extends TestCase
         $this->assertStringStartsWith('refilled-', (string) $payloads[0]['data']['return']);
     }
 
-    public function testCrossProcessStaleReadWindowInChainedCache(): void
+    public function testInvalidationBroadcastFixesCrossProcessStaleRead(): void
     {
-        // 架构级现状确认：ChainedCache 没有失效广播。进程 A 的本地 L1 在
-        // 进程 B delete 之后仍然命中旧值（窗口 = L1 TTL，默认 60 秒）。
-        // 本用例固定该现状；引入失效广播后应改断言为读到 null。
-        $cache = $this->newCache();
-        $cache->set('stale/after-delete', 'old-value', 60);
-        $this->assertSame('old-value', $cache->get('stale/after-delete'));
+        // 新保证：进程 B delete + 广播后，订阅了失效通道的进程 A 的本地 L1
+        // 立即失效（改前：A 的 L1 命中旧值最长 60 秒——无广播机制）。
+        // S = 持有旧 L1 的订阅进程；D = 删除并广播的进程。
+        $channel = self::PREFIX.'inv-chan';
+        $checkKey = self::PREFIX.'inv-check';
+        $this->redis->del($checkKey);
 
-        // 子进程（独立 L1）删除该 key：Redis 与子进程自己的 L1 都删掉
-        $this->forkWorkers(1, function (): void {
+        // 先起订阅进程 S：写入旧值（S 自己的 L1 + 共享层），预热后订阅
+        $seedPid = pcntl_fork();
+        if (-1 === $seedPid) {
+            $this->fail('fork 失败');
+        }
+        if (0 === $seedPid) {
+            try {
+                $cache = $this->newCache();
+                $cache->set('stale/broadcast', 'old-value', 60);
+                $sub = new \Redis(); // 检查键用独立连接（订阅中的连接不能执行写命令）
+                $sub->connect((string) (getenv('KUIPER_TEST_REDIS_HOST') ?: '127.0.0.1'), (int) (getenv('KUIPER_TEST_REDIS_PORT') ?: 6379));
+                $sub->set($checkKey, 'ready');
+                (new InvalidationSubscriber(RedisTestSupport::newRedis(), $channel, static function (array $payload) use ($cache, $sub): void {
+                    foreach ($payload['keys'] ?? [] as $key) {
+                        $cache->invalidateLocal((string) $key);
+                    }
+                    $sub->set('inv-readback', $cache->get('stale/broadcast') ?? 'null');
+                }))->subscribeOnce();
+            } catch (\Throwable $e) {
+                fwrite(STDERR, 'subscriber failed: '.$e->getMessage().\PHP_EOL);
+            }
+            exit(0);
+        }
+
+        // 等订阅就绪（S 写 ready 后还要挂上 subscribe，再给一点时间）
+        $this->waitFor($this->redis, $checkKey, 'ready', 5.0);
+        usleep(200000);
+
+        // 删除进程 D：delete + 广播（同上重试投递，回调幂等）
+        $this->forkWorkers(1, function () use ($channel): void {
             $cache = $this->newCache();
-            $this->assertTrue($cache->delete('stale/after-delete'));
+            $cache->delete('stale/broadcast');
+            $broadcaster = new InvalidationBroadcaster(RedisTestSupport::newRedis(), $channel);
+            for ($r = 0; $r < 6; ++$r) {
+                $broadcaster->invalidate(['stale/broadcast']);
+                usleep(200000);
+            }
         });
 
-        // Redis 侧已删（子进程 L2 传播）；但父进程 L1 仍命中旧值
-        $l2Value = (new RedisDriver(['redis' => RedisTestSupport::newRedis(), 'prefix' => self::PREFIX]))->getData('stale/after-delete');
-        $this->assertSame([], $l2Value, 'L2 应已被子进程删除');
+        // 订阅进程 S 在广播后必须读到 null（L1 已被失效），并把结果写回
+        $this->waitFor($this->redis, 'inv-readback', 'null', 10.0);
+        posix_kill($seedPid, SIGTERM);
+        pcntl_waitpid($seedPid, $status);
 
-        $stale = $cache->get('stale/after-delete');
-        $this->assertSame('old-value', $stale, '架构级现状：父进程 L1 命中已删除的旧值（无失效广播）');
+        // 共享层确实已删：未订阅的进程（主进程自己新建缓存）读到 null
+        $this->assertNull($this->newCache()->get('stale/broadcast'), '共享层应已被删除');
     }
 
-    public function testCrossProcessStaleGroupIndexWindowInRedisDriver(): void
+    public function testGroupIndexBroadcastFixesStaleHotProcess(): void
     {
-        // 架构级现状确认：RedisDriver 的分组索引版本号缓存在进程本地
-        // ArrayCache（100 秒 TTL）。进程 B clear(group) 后，进程 A 在本地
-        // 缓存过期前仍用旧版本号拼键，读到已失效的旧数据。
-        $makeDriver = fn (): RedisDriver => RedisTestSupport::createDriver(RedisTestSupport::newRedis(), ['prefix' => self::PREFIX]);
+        // 新保证：group clear + 广播后，订阅进程的分组索引版本号本地缓存
+        // 立即失效（改前：热进程最长 100 秒内仍用旧版本号读到已失效数据）。
+        $channel = self::PREFIX.'inv-chan';
+        $checkKey = self::PREFIX.'grp-check';
+        $this->redis->del($checkKey);
 
-        $driver = $makeDriver();
-        $pool = new CacheItemPool($driver);
-        $item = $pool->getItem('group.hot/item');
-        $item->set('v1');
-        $pool->save($item);
-        // 预热：父进程把 group.hot 的索引版本号缓存进本地 keyCache
-        $this->assertSame('v1', $pool->getItem('group.hot/item')->get());
+        // S：预热自己的 keyCache（写 + 读一遍），然后订阅组失效消息
+        $seedPid = pcntl_fork();
+        if (-1 === $seedPid) {
+            $this->fail('fork 失败');
+        }
+        if (0 === $seedPid) {
+            try {
+                // S 的 driver 实例必须与回调里做 invalidateLocalGroupIndex 的是同一个：
+                // 广播失效的就是「持有热 keyCache 的那个进程」的本地缓存
+                $driver = RedisTestSupport::createDriver(RedisTestSupport::newRedis(), ['prefix' => self::PREFIX]);
+                $pool = new CacheItemPool($driver);
+                $item = $pool->getItem('group.broadcast/item');
+                $item->set('v1');
+                $pool->save($item);
+                $pool->getItem('group.broadcast/item')->get(); // 预热索引版本号
+                $sub = new \Redis();
+                $sub->connect((string) (getenv('KUIPER_TEST_REDIS_HOST') ?: '127.0.0.1'), (int) (getenv('KUIPER_TEST_REDIS_PORT') ?: 6379));
+                $sub->set($checkKey, 'ready');
+                (new InvalidationSubscriber(RedisTestSupport::newRedis(), $channel, static function (array $payload) use ($pool, $driver, $sub): void {
+                    foreach ($payload['groups'] ?? [] as $group) {
+                        $driver->invalidateLocalGroupIndex((string) $group);
+                    }
+                    $sub->set('grp-readback', $pool->getItem('group.broadcast/item')->isHit() ? 'stale-hit' : 'invalidated');
+                }))->subscribeOnce();
+            } catch (\Throwable $e) {
+                fwrite(STDERR, 'subscriber failed: '.$e->getMessage().\PHP_EOL);
+            }
+            exit(0);
+        }
 
-        // 子进程 clear 组（Redis 上索引版本号 +1，但只有子进程自己的 keyCache 被清）
-        $this->forkWorkers(1, function (): void {
+        $this->waitFor($this->redis, $checkKey, 'ready', 5.0);
+        usleep(200000);
+
+        // D：clear 组 + 广播。广播重试数次：pub/sub 是 at-most-once，
+        // 订阅进程「ready 后、subscribe 挂上前」的窗口会丢消息；
+        // 回调（清本地 keyCache）幂等，重复投递无害——这也是生产侧
+        // 广播丢失时靠重试/本地 TTL 兜底的对应实践
+        $this->forkWorkers(1, static function () use ($channel): void {
             $driver = RedisTestSupport::createDriver(RedisTestSupport::newRedis(), ['prefix' => self::PREFIX]);
-            $this->assertTrue($driver->clear('group.hot'));
+            $driver->clear('group.broadcast');
+            $broadcaster = new InvalidationBroadcaster(RedisTestSupport::newRedis(), $channel);
+            for ($r = 0; $r < 6; ++$r) {
+                $broadcaster->invalidateGroup(['group.broadcast']);
+                usleep(200000);
+            }
         });
 
-        // 冷进程（keyCache 为空）读不到旧值：级联失效对「无本地缓存」的进程生效
-        $coldPool = new CacheItemPool($makeDriver());
-        $this->assertFalse($coldPool->getItem('group.hot/item')->isHit(), '冷进程应看到组失效');
+        // S 的 keyCache 被广播清掉后重读索引：旧版本键名失效，读到 miss
+        $this->waitFor($this->redis, 'grp-readback', 'invalidated', 10.0);
+        posix_kill($seedPid, SIGTERM);
+        pcntl_waitpid($seedPid, $status);
 
-        // 父进程（keyCache 里还是旧版本号）仍然命中旧值：脏读窗口确认
-        $this->assertSame('v1', $pool->getItem('group.hot/item')->get(), '架构级现状：热进程在本地索引缓存过期前读到已失效数据');
+        // 冷进程视角：组失效生效
+        $coldPool = new CacheItemPool(RedisTestSupport::createDriver(RedisTestSupport::newRedis(), ['prefix' => self::PREFIX]));
+        $this->assertFalse($coldPool->getItem('group.broadcast/item')->isHit(), '冷进程应看到组失效');
+    }
+
+    /**
+     * 轮询等待 Redis 键等于期望值（多进程广播端到端的同步点）.
+     */
+    private function waitFor(\Redis $redis, string $key, string $expected, float $timeoutSeconds): void
+    {
+        $deadline = microtime(true) + $timeoutSeconds;
+        do {
+            $value = $redis->get($key);
+            if (\is_string($value) && $value === $expected) {
+                return;
+            }
+            usleep(50000);
+        } while (microtime(true) < $deadline);
+
+        $this->fail(sprintf('等待键 %s == %s 超时（当前值: %s）', $key, $expected, var_export($redis->get($key), true)));
     }
 
     public function testConcurrentGroupClearVersusWriteEndsConsistent(): void
