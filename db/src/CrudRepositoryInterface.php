@@ -13,13 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\db;
 
-use kuiper\db\annotation\NaturalId;
+use kuiper\db\attribute\NaturalId;
 use kuiper\db\metadata\MetaModelInterface;
 
 interface CrudRepositoryInterface
 {
     /**
-     * Saves the entity.
+     * Inserts the entity.
      *
      * @param object $entity
      *

@@ -238,6 +238,23 @@ class ConnectionSqliteTest extends TestCase
         $this->assertSame("'a', 'b'", $connection->quote(['a', 'b']));
     }
 
+    public function testToStringShowsNeverForUnconnected(): void
+    {
+        // 原实现未连接时 connectedAt = -1，__toString 显示 1969-12-31
+        $connection = $this->createConnection();
+
+        $this->assertStringEndsWith('connected at never', (string) $connection);
+    }
+
+    public function testErrorQueriesDoNotConnect(): void
+    {
+        // 查询方法不应有建连副作用
+        $connection = $this->createConnection();
+
+        $this->assertSame('', $connection->errorCode());
+        $this->assertSame(['', null, null], $connection->errorInfo());
+    }
+
     public function testErrorCodeAndErrorInfoExposeDriverState(): void
     {
         $connection = $this->createConnectedConnection();

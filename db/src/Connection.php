@@ -147,7 +147,10 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
 
     public function __toString(): string
     {
-        return sprintf('PDO[%d] connected at %s', $this->uniqueId, date('Y-m-d H:i:s', $this->connectedAt));
+        // 未连接时 connectedAt = -1，直接格式化会显示 1969-12-31
+        $connectedAt = $this->connectedAt > 0 ? date('Y-m-d H:i:s', $this->connectedAt) : 'never';
+
+        return sprintf('PDO[%d] connected at %s', $this->uniqueId, $connectedAt);
     }
 
     /**
@@ -204,9 +207,8 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
      */
     public function errorCode(): string
     {
-        $this->connectToDatabase();
-
-        return $this->requirePdo()->errorCode() ?? '';
+        // 查询方法不应触发建连副作用
+        return null === $this->pdo ? '' : ($this->pdo->errorCode() ?? '');
     }
 
     /**
@@ -216,9 +218,8 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
      */
     public function errorInfo(): array
     {
-        $this->connectToDatabase();
-
-        return $this->requirePdo()->errorInfo();
+        // 查询方法不应触发建连副作用
+        return null === $this->pdo ? ['', null, null] : $this->pdo->errorInfo();
     }
 
     /**
@@ -273,7 +274,7 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
      * @param string $statement
      * @param int    $mode
      */
-    public function query($statement, $mode = \PDO::ATTR_DEFAULT_FETCH_MODE, ...$fetch_mode_args): \PDOStatement|false
+    public function query($statement, $mode = null, ...$fetch_mode_args): \PDOStatement|false
     {
         $this->connectToDatabase();
 

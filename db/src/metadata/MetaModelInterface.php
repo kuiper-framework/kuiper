@@ -13,8 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\db\metadata;
 
-use kuiper\db\annotation\Id;
-use kuiper\db\annotation\NaturalId;
+use kuiper\db\attribute\Id;
+use kuiper\db\attribute\NaturalId;
 use kuiper\db\Criteria;
 
 interface MetaModelInterface extends EntityMapperInterface
