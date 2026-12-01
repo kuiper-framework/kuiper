@@ -405,17 +405,17 @@ class Arrays
                 }
             }
             if (!$onlyPublic && !empty($failed)) {
-                try {
-                    $class = new \ReflectionClass($bean);
-                    foreach ($failed as $name => $val) {
-                        if (!$class->hasProperty($name)) {
-                            continue;
-                        }
-                        $property = $class->getProperty($name);
-                        $property->setValue($bean, $val);
+                $class = new \ReflectionClass($bean);
+                foreach ($failed as $name => $val) {
+                    if (!$class->hasProperty($name)) {
+                        continue;
                     }
-                } catch (\ReflectionException $e) {
-                    trigger_error('Cannot assign attributes to bean: '.$e->getMessage());
+                    // 逐属性捕获：单个属性反射失败不应中断其余属性赋值
+                    try {
+                        $class->getProperty($name)->setValue($bean, $val);
+                    } catch (\ReflectionException $e) {
+                        trigger_error(sprintf('Cannot assign attribute "%s" to bean %s: %s', $name, get_class($bean), $e->getMessage()));
+                    }
                 }
             }
         }
