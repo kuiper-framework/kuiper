@@ -23,9 +23,12 @@ class CompositeType extends ReflectionType
      */
     public function __construct(private readonly array $types)
     {
+        // 允许 null 的成员（含 NullType 与 ?T）决定联合类型的可空性；
+        // allowsNull()/__toString() 直接复用基类实现，避免覆盖后与
+        // withAllowsNull() 的可空状态脱节（LSP）
         $allowsNull = false;
         foreach ($this->types as $type) {
-            if ($type instanceof NullType) {
+            if ($type instanceof NullType || $type->allowsNull()) {
                 $allowsNull = true;
                 break;
             }
@@ -78,22 +81,6 @@ class CompositeType extends ReflectionType
         return implode('|', array_map(static function (ReflectionTypeInterface $type): string {
             return $type->getName();
         }, $this->types));
-    }
-
-    public function allowsNull(): bool
-    {
-        foreach ($this->types as $type) {
-            if ($type->allowsNull()) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    public function __toString(): string
-    {
-        return implode('|', $this->types);
     }
 
     public function isComposite(): bool

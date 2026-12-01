@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace kuiper\reflection\parser;
 
-use kuiper\reflection\parser\SimpleTypeParser;
 use kuiper\reflection\type\ArrayType;
 use kuiper\reflection\type\BooleanType;
 use kuiper\reflection\type\CallableType;
@@ -277,11 +276,10 @@ class SimpleTypeParserTest extends TestCase
         $parser = new SimpleTypeParser();
         $type = $parser->parse('string|int|null');
 
-        // When there are 3 types including null, it remains a CompositeType
-        // The allowsNull() checks if any component type allows null
-        // Since NullType doesn't allow null (it IS null), this returns false
+        // 原断言 assertFalse 固化了缺陷：NullType::allowsNull() 继承基类返回 false，
+        // 导致 3+ 成员联合类型谎报不可空、withAllowsNull(true) 成为 no-op
         $this->assertInstanceOf(CompositeType::class, $type);
-        $this->assertFalse($type->allowsNull());
+        $this->assertTrue($type->allowsNull());
 
         // Verify that the type name includes null
         $this->assertEquals('string|int|null', $type->getName());
