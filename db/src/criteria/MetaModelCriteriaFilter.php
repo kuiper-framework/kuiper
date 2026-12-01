@@ -14,7 +14,7 @@ declare(strict_types=1);
 namespace kuiper\db\criteria;
 
 use kuiper\db\Criteria;
-use kuiper\db\metadata\Column;
+use kuiper\db\metadata\ColumnInterface;
 use kuiper\db\metadata\MetaModelInterface;
 use kuiper\db\metadata\MetaModelProperty;
 
@@ -30,13 +30,13 @@ class MetaModelCriteriaFilter implements CriteriaFilterInterface
     public function filter(CriteriaClauseInterface $clause): CriteriaClauseInterface
     {
         if ($clause instanceof ExpressionClause) {
-            return $this->filterExpressClause($clause);
+            return $this->filterExpressionClause($clause);
         }
 
         return $clause;
     }
 
-    private function filterExpressClause(ExpressionClause $clause): CriteriaClauseInterface
+    private function filterExpressionClause(ExpressionClause $clause): CriteriaClauseInterface
     {
         $property = $this->metaModel->getProperty($clause->getColumn());
         if (!isset($property)) {
@@ -57,7 +57,7 @@ class MetaModelCriteriaFilter implements CriteriaFilterInterface
                 if (!is_array($clause->getValue()) || [] === $clause->getValue()) {
                     throw new \InvalidArgumentException('IN clause expects a non-empty array value for '.$property->getEntityClass()->getName().'.'.$property->getPath());
                 }
-                $fields = array_map(static function (Column $column): string {
+                $fields = array_map(static function (ColumnInterface $column): string {
                     return $column->getName();
                 }, $columns);
                 $values = array_map(static function (mixed $item) use ($property): array {

@@ -15,4 +15,8 @@ namespace kuiper\db\criteria;
 
 class AndClause extends LogicClause
 {
+    public function getOperator(): string
+    {
+        return 'AND';
+    }
 }

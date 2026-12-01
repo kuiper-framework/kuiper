@@ -15,4 +15,8 @@ namespace kuiper\db\criteria;
 
 class OrClause extends LogicClause
 {
+    public function getOperator(): string
+    {
+        return 'OR';
+    }
 }

@@ -56,11 +56,12 @@ class ExpressionClauseTest extends TestCase
         $this->assertFalse($clause->isEqualClause());
     }
 
-    public function testNotLikeOperatorIsLikeClauseIgnoringCase(): void
+    public function testLikeOperatorMatchingIsStrict(): void
     {
-        $clause = new ExpressionClause('name', 'not like', 'a%');
-
-        $this->assertTrue($clause->isLikeClause());
+        // 原断言固化了后缀匹配 + strtolower 的过宽判定（xLIKE 也会命中，
+        // 且大小写不敏感），现改为与 Criteria 常量严格比较
+        $this->assertTrue((new ExpressionClause('name', Criteria::OPERATOR_NOT_LIKE, 'a%'))->isLikeClause());
+        $this->assertFalse((new ExpressionClause('name', 'not like', 'a%'))->isLikeClause());
     }
 
     public function testEqualOperatorIsEqualClause(): void
