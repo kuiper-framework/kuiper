@@ -22,6 +22,11 @@ namespace kuiper\otel\redis;
  * 通过 `RedisFactory` 的 `class` 选项创建（连接、鉴权逻辑全部复用
  * 父类工厂），创建后调用 {@see setTracer()} 注入埋点器；未注入时所有
  * 方法直通父类，零额外开销。
+ *
+ * 已覆盖埋点的命令（其余命令走父类、不产生 span）：
+ * GET/SET/SETEX/SETNX/DEL/INCR/INCRBY/DECR/DECRBY/EXPIRE/TTL/EXISTS/PING/
+ * HGET/HSET/HDEL/HGETALL/HMGET/HMSET/LPUSH/RPUSH/LRANGE/SADD/SMEMBERS/SREM/
+ * ZADD/ZRANGE/SELECT.
  */
 final class TracingRedis extends \Redis
 {
@@ -55,11 +60,6 @@ final class TracingRedis extends \Redis
         return $this->traceCommand('GET', fn (): mixed => parent::get($key));
     }
 
-    /**
-     * @param array<int, string> $keys
-     *
-     * @return \Redis|false|array<string, mixed>
-     */
     /**
      * @param array<int|string, mixed>|int|null $options
      */
@@ -153,7 +153,7 @@ final class TracingRedis extends \Redis
      */
     public function hGetAll(string $key): \Redis|array|false
     {
-        return $this->traceCommand('HGETALL', /** @return \Redis|false|array<string> */ fn (): \Redis|array|false => parent::hGetAll($key));
+        return $this->traceCommand('HGETALL', fn (): \Redis|array|false => parent::hGetAll($key));
     }
 
     /**
@@ -163,7 +163,7 @@ final class TracingRedis extends \Redis
      */
     public function hMget(string $key, array $fields): \Redis|array|false
     {
-        return $this->traceCommand('HMGET', /** @return \Redis|false|array<string, mixed> */ fn (): \Redis|array|false => parent::hMget($key, $fields));
+        return $this->traceCommand('HMGET', fn (): \Redis|array|false => parent::hMget($key, $fields));
     }
 
     /**
@@ -189,7 +189,7 @@ final class TracingRedis extends \Redis
      */
     public function lrange(string $key, int $start, int $end): \Redis|array|false
     {
-        return $this->traceCommand('LRANGE', /** @return \Redis|false|array<mixed> */ fn (): \Redis|array|false => parent::lrange($key, $start, $end));
+        return $this->traceCommand('LRANGE', fn (): \Redis|array|false => parent::lrange($key, $start, $end));
     }
 
     /**
@@ -205,7 +205,7 @@ final class TracingRedis extends \Redis
      */
     public function sMembers(string $key): \Redis|array|false
     {
-        return $this->traceCommand('SMEMBERS', /** @return \Redis|false|list<string> */ fn (): \Redis|array|false => parent::sMembers($key));
+        return $this->traceCommand('SMEMBERS', fn (): \Redis|array|false => parent::sMembers($key));
     }
 
     /**
@@ -231,7 +231,7 @@ final class TracingRedis extends \Redis
      */
     public function zRange(string $key, string|int $start, string|int $end, array|bool|null $options = null): \Redis|array|false
     {
-        return $this->traceCommand('ZRANGE', /** @return \Redis|false|array<mixed> */ fn (): \Redis|array|false => parent::zRange($key, $start, $end, $options));
+        return $this->traceCommand('ZRANGE', fn (): \Redis|array|false => parent::zRange($key, $start, $end, $options));
     }
 
     public function select(int $db): \Redis|bool
