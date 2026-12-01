@@ -705,8 +705,32 @@ class ConnectionProxyGeneratorTest extends TestCase
             $exitCode
         );
         @unlink($script);
+        // 子进程写出的代理缓存目录不应遗留在临时目录
+        self::removeDirectory($cacheDir);
 
         return [implode("\n", $output), $exitCode];
+    }
+
+    /**
+     * 递归删除目录及其内容.
+     */
+    private static function removeDirectory(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+
+        $files = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \RecursiveDirectoryIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($files as $file) {
+            if ($file instanceof \SplFileInfo) {
+                $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
+            }
+        }
+
+        rmdir($dir);
     }
 }
 
