@@ -64,12 +64,39 @@ class PhpEnumConverter implements AttributeConverterInterface
         $enumType = $column->getType()->getName();
 
         if (is_a($enumType, \BackedEnum::class, true)) {
-            return is_int($dbData) || is_string($dbData) ? EnumHelper::tryFrom($enumType, $dbData) : null;
+            // PDO 在 MySQL emulated prepares 下会把 int 列读成字符串 '1'，
+            // 而 EnumHelper::tryFrom 要求值类型与 backing type 严格一致，
+            // 不走归一化会静默取不到 case
+            $value = $this->toBackingValue($enumType, $dbData);
+            $enum = null !== $value ? EnumHelper::tryFrom($enumType, $value) : null;
+            if (null !== $enum) {
+                return $enum;
+            }
+            throw new \InvalidArgumentException(sprintf('Invalid value %s for enum %s (column %s)', var_export($dbData, true), $enumType, $column->getName()));
         }
 
         if (is_a($enumType, \UnitEnum::class, true)) {
-            return is_string($dbData) ? EnumHelper::tryFromName($enumType, $dbData) : null;
+            $enum = is_string($dbData) ? EnumHelper::tryFromName($enumType, $dbData) : null;
+            if (null !== $enum) {
+                return $enum;
+            }
+            throw new \InvalidArgumentException(sprintf('Invalid name %s for enum %s (column %s)', var_export($dbData, true), $enumType, $column->getName()));
         }
         throw new \InvalidArgumentException('attribute is not enum type');
+    }
+
+    /**
+     * 按 enum backing type 归一化数据库返回值.
+     *
+     * @param class-string<\BackedEnum> $enumType
+     */
+    private function toBackingValue(string $enumType, mixed $dbData): int|string|null
+    {
+        $backingType = (string) (new \ReflectionEnum($enumType))->getBackingType();
+        if ('int' === $backingType) {
+            return is_numeric($dbData) ? (int) $dbData : null;
+        }
+
+        return is_scalar($dbData) ? (string) $dbData : null;
     }
 }

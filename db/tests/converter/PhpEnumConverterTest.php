@@ -123,6 +123,16 @@ class PhpEnumConverterTest extends TestCase
         );
     }
 
+    public function testIntBackedEnumIsRestoredFromStringDatabaseValue(): void
+    {
+        // PDO MySQL emulated prepares 下 int 列读到的是字符串 '1'，
+        // EnumHelper::tryFrom 要求值与 backing type 严格同类型，需要归一化
+        $this->assertSame(
+            PhpEnumConverterLevel::High,
+            $this->converter->convertToEntityAttribute('2', $this->createColumn(PhpEnumConverterLevel::class))
+        );
+    }
+
     public function testUnitEnumIsRestoredFromDatabaseValue(): void
     {
         $this->assertSame(
@@ -141,9 +151,20 @@ class PhpEnumConverterTest extends TestCase
         $this->assertNull($this->converter->convertToEntityAttribute('', $this->createColumn(PhpEnumConverterStatus::class)));
     }
 
-    public function testUnknownDatabaseValueBecomesNull(): void
+    public function testUnknownDatabaseValueIsRejected(): void
     {
-        $this->assertNull($this->converter->convertToEntityAttribute('nope', $this->createColumn(PhpEnumConverterStatus::class)));
+        // 原断言固化了「读路径未知值静默返回 null」：列值经 setValue() 写入实体后
+        // 下次保存整列会被覆盖为 NULL，且与写路径抛 InvalidArgumentException 不对称
+        $this->expectException(\InvalidArgumentException::class);
+
+        $this->converter->convertToEntityAttribute('nope', $this->createColumn(PhpEnumConverterStatus::class));
+    }
+
+    public function testUnknownUnitEnumDatabaseNameIsRejected(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        $this->converter->convertToEntityAttribute('Unknown', $this->createColumn(PhpEnumConverterPure::class));
     }
 
     public function testNonEnumColumnTypeIsRejectedOnRead(): void
