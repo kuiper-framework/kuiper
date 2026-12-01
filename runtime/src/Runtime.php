@@ -302,9 +302,8 @@ class Runtime extends SymfonyRuntime
 
         // Configure default component scan cache and logger based on environment variable
         $this->configureComponentScanCache($builder);
-        if (null !== $logger) {
-            $builder->setComponentScanLogger($logger);
-        }
+        // setComponentScanLogger() 本身接受 null，无需外层判断
+        $builder->setComponentScanLogger($logger);
 
         if (file_exists($containerConfigFile)) {
             $containerConfig = require $containerConfigFile;

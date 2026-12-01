@@ -237,14 +237,16 @@ class ContainerBuilder implements ContainerBuilderInterface
     /**
      * Add a configuration object to the container.
      *
+     * @return ContainerBuilder<ContainerClass>
+     *
      * @throws \RuntimeException         if circular dependency is detected
      * @throws \InvalidArgumentException if a dependent configuration class is invalid
-     */
-    /**
-     * @return ContainerBuilder<ContainerClass>
+     * @throws \LogicException           if the container has already been built
      */
     public function addConfiguration(object $configuration): self
     {
+        $this->ensureNotLocked();
+
         $configClass = get_class($configuration);
 
         // Detect circular dependency
