@@ -75,6 +75,7 @@ use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Psr\Log\LoggerInterface;
 use Slim\App;
 use Slim\Error\Renderers\HtmlErrorRenderer;
 use Slim\Error\Renderers\JsonErrorRenderer;
@@ -424,7 +425,7 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
         $logger = $loggerFactory->create(ErrorHandler::class);
 
         // 根据配置和环境确定堆栈跟踪策略
-        $strategy = $this->determineIncludeStacktraceStrategy($includeStacktrace);
+        $strategy = $this->determineIncludeStacktraceStrategy($includeStacktrace, $logger);
 
         $renderers = [];
         foreach ($errorRenderers as $contentType => $renderer) {
@@ -453,19 +454,17 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
      *
      * @return string 最终的策略值
      */
-    private function determineIncludeStacktraceStrategy(?string $configuredStrategy): string
+    private function determineIncludeStacktraceStrategy(?string $configuredStrategy, LoggerInterface $logger): string
     {
         // 生产环境强制 NEVER：堆栈可能包含文件路径、SQL、密钥等敏感信息，
         // 配置为非 never 时仅告警，但最终策略仍强制为 NEVER
         if (!$this->isDevelopmentEnvironment()) {
             if (null !== $configuredStrategy && IncludeStacktrace::NEVER !== $configuredStrategy) {
-                @trigger_error(
-                    \sprintf(
-                        '生产环境不允许启用堆栈跟踪显示 (当前值: %s)，已强制为 "never"。',
-                        $configuredStrategy
-                    ),
-                    E_USER_WARNING
-                );
+                // 经 logger 告警：@trigger_error 在无 set_error_handler 时会被静默吞掉
+                $logger->warning(\sprintf(
+                    '生产环境不允许启用堆栈跟踪显示 (当前值: %s)，已强制为 "never"。',
+                    $configuredStrategy
+                ));
             }
 
             return IncludeStacktrace::NEVER;
