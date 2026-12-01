@@ -171,11 +171,19 @@ class CircuitBreakerConfigBuilder
         return $this;
     }
 
+    /**
+     * @deprecated 该配置从未被状态机消费（{@see HalfOpenState} 不读取它），
+     *             设置后没有任何效果，将在下个大版本移除
+     */
     public function getMaxWaitDurationInHalfOpenState(): int
     {
         return $this->maxWaitDurationInHalfOpenState;
     }
 
+    /**
+     * @deprecated 该配置从未被状态机消费（{@see HalfOpenState} 不读取它），
+     *             设置后没有任何效果，将在下个大版本移除
+     */
     public function setMaxWaitDurationInHalfOpenState(int $maxWaitDurationInHalfOpenState): self
     {
         $this->maxWaitDurationInHalfOpenState = $maxWaitDurationInHalfOpenState;

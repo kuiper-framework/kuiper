@@ -140,6 +140,11 @@ class CircuitBreakerConfig
         return $this->permittedNumberOfCallsInHalfOpenState;
     }
 
+    /**
+     * @deprecated 该配置从未被状态机消费（{@see HalfOpenState} 不读取它），
+     *             设置后没有任何效果，将在下个大版本移除。半开状态的超时
+     *             判定由探测结果驱动，不需要独立的最大停留时长。
+     */
     public function getMaxWaitDurationInHalfOpenState(): int
     {
         return $this->maxWaitDurationInHalfOpenState;
