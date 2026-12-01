@@ -52,9 +52,9 @@ use kuiper\web\logging\TextFormatter;
 use kuiper\web\middleware\AccessLog;
 use kuiper\web\middleware\HealthyStatus;
 use kuiper\web\middleware\Session;
+use kuiper\web\ratelimit\FixedWindowRateLimiter;
 use kuiper\web\ratelimit\RateLimiterInterface;
 use kuiper\web\ratelimit\RequestKeyResolver;
-use kuiper\web\ratelimit\SlidingWindowRateLimiter;
 use kuiper\web\ratelimit\Storage\CacheRateLimitStorage;
 use kuiper\web\security\Acl;
 use kuiper\web\security\AclInterface;
@@ -304,7 +304,7 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
         $window = $config['window'] ?? 60;
         $limit = $config['limit'] ?? 100;
 
-        return new SlidingWindowRateLimiter(
+        return new FixedWindowRateLimiter(
             $storage,
             new RequestKeyResolver(is_string($requestKey) ? $requestKey : 'ip', true),
             is_numeric($window) ? (int) $window : 60,
