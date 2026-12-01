@@ -17,6 +17,7 @@ use Aura\SqlQuery\QueryFactory;
 use Aura\SqlQuery\QueryInterface;
 use kuiper\db\Connection;
 use kuiper\db\event\StatementQueriedEvent;
+use kuiper\db\exception\DataIntegrityViolationException;
 use kuiper\db\QueryBuilder;
 use kuiper\db\SingleConnectionPool;
 use kuiper\db\Statement;
@@ -563,6 +564,18 @@ class StatementSqliteTest extends TestCase
             42,
             $this->pool->take()->getPdo()->query('SELECT status FROM users WHERE name = \'foo\'')->fetchColumn()
         );
+    }
+
+    public function testIntegrityConstraintViolationIsTranslated(): void
+    {
+        // 翻译前唯一键/主键冲突原样抛 PDOException，
+        // catch (DataIntegrityViolationException) 永远捕不到
+        $this->seed();
+
+        $statement = $this->builder->update('users')->cols(['id' => 1])->where('id = 2');
+
+        $this->expectException(DataIntegrityViolationException::class);
+        $statement->execute();
     }
 
     public function testDeleteWithPositionalConditionRemovesOnlyMatchingRows(): void

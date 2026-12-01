@@ -22,6 +22,7 @@ use kuiper\db\event\SqlExecutedEvent;
 use kuiper\db\event\SqlPreparedEvent;
 use kuiper\db\event\SqlQueriedEvent;
 use kuiper\db\event\TimedOutEvent;
+use kuiper\db\exception\PdoExceptionTranslator;
 use kuiper\event\EventDispatcherAwareInterface;
 use kuiper\event\EventDispatcherAwareTrait;
 use kuiper\event\NullEventDispatcher;
@@ -252,9 +253,13 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
         } catch (\PDOException $e) {
             if (ErrorCode::isRetryable($e)) {
                 $this->reconnect();
-                $affectedRows = $this->requirePdo()->exec($statement);
+                try {
+                    $affectedRows = @$this->requirePdo()->exec($statement);
+                } catch (\PDOException $retryError) {
+                    throw PdoExceptionTranslator::translate($retryError);
+                }
             } else {
-                throw $e;
+                throw PdoExceptionTranslator::translate($e);
             }
         }
         $this->dispatch(new SqlExecutedEvent($this, $statement));
@@ -291,9 +296,13 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
         } catch (\PDOException $e) {
             if (ErrorCode::isRetryable($e)) {
                 $this->reconnect();
-                $sth = $this->requirePdo()->query($query, ...$queryArgs);
+                try {
+                    $sth = @$this->requirePdo()->query($query, ...$queryArgs);
+                } catch (\PDOException $retryError) {
+                    throw PdoExceptionTranslator::translate($retryError);
+                }
             } else {
-                throw $e;
+                throw PdoExceptionTranslator::translate($e);
             }
         }
         $this->dispatch(new SqlQueriedEvent($this, $statement, $args));

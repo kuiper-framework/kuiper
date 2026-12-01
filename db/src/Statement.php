@@ -24,6 +24,7 @@ use Aura\SqlQuery\Common\WhereInterface;
 use Aura\SqlQuery\QueryInterface;
 use kuiper\db\constants\ErrorCode;
 use kuiper\db\event\StatementQueriedEvent;
+use kuiper\db\exception\PdoExceptionTranslator;
 use Psr\EventDispatcher\EventDispatcherInterface;
 
 /**
@@ -584,11 +585,11 @@ class Statement implements StatementInterface
                     return $result;
                 } catch (\PDOException $e) {
                     $this->eventDispatcher->dispatch(new StatementQueriedEvent($this, $e));
-                    throw $e;
+                    throw PdoExceptionTranslator::translate($e);
                 }
             } else {
                 $this->eventDispatcher->dispatch(new StatementQueriedEvent($this, $e));
-                throw $e;
+                throw PdoExceptionTranslator::translate($e);
             }
         } finally {
             $this->pool->release($conn);

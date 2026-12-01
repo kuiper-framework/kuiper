@@ -17,6 +17,8 @@ class ErrorCode
 {
     public const CR_SERVER_GONE_ERROR = 2006;
     public const CR_SERVER_LOST = 2013;
+    public const ER_LOCK_WAIT_TIMEOUT = 1205;
+    public const ER_LOCK_DEADLOCK = 1213;
 
     public static function isRetryable(\PDOException $e): bool
     {
