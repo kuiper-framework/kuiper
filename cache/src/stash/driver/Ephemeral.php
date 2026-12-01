@@ -53,17 +53,8 @@ class Ephemeral extends AbstractDriver
         if (isset($options['serialize'])) {
             $this->serialized = (bool) $options['serialize'];
         }
-        $allowedClasses = $options['allowedClasses'] ?? true;
-        if (is_array($allowedClasses)) {
-            // list 写法取值（类名列表）；map 写法 ['Foo' => true] 取键名。
-            // 原实现对 map 写法做 array_values + array_filter('is_string')，
-            // 得到的是空数组（值是 bool 不是 string），unserialize 随之禁止一切类
-            $this->allowedClasses = array_is_list($allowedClasses)
-                ? array_values(array_filter($allowedClasses, 'is_string'))
-                : array_keys($allowedClasses);
-        } else {
-            $this->allowedClasses = true === $allowedClasses;
-        }
+        // 白名单解析（含旧 snake_case 别名兼容）统一在 resolveAllowedClasses 内完成
+        $this->allowedClasses = $this->resolveAllowedClasses($options);
         if (isset($options['fillRate'])) {
             $fillRate = $options['fillRate'];
             $this->fillRate = is_scalar($fillRate) ? (float) $fillRate : $this->fillRate;
@@ -82,6 +73,44 @@ class Ephemeral extends AbstractDriver
         } else {
             $this->timeFactory = 'time';
         }
+    }
+
+    /**
+     * 解析 allowed_classes 选项（兼容旧的 snake_case 键名）.
+     *
+     * 选项键名统一为 camelCase 后，旧配置 allowed_classes 会被静默忽略：
+     * 白名单从「最严」（[] 表示禁止一切类）回落成「最松」（默认允许一切类），
+     * 安全保护被无声解除。旧键名保留为 deprecated 别名：仍然生效，但触发
+     * E_USER_DEPRECATED 提示迁移到 allowedClasses。
+     *
+     * @param array<mixed> $options
+     *
+     * @return bool|string[]
+     */
+    private function resolveAllowedClasses(array $options): bool|array
+    {
+        if (array_key_exists('allowedClasses', $options)) {
+            $allowedClasses = $options['allowedClasses'];
+        } elseif (array_key_exists('allowed_classes', $options)) {
+            @trigger_error(
+                'Ephemeral option "allowed_classes" is deprecated, use "allowedClasses" instead',
+                \E_USER_DEPRECATED
+            );
+            $allowedClasses = $options['allowed_classes'];
+        } else {
+            return true;
+        }
+
+        if (is_array($allowedClasses)) {
+            // list 写法取值（类名列表）；map 写法 ['Foo' => true] 取键名。
+            // 原实现对 map 写法做 array_values + array_filter('is_string')，
+            // 得到的是空数组（值是 bool 不是 string），unserialize 随之禁止一切类
+            return array_is_list($allowedClasses)
+                ? array_values(array_filter($allowedClasses, 'is_string'))
+                : array_keys($allowedClasses);
+        }
+
+        return true === $allowedClasses;
     }
 
     public function getData(string $key): array
