@@ -37,6 +37,11 @@ final class Config extends \ArrayIterator implements ConfigInterface
         parent::__construct([]);
     }
 
+    /**
+     * 属性读取：与 get() 不同，嵌套节点返回子 Config 对象以支持
+     * `$config->application->redis->merge([...])` 这样的链式访问；
+     * 需要纯数组时请用 get()/toArray().
+     */
     public function __get(string $name): mixed
     {
         return $this[$name] ?? null;
@@ -44,7 +49,7 @@ final class Config extends \ArrayIterator implements ConfigInterface
 
     public function __set(string $name, mixed $value): void
     {
-        throw new \BadMethodCallException('Cannot modify config');
+        throw new \BadMethodCallException('Use Config::set() instead of property assignment');
     }
 
     public function __isset(string $name): bool
@@ -52,6 +57,9 @@ final class Config extends \ArrayIterator implements ConfigInterface
         return isset($this[$name]);
     }
 
+    /**
+     * 取出配置值交给回调处理（不返回新实例，本对象是可变的）.
+     */
     public function with(string $key, callable $call): void
     {
         $call($this->getValue($key));
@@ -109,6 +117,10 @@ final class Config extends \ArrayIterator implements ConfigInterface
         return self::toString($this->get($key, $default));
     }
 
+    /**
+     * @deprecated 与 getFloat() 实现完全相同（都走 toFloat()），语义无差异；
+     *             保留仅为兼容，请改用 {@see getFloat()}
+     */
     public function getNumber(string $key, float $default = 0): float
     {
         return self::toFloat($this->get($key, $default));
@@ -244,7 +256,7 @@ final class Config extends \ArrayIterator implements ConfigInterface
         return null;
     }
 
-    private function setValue(string $key, mixed $value, ?string $prefix = null): void
+    private function setValue(string $key, mixed $value): void
     {
         [$current, $rest] = $this->parseKey($key);
         if (empty($rest)) {
@@ -257,7 +269,7 @@ final class Config extends \ArrayIterator implements ConfigInterface
         }
         // 赋值后 $this[$current] 一定是 self（原来不存在或不为 self 时已被覆盖），
         // 再次 instanceof 检查是不可达分支，直接调用即可
-        $this[$current]->setValue($rest, $value, $prefix.(is_int($current) ? "[$current]" : $current.'.'));
+        $this[$current]->setValue($rest, $value);
     }
 
     /**
