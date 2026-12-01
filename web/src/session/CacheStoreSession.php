@@ -441,13 +441,31 @@ class CacheStoreSession implements SessionInterface
     /**
      * 计算会话数据的哈希值，用于检测数据变化.
      *
-     * 使用 serialize 确保相同数据结构总是产生相同哈希，不受数组键顺序影响
+     * 键序无关的稳定序列化：serialize() 保留键顺序，先递归 ksort 使
+     * 键序不同的相同数据产生相同哈希
      *
      * @param array<mixed> $data
      */
     private function calculateDataHash(array $data): string
     {
-        return hash('sha256', serialize($data));
+        return hash('sha256', serialize($this->sortKeysRecursively($data)));
+    }
+
+    /**
+     * @param array<mixed> $data
+     *
+     * @return array<mixed>
+     */
+    private function sortKeysRecursively(array $data): array
+    {
+        ksort($data);
+        foreach ($data as &$value) {
+            if (is_array($value)) {
+                $value = $this->sortKeysRecursively($value);
+            }
+        }
+
+        return $data;
     }
 
     /**
