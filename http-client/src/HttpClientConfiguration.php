@@ -114,15 +114,27 @@ class HttpClientConfiguration implements DefinitionConfiguration, ConfigAwareInt
     }
 
     /**
-     * @return array<mixed>
+     * 读取组件级环境变量（HTTP_CLIENT_{组件ID}__*）.
+     *
+     * 与 {@see \kuiper\helper\env()} 使用相同的取值链（$_ENV → $_SERVER → getenv），
+     * php-fpm（variables_order 不含 E）下 $_ENV 为空，只扫 $_ENV 会漏掉
+     * getenv 注入的配置。`logging` 是布尔开关，按字面量归一化，
+     * 避免 'false' 被 !empty() 判成真而反向开启日志。
+     *
+     * @return array<string, mixed>
      */
     private function envOptions(string $componentId): array
     {
         $prefix = 'HTTP_CLIENT_'.str_replace(['.', '\\'], '_', strtoupper($componentId)).'__';
         $options = [];
-        foreach ($_ENV as $key => $value) {
-            if (str_starts_with($key, $prefix)) {
-                $name = strtolower(substr($key, strlen($prefix)));
+        foreach (array_merge($_ENV, $_SERVER, getenv()) as $key => $value) {
+            if (!is_string($key) || !is_string($value) || !str_starts_with($key, $prefix)) {
+                continue;
+            }
+            $name = strtolower(substr($key, strlen($prefix)));
+            if ('logging' === $name) {
+                $options[$name] = 'true' === strtolower($value);
+            } else {
                 $options[$name] = $value;
             }
         }
