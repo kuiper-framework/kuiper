@@ -210,7 +210,9 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
     public function stashFileDriver(#[Inject('application.cache.file')] ?array $config): FileDriver
     {
         $config = $config ?? [];
-        $config['dir'] = $config['dir'] ?? sys_get_temp_dir().'/kuiper-cache';
+        // 兜底目录必须按 uid 隔离：共享 /tmp 上的 kuiper-cache 目录其他本地
+        // 用户可读缓存内容（与 FileDriver 自身的默认值保持一致）
+        $config['dir'] = $config['dir'] ?? sys_get_temp_dir().'/kuiper-cache-'.(getmyuid() ?: 'anon');
 
         // 注意：条目的过期时间由 CacheItem 的 expiration 决定（池的默认 TTL 在
         // getItem() 时注入），FileDriver 不再消费 'ttl' 选项——该选项此前从未生效
