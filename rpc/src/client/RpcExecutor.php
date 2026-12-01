@@ -136,7 +136,10 @@ class RpcExecutor implements RpcExecutorInterface
                 $docParamTypes = $this->reflectionDocBlockFactory
                     ->createMethodDocBlock($reflectionMethod)
                     ->getParameterTypes();
-            } catch (\Throwable) {
+            } catch (\InvalidArgumentException|\RuntimeException) {
+                // docblock 解析失败时退化为反射类型；只捕获解析器可能抛出的
+                // 两类异常（ReflectionDocBlockFactory 会抛 RuntimeException），
+                // 避免把其他程序错误一并吞掉
                 $docParamTypes = [];
             }
         }
