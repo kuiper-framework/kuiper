@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\pool;
 
+use kuiper\swoole\concurrency\ConcurrencyFactory;
+use kuiper\swoole\concurrency\CounterInterface;
 use kuiper\swoole\coroutine\Channel;
 use kuiper\swoole\coroutine\ChannelInterface;
 use kuiper\swoole\coroutine\Coroutine;
@@ -39,6 +41,11 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
 
     private readonly ChannelInterface $channel;
 
+    /**
+     * 活跃连接计数（原子）：限流"新建连接"名额，与通道空闲计数相互独立.
+     */
+    private readonly CounterInterface $activeConnectionCount;
+
     private int $nextConnectionId = 0;
 
     /**
@@ -57,6 +64,9 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
             $this->channel = new SplQueueChannel();
         }
         $this->setLogger(new NullLogger());
+
+        // 活跃连接数的原子计数器，为创建连接限流提供 check-and-reserve 语义
+        $this->activeConnectionCount = ConcurrencyFactory::createCounter(0);
 
         // Pre-create minimum connections
         $this->initializeConnections();
@@ -159,9 +169,15 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
      */
     private function getConnectionFromPool(): ConnectionInterface
     {
-        // Fast path: if pool is empty and we can create new connection, do it immediately
-        if ($this->canCreateNewConnection()) {
-            return $this->createConnection();
+        // 空闲优先只是启发式：名额申请是原子的，协程并发下不会超限创建
+        if (0 === $this->channel->size() && $this->tryAcquireConnectionSlot()) {
+            try {
+                return $this->createConnection();
+            } catch (\Throwable $e) {
+                $this->releaseConnectionSlot();
+
+                throw $e;
+            }
         }
 
         // Pop from channel with timeout
@@ -169,12 +185,28 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
     }
 
     /**
-     * Checks if a new connection can be created.
+     * 原子申请一个"新建连接"名额.
+     *
+     * 旧实现用 size()+count() 做快速路径检查，检查与创建之间没有原子性，
+     * 多个协程可同时通过检查并各自创建连接，导致活跃连接超过 maxConnections。
      */
-    private function canCreateNewConnection(): bool
+    private function tryAcquireConnectionSlot(): bool
     {
-        return 0 === $this->channel->size()
-            && count($this->getConnectionsArray()) < $this->poolConfig->getMaxConnections();
+        if ($this->activeConnectionCount->add(1) > $this->poolConfig->getMaxConnections()) {
+            $this->releaseConnectionSlot();
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * 释放一个"新建连接"名额（与 tryAcquireConnectionSlot 配对）.
+     */
+    private function releaseConnectionSlot(): void
+    {
+        $this->activeConnectionCount->add(-1);
     }
 
     /**
@@ -272,10 +304,23 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
             $oldConnection->getId()
         ));
 
-        $oldConnection->close();
-        $newConnection = $this->createConnection($oldConnection->getId());
+        // 先注销旧连接：释放限流名额，并让 total_destroyed 与 total_created 自洽
+        // （原先旧连接的销毁从未计数，统计长期漂移）
+        $this->closeConnectionQuietly($oldConnection, 'replace '.$reason);
+        $this->unregisterConnection($oldConnection);
 
-        return $newConnection;
+        // 旧名额刚释放，理论上必然成功；防御性兜底保持计数平衡
+        if (!$this->tryAcquireConnectionSlot()) {
+            throw new \RuntimeException(sprintf('Cannot replace connection: pool "%s" has reached max connections (%d)', $this->poolName, $this->poolConfig->getMaxConnections()));
+        }
+
+        try {
+            return $this->createConnection($oldConnection->getId());
+        } catch (\Throwable $e) {
+            $this->releaseConnectionSlot();
+
+            throw $e;
+        }
     }
 
     /**
@@ -551,16 +596,14 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
         ));
 
         for ($i = 0; $i < $min; ++$i) {
+            if (!$this->tryAcquireConnectionSlot()) {
+                throw new PoolInitializationException(sprintf('Failed to initialize pool "%s": max connections (%d) reached', $this->poolName, $this->poolConfig->getMaxConnections()));
+            }
             try {
                 $connection = $this->createConnection();
-                $this->returnConnectionToChannel($connection);
-
-                $this->logger?->debug(self::TAG.sprintf(
-                    'Pre-created connection %s#%d',
-                    $this->poolName,
-                    $connection->getId()
-                ));
             } catch (\Exception $e) {
+                $this->releaseConnectionSlot();
+
                 $this->logger?->error(self::TAG.sprintf(
                     'Failed to pre-create connection %s#%d: %s',
                     $this->poolName,
@@ -575,6 +618,13 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
                 // Re-throw to prevent pool initialization with insufficient connections
                 throw new PoolInitializationException(sprintf('Failed to initialize pool "%s": %s', $this->poolName, $e->getMessage()), previous: $e);
             }
+            $this->returnConnectionToChannel($connection);
+
+            $this->logger?->debug(self::TAG.sprintf(
+                'Pre-created connection %s#%d',
+                $this->poolName,
+                $connection->getId()
+            ));
         }
 
         $this->logger?->info(self::TAG.sprintf(
@@ -614,6 +664,8 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
      */
     private function unregisterConnection(ConnectionInterface $connection): void
     {
+        // 与创建路径的名额预留配对，保持限流计数平衡
+        $this->releaseConnectionSlot();
         $id = $connection->getId();
         $this->recordConnectionDestroy($connection);
 
