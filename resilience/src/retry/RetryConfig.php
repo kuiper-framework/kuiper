@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\retry;
 
+use kuiper\resilience\core\ResilienceException;
+
 /**
  * 重试配置.
  *
@@ -98,6 +100,12 @@ class RetryConfig
             return (bool) call_user_func($this->retryOnException, $exception);
         }
         if (empty($this->retryExceptions)) {
+            // 框架自身抛出的组件异常（熔断拒绝、重试耗尽等）默认不重试：
+            // 内层熔断器已拒绝时，重试只会立刻再失败
+            if ($exception instanceof ResilienceException) {
+                return false;
+            }
+
             return $exception instanceof \Exception;
         }
         foreach ($this->retryExceptions as $type) {

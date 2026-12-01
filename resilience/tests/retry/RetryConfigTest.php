@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\tests\retry;
 
+use kuiper\resilience\circuitbreaker\exception\CallNotPermittedException;
+use kuiper\resilience\retry\exception\MaxRetriesExceededException;
 use kuiper\resilience\retry\RetryConfig;
 use PHPUnit\Framework\TestCase;
 
@@ -51,6 +53,24 @@ class RetryConfigTest extends TestCase
 
         $this->assertTrue($config->shouldRetryOnException(new \RuntimeException('exception is retried')));
         $this->assertFalse($config->shouldRetryOnException(new \TypeError('programming error is not retried')));
+    }
+
+    public function testFrameworkExceptionsAreNotRetriedByDefault(): void
+    {
+        // 组件异常（熔断拒绝 / 重试耗尽）默认不重试：内层已拒绝时重试只会立刻再失败
+        $config = RetryConfig::builder()->build();
+
+        $this->assertFalse($config->shouldRetryOnException(new CallNotPermittedException()));
+        $this->assertFalse($config->shouldRetryOnException(new MaxRetriesExceededException('exhausted')));
+    }
+
+    public function testFrameworkExceptionCanBeRetriedWhenExplicitlyListed(): void
+    {
+        $config = RetryConfig::builder()
+            ->setRetryExceptions([CallNotPermittedException::class])
+            ->build();
+
+        $this->assertTrue($config->shouldRetryOnException(new CallNotPermittedException()));
     }
 
     public function testExplicitlyListedErrorIsRetried(): void
