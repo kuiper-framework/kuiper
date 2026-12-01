@@ -45,7 +45,7 @@ class DisabledState implements CircuitBreakerState
     /**
      * {@inheritDoc}
      */
-    public function onError(int $duration, \Exception $exception): void
+    public function onError(int $duration, \Throwable $exception): void
     {
         // 禁用状态不统计调用结果
     }

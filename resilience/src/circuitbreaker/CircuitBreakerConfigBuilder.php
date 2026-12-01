@@ -171,11 +171,19 @@ class CircuitBreakerConfigBuilder
         return $this;
     }
 
+    /**
+     * @deprecated 该配置从未被状态机消费（{@see HalfOpenState} 不读取它），
+     *             设置后没有任何效果，将在下个大版本移除
+     */
     public function getMaxWaitDurationInHalfOpenState(): int
     {
         return $this->maxWaitDurationInHalfOpenState;
     }
 
+    /**
+     * @deprecated 该配置从未被状态机消费（{@see HalfOpenState} 不读取它），
+     *             设置后没有任何效果，将在下个大版本移除
+     */
     public function setMaxWaitDurationInHalfOpenState(int $maxWaitDurationInHalfOpenState): self
     {
         $this->maxWaitDurationInHalfOpenState = $maxWaitDurationInHalfOpenState;
@@ -327,9 +335,22 @@ class CircuitBreakerConfigBuilder
 
     /**
      * 构建熔断器配置.
+     *
+     * @throws \InvalidArgumentException 窗口大小 / 最少调用数 / 半开放行数
+     *                                   小于 1 时抛出（否则滑动窗口取模会除零）
      */
     public function build(): CircuitBreakerConfig
     {
+        if ($this->slidingWindowSize < 1) {
+            throw new \InvalidArgumentException(sprintf('sliding_window_size must be >= 1, got %d', $this->slidingWindowSize));
+        }
+        if ($this->minimumNumberOfCalls < 1) {
+            throw new \InvalidArgumentException(sprintf('minimum_number_of_calls must be >= 1, got %d', $this->minimumNumberOfCalls));
+        }
+        if ($this->permittedNumberOfCallsInHalfOpenState < 1) {
+            throw new \InvalidArgumentException(sprintf('permitted_number_of_calls_in_half_open_state must be >= 1, got %d', $this->permittedNumberOfCallsInHalfOpenState));
+        }
+
         return new CircuitBreakerConfig(
             $this->failureRateThreshold,
             $this->slowCallRateThreshold,

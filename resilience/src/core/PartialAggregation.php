@@ -21,22 +21,14 @@ namespace kuiper\resilience\core;
 class PartialAggregation extends AbstractAggregation
 {
     /**
-     * @param Counter $totalDuration                总耗时计数器
-     * @param Counter $totalNumberOfSlowCalls       慢调用次数计数器
-     * @param Counter $totalNumberOfSlowFailedCalls 慢失败次数计数器
-     * @param Counter $totalNumberOfFailedCalls     失败次数计数器
-     * @param Counter $totalNumberOfCalls           总调用次数计数器
-     * @param Counter $epochSecond                  该分片对应的时间戳（秒）计数器
+     * @param CounterSet $counters    滑动窗口统计计数器集合
+     * @param Counter    $epochSecond 该分片对应的时间戳（秒）计数器
      */
     public function __construct(
-        Counter $totalDuration,
-        Counter $totalNumberOfSlowCalls,
-        Counter $totalNumberOfSlowFailedCalls,
-        Counter $totalNumberOfFailedCalls,
-        Counter $totalNumberOfCalls,
+        CounterSet $counters,
         private readonly Counter $epochSecond,
     ) {
-        parent::__construct($totalDuration, $totalNumberOfSlowCalls, $totalNumberOfSlowFailedCalls, $totalNumberOfFailedCalls, $totalNumberOfCalls);
+        parent::__construct($counters);
     }
 
     /**

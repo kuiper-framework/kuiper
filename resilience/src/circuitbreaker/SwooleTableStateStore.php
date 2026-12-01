@@ -24,6 +24,7 @@ class SwooleTableStateStore implements StateStore
 {
     private const STATE = 'state';
     private const OPEN_AT = 'open';
+    private const ATTEMPTS = 'attempts';
 
     private readonly Table $table;
 
@@ -43,6 +44,7 @@ class SwooleTableStateStore implements StateStore
         $this->table = new Table($size);
         $this->table->column(self::STATE, Table::TYPE_INT);
         $this->table->column(self::OPEN_AT, Table::TYPE_INT);
+        $this->table->column(self::ATTEMPTS, Table::TYPE_INT);
         $this->table->create();
         $this->clock = $clock ?? new SimpleClock();
     }
@@ -86,6 +88,22 @@ class SwooleTableStateStore implements StateStore
         }
 
         return is_numeric($value[self::OPEN_AT]) ? (int) $value[self::OPEN_AT] : 0;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function getAttempts(string $name): int
+    {
+        return $this->toInt($this->table->get($name, self::ATTEMPTS));
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function setAttempts(string $name, int $attempts): void
+    {
+        $this->table->set($name, [self::ATTEMPTS => $attempts]);
     }
 
     /**

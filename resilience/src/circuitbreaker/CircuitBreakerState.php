@@ -36,7 +36,7 @@ interface CircuitBreakerState
     /**
      * 记录一次失败调用.
      */
-    public function onError(int $duration, \Exception $exception): void;
+    public function onError(int $duration, \Throwable $exception): void;
 
     /**
      * 记录一次成功调用.

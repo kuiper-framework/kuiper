@@ -50,4 +50,16 @@ class InMemoryStateStoreTest extends TestCase
         $this->assertSame(State::CLOSED, $store->getState('demo'));
         $this->assertSame(0, $store->getOpenAt('demo'));
     }
+
+    public function testStoresAndReadsAttempts(): void
+    {
+        $store = new InMemoryStateStore();
+        $this->assertSame(0, $store->getAttempts('demo'));
+
+        $store->setAttempts('demo', 3);
+        $this->assertSame(3, $store->getAttempts('demo'));
+
+        $store->clear('demo');
+        $this->assertSame(0, $store->getAttempts('demo'));
+    }
 }

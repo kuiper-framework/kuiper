@@ -26,7 +26,9 @@ class RedisCounterFactory extends AbstractCounterFactory
     private readonly \Redis $redis;
 
     /**
-     * @param \Redis $redis Redis 客户端实例
+     * @param object $redis Redis 客户端实例（声明为 object 是为了在
+     *                      ext-redis 未安装时给出友好的 RuntimeException，
+     *                      运行时校验为 \Redis）
      */
     public function __construct(object $redis)
     {

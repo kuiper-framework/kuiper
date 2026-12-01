@@ -25,12 +25,12 @@ class CircuitBreakerOnError
      *
      * @param CircuitBreaker $circuitBreaker 所属熔断器
      * @param int            $duration       调用耗时（毫秒）
-     * @param \Exception     $exception      抛出的异常
+     * @param \Throwable     $exception      抛出的异常（含 \Error）
      */
     public function __construct(
         private readonly CircuitBreaker $circuitBreaker,
         private readonly int $duration,
-        private readonly \Exception $exception,
+        private readonly \Throwable $exception,
     ) {
     }
 
@@ -44,7 +44,7 @@ class CircuitBreakerOnError
         return $this->duration;
     }
 
-    public function getException(): \Exception
+    public function getException(): \Throwable
     {
         return $this->exception;
     }

@@ -45,6 +45,8 @@ class RetryImpl implements Retry, EventDispatcherAwareInterface
 
     private readonly Counter $failedWithoutRetryCounter;
 
+    private readonly RetryMetricsImpl $metrics;
+
     public function __construct(
         private readonly string $name,
         private readonly RetryConfig $config,
@@ -55,6 +57,12 @@ class RetryImpl implements Retry, EventDispatcherAwareInterface
         $this->succeededWithoutRetryCounter = $counterFactory->create($this->name.'.succeeded');
         $this->failedAfterRetryCounter = $counterFactory->create($this->name.'.failed_retry');
         $this->failedWithoutRetryCounter = $counterFactory->create($this->name.'.failed');
+        $this->metrics = new RetryMetricsImpl(
+            $this->succeededAfterRetryCounter,
+            $this->succeededWithoutRetryCounter,
+            $this->failedAfterRetryCounter,
+            $this->failedWithoutRetryCounter
+        );
     }
 
     /**
@@ -111,12 +119,9 @@ class RetryImpl implements Retry, EventDispatcherAwareInterface
      */
     public function getMetrics(): RetryMetrics
     {
-        return new RetryMetricsImpl(
-            $this->succeededAfterRetryCounter->get(),
-            $this->succeededWithoutRetryCounter->get(),
-            $this->failedAfterRetryCounter->get(),
-            $this->failedWithoutRetryCounter->get()
-        );
+        // 稳定实例：RetryMetricsImpl 实时读取计数器，与
+        // CircuitBreakerImpl::getMetrics() 保持同一 API 语义
+        return $this->metrics;
     }
 
     /**
@@ -134,11 +139,7 @@ class RetryImpl implements Retry, EventDispatcherAwareInterface
         }
         if ($currentNumOfAttempts >= $this->config->getMaxAttempts()) {
             // 达到最大次数，结果依然不满足重试条件
-            $this->failedAfterRetryCounter->increment();
-            $this->dispatch(new RetryOnError($this, $currentNumOfAttempts, $state->lastException));
-            if ($this->config->isFailAfterMaxAttempts()) {
-                throw new MaxRetriesExceededException(sprintf('Max attempts %d reached for retry "%s"', $this->config->getMaxAttempts(), $this->name), 0, $state->lastException);
-            }
+            $this->failAfterMaxAttempts($currentNumOfAttempts, $state->lastException);
 
             return;
         }
@@ -183,14 +184,25 @@ class RetryImpl implements Retry, EventDispatcherAwareInterface
         $state->lastException = $exception;
         $currentNumOfAttempts = ++$state->numOfAttempts;
         if ($currentNumOfAttempts >= $this->config->getMaxAttempts()) {
-            $this->failedAfterRetryCounter->increment();
-            $this->dispatch(new RetryOnError($this, $currentNumOfAttempts, $exception));
-            if ($this->config->isFailAfterMaxAttempts()) {
-                throw new MaxRetriesExceededException(sprintf('Max attempts %d reached for retry "%s"', $this->config->getMaxAttempts(), $this->name), 0, $exception);
-            }
+            $this->failAfterMaxAttempts($currentNumOfAttempts, $exception);
             throw $exception;
         }
         $this->waitIntervalAfterFailure($currentNumOfAttempts, $exception, null);
+    }
+
+    /**
+     * 重试耗尽后的统一处理：计数、分发 RetryOnError，
+     * failAfterMaxAttempts 开启时抛 MaxRetriesExceededException.
+     *
+     * @throws MaxRetriesExceededException 配置开启 failAfterMaxAttempts 时抛出
+     */
+    private function failAfterMaxAttempts(int $attempts, ?\Throwable $exception): void
+    {
+        $this->failedAfterRetryCounter->increment();
+        $this->dispatch(new RetryOnError($this, $attempts, $exception));
+        if ($this->config->isFailAfterMaxAttempts()) {
+            throw new MaxRetriesExceededException(sprintf('Max attempts %d reached for retry "%s"', $this->config->getMaxAttempts(), $this->name), 0, $exception);
+        }
     }
 
     /**

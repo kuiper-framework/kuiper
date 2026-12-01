@@ -175,4 +175,23 @@ class RetryImplTest extends TestCase
             new SimpleCounterFactory()
         );
     }
+
+    public function testGetMetricsReturnsStableInstanceWithLiveValues(): void
+    {
+        $retry = $this->createRetry(maxAttempts: 2);
+
+        // getMetrics 返回稳定实例（与 CircuitBreakerImpl 同一 API 语义），
+        // 且读数随调用实时更新
+        $metrics = $retry->getMetrics();
+        $this->assertSame($metrics, $retry->getMetrics());
+        $this->assertSame(0, $metrics->getNumberOfFailedCallsWithRetryAttempt());
+
+        try {
+            $retry->call(static fn (): string => throw new \RuntimeException('always fails'));
+        } catch (\RuntimeException) {
+            // expected
+        }
+
+        $this->assertSame(1, $metrics->getNumberOfFailedCallsWithRetryAttempt());
+    }
 }

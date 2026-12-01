@@ -15,6 +15,7 @@ namespace kuiper\resilience\retry;
 
 use kuiper\helper\Arrays;
 use kuiper\helper\ConfigInterface;
+use kuiper\helper\Text;
 use kuiper\resilience\core\Clock;
 use kuiper\resilience\core\CounterFactory;
 use kuiper\resilience\core\SimpleClock;
@@ -140,9 +141,31 @@ class RetryFactoryImpl implements RetryFactory
             $options['interval_function'] = RetryConfig::createIntervalFunction($intervalFunction);
         }
         $configBuilder = RetryConfig::builder();
+        $this->assertKnownOptions($options, $configBuilder);
         Arrays::assign($configBuilder, $options);
 
         return $configBuilder->build();
+    }
+
+    /**
+     * 校验外部配置的键名都能被 {@see Arrays::assign} 消费.
+     *
+     * Arrays::assign 对无匹配 setter 的键是静默丢弃的，`failure_rate_treshold`
+     * 这类拼写错误会让重试器静默使用默认配置，必须在边界上拦住。
+     *
+     * @param array<string, mixed> $options
+     */
+    private function assertKnownOptions(array $options, RetryConfigBuilder $builder): void
+    {
+        $unknown = [];
+        foreach (array_keys($options) as $key) {
+            if (!is_string($key) || !method_exists($builder, 'set'.Text::camelCase($key))) {
+                $unknown[] = is_string($key) ? $key : '(non-string key)';
+            }
+        }
+        if (!empty($unknown)) {
+            throw new \InvalidArgumentException(sprintf('Unknown retry option(s) "%s" in %s, supported options: max_attempts, wait_duration, interval_function, retry_on_result, retry_on_exception, retry_exceptions, ignore_exceptions, fail_after_max_attempts, jitter, max_interval', implode('", "', $unknown), self::CONFIG_KEY));
+        }
     }
 
     /**

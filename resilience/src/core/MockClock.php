@@ -49,7 +49,7 @@ class MockClock implements Clock
      */
     public function sleep(int $millis): void
     {
-        $this->time += $millis;
+        $this->tick($millis);
     }
 
     /**

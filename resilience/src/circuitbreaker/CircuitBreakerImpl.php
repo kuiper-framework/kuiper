@@ -36,6 +36,7 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
     use EventDispatcherAwareTrait;
 
     private const NOT_PERMITTED_CALLS = '.not_permitted_calls';
+    private const NOT_PERMITTED_CALLS_HALF_OPEN = '.not_permitted_calls.half_open';
     private const CALLS_HALF_OPEN = '.calls_half_open';
 
     private readonly CircuitBreakerMetrics $metrics;
@@ -61,12 +62,18 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
             $config
         );
         $halfStateMetrics = $metricsFactory->create($name.'.half_state', SlideWindowType::COUNT_BASED, $config->getPermittedNumberOfCallsInHalfOpenState());
+        // 半开的拒绝数使用独立计数器：若与主指标共用同一键（AbstractCounterFactory
+        // 按名称缓存，会拿到同一个 Counter 实例），HALF_OPEN 期间配额耗尽的拒绝
+        // 会混入 getMetrics() 的结果，与 getNumberOfNotPermittedCalls() 的契约矛盾
         $this->halfStateMetrics = new CircuitBreakerMetricsImpl(
-            $counterFactory->create($name.self::NOT_PERMITTED_CALLS),
+            $counterFactory->create($name.self::NOT_PERMITTED_CALLS_HALF_OPEN),
             $halfStateMetrics,
             $config
         );
         $this->permittedNumberOfCallsInHalfOpenState = $counterFactory->create($name.self::CALLS_HALF_OPEN);
+        // 默认事件分发器在构造期注入，避免 getEventDispatcher() 在读取时
+        // 惰性写入（getter 有副作用），与 RetryImpl 的 null-safe 分发保持一致
+        $this->eventDispatcher = new NullEventDispatcher();
         $this->state = new ClosedState($this);
         $this->reset();
     }
@@ -86,7 +93,9 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
                 $this->onResult($duration, $result);
 
                 return $result;
-            } catch (\Exception $exception) {
+            } catch (\Throwable $exception) {
+                // 与 RetryImpl 一致捕获 \Throwable：\Error（TypeError 等）
+                // 绕过统计会让熔断器对编程错误视而不见
                 $duration = $this->getCurrentTimestamp() - $start;
                 $this->onError($duration, $exception);
                 throw $exception;
@@ -98,10 +107,10 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
      * 记录一次异常.
      *
      * @param int        $duration        本次调用耗时（毫秒）
-     * @param \Exception $exception       捕获到的异常
+     * @param \Throwable $exception       捕获到的异常（含 \Error）
      * @param bool       $shouldNotIgnore 是否忽略配置中的忽略规则
      */
-    public function onError(int $duration, \Exception $exception, bool $shouldNotIgnore = false): void
+    public function onError(int $duration, \Throwable $exception, bool $shouldNotIgnore = false): void
     {
         if ($shouldNotIgnore) {
             $this->dispatch(new CircuitBreakerOnError($this, $duration, $exception));
@@ -148,16 +157,21 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
                     return;
                 }
 
-                $this->state = new OpenState($this, 1, $openAt);
+                $this->state = new OpenState($this, $this->restoreAttempts(), $openAt);
                 break;
             case State::HALF_OPEN:
                 if (State::HALF_OPEN !== $this->state->getState()) {
                     $this->resetPermittedNumberOfCallsInHalfOpenState();
                 }
-                $this->state = $this->createHalfOpenState();
+                $this->state = new HalfOpenState(
+                    $this,
+                    $this->restoreAttempts(),
+                    $this->halfStateMetrics,
+                    $this->permittedNumberOfCallsInHalfOpenState
+                );
                 break;
             case State::FORCED_OPEN:
-                $this->state = new ForcedOpenState($this, 1);
+                $this->state = new ForcedOpenState($this, $this->restoreAttempts());
                 break;
             case State::DISABLED:
                 $this->state = new DisabledState();
@@ -213,11 +227,7 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
      */
     public function getEventDispatcher(): EventDispatcherInterface
     {
-        if (null === $this->eventDispatcher) {
-            $this->eventDispatcher = new NullEventDispatcher();
-        }
-
-        return $this->eventDispatcher;
+        return $this->eventDispatcher ?? new NullEventDispatcher();
     }
 
     public function getConfig(): CircuitBreakerConfig
@@ -245,7 +255,7 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
      */
     private function dispatch(object $event): void
     {
-        $this->getEventDispatcher()->dispatch($event);
+        $this->eventDispatcher?->dispatch($event);
     }
 
     /**
@@ -262,6 +272,9 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
         }
         $this->state = $newStateGenerator($this->state);
         $this->stateStore->setState($this->name, $this->state->getState());
+        // attempts 必须与状态一起持久化：reset() 会在每次调用前从存储恢复状态，
+        // 若只存状态不存 attempts，OPEN 等待时长将永远按第一次的值计算
+        $this->stateStore->setAttempts($this->name, $this->state->attempts());
         $this->dispatch(new CircuitBreakerOnStateTransition($this, $currentState, $newState));
     }
 
@@ -330,5 +343,13 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
     private function resetPermittedNumberOfCallsInHalfOpenState(): void
     {
         $this->permittedNumberOfCallsInHalfOpenState->set($this->config->getPermittedNumberOfCallsInHalfOpenState());
+    }
+
+    /**
+     * 从状态存储恢复 attempts；未存储时按第一次尝试（1）处理.
+     */
+    private function restoreAttempts(): int
+    {
+        return max(1, $this->stateStore->getAttempts($this->name));
     }
 }

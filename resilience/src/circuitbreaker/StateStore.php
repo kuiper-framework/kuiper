@@ -34,6 +34,21 @@ interface StateStore
     public function getOpenAt(string $name): int;
 
     /**
+     * 读取指定熔断器当前累计的尝试次数.
+     *
+     * attempts 决定 OPEN 状态的等待时长（配合
+     * {@see CircuitBreakerConfig::getWaitIntervalInOpenState()} 实现递增退避），
+     * 因此必须与状态一起持久化，否则进程重启 / 每次调用恢复状态时
+     * attempts 会丢失，退避策略失效。
+     */
+    public function getAttempts(string $name): int;
+
+    /**
+     * 写入指定熔断器当前累计的尝试次数.
+     */
+    public function setAttempts(string $name, int $attempts): void;
+
+    /**
      * 清除指定熔断器的状态.
      */
     public function clear(string $name): void;

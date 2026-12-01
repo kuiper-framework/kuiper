@@ -97,4 +97,26 @@ class RetryFactoryImplTest extends TestCase
         // wait_duration=500, 指数退避第 1 次重试 = 500 * 2 = 1000
         $this->assertSame(1000, $config->getRetryInterval(1, null, null));
     }
+
+    public function testUnknownOptionThrows(): void
+    {
+        // Arrays::assign 对无匹配 setter 的键静默丢弃，拼写错误必须在边界拦住
+        $factory = new RetryFactoryImpl(
+            Config::create([
+                'application' => [
+                    'resilience' => [
+                        'retry' => [
+                            'default' => ['max_atempts' => 3],
+                        ],
+                    ],
+                ],
+            ]),
+            new SimpleCounterFactory(),
+            new NullEventDispatcher()
+        );
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('max_atempts');
+        $factory->createConfig('demo.DemoService');
+    }
 }

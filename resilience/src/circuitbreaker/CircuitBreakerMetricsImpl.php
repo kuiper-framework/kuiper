@@ -23,11 +23,6 @@ use kuiper\resilience\core\Snapshot;
  */
 class CircuitBreakerMetricsImpl implements CircuitBreakerMetrics
 {
-    /**
-     * 比率无法计算时的标记值.
-     */
-    private const RATE_NA = -1.0;
-
     private Snapshot $snapshot;
 
     private readonly int $minimumNumberOfCalls;
@@ -93,7 +88,7 @@ class CircuitBreakerMetricsImpl implements CircuitBreakerMetrics
         $failureRateInPercentage = $this->getFailureRate();
         $slowCallsInPercentage = $this->getSlowCallRate();
 
-        if (self::RATE_NA === $failureRateInPercentage || self::RATE_NA === $slowCallsInPercentage) {
+        if (CircuitBreakerMetrics::RATE_NOT_AVAILABLE === $failureRateInPercentage || CircuitBreakerMetrics::RATE_NOT_AVAILABLE === $slowCallsInPercentage) {
             return Result::BELOW_MINIMUM_CALLS_THRESHOLD;
         }
         if ($failureRateInPercentage >= $this->config->getFailureRateThreshold()
@@ -118,7 +113,7 @@ class CircuitBreakerMetricsImpl implements CircuitBreakerMetrics
     {
         $calls = $this->snapshot->getNumberOfCalls();
         if (0 === $calls || $calls < $this->minimumNumberOfCalls) {
-            return self::RATE_NA;
+            return CircuitBreakerMetrics::RATE_NOT_AVAILABLE;
         }
 
         return $this->snapshot->getNumberOfFailedCalls() * 100 / $calls;
@@ -131,7 +126,7 @@ class CircuitBreakerMetricsImpl implements CircuitBreakerMetrics
     {
         $calls = $this->snapshot->getNumberOfCalls();
         if (0 === $calls || $calls < $this->minimumNumberOfCalls) {
-            return self::RATE_NA;
+            return CircuitBreakerMetrics::RATE_NOT_AVAILABLE;
         }
 
         return $this->snapshot->getNumberOfSlowCalls() * 100 / $calls;

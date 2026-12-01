@@ -54,4 +54,17 @@ class SwooleAtomicCounter implements Counter
     {
         return $this->atomic->sub($value);
     }
+
+    public function tryConsume(int $n = 1): bool
+    {
+        // cmpset（compare-and-set）是原子操作，竞争失败时重试
+        do {
+            $current = $this->atomic->get();
+            if ($current < $n) {
+                return false;
+            }
+        } while (!$this->atomic->cmpset($current, $current - $n));
+
+        return true;
+    }
 }

@@ -15,6 +15,10 @@ namespace kuiper\resilience\core;
 
 /**
  * 基于系统时间的时钟实现.
+ *
+ * sleep() 使用 usleep 阻塞当前进程，只适用于非协程环境；
+ * Swoole 协程服务请注入 {@see SwooleCoroutineClock}，避免一次退避重试
+ * 卡住同一 worker 上的所有协程。
  */
 class SimpleClock implements Clock
 {

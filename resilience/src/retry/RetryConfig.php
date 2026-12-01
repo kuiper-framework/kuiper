@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\resilience\retry;
 
+use kuiper\resilience\core\ResilienceException;
+
 /**
  * 重试配置.
  *
@@ -98,6 +100,12 @@ class RetryConfig
             return (bool) call_user_func($this->retryOnException, $exception);
         }
         if (empty($this->retryExceptions)) {
+            // 框架自身抛出的组件异常（熔断拒绝、重试耗尽等）默认不重试：
+            // 内层熔断器已拒绝时，重试只会立刻再失败
+            if ($exception instanceof ResilienceException) {
+                return false;
+            }
+
             return $exception instanceof \Exception;
         }
         foreach ($this->retryExceptions as $type) {
@@ -156,6 +164,9 @@ class RetryConfig
 
     /**
      * 判断返回值是否需要重试的回调.
+     *
+     * 回调签名为 function (Retry $retry, mixed $result): bool，
+     * 返回 true 表示该返回值需要重试。
      */
     public function getRetryOnResult(): ?callable
     {
@@ -253,13 +264,16 @@ class RetryConfig
             return null;
         }
         if (self::INTERVAL_FUNCTION_EXPONENTIAL_BACKOFF === strtolower($name)) {
+            // maxInterval 不在内层截断（传 PHP_INT_MAX），统一交给
+            // getRetryInterval() 末尾的 min($interval, $this->maxInterval)：
+            // 否则配置里的 max_interval 超过默认 10 秒时会被内层默认值截掉
             return static function (
                 int $numOfAttempts,
                 int $waitDuration,
                 ?\Throwable $lastException = null,
                 mixed $result = null,
             ): int {
-                return self::exponentialBackoff($numOfAttempts, $waitDuration);
+                return self::exponentialBackoff($numOfAttempts, $waitDuration, PHP_INT_MAX);
             };
         }
 

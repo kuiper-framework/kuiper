@@ -19,8 +19,14 @@ namespace kuiper\resilience\circuitbreaker;
 interface CircuitBreakerMetrics
 {
     /**
+     * 比率无法计算时的标记值：采样调用数未达最小调用次数时
+     * getFailureRate() / getSlowCallRate() 返回它.
+     */
+    public const RATE_NOT_AVAILABLE = -1.0;
+
+    /**
      * 返回当前失败率（百分比）.
-     * 当采样调用数小于最小调用次数时返回 -1.
+     * 当采样调用数小于最小调用次数时返回 {@see self::RATE_NOT_AVAILABLE}.
      *
      * @return float 失败率百分比
      */
@@ -28,7 +34,7 @@ interface CircuitBreakerMetrics
 
     /**
      * 返回当前慢调用率（百分比）.
-     * 当采样调用数小于最小调用次数时返回 -1.
+     * 当采样调用数小于最小调用次数时返回 {@see self::RATE_NOT_AVAILABLE}.
      *
      * @return float 慢调用率百分比
      */
@@ -71,7 +77,11 @@ interface CircuitBreakerMetrics
 
     /**
      * 返回当前被拒绝的调用数量.
-     * 只有在 OPEN 状态下该值才会增长，CLOSED 与 HALF_OPEN 状态下恒为 0.
+     *
+     * OPEN 与 FORCED_OPEN 状态下被拒绝的调用计入主指标（即
+     * {@see CircuitBreaker::getMetrics()} 返回的实例）；HALF_OPEN 状态下
+     * 配额耗尽的拒绝计入独立的半开指标，不会出现在主指标中。CLOSED 状态
+     * 不产生拒绝，计数值不增长。
      *
      * @return int 被拒绝的调用数量
      */

@@ -81,7 +81,7 @@ class CircuitBreakerConfig
     /**
      * 该异常是否被忽略，既不计入成功也不计入失败.
      */
-    public function shouldIgnoreException(\Exception $exception): bool
+    public function shouldIgnoreException(\Throwable $exception): bool
     {
         foreach ($this->ignoreExceptions as $type) {
             if (is_a($exception, $type)) {
@@ -98,7 +98,7 @@ class CircuitBreakerConfig
     /**
      * 该异常是否计为失败.
      */
-    public function isFailureException(\Exception $exception): bool
+    public function isFailureException(\Throwable $exception): bool
     {
         foreach ($this->recordExceptions as $type) {
             if (is_a($exception, $type)) {
@@ -140,6 +140,11 @@ class CircuitBreakerConfig
         return $this->permittedNumberOfCallsInHalfOpenState;
     }
 
+    /**
+     * @deprecated 该配置从未被状态机消费（{@see HalfOpenState} 不读取它），
+     *             设置后没有任何效果，将在下个大版本移除。半开状态的超时
+     *             判定由探测结果驱动，不需要独立的最大停留时长。
+     */
     public function getMaxWaitDurationInHalfOpenState(): int
     {
         return $this->maxWaitDurationInHalfOpenState;

@@ -110,7 +110,10 @@ class CircuitBreakerTest extends TestCase
                 'minimum_number_of_calls' => 4,
                 'sliding_window_size' => 4,
                 'sliding_window_type' => 'count_based',
-                'wait_duration_in_open_state' => 60,
+                // 原断言用的键名 wait_duration_in_open_state 不是合法配置键，
+                // 一直被工厂静默忽略、熔断器实际使用默认等待时长；修正为
+                // wait_interval_in_open_state（单位毫秒），unknown key 现在会抛异常
+                'wait_interval_in_open_state' => 1000,
             ],
         ]);
 

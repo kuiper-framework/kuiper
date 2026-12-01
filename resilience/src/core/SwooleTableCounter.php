@@ -69,4 +69,18 @@ class SwooleTableCounter implements Counter
     {
         return (int) $this->table->decr($this->key, self::COLUMN, $value);
     }
+
+    public function tryConsume(int $n = 1): bool
+    {
+        // Table::incr 是原子操作：先把配额减掉再看结果，减过头了原路回补。
+        // 多个 worker 并发时，只有把值减到 >= 0 的那次算成功，回补次数恰好
+        // 等于超减次数，最终值保持正确
+        $current = (int) $this->table->incr($this->key, self::COLUMN, -$n);
+        if ($current >= 0) {
+            return true;
+        }
+        $this->table->incr($this->key, self::COLUMN, $n);
+
+        return false;
+    }
 }

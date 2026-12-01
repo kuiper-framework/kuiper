@@ -15,6 +15,9 @@ namespace kuiper\resilience\core;
 
 /**
  * 内存计数器工厂.
+ *
+ * 无状态后端（进程内计数器）不区分名称；抽象方法保留 $name 是为了让
+ * 有状态后端（Redis / Swoole Table）能按名称分片，实现者无需关心它。
  */
 class SimpleCounterFactory extends AbstractCounterFactory
 {
