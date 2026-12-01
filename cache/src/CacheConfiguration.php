@@ -243,7 +243,8 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
         if (isset($options['redis'])) {
             $redis = $container->get(\Redis::class);
             $redisOptions = $options['redis'];
-            $allowedClasses = is_array($redisOptions) ? ($redisOptions['allowed_classes'] ?? true) : true;
+            // Redis 是信任边界，默认禁止反序列化出任意类（白名单需显式配置）
+            $allowedClasses = is_array($redisOptions) ? ($redisOptions['allowed_classes'] ?? false) : false;
             $prefix = $options['namespace'] ?? '';
             if ($redis instanceof \Redis) {
                 $redisDriver = new RedisDriver([

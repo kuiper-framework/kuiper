@@ -26,9 +26,11 @@ class RedisDriver extends AbstractDriver
     private ArrayCache $keyCache;
 
     /**
-     * @var bool|string[] 允许反序列化的类，默认 true 与 symfony/cache 策略一致
+     * @var bool|string[] 允许反序列化的类。
+     *                    Redis 是信任边界（可能承载其它业务的写入方），默认 false 防止
+     *                    任意类实例化（PHP 对象注入 / POP 链）；需要存对象时显式配置白名单
      */
-    private bool|array $allowedClasses = true;
+    private bool|array $allowedClasses = false;
 
     protected function setOptions(array $options = []): void
     {
@@ -42,7 +44,7 @@ class RedisDriver extends AbstractDriver
         $this->redis = $redis;
         $prefix = $options['prefix'] ?? '';
         $this->prefix = is_string($prefix) ? $prefix : '';
-        $allowedClasses = $options['allowed_classes'] ?? true;
+        $allowedClasses = $options['allowed_classes'] ?? false;
         if (is_array($allowedClasses)) {
             /** @var array<int, string> $classNames */
             $classNames = array_values(array_filter($allowedClasses, 'is_string'));
