@@ -16,6 +16,7 @@ use kuiper\rpc\codec\TarsHttpJsonRpcCodec;
 use kuiper\rpc\message\RpcRequestInterface;
 use kuiper\rpc\middleware\MiddlewareInterface;
 use kuiper\rpc\RpcClientConfiguration;
+use kuiper\rpc\servicediscovery\DnsServiceResolver;
 use kuiper\rpc\transporter\Endpoint;
 use kuiper\serializer\Serializer;
 use PHPUnit\Framework\TestCase;
@@ -310,6 +311,28 @@ class RpcClientConfigurationTest extends TestCase
 
         $this->assertNotEmpty($middlewares);
         $this->assertInstanceOf(ServiceDiscovery::class, $middlewares[0]);
+    }
+
+    public function testDnsServiceDiscoveryDefaultsToHttpProtocol(): void
+    {
+        // 走装配路径验证：未配置 protocol 时 DNS 服务发现必须产出 http endpoint。
+        // CodecRegistry 只有 HTTP codec，tcp endpoint 会在 codec 查找时抛
+        // "No request codec found"
+        $factory = $this->createExecutorFactory(new RpcClient(service: 'IpObj'), [
+            'default' => [
+                'service_discovery' => [
+                    'enabled' => true,
+                    'type' => 'dns',
+                ],
+            ],
+        ]);
+
+        $discovery = $this->getMiddlewares($factory)[0];
+        $this->assertInstanceOf(ServiceDiscovery::class, $discovery);
+
+        $resolver = (new \ReflectionProperty($discovery, 'serviceResolver'))->getValue($discovery);
+        $this->assertInstanceOf(DnsServiceResolver::class, $resolver);
+        $this->assertSame('http', (new \ReflectionProperty($resolver, 'protocol'))->getValue($resolver));
     }
 
     private function createExecutorFactory(RpcClient $rpcClient, array $rpcConfig = []): RpcExecutorFactory
