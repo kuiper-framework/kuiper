@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\cache\stash\driver;
 
 use kuiper\cache\ArrayCache;
+use kuiper\cache\stash\KeyValidator;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
 use Redis;
@@ -60,7 +61,9 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
         } else {
             $this->allowedClasses = true === $allowedClasses;
         }
-        $this->keyCache = new ArrayCache(100);
+        // 分组索引版本号的本地缓存：100 秒是 TTL（第一个位置参数是 ttl 而非
+        // capacity），容量保持默认 256
+        $this->keyCache = new ArrayCache(ttl: 100);
     }
 
     public function getData(string $key): array
@@ -232,7 +235,7 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
     {
         $keyString = 'cache:::';
         $pathKey = ':pathdb::';
-        $nodeList = self::normalizeKeys($key);
+        $nodeList = self::hashKeySegments($key);
         if (!$path && !$this->isGroupKey($key)) {
             // 普通键：全部分段都参与键名计算，避免 'a/b' 与 'a'（同首段键）映射到同一个 Redis 键。
             // 分段是定长的 md5 十六进制串（段首可能带 '@' 标记），用 '_' 拼接不会产生歧义；
@@ -267,22 +270,38 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
     }
 
     /**
-     * @param string|callable(string): string $hash
+     * 内部使用的键分段哈希（md5，保留 '@' 前缀标记）.
      *
      * @return array<int, string>
      */
+    private static function hashKeySegments(string $key): array
+    {
+        $segments = [];
+        foreach (KeyValidator::segments($key) as $keyPiece) {
+            $segments[] = (str_starts_with($keyPiece, '@') ? '@' : '').md5($keyPiece);
+        }
+
+        return $segments;
+    }
+
+    /**
+     * 按 "/" 拆分键并对每段做哈希，生成 Redis 键名使用的分段列表.
+     *
+     * @param string|callable(string): string $hash
+     *
+     * @return array<int, string>
+     *
+     * @deprecated 仅为兼容保留；内部已改用 {@see hashKeySegments()}（复用
+     *             {@see KeyValidator::segments()}），可见性将在下一个大版本
+     *             收紧为 private
+     */
     public static function normalizeKeys(string $key, string|callable $hash = 'md5')
     {
-        $keys = explode('/', $key);
         $pKey = [];
         $hashFn = static fn (string $value): string => is_callable($hash) ? (string) $hash($value) : hash($hash, $value);
-        foreach ($keys as $keyPiece) {
-            if ('' === $keyPiece) {
-                continue;
-            }
+        foreach (KeyValidator::segments($key) as $keyPiece) {
             $prefix = str_starts_with($keyPiece, '@') ? '@' : '';
-            $pKeyPiece = $prefix.$hashFn($keyPiece);
-            $pKey[] = $pKeyPiece;
+            $pKey[] = $prefix.$hashFn($keyPiece);
         }
 
         return $pKey;

@@ -32,28 +32,18 @@ class Composite extends AbstractDriver implements LoggerAwareInterface
      */
     protected function setOptions(array $options = []): void
     {
-        if (!isset($options['drivers'])) {
-            throw new InvalidArgumentException('One or more secondary drivers are required.');
-        }
-
-        if (!is_array($options['drivers'])) {
-            throw new InvalidArgumentException('Drivers option requires an array.');
-        }
-
-        if (count($options['drivers']) < 1) {
+        if (!isset($options['drivers']) || !is_array($options['drivers']) || 1 > \count($options['drivers'])) {
             throw new InvalidArgumentException('One or more secondary drivers are required.');
         }
 
         $this->drivers = [];
-        foreach ($options['drivers'] as $driver) {
+        foreach ($options['drivers'] as $index => $driver) {
+            // 配置错误应尽早暴露：静默跳过非 DriverInterface 条目
+            // 会让缺失的层级在运行时以数据丢失的形式显现
             if (!$driver instanceof DriverInterface) {
-                continue;
+                throw new InvalidArgumentException(sprintf('Driver at index %d must implement %s, got %s.', $index, DriverInterface::class, get_debug_type($driver)));
             }
             $this->drivers[] = $driver;
-        }
-
-        if (count($this->drivers) < 1) {
-            throw new InvalidArgumentException('None of the secondary drivers can be enabled.');
         }
     }
 
