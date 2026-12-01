@@ -43,7 +43,17 @@ class PhpEnumNormalizer implements NormalizerInterface
         // 静默返回 null：非可空属性会被置 null 让 TypeError 远离根因，
         // 可空属性被静默改写
         if (is_string($data)) {
-            $enum = EnumHelper::tryFromName($class, $data) ?? EnumHelper::tryFrom($class, $data);
+            $enum = EnumHelper::tryFromName($class, $data);
+            if (null === $enum) {
+                try {
+                    $enum = EnumHelper::tryFrom($class, $data);
+                } catch (\InvalidArgumentException $e) {
+                    // 纯（非 backed）枚举不支持按 backing value 查找：名称不存在
+                    // 属于反序列化边界上的非法输入，抛本类声明的
+                    // UnexpectedValueException，而不是泄漏全局 InvalidArgumentException
+                    $enum = null;
+                }
+            }
         } elseif (is_int($data)) {
             $enum = EnumHelper::tryFrom($class, $data);
         } else {

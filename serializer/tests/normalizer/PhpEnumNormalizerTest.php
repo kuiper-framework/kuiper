@@ -56,6 +56,18 @@ class PhpEnumNormalizerTest extends TestCase
         $this->normalizer->denormalize('unknown', StringBackedStatus::class);
     }
 
+    /**
+     * 纯枚举的未知名称此前先抛 EnumHelper 的全局 InvalidArgumentException
+     * （EnumHelper::tryFrom 对非 backed 枚举抛「is not backed」），
+     * 与本类声明的 UnexpectedValueException 不符.
+     */
+    public function testDenormalizeUnknownCaseOfPureEnumThrowsUnexpectedValue(): void
+    {
+        $this->expectException(UnexpectedValueException::class);
+        $this->expectExceptionMessage('Unknown enum case "unknown" for '.TestEnum::class);
+        $this->normalizer->denormalize('unknown', TestEnum::class);
+    }
+
     public function testDenormalizeUnsupportedTypeThrows(): void
     {
         $this->expectException(UnexpectedValueException::class);
