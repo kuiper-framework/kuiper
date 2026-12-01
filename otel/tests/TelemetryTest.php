@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\otel\tests;
 
 use kuiper\otel\MetricScheduler;
+use kuiper\otel\OtelException;
 use kuiper\otel\Telemetry;
 use OpenTelemetry\API\Metrics\Noop\NoopMeter;
 use OpenTelemetry\API\Trace\NoopTracer;
@@ -104,13 +105,14 @@ class TelemetryTest extends TestCase
 
     public function testStartSpanMapsSpanKind(): void
     {
+        // 原用例包含 'unknown-kind' => KIND_INTERNAL，固化了「未知取值静默
+        // 落回 internal」的缺陷；现在未知取值抛 OtelException（见下一个用例）
         $cases = [
             'client' => SpanKind::KIND_CLIENT,
             'server' => SpanKind::KIND_SERVER,
             'producer' => SpanKind::KIND_PRODUCER,
             'consumer' => SpanKind::KIND_CONSUMER,
             'internal' => SpanKind::KIND_INTERNAL,
-            'unknown-kind' => SpanKind::KIND_INTERNAL,
         ];
 
         foreach ($cases as $name => $expected) {
@@ -124,6 +126,13 @@ class TelemetryTest extends TestCase
         foreach (array_values($cases) as $index => $expected) {
             $this->assertSame($expected, $spans[$index]->getKind());
         }
+    }
+
+    public function testStartSpanRejectsUnknownSpanKind(): void
+    {
+        $this->expectException(OtelException::class);
+        $this->expectExceptionMessage('Unknown span kind');
+        $this->telemetry->startSpan('span-bad', [], null, 'consummer');
     }
 
     public function testStartSpanContinuesTheParentTrace(): void
