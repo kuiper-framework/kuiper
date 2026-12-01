@@ -23,7 +23,7 @@ namespace kuiper\cache\stash\driver;
  */
 class FileDriver extends AbstractDriver
 {
-    private const CACHE_FILE_VERSION = 'v1';
+    private const CACHE_FILE_VERSION = 'v2';
 
     private string $cacheDir;
 
@@ -66,10 +66,12 @@ class FileDriver extends AbstractDriver
             return [];
         }
 
-        /** @var array<string, mixed>|null $data */
-        $data = json_decode($content, true);
-        if (!is_array($data) || JSON_ERROR_NONE !== json_last_error()) {
-            // JSON 解析失败，删除损坏的缓存文件
+        // payload 用 serialize 编码（v1 用 json_encode：对象值往返后变 array、
+        // 非 UTF-8 二进制直接写入失败），损坏数据按 miss 处理并删除文件
+        /** @var array<string, mixed>|false $data */
+        $data = @unserialize($content);
+        if (!is_array($data)) {
+            // 反序列化失败，删除损坏的缓存文件
             @unlink($filePath);
 
             return [];
@@ -118,13 +120,10 @@ class FileDriver extends AbstractDriver
             'version' => self::CACHE_FILE_VERSION,
         ];
 
-        $json = json_encode($cacheData, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        if (false === $json) {
-            return false;
-        }
+        $payload = serialize($cacheData);
 
         // 使用协程安全的文件写入
-        $result = $this->writeFile($tempPath, $json);
+        $result = $this->writeFile($tempPath, $payload);
 
         if (false === $result) {
             // 清理临时文件
@@ -207,8 +206,8 @@ class FileDriver extends AbstractDriver
                 continue;
             }
 
-            /** @var array<string, mixed>|null $data */
-            $data = json_decode($content, true);
+            /** @var array<string, mixed>|false $data */
+            $data = @unserialize($content);
             if (is_array($data) && isset($data['expiration']) && $now > $data['expiration']) {
                 if (unlink($file)) {
                     ++$cleaned;
