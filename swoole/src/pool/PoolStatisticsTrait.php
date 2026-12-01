@@ -82,12 +82,7 @@ trait PoolStatisticsTrait
     public function getActiveConnections(): int
     {
         // Count connections taken but not yet returned to channel
-        $active = 0;
-        foreach ($this->coroutineConnections as $connections) {
-            $active += count($connections);
-        }
-
-        return $active;
+        return array_sum(array_map('count', $this->coroutineConnections));
     }
 
     /**
@@ -196,23 +191,46 @@ trait PoolStatisticsTrait
     }
 
     /**
-     * Gets coroutine connections array for internal use.
-     *
-     * @return ConnectionInterface[][]
+     * 记录协程借出的连接（延迟归还机制的状态存储）.
      */
-    protected function getCoroutineConnectionsArray(): array
+    protected function addToCoroutine(int $coroutineId, ConnectionInterface $connection): void
     {
-        return $this->coroutineConnections;
+        $this->coroutineConnections[$coroutineId][] = $connection;
     }
 
     /**
-     * Sets coroutine connections array for internal use.
-     *
-     * @param ConnectionInterface[][] $connections
+     * 从协程借出表中按 resource 身份摘除连接.
      */
-    protected function setCoroutineConnectionsArray(array $connections): void
+    protected function removeFromCoroutine(int $coroutineId, mixed $resource): ?ConnectionInterface
     {
-        $this->coroutineConnections = $connections;
+        foreach ($this->coroutineConnections[$coroutineId] ?? [] as $i => $conn) {
+            if ($conn->getResource() === $resource) {
+                unset($this->coroutineConnections[$coroutineId][$i]);
+                $this->coroutineConnections[$coroutineId] = array_values($this->coroutineConnections[$coroutineId]);
+
+                return $conn;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * 取出并清空协程借出的全部连接（协程结束时延迟归还）.
+     *
+     * @return ConnectionInterface[]
+     */
+    protected function takeCoroutineConnections(int $coroutineId): array
+    {
+        $connections = $this->coroutineConnections[$coroutineId] ?? [];
+        unset($this->coroutineConnections[$coroutineId]);
+
+        return $connections;
+    }
+
+    protected function hasCoroutineConnections(int $coroutineId): bool
+    {
+        return !empty($this->coroutineConnections[$coroutineId]);
     }
 
     /**

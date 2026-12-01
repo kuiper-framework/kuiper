@@ -369,22 +369,7 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
      */
     private function detachFromCoroutine(mixed $resource): ?ConnectionInterface
     {
-        $coroutineId = $this->getCoroutineId();
-        $coroutineConnections = $this->getCoroutineConnectionsArray();
-        if (!isset($coroutineConnections[$coroutineId])) {
-            return null;
-        }
-        foreach ($coroutineConnections[$coroutineId] as $i => $conn) {
-            if ($conn->getResource() === $resource) {
-                unset($coroutineConnections[$coroutineId][$i]);
-                $coroutineConnections[$coroutineId] = array_values($coroutineConnections[$coroutineId]);
-                $this->setCoroutineConnectionsArray($coroutineConnections);
-
-                return $conn;
-            }
-        }
-
-        return null;
+        return $this->removeFromCoroutine($this->getCoroutineId(), $resource);
     }
 
     /**
@@ -403,21 +388,15 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
     private function deferReleaseConnection(ConnectionInterface $connection): mixed
     {
         $coroutineId = $this->getCoroutineId();
-        $coroutineConnections = $this->getCoroutineConnectionsArray();
-        if (!isset($coroutineConnections[$coroutineId])) {
+        // 每个协程只在首次借出时注册一次归还回调，协程结束统一归还
+        if (!$this->hasCoroutineConnections($coroutineId)) {
             Coroutine::defer(function () use ($coroutineId): void {
-                $coroutineConnections = $this->getCoroutineConnectionsArray();
-                if (!empty($coroutineConnections[$coroutineId])) {
-                    foreach ($coroutineConnections[$coroutineId] as $conn) {
-                        $this->returnConnectionToChannel($conn);
-                    }
+                foreach ($this->takeCoroutineConnections($coroutineId) as $conn) {
+                    $this->returnConnectionToChannel($conn);
                 }
-                unset($coroutineConnections[$coroutineId]);
-                $this->setCoroutineConnectionsArray($coroutineConnections);
             });
         }
-        $coroutineConnections[$coroutineId][] = $connection;
-        $this->setCoroutineConnectionsArray($coroutineConnections);
+        $this->addToCoroutine($coroutineId, $connection);
 
         return $connection->getResource();
     }
