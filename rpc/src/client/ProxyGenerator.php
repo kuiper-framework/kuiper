@@ -24,9 +24,8 @@ class ProxyGenerator implements ProxyGeneratorInterface
 {
     /**
      * @param class-string $interfaceName
-     * @param array<mixed> $context
      */
-    public function generate(string $interfaceName, array $context = []): GeneratedClass
+    public function generate(string $interfaceName): GeneratedClass
     {
         $reflection = new \ReflectionClass($interfaceName);
         if (!$reflection->isInterface()) {
