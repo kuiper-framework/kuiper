@@ -15,10 +15,9 @@ namespace kuiper\db\converter;
 
 class DateConverter extends AbstractDateTimeConverter
 {
-    private const DATE_FORMAT = 'Y-m-d';
-
     protected function format(\DateTimeInterface $attribute): string
     {
-        return $attribute->format(self::DATE_FORMAT);
+        // 委托工厂而非硬编码格式，注入的 DateTimeFactoryInterface 对日期列同样生效
+        return $this->dateTimeFactory->dateToString($attribute);
     }
 }

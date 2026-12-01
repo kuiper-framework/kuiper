@@ -19,7 +19,7 @@ use kuiper\db\metadata\ColumnInterface;
 
 class AbstractDateTimeConverter implements AttributeConverterInterface
 {
-    public function __construct(private readonly DateTimeFactoryInterface $dateTimeFactory)
+    public function __construct(protected readonly DateTimeFactoryInterface $dateTimeFactory)
     {
     }
 

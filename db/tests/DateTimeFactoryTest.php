@@ -70,4 +70,12 @@ class DateTimeFactoryTest extends TestCase
         $this->assertSame('2024-03-15 10:20:30', $factory->timeToString(new \DateTimeImmutable('2024-03-15 10:20:30')));
         $this->assertSame(DateTimeFactory::TIME_FORMAT, 'Y-m-d H:i:s');
     }
+
+    public function testDateToStringUsesDateOnlyFormat(): void
+    {
+        $factory = new DateTimeFactory();
+
+        $this->assertSame('2024-03-15', $factory->dateToString(new \DateTimeImmutable('2024-03-15 10:20:30')));
+        $this->assertSame(DateTimeFactory::DATE_FORMAT, 'Y-m-d');
+    }
 }
