@@ -64,16 +64,19 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
                         'host' => 'localhost',
                         'port' => 8080,
                         'path' => '/rpc',
+                        // 服务发现：默认关闭；type=static 用静态地址表，type=dns 走 DNS 解析。
+                        // 必须放在 default 下：createServiceDiscoveryMiddleware 读取的是
+                        // 合并后的 default 配置，写在 application.rpc 顶层会导致
+                        // 默认块与 RPC_SERVICE_DISCOVERY_* 环境变量永远不生效
+                        'service_discovery' => [
+                            'enabled' => 'true' === env('RPC_SERVICE_DISCOVERY_ENABLED', 'false'),
+                            'type' => env('RPC_SERVICE_DISCOVERY_TYPE', 'static'),
+                            'load_balance' => env('RPC_SERVICE_DISCOVERY_LOAD_BALANCE', 'round_robin'),
+                            // 静态地址表：键为 ServiceLocator（namespace:name:version）或服务名，值为地址列表
+                            'services' => [],
+                        ],
                     ],
                     'services' => [],
-                    // 服务发现：默认关闭；type=static 用静态地址表，type=dns 走 DNS 解析
-                    'service_discovery' => [
-                        'enabled' => 'true' === env('RPC_SERVICE_DISCOVERY_ENABLED', 'false'),
-                        'type' => env('RPC_SERVICE_DISCOVERY_TYPE', 'static'),
-                        'load_balance' => env('RPC_SERVICE_DISCOVERY_LOAD_BALANCE', 'round_robin'),
-                        // 静态地址表：键为 ServiceLocator（namespace:name:version）或服务名，值为地址列表
-                        'services' => [],
-                    ],
                 ],
             ],
         ]);
