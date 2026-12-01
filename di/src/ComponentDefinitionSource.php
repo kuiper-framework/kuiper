@@ -34,17 +34,21 @@ class ComponentDefinitionSource implements DefinitionSource
             foreach ($this->componentCollection->get(ComponentAttribute::class, \ReflectionAttribute::IS_INSTANCEOF) as $component) {
                 $componentClass = $component->getComponentClass();
                 $className = $componentClass->getName();
+                $attribute = $component->getComponentAttribute();
+
+                if ($attribute instanceof MetadataComponentInterface) {
+                    // 元数据组件由对应模块处理，不创建对象定义：
+                    // - #[RpcClient]/#[RpcService] 标注在接口上，由 RpcClientConfiguration 生成代理；
+                    // - #[Configuration] 配置类由 ConfigurationDefinitionLoader 生成 Bean 定义，
+                    //   不应再作为普通组件登记（否则配置类会多出一份独立实例，且多个配置类
+                    //   实现同一标记接口时接口别名互相覆盖）
+                    continue;
+                }
 
                 if (!$componentClass->isInstantiable()) {
-                    $attribute = $component->getComponentAttribute();
-                    if ($attribute instanceof MetadataComponentInterface) {
-                        // 元数据组件（如 #[RpcClient] 接口）由对应模块生成代理，不创建对象定义
-                        continue;
-                    }
                     $reason = $this->getNonInstantiableReason($componentClass);
                     throw new InvalidAttribute(sprintf('Cannot use %s attribute on %s: %s Only concrete classes (non-abstract, non-interface) can be used as components. Ensure the class has a proper constructor and is not marked as abstract or interface.', get_class($component), $className, $reason));
                 }
-                $attribute = $component->getComponentAttribute();
 
                 // 始终创建类本身的定义，允许 autowiring 补充构造器/属性注入
                 $this->definitions[$className] = new ComponentDefinition($className);
