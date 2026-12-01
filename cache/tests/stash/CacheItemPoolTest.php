@@ -85,9 +85,13 @@ class CacheItemPoolTest extends TestCase
     }
 
     /**
-     * expiresAfter(null) 并不是「永久」：保存时回落到 CacheConstants::DEFAULT_TTL（300 秒）.
+     * PSR-6 语义：expiresAfter(null) 表示条目永不过期.
+     *
+     * 原断言固化了 expiresAfter(null) 回落 DEFAULT_TTL（300 秒）的缺陷：
+     * PSR-6 规定 null 应存为不过期，且默认 TTL 已由 setDefaultTtl 在
+     * getItem() 时注入，save() 再兜底一套常量会与池的默认值互相矛盾.
      */
-    public function testExpiresAfterNullFallsBackToThe300SecondsDefault(): void
+    public function testExpiresAfterNullStoresForever(): void
     {
         $this->pool->setDefaultTtl(60);
 
@@ -98,8 +102,7 @@ class CacheItemPoolTest extends TestCase
 
         $expiration = $this->driver->expirationOf('k');
         $this->assertNotNull($expiration);
-        $this->assertGreaterThanOrEqual(time() + 299, $expiration);
-        $this->assertLessThanOrEqual(time() + 301, $expiration);
+        $this->assertSame(PHP_INT_MAX, $expiration);
     }
 
     /**

@@ -15,7 +15,7 @@ namespace kuiper\cache\stash;
 
 use Psr\Cache\CacheItemInterface;
 
-class CacheItem implements CacheItemInterface, StashItemInterface, CacheConstants
+class CacheItem implements CacheItemInterface, StashItemInterface
 {
     private string $key;
 
@@ -77,7 +77,9 @@ class CacheItem implements CacheItemInterface, StashItemInterface, CacheConstant
         if (null !== $this->expiration) {
             $expiration = $this->expiration->getTimestamp();
         } else {
-            $expiration = time() + self::DEFAULT_TTL;
+            // PSR-6 语义：未设置过期时间的条目永久保存。默认 TTL 由
+            // CacheItemPool::setDefaultTtl() 在 getItem() 时注入，此处不再重复兜底
+            $expiration = PHP_INT_MAX;
         }
 
         return $this->driver->storeData($this->key, [

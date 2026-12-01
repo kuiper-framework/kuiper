@@ -27,7 +27,7 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
 
     private string $itemClass = CacheItem::class;
 
-    private int $defaultTtl = 300;
+    private int $defaultTtl = self::DEFAULT_TTL;
 
     private DriverInterface $driver;
 
