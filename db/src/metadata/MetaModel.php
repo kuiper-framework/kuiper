@@ -13,10 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\db\metadata;
 
-use kuiper\db\attribute\CreationTimestamp;
 use kuiper\db\attribute\Id;
 use kuiper\db\attribute\NaturalId;
-use kuiper\db\attribute\UpdateTimestamp;
 use kuiper\db\Criteria;
 use kuiper\db\criteria\CriteriaFilterInterface;
 use kuiper\db\criteria\MetaModelCriteriaFilter;
@@ -35,9 +33,18 @@ class MetaModel implements MetaModelInterface
     private array $columns = [];
 
     /**
-     * @var array<class-string, Column|Column[]>
+     * @var Column[]
      */
-    private array $annotatedColumns = [];
+    private array $idColumns = [];
+
+    /**
+     * @var Column[]
+     */
+    private array $naturalIdColumns = [];
+
+    private ?Column $creationTimestampColumn = null;
+
+    private ?Column $updateTimestampColumn = null;
 
     private ?MetaModelProperty $idProperty = null;
 
@@ -75,20 +82,14 @@ class MetaModel implements MetaModelInterface
             foreach ($property->getColumns() as $column) {
                 $this->columns[$column->getName()] = $column;
                 if ($column->isId()) {
-                    /** @var array<int, Column> $idColumns */
-                    $idColumns = $this->annotatedColumns[Id::class] ?? [];
-                    $idColumns[] = $column;
-                    $this->annotatedColumns[Id::class] = $idColumns;
+                    $this->idColumns[] = $column;
                 } elseif ($column->isNaturalId()) {
-                    /** @var array<int, Column> $naturalIdColumns */
-                    $naturalIdColumns = $this->annotatedColumns[NaturalId::class] ?? [];
-                    $naturalIdColumns[] = $column;
-                    $this->annotatedColumns[NaturalId::class] = $naturalIdColumns;
+                    $this->naturalIdColumns[] = $column;
                 }
                 if ($column->isCreationTimestamp()) {
-                    $this->annotatedColumns[CreationTimestamp::class] = $column;
+                    $this->creationTimestampColumn = $column;
                 } elseif ($column->isUpdateTimestamp()) {
-                    $this->annotatedColumns[UpdateTimestamp::class] = $column;
+                    $this->updateTimestampColumn = $column;
                 }
             }
         }
@@ -193,9 +194,7 @@ class MetaModel implements MetaModelInterface
      */
     public function getCreationTimestamp(): ?string
     {
-        $column = $this->annotatedColumns[CreationTimestamp::class] ?? null;
-
-        return $column instanceof Column ? $column->getName() : null;
+        return $this->creationTimestampColumn?->getName();
     }
 
     /**
@@ -203,9 +202,7 @@ class MetaModel implements MetaModelInterface
      */
     public function getUpdateTimestamp(): ?string
     {
-        $column = $this->annotatedColumns[UpdateTimestamp::class] ?? null;
-
-        return $column instanceof Column ? $column->getName() : null;
+        return $this->updateTimestampColumn?->getName();
     }
 
     /**
@@ -235,10 +232,8 @@ class MetaModel implements MetaModelInterface
      */
     public function getAutoIncrement(): ?string
     {
-        /** @var Column[] $idColumns */
-        $idColumns = $this->annotatedColumns[Id::class];
-        if (1 === count($idColumns) && $idColumns[0]->isGeneratedValue()) {
-            return $idColumns[0]->getName();
+        if (1 === count($this->idColumns) && $this->idColumns[0]->isGeneratedValue()) {
+            return $this->idColumns[0]->getName();
         }
 
         return null;
@@ -251,7 +246,7 @@ class MetaModel implements MetaModelInterface
     {
         $this->checkEntityMatch($entity);
 
-        return $this->getUniqueKeyValues($entity, Id::class);
+        return $this->getUniqueKeyValuesByColumns($entity, $this->idColumns);
     }
 
     /**
@@ -261,7 +256,7 @@ class MetaModel implements MetaModelInterface
     {
         $this->checkEntityMatch($entity);
 
-        return $this->getUniqueKeyValues($entity, NaturalId::class);
+        return $this->getUniqueKeyValuesByColumns($entity, $this->naturalIdColumns);
     }
 
     /**
@@ -270,7 +265,7 @@ class MetaModel implements MetaModelInterface
     public function getUniqueKey(object $entity, string $joiner = "\x01", bool $ignoreCase = true): string
     {
         $this->checkEntityMatch($entity);
-        $values = $this->getUniqueKeyValues($entity, NaturalId::class);
+        $values = $this->getUniqueKeyValuesByColumns($entity, $this->naturalIdColumns);
         if (null === $values) {
             throw new \InvalidArgumentException($this->getEntityClass()->getName().' does not has natural id');
         }
@@ -301,15 +296,15 @@ class MetaModel implements MetaModelInterface
     }
 
     /**
-     * @return array<mixed>
+     * @param Column[] $columns
+     *
+     * @return array<mixed>|null
      */
-    protected function getUniqueKeyValues(object $entity, string $idAnnotation): ?array
+    protected function getUniqueKeyValuesByColumns(object $entity, array $columns): ?array
     {
-        if (!isset($this->annotatedColumns[$idAnnotation])) {
+        if (empty($columns)) {
             return null;
         }
-        $annotated = $this->annotatedColumns[$idAnnotation] ?? [];
-        $columns = $annotated instanceof Column ? [$annotated] : $annotated;
         $values = $this->getColumnValues($entity, $columns) ?? [];
         $nonNullValues = Arrays::filter($values);
         if (empty($nonNullValues)) {
