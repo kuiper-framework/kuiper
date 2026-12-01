@@ -128,7 +128,10 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
         $connect = static function () use ($redisConfig, $redisTracer): \Redis {
             $connection = RedisFactory::createConnection(RedisFactory::buildDsn($redisConfig), $redisConfig);
             if (!$connection instanceof \Redis) {
-                throw new \RuntimeException('Redis cluster connection is not supported by the redis bean');
+                // redis bean 只支持单个 \Redis 连接：集群（RedisCluster/RedisArray）
+                // 与 predis 连接（未装 ext-redis 时的兜底）都不在此装配，需要时请
+                // 直接使用 RedisFactory::createConnection 自行装配
+                throw new \RuntimeException(sprintf('redis bean requires a single \\Redis connection, got %s; Redis cluster and predis connections are not supported by this bean', get_debug_type($connection)));
             }
             if (null !== $redisTracer) {
                 // 由带埋点的连接类（如 otel 的 TracingRedis）提供 setTracer

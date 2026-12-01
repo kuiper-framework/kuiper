@@ -42,8 +42,10 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
             throw new \InvalidArgumentException('redis is required');
         }
         $redis = $options['redis'];
+        // 目前仅支持 ext-redis 的 \Redis 连接；predis 客户端需要适配
+        // ClientInterface 才能接入（见 suggest 配置），集群连接请自行装配
         if (!$redis instanceof \Redis) {
-            throw new \InvalidArgumentException('redis option must be an instance of '.\Redis::class);
+            throw new \InvalidArgumentException(sprintf('redis option must be an instance of %s, got %s (predis and cluster connections are not supported)', \Redis::class, get_debug_type($redis)));
         }
         $this->redis = $redis;
         $prefix = $options['prefix'] ?? '';
