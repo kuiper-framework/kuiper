@@ -130,7 +130,9 @@ class SingleConnectionPool implements PoolInterface, LoggerAwareInterface
             // 池已关闭、工厂返回 null 等已知异常保留原语义，
             // 不能伪装成 factoryFailed 掩盖真实原因
             throw $e;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
+            // 连接工厂抛 Error（如构造器里的 TypeError）同样要包装成
+            // ConnectionException，否则锁已释放但调用方拿到裸 Error
             throw ConnectionException::factoryFailed($this->poolName, $id ?? 0, $e);
         } finally {
             $this->lock->unlock();
