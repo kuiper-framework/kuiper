@@ -79,6 +79,28 @@ class OtlpExporterFactoryTest extends TestCase
         $this->assertSame('http://127.0.0.1:4318/otlp', $this->resolve($factory, Signals::METRICS));
     }
 
+    public function testSignalPathLiteralInQueryIsNotReplaced(): void
+    {
+        // 此前用 strpos 在整个 URL 里定位路径，query 中的 /v1/traces 字面量
+        // 会被误替换；path 段的替换必须精确限定在 path 上
+        $factory = $this->createFactory('http://127.0.0.1:4318/otlp?redirect=/v1/traces');
+
+        $this->assertSame(
+            'http://127.0.0.1:4318/otlp?redirect=/v1/traces',
+            $this->resolve($factory, Signals::METRICS)
+        );
+    }
+
+    public function testSignalPathWithQueryIsReplacedOnlyInPath(): void
+    {
+        $factory = $this->createFactory('http://127.0.0.1:4318/v1/traces?token=abc');
+
+        $this->assertSame(
+            'http://127.0.0.1:4318/v1/metrics?token=abc',
+            $this->resolve($factory, Signals::METRICS)
+        );
+    }
+
     public function testUnsupportedSignalThrows(): void
     {
         $factory = $this->createFactory('http://127.0.0.1:4318');

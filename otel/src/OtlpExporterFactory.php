@@ -102,14 +102,29 @@ final class OtlpExporterFactory
 
     /**
      * 替换 URL 中的路径部分，保留协议、主机与查询串.
+     *
+     * 只对 path 段做替换：此前用 strpos 在整个 URL 里定位，query 中出现
+     * 形如 `/v1/traces` 的字面量时会替换错位置.
      */
     private function replacePath(string $endpoint, string $oldPath, string $newPath): string
     {
-        $position = strpos($endpoint, $oldPath);
-        if (false === $position) {
+        $parts = parse_url($endpoint);
+        if (false === $parts || !isset($parts['path']) || !str_contains($parts['path'], $oldPath)) {
             return $endpoint;
         }
 
-        return substr_replace($endpoint, $newPath, $position, strlen($oldPath));
+        $url = ($parts['scheme'] ?? 'http').'://'.($parts['host'] ?? '');
+        if (isset($parts['port'])) {
+            $url .= ':'.$parts['port'];
+        }
+        $url .= str_replace($oldPath, $newPath, $parts['path']);
+        if (isset($parts['query'])) {
+            $url .= '?'.$parts['query'];
+        }
+        if (isset($parts['fragment'])) {
+            $url .= '#'.$parts['fragment'];
+        }
+
+        return $url;
     }
 }
