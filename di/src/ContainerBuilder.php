@@ -52,6 +52,14 @@ class ContainerBuilder implements ContainerBuilderInterface
     private array $definitionSources = [];
 
     /**
+     * build() 期间框架内部生成的定义源（组件扫描、配置类 Bean、ConfigDefinitionSource、
+     * ConfigInterface/ComponentCollection 值绑定）。优先级低于用户显式注册的定义.
+     *
+     * @var list<DefinitionSource|array<mixed>>
+     */
+    private array $internalSources = [];
+
+    /**
      * Whether the container has already been built.
      */
     private bool $locked = false;
@@ -170,6 +178,9 @@ class ContainerBuilder implements ContainerBuilderInterface
 
     /**
      * Add definitions to the container.
+     *
+     * 用户显式注册的定义优先级高于框架自动生成的定义（组件扫描、配置类 Bean 等）；
+     * 同一批定义中后注册者优先（同名定义以最后注册者为准）.
      *
      * @param string|array|DefinitionSource ...$definitions Can be an array of definitions, the
      *                                                      name of a file containing definitions
@@ -428,7 +439,7 @@ class ContainerBuilder implements ContainerBuilderInterface
         if (!empty($this->configurations)) {
             $definitionLoader = new ConfigurationDefinitionLoader($this->config, $this);
             foreach ($this->configurations as $configuration) {
-                $this->addDefinitions($definitionLoader->getDefinitions($configuration));
+                $this->internalSources[] = $definitionLoader->getDefinitions($configuration);
             }
         }
     }
@@ -445,19 +456,27 @@ class ContainerBuilder implements ContainerBuilderInterface
 
         $this->registerConfigurations($componentCollection);
 
-        // Add ComponentDefinitionSource if there are scanned components
+        // 框架内部生成的定义源：优先级低于用户显式定义（见 internalSources 属性注释）
         if ($componentCollection->hasComponents()) {
-            $this->addDefinitions(new ComponentDefinitionSource($componentCollection));
+            $this->internalSources[] = new ComponentDefinitionSource($componentCollection);
         }
-        $this->addDefinitions(new ConfigDefinitionSource($this->config));
+        $this->internalSources[] = new ConfigDefinitionSource($this->config);
 
         // Register ComponentCollection in the container
-        $this->addDefinitions([
+        $this->internalSources[] = [
             ConfigInterface::class => \DI\value($this->config),
             ComponentCollection::class => \DI\value($componentCollection),
-        ]);
+        ];
 
-        $sources = array_reverse($this->definitionSources);
+        // SourceChain 先命中者优先：用户定义（同批内后注册者优先）提到链首，
+        // 其后是框架内部定义（保持原有相对顺序：配置类定义后注册者优先，
+        // 即应用显式配置类覆盖自动装配类）。此前内部定义被追加到用户定义
+        // 之后再整体反转，导致用户通过 addDefinitions() 显式覆盖的绑定被
+        // 扫描结果静默覆盖
+        $sources = array_merge(
+            array_reverse($this->definitionSources),
+            array_reverse($this->internalSources)
+        );
 
         if ($this->useAttributes) {
             $this->autowiring->setAutowiring(new AttributeBasedAutowiring());
