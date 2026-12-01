@@ -13,6 +13,7 @@ use kuiper\di\Component as ComponentEntity;
 use kuiper\di\ComponentCollection;
 use kuiper\di\ComponentDefinitionSource;
 use kuiper\di\ContainerBuilder;
+use kuiper\di\MetadataComponentInterface;
 use kuiper\reflection\analysis\ClassMetadata;
 use PHPUnit\Framework\TestCase;
 
@@ -306,6 +307,33 @@ class ComponentDefinitionSourceTest extends TestCase
         );
     }
 
+    /**
+     * 元数据属性的跳过必须限定在「元数据语义」场景：接口/抽象类（无法实例化）
+     * 与 #[Configuration] 配置类。标注在具体类上的元数据属性（如实现类上的
+     * #[RpcService]）此前被无条件跳过，该类失去容器定义——container->get 只能
+     * 靠 autowiring 现场解析，#[Inject]/BeanAware 注入全部失效.
+     */
+    public function testMetadataAttributeOnConcreteClassStillCreatesDefinition(): void
+    {
+        eval('namespace kuiper\di\tests; class TestMetadataConcrete10 { public function __construct() {} }');
+        eval('namespace kuiper\di\tests; interface TestMetadataInterface10 { public function test(): void; }');
+
+        $collection = new ComponentCollection();
+        $collection->addComponent(new ComponentEntity(
+            new TestMetadataComponentAttribute(),
+            $this->createClassMetadata('kuiper\di\tests\TestMetadataConcrete10')
+        ));
+        $collection->addComponent(new ComponentEntity(
+            new TestMetadataComponentAttribute(),
+            $this->createClassMetadata('kuiper\di\tests\TestMetadataInterface10')
+        ));
+
+        $definitions = (new ComponentDefinitionSource($collection))->getDefinitions();
+
+        $this->assertArrayHasKey('kuiper\di\tests\TestMetadataConcrete10', $definitions);
+        $this->assertArrayNotHasKey('kuiper\di\tests\TestMetadataInterface10', $definitions);
+    }
+
     private function createClassMetadata(string $className): ClassMetadata
     {
         $reflection = new \ReflectionClass($className);
@@ -331,4 +359,9 @@ class ComponentDefinitionSourceTest extends TestCase
             method_exists($reflection, 'isReadOnly') ? $reflection->isReadOnly() : false
         );
     }
+}
+
+#[\Attribute(\Attribute::TARGET_CLASS)]
+class TestMetadataComponentAttribute extends \kuiper\di\attribute\Component implements MetadataComponentInterface
+{
 }
