@@ -16,9 +16,10 @@ namespace kuiper\helper;
 class EnumHelper
 {
     /**
-     * @var array<mixed>
+     * 枚举类定义在运行期不会变化，缓存无需失效.
+     *
+     * @var array<class-string, \ReflectionEnum<\UnitEnum>>
      */
-    /** @var array<class-string, \ReflectionEnum<\UnitEnum>> */
     private static array $reflectionCache = [];
 
     /**
@@ -33,13 +34,15 @@ class EnumHelper
     }
 
     /**
-     * @template T
+     * 按 backing value 取枚举值，类型不匹配或不存在时返回 $default.
      *
-     * @param class-string $enumClass
-     * @param string|int   $value
-     * @param T|null       $default
+     * 非 backed 枚举会抛 InvalidArgumentException.
      *
-     * @return T|null
+     * @param class-string   $enumClass
+     * @param string|int     $value
+     * @param \UnitEnum|null $default
+     *
+     * @return \UnitEnum|null
      *
      * @throws \ReflectionException
      */
@@ -61,7 +64,9 @@ class EnumHelper
     }
 
     /**
-     * @template T
+     * 按名称取枚举值，不存在时抛异常.
+     *
+     * @template T of \UnitEnum
      *
      * @param class-string<T> $enumClass
      * @param string          $name
@@ -69,13 +74,6 @@ class EnumHelper
      * @return T
      *
      * @throws \ReflectionException
-     */
-    /**
-     * @template T of \UnitEnum
-     *
-     * @param class-string<T> $enumClass
-     *
-     * @return T
      */
     public static function fromName(string $enumClass, string $name)
     {
