@@ -20,6 +20,24 @@ namespace kuiper\swoole\pool;
 class PrometheusMetricsExporter
 {
     /**
+     * 指标规格表：[指标名, 类型, 帮助文本, 统计键].
+     *
+     * 新增指标只需追加一行。
+     */
+    private const METRIC_SPECS = [
+        ['connection_pool_active_connections', 'gauge', 'Number of active connections currently in use', 'active_connections'],
+        ['connection_pool_idle_connections', 'gauge', 'Number of idle connections available in the pool', 'idle_connections'],
+        ['connection_pool_waiting_coroutines', 'gauge', 'Number of coroutines waiting for a connection', 'waiting_coroutines'],
+        ['connection_pool_total_connections', 'gauge', 'Total number of connections tracked by the pool', 'total_connections'],
+        ['connection_pool_created_total', 'counter', 'Total number of connections created since pool start', 'total_created'],
+        ['connection_pool_destroyed_total', 'counter', 'Total number of connections destroyed since pool start', 'total_destroyed'],
+        ['connection_pool_wait_time_seconds', 'gauge', 'Average time in seconds waiting for a connection', 'average_wait_time'],
+        ['connection_pool_wait_count', 'counter', 'Total number of waits for connections', 'wait_count'],
+        ['connection_pool_max_connections', 'gauge', 'Maximum configured connections for the pool', 'max_connections'],
+        ['connection_pool_min_connections', 'gauge', 'Minimum configured connections for the pool', 'min_connections'],
+    ];
+
+    /**
      * Exports pool statistics as Prometheus metrics.
      *
      * @param PoolInterface $pool The pool to export metrics from
@@ -35,46 +53,11 @@ class PrometheusMetricsExporter
         $stats = $pool->getStatistics();
         $metrics = [];
 
-        // HELP and TYPE for connection pool metrics
-        $metrics[] = $this->formatHelp('connection_pool_active_connections', 'Number of active connections currently in use');
-        $metrics[] = $this->formatType('connection_pool_active_connections', 'gauge');
-        $metrics[] = $this->formatMetric('connection_pool_active_connections', $stats['active_connections'] ?? 0, $stats);
-
-        $metrics[] = $this->formatHelp('connection_pool_idle_connections', 'Number of idle connections available in the pool');
-        $metrics[] = $this->formatType('connection_pool_idle_connections', 'gauge');
-        $metrics[] = $this->formatMetric('connection_pool_idle_connections', $stats['idle_connections'] ?? 0, $stats);
-
-        $metrics[] = $this->formatHelp('connection_pool_waiting_coroutines', 'Number of coroutines waiting for a connection');
-        $metrics[] = $this->formatType('connection_pool_waiting_coroutines', 'gauge');
-        $metrics[] = $this->formatMetric('connection_pool_waiting_coroutines', $stats['waiting_coroutines'] ?? 0, $stats);
-
-        $metrics[] = $this->formatHelp('connection_pool_total_connections', 'Total number of connections tracked by the pool');
-        $metrics[] = $this->formatType('connection_pool_total_connections', 'gauge');
-        $metrics[] = $this->formatMetric('connection_pool_total_connections', $stats['total_connections'] ?? 0, $stats);
-
-        $metrics[] = $this->formatHelp('connection_pool_created_total', 'Total number of connections created since pool start');
-        $metrics[] = $this->formatType('connection_pool_created_total', 'counter');
-        $metrics[] = $this->formatMetric('connection_pool_created_total', $stats['total_created'] ?? 0, $stats);
-
-        $metrics[] = $this->formatHelp('connection_pool_destroyed_total', 'Total number of connections destroyed since pool start');
-        $metrics[] = $this->formatType('connection_pool_destroyed_total', 'counter');
-        $metrics[] = $this->formatMetric('connection_pool_destroyed_total', $stats['total_destroyed'] ?? 0, $stats);
-
-        $metrics[] = $this->formatHelp('connection_pool_wait_time_seconds', 'Average time in seconds waiting for a connection');
-        $metrics[] = $this->formatType('connection_pool_wait_time_seconds', 'gauge');
-        $metrics[] = $this->formatMetric('connection_pool_wait_time_seconds', $stats['average_wait_time'] ?? 0.0, $stats);
-
-        $metrics[] = $this->formatHelp('connection_pool_wait_count', 'Total number of waits for connections');
-        $metrics[] = $this->formatType('connection_pool_wait_count', 'counter');
-        $metrics[] = $this->formatMetric('connection_pool_wait_count', $stats['wait_count'] ?? 0, $stats);
-
-        $metrics[] = $this->formatHelp('connection_pool_max_connections', 'Maximum configured connections for the pool');
-        $metrics[] = $this->formatType('connection_pool_max_connections', 'gauge');
-        $metrics[] = $this->formatMetric('connection_pool_max_connections', $stats['max_connections'] ?? 0, $stats);
-
-        $metrics[] = $this->formatHelp('connection_pool_min_connections', 'Minimum configured connections for the pool');
-        $metrics[] = $this->formatType('connection_pool_min_connections', 'gauge');
-        $metrics[] = $this->formatMetric('connection_pool_min_connections', $stats['min_connections'] ?? 0, $stats);
+        foreach (self::METRIC_SPECS as [$metric, $type, $help, $statKey]) {
+            $metrics[] = $this->formatHelp($metric, $help);
+            $metrics[] = $this->formatType($metric, $type);
+            $metrics[] = $this->formatMetric($metric, $stats[$statKey] ?? 0, $stats);
+        }
 
         return implode("\n", $metrics);
     }
