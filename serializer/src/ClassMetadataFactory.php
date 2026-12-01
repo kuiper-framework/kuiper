@@ -311,7 +311,9 @@ class ClassMetadataFactory implements LoggerAwareInterface
 
     private function getCacheKey(string $className): string
     {
-        return $this->cacheKeyPrefix.str_replace('\\', '_', $className);
+        // str_replace('\\', '_') 会让 A\B_C 与 A_B\C 生成同一个键，改用
+        // sha256 避免碰撞（UseStatementCache 已是这一范式）
+        return $this->cacheKeyPrefix.hash('sha256', $className);
     }
 
     /**
