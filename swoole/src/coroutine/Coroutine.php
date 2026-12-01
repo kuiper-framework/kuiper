@@ -24,12 +24,12 @@ final class Coroutine
      *
      * @var int
      */
-    private static int $HOOK_FLAGS = 0;
+    private static int $hookFlags = 0;
 
     /**
      * @var \ArrayObject<string, mixed>|null
      */
-    private static ?\ArrayObject $CONTEXT = null;
+    private static ?\ArrayObject $context = null;
 
     public static function isEnabled(): bool
     {
@@ -45,7 +45,7 @@ final class Coroutine
         SwooleHelper::requireSwoole();
         // 使用 Co::set() 方式，应在 Server->start() 前调用
         \Swoole\Coroutine::set([
-            'hook_flags' => self::$HOOK_FLAGS,
+            'hook_flags' => self::$hookFlags,
         ]);
     }
 
@@ -70,7 +70,7 @@ final class Coroutine
 
     public static function setHookFlags(int $flags): void
     {
-        self::$HOOK_FLAGS = $flags;
+        self::$hookFlags = $flags;
     }
 
     /**
@@ -89,12 +89,12 @@ final class Coroutine
             return $context;
         }
 
-        // 修复 bug: 使用 !isset 而不是 isset
-        if (!isset(self::$CONTEXT)) {
-            self::$CONTEXT = new \ArrayObject();
+        // 仅未初始化时创建，避免每次调用重建上下文
+        if (!isset(self::$context)) {
+            self::$context = new \ArrayObject();
         }
 
-        return self::$CONTEXT;
+        return self::$context;
     }
 
     public static function clearContext(): void
@@ -102,7 +102,7 @@ final class Coroutine
         if (self::isEnabled()) {
             return;
         }
-        self::$CONTEXT = null;
+        self::$context = null;
     }
 
     public static function defer(callable $callback): void
