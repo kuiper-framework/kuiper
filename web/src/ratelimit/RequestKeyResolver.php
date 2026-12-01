@@ -48,6 +48,11 @@ class RequestKeyResolver implements RequestKeyResolverInterface
             case self::STRATEGY_PATH:
                 $keyParts[] = 'path:'.$request->getUri()->getPath();
                 break;
+
+            default:
+                // 未知策略回退到 IP，避免 keyParts 为空导致所有请求共用一个限流桶
+                $keyParts[] = $this->getClientIp($request);
+                break;
         }
 
         if ($this->includeMethod) {
