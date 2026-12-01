@@ -54,11 +54,12 @@ class ChainedCache implements CacheInterface
     {
         KeyValidator::assertValid($key);
 
+        $ok = true;
         foreach ($this->cacheList as $cache) {
-            $cache->set($key, $value, $ttl);
+            $ok = $cache->set($key, $value, $ttl) && $ok;
         }
 
-        return true;
+        return $ok;
     }
 
     /**
@@ -68,11 +69,12 @@ class ChainedCache implements CacheInterface
     {
         KeyValidator::assertValid($key);
 
+        $ok = true;
         foreach ($this->cacheList as $cache) {
-            $cache->delete($key);
+            $ok = $cache->delete($key) && $ok;
         }
 
-        return true;
+        return $ok;
     }
 
     /**
@@ -80,11 +82,12 @@ class ChainedCache implements CacheInterface
      */
     public function clear(): bool
     {
+        $ok = true;
         foreach ($this->cacheList as $cache) {
-            $cache->clear();
+            $ok = $cache->clear() && $ok;
         }
 
-        return true;
+        return $ok;
     }
 
     /**
