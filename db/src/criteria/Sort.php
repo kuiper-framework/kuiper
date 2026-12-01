@@ -26,11 +26,16 @@ class Sort
         private readonly string $column,
         private readonly string $direction = self::ASC,
     ) {
+        // direction 会拼进 ORDER BY 表达式，必须收敛为白名单内的常量，
+        // 防止外部输入（如 query string 的排序参数）注入 SQL
+        if (!in_array($direction, [self::ASC, self::DESC], true)) {
+            throw new \InvalidArgumentException(sprintf('Invalid sort direction "%s", expected "%s" or "%s"', $direction, self::ASC, self::DESC));
+        }
     }
 
     public static function of(string $column, string $direction = self::ASC): Sort
     {
-        return new self($column, $direction);
+        return new self($column, strtoupper($direction));
     }
 
     public static function ascend(string $column): Sort
@@ -53,8 +58,8 @@ class Sort
         return $this->direction;
     }
 
-    public function __toString()
+    public function __toString(): string
     {
-        return $this->column.(self::ASC === $this->direction ? '' : ' '.$this->direction);
+        return $this->column.' '.$this->direction;
     }
 }
