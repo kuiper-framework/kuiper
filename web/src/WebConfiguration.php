@@ -31,6 +31,7 @@ use kuiper\helper\ConfigAwareInterface;
 use kuiper\helper\ConfigAwareTrait;
 
 use function kuiper\helper\env;
+use function kuiper\helper\env_bool;
 
 use kuiper\logger\LoggerConfiguration;
 use kuiper\logger\LoggerFactoryInterface;
@@ -192,6 +193,15 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
                         'prefix' => env('WEB_SESSION_PREFIX'),
                         'cookie_name' => env('WEB_SESSION_COOKIE_NAME'),
                         'cookie_lifetime' => (int) env('WEB_SESSION_COOKIE_LIFETIME', '1800'),
+                        // 会话 Cookie 安全属性：显式配置，不依赖 PHP 原生 session ini
+                        'cookie_httponly' => env_bool('WEB_SESSION_COOKIE_HTTPONLY', true),
+                        // null 表示按请求是否 https 自动决定
+                        'cookie_secure' => null === env('WEB_SESSION_COOKIE_SECURE')
+                            ? null
+                            : env_bool('WEB_SESSION_COOKIE_SECURE'),
+                        'cookie_samesite' => env('WEB_SESSION_COOKIE_SAMESITE', 'Lax'),
+                        'cookie_path' => env('WEB_SESSION_COOKIE_PATH', '/'),
+                        'cookie_domain' => env('WEB_SESSION_COOKIE_DOMAIN'),
                     ],
                     'rate_limit' => [
                         'enabled' => 'true' === env('WEB_RATE_LIMIT_ENABLED'),

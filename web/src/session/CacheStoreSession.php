@@ -37,6 +37,11 @@ class CacheStoreSession implements SessionInterface
         bool $autoStart,
         private readonly ?string $signingKey = null,
         private readonly ?string $encryptionKey = null,
+        private readonly ?bool $cookieSecure = null,
+        private readonly bool $cookieHttpOnly = true,
+        private readonly ?string $cookieSameSite = 'Lax',
+        private readonly string $cookiePath = '/',
+        private readonly ?string $cookieDomain = null,
     ) {
         $this->validateKeys();
         $this->autoStart = $autoStart;
@@ -464,29 +469,25 @@ class CacheStoreSession implements SessionInterface
                 $this->sessionHandler->write($sid, $sessionDataWrite);
                 $this->originalDataHash = $currentHash;
             }
-            $attributes = ['Path' => ini_get('session.cookie_path')];
-            $domain = ini_get('session.cookie_domain');
-            if (!empty($domain)) {
-                $attributes['Domain'] = $domain;
+            // 安全属性来自显式配置，不再依赖 PHP 原生 session ini（本组件不使用原生 session）
+            $attributes = ['Path' => $this->cookiePath];
+            if (null !== $this->cookieDomain && '' !== $this->cookieDomain) {
+                $attributes['Domain'] = $this->cookieDomain;
             }
-            $httpOnly = ini_get('session.cookie_httponly');
-            if ($httpOnly) {
-                $attributes['HttpOnly'] = (bool) $httpOnly;
+            if ($this->cookieHttpOnly) {
+                $attributes['HttpOnly'] = true;
             }
             if ($this->cookieLifetime > 0) {
                 $attributes['Expires'] = gmdate('D, d M Y H:i:s T', time() + $this->cookieLifetime);
             }
-            $secure = ini_get('session.cookie_secure');
-            if ($secure) {
-                $attributes['Secure'] = (bool) $secure;
+            // cookieSecure 为 null 时按请求是否 https 自动决定；显式配置优先
+            if ($this->cookieSecure ?? ('https' === $this->request->getUri()->getScheme())) {
+                $attributes['Secure'] = true;
             }
-            // 添加 SameSite 属性以防止 CSRF 攻击
-            $sameSite = ini_get('session.cookie_samesite');
-            if (!empty($sameSite) && 'none' !== strtolower($sameSite)) {
-                $attributes['SameSite'] = $sameSite;
-            } elseif (empty($sameSite)) {
-                // 默认使用 Lax 策略以平衡安全性和功能性
-                $attributes['SameSite'] = 'Lax';
+            // SameSite=None 必须配合 Secure，配置为 None 时不输出该属性以避免 Cookie 被浏览器丢弃
+            if (null !== $this->cookieSameSite && '' !== $this->cookieSameSite
+                && 'none' !== strtolower($this->cookieSameSite)) {
+                $attributes['SameSite'] = $this->cookieSameSite;
             }
 
             $cookies[$this->cookieName] = ResponseHelper::buildSetCookie($this->cookieName, $sid, $attributes);
