@@ -114,7 +114,9 @@ class CacheItem implements CacheItemInterface, StashItemInterface, CacheConstant
             return $this->expiresAt((new \DateTimeImmutable())->add($time));
         }
         if ($time < 0) {
-            throw new \InvalidArgumentException('TTL cannot be negative');
+            // PSR-6 要求键/参数非法时抛 Psr\Cache\InvalidArgumentException；
+            // 包内 InvalidArgumentException 同时实现 PSR-6 / PSR-16 标记接口
+            throw new InvalidArgumentException('TTL cannot be negative');
         }
 
         return $this->expiresAt((new \DateTimeImmutable())->add(new \DateInterval('PT'.$time.'S')));
