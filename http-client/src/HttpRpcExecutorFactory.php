@@ -133,8 +133,11 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
             $value = $positional ? ($args[$i] ?? null) : ($args[$parameter->getName()] ?? null);
             $parameters[$parameter->getName()] = ['value' => $value, 'parameter' => $parameter];
             $header = $this->getAttribute($parameter, HttpHeader::class);
-            if (null !== $header) {
-                $headers[$header->getName()] = $value;
+            if (null !== $header && null !== $value) {
+                // header 名统一小写（与方法/类级 HttpHeader 一致）：仅大小写不同的
+                // 同名 header 会被 Guzzle 合并成一条多值 header 发出。
+                // 值统一转字符串，避免 int/null 触发 psr7 的 header 值类型问题。
+                $headers[strtolower($header->getName())] = (string) $value;
             }
         }
 
@@ -159,7 +162,7 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
         ) as $attribute) {
             /** @var HttpHeader $header */
             $header = $attribute->newInstance();
-            $headers[strtolower($header->getName())] = preg_replace_callback(self::PLACEHOLDER_RE, $replacePlaceholder, $header->getValue());
+            $headers[strtolower($header->getName())] = (string) preg_replace_callback(self::PLACEHOLDER_RE, $replacePlaceholder, $header->getValue());
         }
 
         $mapping = $this->getAttribute($method, RequestMapping::class, \ReflectionAttribute::IS_INSTANCEOF);
