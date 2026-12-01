@@ -22,7 +22,7 @@ class ConnectionProxyGenerator
 {
     private const PROXY_NAMESPACE = 'KuiperGeneratedProxies';
     private const CACHE_SUBDIR = 'kuiper-proxies';
-    private const GENERATOR_VERSION = '3';
+    private const GENERATOR_VERSION = '4';
 
     /**
      * @var array<mixed>
@@ -33,7 +33,8 @@ class ConnectionProxyGenerator
 
     public function __construct(?string $cacheDir = null)
     {
-        $this->cacheDir = $cacheDir ?? sys_get_temp_dir().'/'.self::CACHE_SUBDIR;
+        // 默认目录按用户隔离：共享 /tmp 下攻击者可预创建同名目录劫持缓存
+        $this->cacheDir = $cacheDir ?? sys_get_temp_dir().'/'.self::CACHE_SUBDIR.'-'.self::currentUserId();
         $this->ensureCacheDirectory();
     }
 
@@ -87,10 +88,11 @@ class ConnectionProxyGenerator
 
         $proxyFile = $this->getProxyFilePath($proxyClassName);
 
-        if ($this->isCacheValid($className, $proxyFile)) {
+        if ($this->isCacheValid($className, $proxyFile) && self::isCacheFileTrusted($proxyFile)) {
             require_once $proxyFile;
         } else {
             $this->generateAndSaveProxy($className, $proxyClassName, $proxyFile);
+            // 文件刚由本进程写入（临时文件 chmod 0600 后 rename 原子覆盖），可信
             require_once $proxyFile;
         }
 
@@ -165,7 +167,7 @@ class ConnectionProxyGenerator
 
         // Ensure directory exists（多线程并发创建时容忍 File exists）
         $dir = dirname($filePath);
-        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
             throw new \RuntimeException(sprintf('Cannot create proxy directory: %s', $dir));
         }
 
@@ -176,6 +178,8 @@ class ConnectionProxyGenerator
         if (false === @file_put_contents($tempFile, $code)) {
             throw new \RuntimeException(sprintf('Cannot write proxy file: %s', $tempFile));
         }
+        // 代理文件必须对 group/other 不可访问，写入后立即收紧
+        @chmod($tempFile, 0600);
         if (!@rename($tempFile, $filePath)) {
             @unlink($tempFile);
             // 并发下其他线程可能已经写入相同内容；内容不一致说明写入失败，不能静默使用旧代理
@@ -396,13 +400,68 @@ class ConnectionProxyGenerator
     }
 
     /**
-     * Ensure cache directory exists.
+     * Ensure cache directory exists and is owned by the current user.
      */
     private function ensureCacheDirectory(): void
     {
-        if (!is_dir($this->cacheDir) && !@mkdir($this->cacheDir, 0755, true) && !is_dir($this->cacheDir)) {
+        if (!is_dir($this->cacheDir) && !@mkdir($this->cacheDir, 0700, true) && !is_dir($this->cacheDir)) {
             throw new \RuntimeException(sprintf('Cannot create proxy cache directory: %s', $this->cacheDir));
         }
+
+        // 共享临时目录下其他用户可预创建同名目录（sticky bit 只保护删除），
+        // 沿用非当前用户拥有的目录等于把 require 的目标交给攻击者
+        if (!self::isOwnedByCurrentUser($this->cacheDir)) {
+            throw new \RuntimeException(sprintf('Proxy cache directory "%s" is not owned by the current user', $this->cacheDir));
+        }
+        @chmod($this->cacheDir, 0700);
+    }
+
+    /**
+     * 当前进程的有效用户 ID.
+     *
+     * getmyuid() 返回「脚本文件属主」而非进程属主，fpm/常驻进程下二者可能不同，
+     * 因此优先使用 posix_geteuid()；Windows 无 posix 扩展时退回 getmyuid()
+     * （两个函数在 Windows 下均返回 0，归属校验恒成立）。
+     */
+    private static function currentUserId(): int
+    {
+        $uid = \function_exists('posix_geteuid') ? posix_geteuid() : getmyuid();
+        \assert(\is_int($uid));
+
+        return $uid;
+    }
+
+    /**
+     * 校验文件或目录归属当前用户.
+     */
+    private static function isOwnedByCurrentUser(string $path): bool
+    {
+        clearstatcache(true, $path);
+        $owner = fileowner($path);
+
+        return false !== $owner && self::currentUserId() === $owner;
+    }
+
+    /**
+     * 校验缓存文件可信：归属当前用户，且 POSIX 下 group/other 无任何权限.
+     *
+     * 不满足的文件可能是其他用户预置的（共享 /tmp 劫持），必须拒绝加载并重新生成。
+     */
+    private static function isCacheFileTrusted(string $proxyFile): bool
+    {
+        if (!self::isOwnedByCurrentUser($proxyFile)) {
+            return false;
+        }
+        // Windows 没有可用的权限位语义，只校验归属
+        if ('/' === \DIRECTORY_SEPARATOR) {
+            clearstatcache(true, $proxyFile);
+            $perms = fileperms($proxyFile);
+            if (false === $perms || 0 !== ($perms & 0077)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
