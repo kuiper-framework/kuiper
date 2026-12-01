@@ -51,12 +51,16 @@ class DateTimeConverterTest extends TestCase
         $this->assertSame('2024-03-15', $converter->convertToDatabaseColumn('2024-03-15', $this->createColumn()));
     }
 
-    public function testNonScalarValueBecomesEmptyString(): void
+    public function testNonScalarValueIsRejected(): void
     {
+        // 原断言固化了「数组等非标量值静默压成空串」：属性类型错误被无声
+        // 写成空串入库；null 列空值仍保持空串
         $converter = new DateTimeConverter(new DateTimeFactory());
 
         $this->assertSame('', $converter->convertToDatabaseColumn(null, $this->createColumn()));
-        $this->assertSame('', $converter->convertToDatabaseColumn([1], $this->createColumn()));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $converter->convertToDatabaseColumn([1], $this->createColumn());
     }
 
     public function testDatabaseValueIsParsedIntoDateTime(): void

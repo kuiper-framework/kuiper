@@ -30,10 +30,10 @@ interface AttributeConverterInterface
     /**
      * Converts the data stored in the database column into the
      * value to be stored in the entity attribute.
-     * Note that it is the responsibility of the converter writer to
-     * specify the correct <code>dbData</code> type for the corresponding
-     * column for use by the JDBC driver: i.e., persistence providers are
-     * not expected to do such type conversion.
+     *
+     * 读取路径不允许静默失败：无法解析/映射的数据库值必须抛
+     * InvalidArgumentException（附列名与原值），否则「转换失败」与
+     * 「列本来就是 NULL」不可区分，最终演变成保存时清列的数据丢失。
      *
      * @param mixed $dbData the data from the database column to be converted
      *

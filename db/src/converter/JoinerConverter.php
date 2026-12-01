@@ -18,6 +18,12 @@ use kuiper\helper\Text;
 
 class JoinerConverter implements AttributeConverterInterface
 {
+    /**
+     * @param string $delimiter 分隔符
+     * @param bool   $around    @deprecated 承载两种互斥存储格式的布尔开关，
+     *                          框架内无调用方；将在下个大版本移除，需要首尾
+     *                          包裹分隔符的场景请用自定义转换器
+     */
     public function __construct(private readonly string $delimiter = '|', private readonly bool $around = false)
     {
     }

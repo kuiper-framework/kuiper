@@ -18,10 +18,6 @@ use kuiper\helper\EnumHelper;
 
 class PhpEnumConverter implements AttributeConverterInterface
 {
-    public function __construct()
-    {
-    }
-
     /**
      * {@inheritdoc}
      */
