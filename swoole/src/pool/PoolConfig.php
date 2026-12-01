@@ -123,10 +123,19 @@ class PoolConfig
                 $this->heartbeat = self::toFloat($value, $this->heartbeat);
             } elseif ('maxIdleTime' === $key) {
                 $this->maxIdleTime = self::toFloat($value, $this->maxIdleTime);
-            } elseif ('healthCheck' === $key && $value instanceof ConnectionHealthCheckInterface) {
+            } elseif ('healthCheck' === $key) {
+                if (!$value instanceof ConnectionHealthCheckInterface) {
+                    throw new \InvalidArgumentException(sprintf('healthCheck must implement %s, got %s', ConnectionHealthCheckInterface::class, get_debug_type($value)));
+                }
                 $this->healthCheck = $value;
-            } elseif ('warmup' === $key && $value instanceof ConnectionWarmupInterface) {
+            } elseif ('warmup' === $key) {
+                if (!$value instanceof ConnectionWarmupInterface) {
+                    throw new \InvalidArgumentException(sprintf('warmup must implement %s, got %s', ConnectionWarmupInterface::class, get_debug_type($value)));
+                }
                 $this->warmup = $value;
+            } else {
+                // 配置错误必须显式暴露，静默忽略会让用户误以为配置已生效
+                throw new \InvalidArgumentException(sprintf('Unknown pool option: "%s"', $key));
             }
         }
 

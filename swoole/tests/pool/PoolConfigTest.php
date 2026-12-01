@@ -103,9 +103,29 @@ class PoolConfigTest extends TestCase
         ]);
     }
 
-    public function testValidNegativeTimeValues(): void
+    public function testUnknownOptionThrowsException(): void
     {
-        $config = new PoolConfig([
+        // 原实现静默忽略未知键（如漏写 s 的 max_connection），配置错误在生产不可见
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Unknown pool option: "maxConnection"');
+
+        new PoolConfig([
+            'max_connection' => 5,
+        ]);
+    }
+
+    public function testHealthCheckTypeMismatchThrowsException(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('healthCheck must implement');
+
+        new PoolConfig([
+            'health_check' => 'not-a-health-check',
+        ]);
+    }
+
+    public function testValidNegativeTimeValues(): void
+    {        $config = new PoolConfig([
             'heartbeat' => -1,
             'max_idle_time' => -1,
             'aged_timeout' => -1,
