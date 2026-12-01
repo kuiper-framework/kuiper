@@ -437,8 +437,9 @@ class ConfigTest extends TestCase
 
     public function testMagicSetThrowsException(): void
     {
+        // 原断言固化了不够明确的错误消息；现在消息指向正确用法 set()
         $this->expectException(\BadMethodCallException::class);
-        $this->expectExceptionMessage('Cannot modify config');
+        $this->expectExceptionMessage('Use Config::set() instead of property assignment');
 
         $config = Config::create([]);
         $config->newProp = 'value';
