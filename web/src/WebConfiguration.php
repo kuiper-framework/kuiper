@@ -448,28 +448,24 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
      */
     private function determineIncludeStacktraceStrategy(?string $configuredStrategy): string
     {
-        // 如果已明确配置，验证安全性
-        if (null !== $configuredStrategy) {
-            // 生产环境安全检查
-            if (!$this->isDevelopmentEnvironment() && IncludeStacktrace::NEVER !== $configuredStrategy) {
+        // 生产环境强制 NEVER：堆栈可能包含文件路径、SQL、密钥等敏感信息，
+        // 配置为非 never 时仅告警，但最终策略仍强制为 NEVER
+        if (!$this->isDevelopmentEnvironment()) {
+            if (null !== $configuredStrategy && IncludeStacktrace::NEVER !== $configuredStrategy) {
                 @trigger_error(
                     \sprintf(
-                        '生产环境不应该启用堆栈跟踪显示 (当前值: %s)。为了安全，建议设置为 "never"。',
+                        '生产环境不允许启用堆栈跟踪显示 (当前值: %s)，已强制为 "never"。',
                         $configuredStrategy
                     ),
                     E_USER_WARNING
                 );
             }
 
-            return $configuredStrategy;
+            return IncludeStacktrace::NEVER;
         }
 
-        // 未配置时，根据环境自动判断
-        if ($this->isDevelopmentEnvironment()) {
-            return IncludeStacktrace::ON_TRACE_PARAM;
-        }
-
-        return IncludeStacktrace::NEVER;
+        // 开发环境允许任意策略；未配置时默认在带 trace 参数时显示堆栈
+        return $configuredStrategy ?? IncludeStacktrace::ON_TRACE_PARAM;
     }
 
     /**
