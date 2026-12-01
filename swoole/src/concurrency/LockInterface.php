@@ -27,6 +27,9 @@ interface LockInterface
 
     /**
      * 尝试获取锁（非阻塞）.
+     *
+     * @deprecated 无生产调用方，仅为兼容保留。非阻塞锁需求请自行基于
+     *             lock() 的实现扩展，将在下个大版本移除。
      */
     public function trylock(): bool;
 }

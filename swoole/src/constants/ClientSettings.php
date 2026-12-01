@@ -7,6 +7,11 @@ namespace kuiper\swoole\constants;
 /**
  * Swoole Client configuration constants.
  * Used for TCP client connection and protocol settings.
+ *
+ * @deprecated 全仓库（含生产代码）没有任何调用方，其注释声称的
+ *             ReflectionType::parse()->sanitize() 接入点也不存在。
+ *             Swoole Client 的配置项请直接以数组形式传递给
+ *             \Swoole\Client::set()。该类仅为兼容保留，将在下个大版本移除。
  */
 class ClientSettings
 {

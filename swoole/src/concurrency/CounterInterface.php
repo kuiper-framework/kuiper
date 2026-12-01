@@ -22,11 +22,15 @@ interface CounterInterface
 
     /**
      * 获取当前值.
+     *
+     * @deprecated 无生产调用方，仅为兼容保留，将在下个大版本移除
      */
     public function get(): int;
 
     /**
      * 设置计数器值.
+     *
+     * @deprecated 无生产调用方，仅为兼容保留，将在下个大版本移除
      */
     public function set(int $value): void;
 }
