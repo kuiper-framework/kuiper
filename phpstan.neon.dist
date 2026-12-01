@@ -21,5 +21,8 @@ parameters:
         - vendor/*
         - */vendor/*
         - swoole/demo/*
+        # 已 @deprecated 的遗留 trait，仓库内已无使用者（保留供外部迁移）；
+        # level 9 的 "used zero times" 检查会阻止分析
+        - di/src/ComponentTrait.php
     treatPhpDocTypesAsCertain: false
     reportUnmatchedIgnoredErrors: false
