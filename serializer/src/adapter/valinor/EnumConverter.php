@@ -31,14 +31,9 @@ class EnumConverter
      */
     public function __invoke(mixed $value, callable $next): mixed
     {
-        // 如果已经是枚举，直接返回
+        // 如果已经是枚举，直接返回；其余交给 Valinor 默认处理
         if ($value instanceof \UnitEnum) {
             return $value;
-        }
-
-        // 字符串让 Valinor 默认处理
-        if (is_string($value)) {
-            return $next($value);
         }
 
         return $next($value);
