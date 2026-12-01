@@ -15,6 +15,11 @@ namespace kuiper\db\sharding;
 
 use kuiper\db\ConnectionInterface;
 
+/**
+ * @deprecated 全仓库没有任何实现与消费点，也不在 DbConfiguration 装配链路
+ *             上，是暴露给使用者却无契约无接线点的公共 API。将在下个
+ *             大版本删除；若需要连接工厂扩展点，请提 issue 说明场景。
+ */
 interface ConnectionFactoryInterface
 {
     /**

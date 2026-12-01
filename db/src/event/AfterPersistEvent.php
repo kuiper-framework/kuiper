@@ -13,6 +13,11 @@ declare(strict_types=1);
 
 namespace kuiper\db\event;
 
+/**
+ * @deprecated 该事件从未被派发（AbstractCrudRepository 没有任何 dispatch 点），
+ *             监听器永远不会收到它。将在下个大版本删除；如需持久化前后钩子，
+ *             请提 issue 说明使用场景。
+ */
 class AfterPersistEvent extends AbstractPersistEvent
 {
 }

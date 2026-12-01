@@ -16,6 +16,11 @@ namespace kuiper\db\converter;
 use kuiper\db\metadata\ColumnInterface;
 use Symfony\Component\Serializer\SerializerInterface;
 
+/**
+ * @deprecated 与 {@see JsonObjectConverter} 职责重复（且本类缺
+ *             is_string 守卫），全仓库零注册零调用。将在下个大版本删除，
+ *             请改用 JsonObjectConverter。
+ */
 class ObjectConverter implements AttributeConverterInterface
 {
     public function __construct(
