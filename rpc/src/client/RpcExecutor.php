@@ -219,43 +219,9 @@ class RpcExecutor implements RpcExecutorInterface
     private function denormalizeResult(mixed $value): mixed
     {
         $returnType = $this->getReturnType();
-        if (null === $returnType) {
-            return $value;
-        }
 
-        // void / 伪类型 → 返回 null
-        if ($returnType->isPseudo() || 'void' === $returnType->getName()) {
-            return null;
-        }
-
-        // nullable 且值为 null → 返回 null
-        if ($returnType->allowsNull() && null === $value) {
-            return null;
-        }
-
-        // 标量类型 → 直接返回
-        if ($returnType->isScalar()) {
-            return $value;
-        }
-
-        // 数组类型 (Order[], int[]) → 反序列化每个元素
-        if ($returnType->isArray()) {
-            return $this->denormalizeArray($value, $returnType);
-        }
-
-        // 复合类型 (Order|null, Order[]|null) → 逐类型尝试
-        if ($returnType instanceof CompositeType) {
-            return $this->denormalizeComposite($value, $returnType);
-        }
-
-        // 类类型 → Serializer::denormalize
-        if ($returnType->isClass()) {
-            $serializer = $this->serializer ?? new Serializer();
-
-            return $serializer->denormalize($value, $returnType->getName());
-        }
-
-        return $value;
+        // 与 denormalizeValue 共用分支逻辑（原两处逐行重复约 40 行），无返回类型时原样返回
+        return null === $returnType ? $value : $this->denormalizeValue($value, $returnType);
     }
 
     private function getReturnType(): ?ReflectionTypeInterface
