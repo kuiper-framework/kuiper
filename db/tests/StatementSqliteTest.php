@@ -486,8 +486,8 @@ class StatementSqliteTest extends TestCase
     {
         $this->seed();
 
-        // Aura 把数组绑定值内联进 SQL：name IN ('a?b', 'foo')
-        // 字面量 'a?b' 里的 "?" 不能被改写
+        // kuiper 在交给 aura 之前就把数组绑定值展开成多个 ? 占位符：
+        // name IN (?, ?)，'a?b' 作为绑定值传入，其字面量里的 "?" 不能被改写
         $statement = $this->builder->from('users')
             ->select('name')
             ->in('name', ['a?b', 'foo'])

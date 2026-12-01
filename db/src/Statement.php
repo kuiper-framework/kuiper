@@ -196,8 +196,8 @@ class Statement implements StatementInterface
         /** @var Select $query */
         $query = $this->query;
         $query->resetCols();
-        // aura/sqlquery 7.x 把 cols() 的元素类型收窄为 string；
-        // 非字符串列名在 3.x 下同样会触发 TypeError，这里统一转成字符串
+        // aura/sqlquery 7.x 把 cols() 的元素类型收窄为 string（会抛 TypeError）；
+        // 3.x 不抛错但会把非字符串列名原样拼进 SQL（生成残缺查询），这里统一转成字符串
         $cols = [];
         foreach ($columns as $key => $column) {
             $cols[$key] = self::normalizeColumnName($column);
@@ -367,8 +367,8 @@ class Statement implements StatementInterface
      * 把列名规范化为字符串.
      *
      * aura/sqlquery 7.x 把 cols()/groupBy() 的元素类型收窄为 string，
-     * 而 3.x 遇到非字符串列名时同样会抛 TypeError；这里统一显式转换，
-     * 使同一份代码在两个 aura 版本下都能工作。
+     * 3.x 不抛错但会把非字符串列名原样拼进 SQL（可能生成残缺查询）；
+     * 这里统一显式转换，使同一份代码在两个 aura 版本下都能工作。
      */
     private static function normalizeColumnName(mixed $column): string
     {
