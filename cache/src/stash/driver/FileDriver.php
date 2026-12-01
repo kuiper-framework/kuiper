@@ -85,6 +85,14 @@ class FileDriver extends AbstractDriver
             return [];
         }
 
+        // 合法反序列化但缺少必需键（边界文件内容/写一半的文件）：
+        // 按损坏处理，不能直接访问未定义下标
+        if (!array_key_exists('expiration', $data) || !array_key_exists('data', $data)) {
+            @unlink($filePath);
+
+            return [];
+        }
+
         // 检查是否过期
         if (time() > $data['expiration']) {
             $this->clear($key);
