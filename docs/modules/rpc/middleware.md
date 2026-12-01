@@ -113,14 +113,15 @@ new Retry(
 - 仅对 `ConnectionException` / `RequestException` 重试
 - 线性退避：第 n 次重试等待 `waitMs * n` 毫秒（无抖动；Swoole 协程下 `usleep` 会阻塞
   整个 worker 的其它协程，建议仅在 CLI 场景使用）
-- **默认 `idempotentPatterns: ['*']`，即所有方法都重试**——对非幂等的写方法
-  （如 `create`、`update`）网络超时后会重复执行，务必显式收紧，例如只匹配查询方法：
+- **默认 `idempotentPatterns: []`，即默认不重试任何方法**（安全默认）——
+  需要重试时显式放宽，例如只匹配查询方法：
 
   ```php
   new Retry(maxAttempts: 3, waitMs: 100, idempotentPatterns: ['get*', 'find*', 'query*', 'list*']);
   ```
 
-- 空数组表示不重试任何方法（安全默认）
+- 传 `['*']` 表示重试所有方法——**对非幂等的写方法（如 `create`、`update`）
+  网络超时后会重复执行**，仅在确认全部方法幂等时使用
 - 支持通配符 `*`
 
 ### CircuitBreaker
