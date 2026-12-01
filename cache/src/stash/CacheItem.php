@@ -15,7 +15,7 @@ namespace kuiper\cache\stash;
 
 use Psr\Cache\CacheItemInterface;
 
-class CacheItem implements CacheItemInterface, CacheConstants
+class CacheItem implements CacheItemInterface, StashItemInterface, CacheConstants
 {
     private string $key;
 

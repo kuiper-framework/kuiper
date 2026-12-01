@@ -63,8 +63,10 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
         ]);
 
         $item = new $this->itemClass($key, $this->driver);
-        if (!$item instanceof CacheItemInterface) {
-            throw new \InvalidArgumentException('itemClass must implement '.CacheItemInterface::class);
+        // 条目必须实现包内接口（含 save()），否则 save() 无法持久化该条目；
+        // 只查 PSR-6 接口会让不兼容条目到 save() 才暴露
+        if (!$item instanceof StashItemInterface) {
+            throw new InvalidArgumentException('itemClass must implement '.StashItemInterface::class);
         }
 
         $item->expiresAfter($this->defaultTtl);
@@ -235,8 +237,8 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
         ]);
 
         try {
-            if (!$item instanceof CacheItem) {
-                throw new \InvalidArgumentException('Unsupported cache item implementation: '.get_debug_type($item));
+            if (!$item instanceof StashItemInterface) {
+                throw new InvalidArgumentException('Unsupported cache item implementation: '.get_debug_type($item));
             }
             $result = $item->save();
             $duration = microtime(true) - $start;
@@ -316,10 +318,17 @@ class CacheItemPool implements CacheItemPoolInterface, LoggerAwareInterface, Cac
     }
 
     /**
-     * @param string $itemClass
+     * @param string $itemClass 必须是实现了 {@see StashItemInterface} 的已存在类
+     *
+     * @throws InvalidArgumentException 类不存在或未实现 StashItemInterface 时抛出
      */
     public function setItemClass(string $itemClass): void
     {
+        // 校验扩展点的可用性：构造签名不符的问题需在实例化时暴露，
+        // 但类不存在/接口不满足可以在注入时就拦截
+        if (!class_exists($itemClass) || !is_subclass_of($itemClass, StashItemInterface::class)) {
+            throw new InvalidArgumentException(sprintf('itemClass "%s" must be an existing class implementing %s', $itemClass, StashItemInterface::class));
+        }
         $this->itemClass = $itemClass;
     }
 
