@@ -120,6 +120,9 @@ class CsrfToken implements CsrfTokenInterface
 
     protected function generateRandomString(int $bytes): string
     {
+        if ($bytes < 1) {
+            throw new \InvalidArgumentException('随机字节数必须大于 0');
+        }
         // random_bytes() 失败即抛异常且是强随机源，无需 openssl 三重防御
         $randBytes = random_bytes($bytes);
 
