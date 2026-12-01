@@ -27,7 +27,7 @@ class CacheSerializationTest extends TestCase
     {
         $pool = new CacheItemPool(new Ephemeral([
             'serialize' => true,
-            'allowed_classes' => [CacheSerializationDto::class],
+            'allowedClasses' => [CacheSerializationDto::class],
         ]));
         $item = $pool->getItem('object');
         $item->set(new CacheSerializationDto(7));

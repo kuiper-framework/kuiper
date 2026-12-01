@@ -198,10 +198,7 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
         } else {
             unset($config['maxLifetime']);
         }
-        // mapKeys 会把 allowed_classes 转成 allowedClasses，这里统一回驱动读取的下划线键
-        $allowedClasses = $config['allowed_classes'] ?? $config['allowedClasses'] ?? true;
-        unset($config['allowedClasses']);
-        $config['allowed_classes'] = $allowedClasses;
+        // mapKeys 已把 snake 配置键（allowed_classes）转为驱动读取的 camel 键
 
         return new Ephemeral($config);
     }

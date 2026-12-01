@@ -50,13 +50,10 @@ class Ephemeral extends AbstractDriver
             $maxItems = $options['maxItems'];
             $this->maxItems = is_numeric($maxItems) ? (int) $maxItems : $this->maxItems;
         }
-        if (isset($options['serialized'])) {
-            $this->serialized = (bool) $options['serialized'];
-        } elseif (isset($options['serialize'])) {
-            // CacheConfiguration 使用 serialize 作为配置键名
+        if (isset($options['serialize'])) {
             $this->serialized = (bool) $options['serialize'];
         }
-        $allowedClasses = $options['allowed_classes'] ?? $options['allowedClasses'] ?? true;
+        $allowedClasses = $options['allowedClasses'] ?? true;
         if (is_array($allowedClasses)) {
             // list 写法取值（类名列表）；map 写法 ['Foo' => true] 取键名。
             // 原实现对 map 写法做 array_values + array_filter('is_string')，
