@@ -16,6 +16,28 @@ namespace kuiper\helper;
 final class Text
 {
     /**
+     * 把值转为字符串，复刻 implode 元素转换（即 (string) 强转）的语义；
+     * 数组与不可字符串化的对象无法无损转换，抛出异常避免多个值坍缩为同一字符串.
+     */
+    public static function stringify(mixed $value): string
+    {
+        if (is_string($value)) {
+            return $value;
+        }
+        if (is_scalar($value)) {
+            return (string) $value;
+        }
+        if (null === $value) {
+            return '';
+        }
+        if ($value instanceof \Stringable) {
+            return (string) $value;
+        }
+
+        throw new \InvalidArgumentException('Value of type '.get_debug_type($value).' cannot be converted to string');
+    }
+
+    /**
      * Converts strings to camel case style.
      *
      * <code>

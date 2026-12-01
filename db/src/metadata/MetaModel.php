@@ -19,6 +19,7 @@ use kuiper\db\Criteria;
 use kuiper\db\criteria\CriteriaFilterInterface;
 use kuiper\db\criteria\MetaModelCriteriaFilter;
 use kuiper\helper\Arrays;
+use kuiper\helper\Text;
 
 class MetaModel implements MetaModelInterface
 {
@@ -268,29 +269,10 @@ class MetaModel implements MetaModelInterface
             throw new \InvalidArgumentException($this->getEntityClass()->getName().' does not has natural id');
         }
 
-        // implode 对元素做与 (string) 一致的转换，stringifyValue 复刻该语义
-        $key = implode($joiner, array_map(self::stringifyValue(...), $values));
+        // implode 对元素做与 (string) 一致的转换，stringify 复刻该语义
+        $key = implode($joiner, array_map(Text::stringify(...), $values));
 
         return $ignoreCase ? strtolower($key) : $key;
-    }
-
-    /**
-     * 复刻 implode 元素转换（即 (string) 强转）的语义；
-     * 数组和无法字符串化的对象在原实现中会告警或抛错，这里返回空串.
-     */
-    private static function stringifyValue(mixed $value): string
-    {
-        if (is_string($value)) {
-            return $value;
-        }
-        if (is_scalar($value)) {
-            return (string) $value;
-        }
-        if (null === $value) {
-            return '';
-        }
-
-        return $value instanceof \Stringable ? $value->__toString() : '';
     }
 
     /**
