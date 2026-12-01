@@ -15,7 +15,10 @@ use Psr\Container\ContainerInterface;
 use Symfony\Component\Console\Application as SymfonyConsoleApplication;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Command\InvokableCommand;
 use Symfony\Component\Console\CommandLoader\FactoryCommandLoader;
+use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Output\OutputInterface;
 
 #[ConditionalOnClass(SymfonyConsoleApplication::class)]
 class ConsoleApplicationConfiguration implements DefinitionConfiguration, ConfigAwareInterface
@@ -38,7 +41,12 @@ class ConsoleApplicationConfiguration implements DefinitionConfiguration, Config
 
         $factory = static function ($id) use ($container): callable {
             return static function () use ($container, $id) {
-                return $container->get($id);
+                $command = $container->get($id);
+                if ($command instanceof Command) {
+                    self::supportInvokableCommand($command);
+                }
+
+                return $command;
             };
         };
         $commandMap = [];
@@ -84,6 +92,7 @@ class ConsoleApplicationConfiguration implements DefinitionConfiguration, Config
                 if ($command->getName() !== $name) {
                     throw new \InvalidArgumentException(sprintf('Command %s is registered as "%s" but its own name is "%s"', get_class($command), $name, $command->getName()));
                 }
+                self::supportInvokableCommand($command);
 
                 return $command;
             };
@@ -173,6 +182,30 @@ class ConsoleApplicationConfiguration implements DefinitionConfiguration, Config
     }
 
     /**
+     * 让"只实现 __invoke() 的命令"在旧版 Symfony 上也能跑.
+     *
+     * Symfony 7.3 起 Command 构造器发现"没重写 execute()"且自身可调用时，
+     * 会自动把 __invoke 包装成 InvokableCommand；更低的版本（6.4、7.0~7.2）
+     * 没有这个能力，运行时会抛
+     * "You must override the execute() method in the concrete command class."。
+     *
+     * 这里给旧版本补上同样的语义，判定条件与新版构造器保持一致；
+     * 7.3+ 已经自动包装过，不重复 setCode（否则会覆盖新版的参数解析）。
+     */
+    private static function supportInvokableCommand(Command $command): void
+    {
+        if (class_exists(InvokableCommand::class)) {
+            return;
+        }
+        if (!\is_callable($command)
+            || Command::class !== (new \ReflectionMethod($command, 'execute'))->getDeclaringClass()->getName()) {
+            return;
+        }
+
+        $command->setCode(static fn (InputInterface $input, OutputInterface $output) => $command($input, $output));
+    }
+
+    /**
      * 创建命令工厂，命令名已知时在实例化后再次校验.
      */
     private function createCommandFactory(ContainerInterface $container, string $id, string $expectedName): callable
@@ -187,6 +220,7 @@ class ConsoleApplicationConfiguration implements DefinitionConfiguration, Config
                 if ($actualName !== $expectedName) {
                     throw new \InvalidArgumentException(sprintf('Command %s is registered as "%s" but its own name is "%s"', get_class($command), $expectedName, $actualName));
                 }
+                self::supportInvokableCommand($command);
             }
 
             return $command;

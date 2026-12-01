@@ -12,20 +12,12 @@ jobs:
   test:
     name: PHP ${{ matrix.php }} / Symfony ${{ matrix.symfony }}
     runs-on: ubuntu-latest
-    continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
         # 在用的两个 PHP 版本
         php: ['8.2', '8.6']
         symfony: ['6.4.*', '7.1.*']
-        include:
-          # Symfony 7.1 兼容尚有 3 处待修（见 docs/reviews/audit-test-gaps-2026-12-01.md 八），
-          # 先以实验列持续暴露，修复后转正
-          - symfony: '7.1.*'
-            experimental: true
-          - symfony: '6.4.*'
-            experimental: false
 
     steps:
       - uses: actions/checkout@v4

@@ -85,16 +85,27 @@
 | ~~35~~ | `db/src/sharding/Cluster.php:97-100`（低）（**已修**） | `getTableStrategy()` 未配置表时直接读数组键 → PHP warning + `TypeError: Return value must be of type StrategyInterface, null returned`；同文件 `createStatement()`（105 行）对同场景有清晰的 InvalidArgumentException，行为不一致 | `Cluster::getTableStrategy('unknown_table')` |
 | ~~36~~ | `db/src/AbstractCrudRepository.php:47-57`（低）（**已修**） | 仅当 id 当前值为 `null` 才回填 lastInsertId；实体写成 `public int $id = 0` 时 0 被当作已赋值 → 显式插入 id=0 且不回填真实 id | `int $id = 0` + `#[GeneratedValue('AUTO')]` 的实体 insert 后 `$entity->id` 仍为 0，库里行 id 也是 0（实测） |
 
-## 八、Symfony 7.1 兼容（CI 矩阵实测发现，3 条，待修）
+## 八、Symfony 7.1 兼容（3 条，**已修**）
 
-> 测试矩阵（PHP 8.2 × Symfony 7.1.10/7.1.7）实测：console 与 runtime 各有一处 7.1 兼容问题。
-> CI 的 7.1 列已标记 `continue-on-error`，修复后即可转为必需列。
+> 起因：CI 矩阵（PHP 8.2 × Symfony 7.1.10/7.1.7）实测 3 个用例失败。诊断结论——
+> **不是 7.0→7.1 的行为变化，而是两个 Symfony 新特性在 7.1 里尚不存在**：
+> `InvokableCommand`（invokable 命令支持）自 **7.3** 起才有，
+> `project_dir_var` 选项处理自 **7.4** 起才有。
+> 修复方式是在 kuiper 侧补齐旧版本缺失的语义，且对新版保持幂等。
 
-| # | 位置 | 问题 | 证据 |
+| # | 位置 | 问题 | 修复 |
 |---|---|---|---|
-| 37 | `console/src/ConsoleApplicationConfiguration.php` | Symfony Console 7.1 下 invokable 命令（`__invoke()`）的调用计数与默认命令分发不符合预期（`ConsoleApplicationConfigurationTest::testInvokableCommandIsCalledThroughInvoke` / `testDefaultCommandIsUsedWhenNoCommandIsGiven` 失败：`Failed asserting that 1 is identical to 0`） | Symfony 7.0.8 下全绿、7.1.10 下失败，实测复现 |
-| 38 | `console/src/ConsoleApplicationConfiguration.php` | 同上，默认命令路径（`testDefaultCommandIsUsedWhenNoCommandIsGiven`） | 同上 |
-| 39 | `runtime/src/Runtime.php` | Symfony Runtime 7.1 下 `project_dir` 选项未透传到 SymfonyRuntime（`RuntimeOptionsTest::testProjectDirIsForwardedToSymfonyRuntime` 失败：`null` vs `'/tmp/kuiper-project'`） | Symfony Runtime 7.0.8 下全绿、7.1.7 下失败，实测复现 |
+| 37 | `console/src/ConsoleApplicationConfiguration.php` | Symfony ≤7.2 上「只实现 `__invoke()` 的命令」运行时抛 `LogicException: You must override the execute() method...`（`InvokableCommand` 是 7.3+ 才有的类） | 新增 `supportInvokableCommand()`：判定条件与 Symfony 7.3 构造器一致（可调用且 `execute()` 未被覆写），命中则 `setCode()` 挂上 `__invoke`；`class_exists(InvokableCommand::class)` 为真时直接返回，避免覆盖 7.3+ 基于 `#[Argument]`/`#[Option]` 的参数解析。三条命令注册路径统一调用 |
+| 38 | 同上 | 默认命令分发走同一条 `run()` 路径，同样受 37 影响 | 同 37 的适配一并生效 |
+| 39 | `runtime/src/Runtime.php` | Symfony <7.4 完全忽略 `project_dir_var` 选项，`$_SERVER['APP_PROJECT_DIR']` 始终为 null（构造器 docblock 早已声明该选项，只是没实现） | 父类构造**之前**补齐 7.4 的语义：`$_SERVER[$var] = $_ENV[$var] = $options['project_dir']`，`use_putenv` 时同步 `putenv`；`project_dir_var=false` 时跳过。与 7.4 原生路径同序、同值，7.4+ 重复赋值幂等 |
+
+**验证**：Symfony 6.4.51/6.4.41 与 7.1.10/7.1.7 双版本下 `console/tests`+`runtime/tests` 与
+全量套件均 0 失败；7.4.24（原生 invokable 路径）下 console/runtime 亦全绿。CI 的 7.1 列已转正。
+
+> 补充：`symfony/console` 与 `symfony/runtime` 的 **7.0.x 在当前依赖树下无法安装**——
+> `roave/security-advisories` 与 `symfony/runtime < 7.1.7` 冲突（安全公告阻断），composer 直接拒绝解析。
+> 此前观察到的「7.0.8 全绿」来自更早的本地 vendor（早于该公告更新），不是一次全新解析的结果。
+> 若要覆盖 7.0 线，需先处理 roave 约束或改用 6.4 列。
 
 ## 九、修复进展（2026-12-01 全部完成）
 
