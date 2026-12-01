@@ -299,22 +299,18 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
         return $log;
     }
 
-    /**
-     * @param array<mixed> $rateLimitConfig
-     */
     #[Bean]
-    public function rateLimiter(CacheItemPoolInterface $cache, #[Inject('application.web.rate_limit')] ?array $rateLimitConfig): RateLimiterInterface
+    public function rateLimiter(CacheItemPoolInterface $cache): RateLimiterInterface
     {
         $storage = new CacheRateLimitStorage($cache, ConcurrencyFactory::createLock());
-        // 默认值由配置层统一提供（getDefinitions 已填充 request_key/window/limit），
-        // 装配处直接强转
-        $config = $rateLimitConfig ?? [];
+        // 默认值由配置层统一提供，这里经 Config 类型化 getter 取值并强转
+        // （注入的数组可能被外部配置覆盖为字符串）
 
         return new FixedWindowRateLimiter(
             $storage,
-            new RequestKeyResolver((string) ($config['request_key'] ?? 'ip'), true),
-            (int) ($config['window'] ?? 60),
-            (int) ($config['limit'] ?? 100)
+            new RequestKeyResolver($this->config->getString('application.web.rate_limit.request_key', 'ip'), true),
+            $this->config->getInt('application.web.rate_limit.window', 60),
+            $this->config->getInt('application.web.rate_limit.limit', 100)
         );
     }
 
