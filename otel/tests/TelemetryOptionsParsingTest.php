@@ -39,15 +39,27 @@ class TelemetryOptionsParsingTest extends TestCase
         TelemetryOptions::fromConfig(['enabled' => true, 'service_name' => 123]);
     }
 
-    public function testBooleanParsingOnlyAcceptsTrueAndOne(): void
+    public function testBooleanParsingAcceptsCommonLiterals(): void
     {
+        // 原断言固化了缺陷：'yes' 只因不在旧的白名单（'true'/'1'）里而被
+        // 当作 false；现在与 env_bool() 同一套字面量表，'yes'/'on' 为真
         $options = TelemetryOptions::fromConfig([
             'traces' => ['enabled' => 'yes'],
             'metrics' => ['enabled' => '1'],
         ]);
 
-        $this->assertFalse($options->isTracesEnabled());
+        $this->assertTrue($options->isTracesEnabled());
         $this->assertTrue($options->isMetricsEnabled());
+    }
+
+    public function testUnrecognizedBooleanLiteralThrows(): void
+    {
+        // 拼写错误（如 'ture'）此前被静默当作 default，配置错误被吞
+        $this->expectException(OtelException::class);
+        $this->expectExceptionMessage('Invalid boolean value');
+        TelemetryOptions::fromConfig([
+            'traces' => ['enabled' => 'ture'],
+        ]);
     }
 
     public function testIntegerBooleansAreConverted(): void

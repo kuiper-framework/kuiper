@@ -206,6 +206,13 @@ final class TelemetryOptions
         return is_array($section) ? $section : [];
     }
 
+    /**
+     * 布尔字面量解析：与 helper 的 env_bool() 语义一致（大小写不敏感）.
+     *
+     * 真: 1 / true / on / yes；假: 0 / false / off / no / 空字符串。
+     * 无法识别的字符串视为配置错误并抛出异常，而不是静默回落到默认值
+     * （此前 'yes'/'on' 被当作 false，拼写错误也会被吞掉）。
+     */
     private static function boolValue(mixed $value, bool $default): bool
     {
         if (null === $value) {
@@ -218,7 +225,11 @@ final class TelemetryOptions
             return 0 !== $value;
         }
         if (is_string($value)) {
-            return 'true' === strtolower($value) || '1' === $value;
+            return match (strtolower(trim($value))) {
+                '1', 'true', 'on', 'yes' => true,
+                '0', 'false', 'off', 'no', '' => false,
+                default => throw new OtelException(sprintf('Invalid boolean value "%s" for otel config, expected true/false/1/0/on/off/yes/no', $value)),
+            };
         }
 
         return $default;
