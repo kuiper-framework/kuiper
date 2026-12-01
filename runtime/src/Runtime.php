@@ -271,7 +271,15 @@ class Runtime extends SymfonyRuntime
 
     private function getBasePath(): string
     {
-        return $this->options['project_dir'];
+        // SymfonyRuntime/GenericRuntime 都不为 project_dir 提供默认值；
+        // 直接取值会得到 Undefined array key 警告 + TypeError，与真正原因
+        // （缺少 runtime 选项）毫无关联，故显式校验并给出可读错误
+        $dir = $this->options['project_dir'] ?? null;
+        if (!is_string($dir) || '' === $dir) {
+            throw new \RuntimeException('Runtime option "project_dir" is required (e.g. $_SERVER["APP_RUNTIME_OPTIONS"] = \'{"project_dir":"..."}\')');
+        }
+
+        return $dir;
     }
 
     private function createContainer(): ContainerInterface
