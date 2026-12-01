@@ -328,49 +328,63 @@ class DefaultConnectionPool implements PoolInterface, PoolStatisticsInterface, L
      */
     public function release(mixed $connection): void
     {
-        $coroutineId = $this->getCoroutineId();
-        $coroutineConnections = $this->getCoroutineConnectionsArray();
-        if (isset($coroutineConnections[$coroutineId])) {
-            foreach ($coroutineConnections[$coroutineId] as $i => $conn) {
-                if ($conn->getResource() === $connection) {
-                    unset($coroutineConnections[$coroutineId][$i]);
-                    $coroutineConnections[$coroutineId] = array_values($coroutineConnections[$coroutineId]);
-                    $this->setCoroutineConnectionsArray($coroutineConnections);
-                    $this->returnConnectionToChannel($conn);
-                    $this->notifyConnectionRelease($conn);
+        $conn = $this->detachFromCoroutine($connection);
+        if (null === $conn) {
+            // 与 discard() 一致留痕：找不到连接意味着归还失败，静默会让连接泄漏且无迹可查
+            $this->logger?->warning(self::TAG.'Released connection not in coroutine list', [
+                'pool' => $this->poolName,
+            ]);
 
-                    return;
-                }
-            }
+            return;
         }
+        $this->returnConnectionToChannel($conn);
+        $this->notifyConnectionRelease($conn);
     }
 
     public function discard(mixed $connection): void
     {
+        $conn = $this->detachFromCoroutine($connection);
+        if (null === $conn) {
+            // 借出表中找不到对应连接时无法定位 Connection 对象（只有裸 resource），
+            // 也就无法关闭底层资源，这里只能记录告警留痕
+            $this->logger?->warning(self::TAG.'Discarded connection not in coroutine list', [
+                'pool' => $this->poolName,
+            ]);
+
+            return;
+        }
+        $this->closeConnectionQuietly($conn, 'discard');
+        $this->unregisterConnection($conn);
+        $this->logger?->warning(self::TAG.'Connection discarded', [
+            'pool' => $this->poolName,
+            'connection_id' => $conn->getId(),
+        ]);
+    }
+
+    /**
+     * 从当前协程的借出表中按 resource 身份摘除连接.
+     *
+     * "如何在协程借出表中定位并摘除一个连接"这条规则只写这一遍，
+     * release/discard 各自只处理归还与销毁的差异部分。
+     */
+    private function detachFromCoroutine(mixed $resource): ?ConnectionInterface
+    {
         $coroutineId = $this->getCoroutineId();
         $coroutineConnections = $this->getCoroutineConnectionsArray();
-        if (isset($coroutineConnections[$coroutineId])) {
-            foreach ($coroutineConnections[$coroutineId] as $i => $conn) {
-                if ($conn->getResource() === $connection) {
-                    unset($coroutineConnections[$coroutineId][$i]);
-                    $coroutineConnections[$coroutineId] = array_values($coroutineConnections[$coroutineId]);
-                    $this->setCoroutineConnectionsArray($coroutineConnections);
-                    $this->closeConnectionQuietly($conn, 'discard');
-                    $this->unregisterConnection($conn);
-                    $this->logger?->warning(self::TAG.'Connection discarded', [
-                        'pool' => $this->poolName,
-                        'connection_id' => $conn->getId(),
-                    ]);
+        if (!isset($coroutineConnections[$coroutineId])) {
+            return null;
+        }
+        foreach ($coroutineConnections[$coroutineId] as $i => $conn) {
+            if ($conn->getResource() === $resource) {
+                unset($coroutineConnections[$coroutineId][$i]);
+                $coroutineConnections[$coroutineId] = array_values($coroutineConnections[$coroutineId]);
+                $this->setCoroutineConnectionsArray($coroutineConnections);
 
-                    return;
-                }
+                return $conn;
             }
         }
-        // 借出表中找不到对应连接时无法定位 Connection 对象（只有裸 resource），
-        // 也就无法关闭底层资源，这里只能记录告警留痕
-        $this->logger?->warning(self::TAG.'Discarded connection not in coroutine list', [
-            'pool' => $this->poolName,
-        ]);
+
+        return null;
     }
 
     /**
