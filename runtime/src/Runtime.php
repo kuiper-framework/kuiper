@@ -16,6 +16,7 @@ use kuiper\helper\Config;
 
 use function kuiper\helper\describe_error;
 use function kuiper\helper\env;
+use function kuiper\helper\env_bool;
 
 use kuiper\logger\LoggerConfiguration;
 use Nyholm\Psr7Server\ServerRequestCreator;
@@ -406,7 +407,7 @@ class Runtime extends SymfonyRuntime
      * Configure default component scan cache based on environment variables.
      *
      * Environment variables:
-     * - COMPONENT_SCAN_CACHE_ENABLED: "true" to enable caching (default: "true")
+     * - COMPONENT_SCAN_CACHE_ENABLED: boolean literal to enable caching (default: true)
      * - COMPONENT_SCAN_CACHE_TYPE: "ephemeral" (memory) or "file" (default: "ephemeral")
      * - COMPONENT_SCAN_CACHE_DIR: Directory for file cache (default: sys_get_temp_dir()/kuiper-component-scan)
      */
@@ -415,8 +416,9 @@ class Runtime extends SymfonyRuntime
      */
     private function configureComponentScanCache(ContainerBuilder $builder): void
     {
-        // Check if caching is enabled via environment variable (default: true)
-        $cacheEnabled = 'true' === env('COMPONENT_SCAN_CACHE_ENABLED', 'true');
+        // env_bool 对大小写不敏感并对非法值抛异常；此前 'true' === env(...) 使
+        // COMPONENT_SCAN_CACHE_ENABLED=TRUE 静默关闭缓存
+        $cacheEnabled = env_bool('COMPONENT_SCAN_CACHE_ENABLED', true);
 
         if (!$cacheEnabled) {
             // Explicitly disable caching by setting null
@@ -428,9 +430,11 @@ class Runtime extends SymfonyRuntime
         // Determine cache type (default: ephemeral/memory)
         $cacheType = env('COMPONENT_SCAN_CACHE_TYPE', 'ephemeral');
 
+        // 此前任何未知类型都静默落到内存缓存，用户以为配了文件缓存其实没有
         $cache = match ($cacheType) {
             'file' => $this->createFileCache(),
-            default => $this->createEphemeralCache(),
+            'ephemeral' => $this->createEphemeralCache(),
+            default => throw new \InvalidArgumentException(sprintf('Unknown COMPONENT_SCAN_CACHE_TYPE "%s", expected "file" or "ephemeral"', (string) $cacheType)),
         };
 
         $builder->setComponentScanCache($cache);
