@@ -142,10 +142,11 @@ class RedisFactory
 
         // 解析凭证：支持 user:password@（Redis 6 ACL）与 password@ 两种形态；
         // buildDsn 会 rawurlencode，这里对应 rawurldecode
+        /** @var string|array{0: string, 1: string}|null $auth */
         $auth = null;
         $params = preg_replace_callback('#^'.$scheme.':(//)?(?:(?:([^:@]*+):)?([^@]*+)@)?#', function ($m) use (&$auth) {
             if (isset($m[3])) {
-                $user = '' !== ($m[2] ?? '') ? rawurldecode($m[2]) : '';
+                $user = '' !== $m[2] ? rawurldecode($m[2]) : '';
                 $password = rawurldecode($m[3]);
                 if ('' === $user && '' === $password) {
                     $auth = null;
