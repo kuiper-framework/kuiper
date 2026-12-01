@@ -436,19 +436,29 @@ class RedisDriverTest extends TestCase
         $this->assertSame(md5('cache:::'.md5('group.foo').'_1:::'), $secondKey);
     }
 
-    public function testAllowedClassesFalseReplacesObjectsWithIncompleteClass(): void
+    /**
+     * allowed_classes=false 时对象会被反序列化为 __PHP_Incomplete_Class：
+     * 该值对业务不可用，读取必须按 miss 处理（并记录告警），而不是把哑对象返回.
+     */
+    public function testAllowedClassesFalseTreatsObjectEntryAsMiss(): void
     {
+        $logger = new RecordingLogger();
         $driver = $this->createDriver(['allowed_classes' => false]);
+        $driver->setLogger($logger);
         $object = new \stdClass();
         $object->x = 1;
 
         $driver->storeData('obj', ['o' => $object], time() + 60);
         $data = $driver->getData('obj');
 
-        $this->assertInstanceOf(\__PHP_Incomplete_Class::class, $data['data']['o'] ?? null);
+        $this->assertSame([], $data);
+        $this->assertTrue($logger->hasRecord('warning', '__PHP_Incomplete_Class'));
     }
 
-    public function testAllowedClassesListReplacesOtherObjectsWithIncompleteClass(): void
+    /**
+     * 白名单外的类同样退化为 __PHP_Incomplete_Class → 按 miss 处理.
+     */
+    public function testAllowedClassesListTreatsOtherObjectsAsMiss(): void
     {
         $driver = $this->createDriver(['allowed_classes' => [\DateTimeImmutable::class]]);
         $object = new \stdClass();
@@ -456,7 +466,21 @@ class RedisDriverTest extends TestCase
         $driver->storeData('obj', ['o' => $object], time() + 60);
         $data = $driver->getData('obj');
 
-        $this->assertInstanceOf(\__PHP_Incomplete_Class::class, $data['data']['o'] ?? null);
+        $this->assertSame([], $data);
+    }
+
+    /**
+     * 白名单内的类正常还原，不受 Incomplete-Class 检测影响.
+     */
+    public function testAllowedClassesListRestoresWhitelistedClass(): void
+    {
+        $driver = $this->createDriver(['allowed_classes' => [\DateTimeImmutable::class]]);
+        $date = new \DateTimeImmutable('2026-01-01 00:00:00');
+
+        $driver->storeData('date', ['d' => $date], time() + 60);
+        $data = $driver->getData('date');
+
+        $this->assertInstanceOf(\DateTimeImmutable::class, $data['data']['d'] ?? null);
     }
 
     public function testPlainPayloadRoundTripsWithRestrictedAllowedClasses(): void
@@ -499,7 +523,7 @@ class RedisDriverTest extends TestCase
     {
         $logger = new RecordingLogger();
 
-        // SETEX 路径（命令失败）
+        // SETEX 路径（命令失败 / 连接异常）
         $redis = new FakeRedis();
         $redis->failSetex = true;
         $driver = new RedisDriver(['redis' => $redis]);
@@ -537,6 +561,37 @@ class RedisDriverTest extends TestCase
 
         $this->assertTrue($driver->delete('gone'));
         $this->assertSame([], $driver->getData('gone'));
+    }
+
+    /**
+     * 对象条目在 allowed_classes=false 下退化为 __PHP_Incomplete_Class（含嵌套）：
+     * 读取必须按 miss 处理并记录告警，而不是把不可用的哑对象返回给调用方.
+     */
+    public function testIncompleteClassEntryIsTreatedAsMissWithWarning(): void
+    {
+        $logger = new RecordingLogger();
+        $driver = $this->createDriver(['allowed_classes' => false]);
+        $driver->setLogger($logger);
+
+        $object = new \stdClass();
+        $object->nested = ['deep' => new \DateTimeImmutable()];
+        $driver->storeData('obj', ['payload' => $object], time() + 60);
+
+        // 对象反序列化为 __PHP_Incomplete_Class → 按 miss 处理
+        $this->assertSame([], $driver->getData('obj'));
+        $this->assertTrue($logger->hasRecord('warning', '__PHP_Incomplete_Class'));
+    }
+
+    /**
+     * 普通标量条目不受 Incomplete-Class 检测影响，正常读取.
+     */
+    public function testPlainEntryIsNotAffectedByIncompleteClassCheck(): void
+    {
+        $driver = $this->createDriver(['allowed_classes' => false]);
+
+        $driver->storeData('plain', ['a' => 1, 'b' => ['x' => 'y']], time() + 60);
+
+        $this->assertSame(['a' => 1, 'b' => ['x' => 'y']], $driver->getData('plain')['data'] ?? null);
     }
 
     /**

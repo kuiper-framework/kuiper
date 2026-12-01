@@ -96,8 +96,6 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
         try {
             // 反序列化失败（损坏数据或 __wakeup 抛异常）按 miss 处理并记录日志
             $unserialized = @unserialize($data, ['allowed_classes' => $this->allowedClasses]);
-
-            return is_array($unserialized) ? $unserialized : [];
         } catch (\Throwable $e) {
             if ($this->logger) {
                 $this->logger->warning('Redis cache unserialize failed', [
@@ -108,6 +106,26 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
 
             return [];
         }
+
+        if (!is_array($unserialized)) {
+            return [];
+        }
+
+        // allowed_classes=false（或白名单外）时，对象会反序列化成
+        // __PHP_Incomplete_Class（含嵌套在数组里的实例）。这类条目对外毫无
+        // 用处：值是不可读的哑对象，还可能被误当数组使用。按 miss 处理并
+        // 记录日志，提示调用方配置 allowed_classes 白名单。
+        if (self::containsIncompleteClass($unserialized)) {
+            if ($this->logger) {
+                $this->logger->warning('Redis cache entry contains __PHP_Incomplete_Class (object was written without an allowed_classes whitelist); treating as a cache miss', [
+                    'key' => $key,
+                ]);
+            }
+
+            return [];
+        }
+
+        return $unserialized;
     }
 
     public function storeData(string $key, mixed $data, int $expiration): bool
@@ -157,19 +175,6 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
             $this->logWriteFailure($key, $e->getMessage());
 
             return false;
-        }
-    }
-
-    /**
-     * 记录写入失败（未注入 logger 时静默跳过）.
-     */
-    private function logWriteFailure(string $key, string $reason): void
-    {
-        if ($this->logger) {
-            $this->logger->warning('Redis cache write failed', [
-                'key' => $key,
-                'error' => $reason,
-            ]);
         }
     }
 
@@ -377,5 +382,53 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
     private function isGroupKey(string $key): bool
     {
         return str_starts_with($key, self::GROUP_KEY_PREFIX);
+    }
+
+    /**
+     * 载荷里是否含有 __PHP_Incomplete_Class（含嵌套在数组/对象属性里的）.
+     *
+     * allowed_classes=false 或白名单外的类在反序列化后变成
+     * __PHP_Incomplete_Class：这种值对业务毫无意义，必须按未命中处理。
+     */
+    private static function containsIncompleteClass(mixed $value, int $depth = 0): bool
+    {
+        if ($value instanceof \__PHP_Incomplete_Class) {
+            return true;
+        }
+        // 防御性上限：避免异常结构导致的无限递归
+        if ($depth > 8) {
+            return false;
+        }
+        if (is_array($value)) {
+            foreach ($value as $item) {
+                if (self::containsIncompleteClass($item, $depth + 1)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        if ($value instanceof \stdClass) {
+            foreach (get_object_vars($value) as $item) {
+                if (self::containsIncompleteClass($item, $depth + 1)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * 记录写入失败（未注入 logger 时静默跳过）.
+     */
+    private function logWriteFailure(string $key, string $reason): void
+    {
+        if ($this->logger) {
+            $this->logger->warning('Redis cache write failed', [
+                'key' => $key,
+                'error' => $reason,
+            ]);
+        }
     }
 }
