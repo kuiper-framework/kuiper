@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\db\converter;
 
+use kuiper\db\DateTimeFactoryInterface;
 use kuiper\reflection\ReflectionType;
 
 class AttributeConverterRegistry
@@ -32,16 +33,36 @@ class AttributeConverterRegistry
         $this->converters[$name] = $converter;
     }
 
-    public static function createDefault(): AttributeConverterRegistry
+    /**
+     * 构建默认转换器集合.
+     *
+     * 内置转换器同时注册「类型名」键（按属性类型查找）与「类名」键
+     * （供 #[Convert(Converter::class)] 显式标注查找）；PrimitiveConverter
+     * 依赖列类型，只注册类型名键，标注时请改用对应类型名或自定义转换器。
+     *
+     * 传入 \$dateTimeFactory 时一并注册日期时间转换器，避免注册逻辑散落
+     * 在 DbConfiguration 中导致独立调用 createDefault() 拿不到默认全集。
+     */
+    public static function createDefault(?DateTimeFactoryInterface $dateTimeFactory = null): self
     {
         $registry = new self();
-        $registry->register('bool', new BoolConverter());
+        $boolConverter = new BoolConverter();
+        $registry->register('bool', $boolConverter);
+        $registry->register(BoolConverter::class, $boolConverter);
         foreach (['int', 'string', 'float'] as $typeName) {
             $type = ReflectionType::parse($typeName);
             $registry->register($type->getName(), new PrimitiveConverter($type));
         }
         $registry->register(JsonConverter::class, new JsonConverter());
         $registry->register(JoinerConverter::class, new JoinerConverter());
+        // enum 属性默认走 PhpEnumConverter，按类名键注册以允许使用者覆盖
+        $registry->register(\UnitEnum::class, new PhpEnumConverter());
+        if (null !== $dateTimeFactory) {
+            $dateTimeConverter = new DateTimeConverter($dateTimeFactory);
+            $registry->register(\DateTimeInterface::class, $dateTimeConverter);
+            $registry->register(DateTimeConverter::class, $dateTimeConverter);
+            $registry->register(DateConverter::class, new DateConverter($dateTimeFactory));
+        }
 
         return $registry;
     }

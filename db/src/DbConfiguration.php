@@ -20,8 +20,6 @@ use DI\Attribute\Inject;
 use function DI\autowire;
 
 use kuiper\db\converter\AttributeConverterRegistry;
-use kuiper\db\converter\DateConverter;
-use kuiper\db\converter\DateTimeConverter;
 use kuiper\db\event\listener\LogStatementQuery;
 use kuiper\db\metadata\MetaModelFactory;
 use kuiper\db\metadata\MetaModelFactoryInterface;
@@ -133,14 +131,7 @@ class DbConfiguration implements DefinitionConfiguration, ConfigAwareInterface
     #[Bean]
     public function attributeConverterRegistry(DateTimeFactoryInterface $dateTimeFactory): AttributeConverterRegistry
     {
-        $registry = AttributeConverterRegistry::createDefault();
-        $dateTimeConverter = new DateTimeConverter($dateTimeFactory);
-        // 类型名用于按属性类型查找，类名用于 #[Convert(DateTimeConverter::class)] 显式标注
-        $registry->register(\DateTimeInterface::class, $dateTimeConverter);
-        $registry->register(DateTimeConverter::class, $dateTimeConverter);
-        $registry->register(DateConverter::class, new DateConverter($dateTimeFactory));
-
-        return $registry;
+        return AttributeConverterRegistry::createDefault($dateTimeFactory);
     }
 
     #[Bean]

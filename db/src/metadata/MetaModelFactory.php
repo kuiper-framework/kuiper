@@ -209,7 +209,8 @@ class MetaModelFactory implements MetaModelFactoryInterface
         }
         if ($metaProperty->getType()->isClass()
                 && is_a($metaProperty->getType()->getName(), \UnitEnum::class, true)) {
-            return new PhpEnumConverter();
+            // 默认转换器在注册表按 UnitEnum::class 注册，允许使用者覆盖
+            return $this->attributeConverterRegistry->get(\UnitEnum::class) ?? new PhpEnumConverter();
         }
 
         return $this->attributeConverterRegistry->get($metaProperty->getType()->getName());
