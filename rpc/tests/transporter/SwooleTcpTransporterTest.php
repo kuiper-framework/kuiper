@@ -63,13 +63,15 @@ class SwooleTcpTransporterTest extends TestCase
         $this->requireSwoole();
 
         $socket = $this->createMock(\Swoole\Coroutine\Socket::class);
+        // 发送内容带 4 字节长度前缀（TcpFrame 帧协议，与 SocketTcpTransporter 一致）
         $socket->expects($this->once())
             ->method('send')
-            ->with('ping')
-            ->willReturn(4);
-        $socket->expects($this->once())
+            ->with(pack('N', 4).'ping')
+            ->willReturn(8);
+        // recv 按帧头、body 分两次返回
+        $socket->expects($this->exactly(2))
             ->method('recv')
-            ->willReturn('pong');
+            ->willReturnOnConsecutiveCalls(pack('N', 4), 'pong');
 
         $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', 12345));
         $response = $transporter->sendDirect($socket, new TcpTransportRequest('ping'));
@@ -199,7 +201,7 @@ class SwooleTcpTransporterTest extends TestCase
                 }
             });
 
-            $this->assertSame('echo:ping', $roundTrip);
+            $this->assertSame('ping', $roundTrip);
             $this->assertInstanceOf(ConnectionException::class, $closedError);
         } finally {
             $server['stop']();
@@ -254,7 +256,7 @@ class SwooleTcpTransporterTest extends TestCase
                 }
             });
 
-            $this->assertSame('echo:ping', $roundTrip);
+            $this->assertSame('ping', $roundTrip);
             $this->assertInstanceOf(ConnectionException::class, $closedError);
         } finally {
             $server['stop']();
@@ -290,7 +292,8 @@ class SwooleTcpTransporterTest extends TestCase
     /**
      * 启动一个短生命周期的回环回显服务端（独立子进程），返回端口与停止回调.
      *
-     * 服务端：第一条连接回写 "echo:" + 请求体，第二条连接直接关闭（模拟对端断开）。
+     * 服务端：第一条连接按帧原样回显收到的字节（客户端发送的已是带
+     * 4 字节长度前缀的完整帧），第二条连接直接关闭（模拟对端断开）。
      *
      * @return array{port: int, stop: callable(): void}
      */
@@ -306,7 +309,7 @@ class SwooleTcpTransporterTest extends TestCase
                 $conn = @stream_socket_accept($server, 10);
                 if (!$conn) { break; }
                 $data = fread($conn, 4096);
-                if (0 === $i) { fwrite($conn, "echo:" . $data); }
+                if (0 === $i) { fwrite($conn, $data); }
                 fclose($conn);
             }
             fclose($server);

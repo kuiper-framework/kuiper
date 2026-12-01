@@ -81,17 +81,36 @@ class SwooleTcpTransporter implements TransporterInterface
         if (!$connection instanceof \Swoole\Coroutine\Socket) {
             throw new \InvalidArgumentException('Expected Swoole\\Coroutine\\Socket');
         }
-        if (false === $connection->send($request->getContent())) {
+        // 与 SocketTcpTransporter 共用 TcpFrame 帧协议，同一份 TcpJsonRpcCodec
+        // 报文在两种传输器间互通，且循环读满整帧，避免半包
+        if (false === $connection->send(TcpFrame::encode($request->getContent()))) {
             throw new ConnectionException($this, 'Failed to send request: '.(null !== $connection->errMsg ? (string) $connection->errMsg : 'unknown error'));
         }
 
-        $response = $connection->recv();
-        // Swoole 协程 socket：对端正常关闭返回 ''（EOF），出错/超时返回 false，
-        // 两者都拿不到响应，不能变成空内容的"成功"响应（错误会推迟到 codec 解码才暴露）
-        if (!is_string($response) || '' === $response) {
-            throw new ConnectionException($this, '' === $response ? 'Connection closed by peer while reading response' : 'Failed to receive response: '.(null !== $connection->errMsg ? (string) $connection->errMsg : 'unknown error'));
-        }
+        $header = $this->recvBytes($connection, TcpFrame::HEADER_LENGTH);
+        $length = TcpFrame::decodeLength($this, $header);
+        $response = 0 === $length ? '' : $this->recvBytes($connection, $length);
 
         return new TcpTransportResponse($response);
+    }
+
+    /**
+     * 循环读取直到读满 $length 字节.
+     *
+     * Swoole 协程 socket：对端正常关闭返回 ''（EOF），出错/超时返回 false，
+     * 两者都拿不到完整数据，不能变成空内容或半包的"成功"响应.
+     */
+    private function recvBytes(\Swoole\Coroutine\Socket $connection, int $length): string
+    {
+        $buffer = '';
+        while (strlen($buffer) < $length) {
+            $chunk = $connection->recv($length - strlen($buffer));
+            if (!is_string($chunk) || '' === $chunk) {
+                throw new ConnectionException($this, '' === $chunk ? 'Connection closed by peer while reading response' : 'Failed to receive response: '.(null !== $connection->errMsg ? (string) $connection->errMsg : 'unknown error'));
+            }
+            $buffer .= $chunk;
+        }
+
+        return $buffer;
     }
 }

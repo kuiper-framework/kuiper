@@ -30,7 +30,7 @@ class SocketTcpTransporter implements TransporterInterface
     /**
      * 响应帧允许的最大长度（16MB），防止对端声明的超大长度打爆内存.
      */
-    public const MAX_RESPONSE_LENGTH = 16 * 1024 * 1024;
+    public const MAX_RESPONSE_LENGTH = TcpFrame::MAX_RESPONSE_LENGTH;
 
     public function __construct(
         private readonly Endpoint $endpoint,
@@ -66,7 +66,7 @@ class SocketTcpTransporter implements TransporterInterface
             throw new \InvalidArgumentException('Expected Socket connection');
         }
         $content = $request->getContent();
-        $packed = pack('N', strlen($content)).$content;
+        $packed = TcpFrame::encode($content);
 
         if (!socket_write($socket, $packed, strlen($packed))) {
             throw new ConnectionException($this, 'Failed to write to socket');
@@ -106,21 +106,12 @@ class SocketTcpTransporter implements TransporterInterface
      */
     private function recvResponse(\Socket $socket): string
     {
-        $header = @socket_read($socket, 4, PHP_BINARY_READ);
-        if (false === $header || strlen($header) < 4) {
+        $header = @socket_read($socket, TcpFrame::HEADER_LENGTH, PHP_BINARY_READ);
+        if (false === $header || strlen($header) < TcpFrame::HEADER_LENGTH) {
             throw new ConnectionException($this, 'Failed to read response length header');
         }
 
-        $lengthData = unpack('Nlen', $header);
-        if (!is_array($lengthData) || !isset($lengthData['len'])) {
-            throw new ConnectionException($this, 'Failed to parse response length header');
-        }
-        $length = is_numeric($lengthData['len']) ? (int) $lengthData['len'] : 0;
-        // 帧长度来自对端的 4 字节前缀（最大 2GB），恶意/故障对端可借此打爆内存，
-        // 超过上限视为协议错误直接断开
-        if ($length < 0 || $length > self::MAX_RESPONSE_LENGTH) {
-            throw new ConnectionException($this, sprintf('Response frame length %d exceeds limit %d', $length, self::MAX_RESPONSE_LENGTH));
-        }
+        $length = TcpFrame::decodeLength($this, $header);
 
         $response = '';
         $remaining = $length;
