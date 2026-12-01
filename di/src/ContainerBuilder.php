@@ -140,6 +140,10 @@ class ContainerBuilder implements ContainerBuilderInterface
      * For dev environment, use `writeProxiesToFile(false)` (default configuration)
      * For production environment, use `writeProxiesToFile(true, 'tmp/proxies')`
      *
+     * On PHP >= 8.4 proxies are never written to disk: PHP-DI switches to
+     * NativeProxyFactory (native lazy proxies), so calling this with `true`
+     * is rejected instead of silently ignoring the proxy directory.
+     *
      * @see https://php-di.org/doc/lazy-injection.html
      *
      * @param bool        $writeToFile    If true, write the proxies to disk to improve performances
@@ -147,14 +151,20 @@ class ContainerBuilder implements ContainerBuilderInterface
      *
      * @return $this
      *
-     * @throws \InvalidArgumentException when writeToFile is set to true and the proxy directory is null
+     * @throws \InvalidArgumentException when writeToFile is set to true and the proxy directory is null,
+     *                                   or on PHP >= 8.4 where proxies cannot be written to disk
      */
     public function writeProxiesToFile(bool $writeToFile, ?string $proxyDirectory = null): self
     {
         $this->ensureNotLocked();
 
-        if ($writeToFile && null === $proxyDirectory) {
-            throw new \InvalidArgumentException('The proxy directory must be specified if you want to write proxies on disk');
+        if ($writeToFile) {
+            if (null === $proxyDirectory) {
+                throw new \InvalidArgumentException('The proxy directory must be specified if you want to write proxies on disk');
+            }
+            if (\PHP_VERSION_ID >= 80400) {
+                throw new \InvalidArgumentException('writeProxiesToFile() is not supported on PHP >= 8.4: proxies use native lazy loading and are never written to disk');
+            }
         }
         $this->proxyDirectory = $writeToFile ? $proxyDirectory : null;
 
