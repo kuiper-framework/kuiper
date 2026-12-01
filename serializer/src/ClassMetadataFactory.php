@@ -52,48 +52,67 @@ class ClassMetadataFactory implements LoggerAwareInterface
      */
     public function create(string $className): ClassMetadata
     {
-        // 1. 检查内存缓存（L1）
         if ($this->isCacheHit($className)) {
             return $this->getCached($className);
         }
 
-        // 2. 检查持久化缓存（L2/L3）
-        if ($this->cache) {
-            $cacheKey = $this->getCacheKey($className);
-            try {
-                $item = $this->cache->getItem($cacheKey);
-                if ($item->isHit()) {
-                    try {
-                        $cachedData = $item->get();
-                        if (is_array($cachedData)) {
-                            $normalized = [];
-                            foreach ($cachedData as $key => $value) {
-                                if (is_string($key)) {
-                                    $normalized[$key] = $value;
-                                }
-                            }
-                            $metadata = $this->unserializeMetadata($normalized);
+        $metadata = $this->readFromCache($className) ?? $this->buildMetadata($className);
+        $this->writeToCache($className, $metadata);
 
-                            return $this->save($className, $metadata);
-                        }
-                    } catch (\Exception $e) {
-                        $this->logger?->warning('Failed to read cached metadata', [
-                            'exception' => $e->getMessage(),
-                            'cache_key' => $cacheKey,
-                            'class' => $className,
-                        ]);
-                    }
-                }
-            } catch (\Exception $e) {
-                $this->logger?->warning('Failed to get cache item', [
-                    'exception' => $e->getMessage(),
-                    'cache_key' => $cacheKey,
-                    'class' => $className,
-                ]);
-            }
+        return $this->save($className, $metadata);
+    }
+
+    /**
+     * 从持久化缓存读取元数据，读不到或数据无效返回 null（由调用方重建）.
+     */
+    private function readFromCache(string $className): ?ClassMetadata
+    {
+        if (null === $this->cache) {
+            return null;
         }
 
-        // 3. 创建新元数据
+        $cacheKey = $this->getCacheKey($className);
+        try {
+            $item = $this->cache->getItem($cacheKey);
+            if ($item->isHit()) {
+                try {
+                    $cachedData = $item->get();
+                    if (is_array($cachedData)) {
+                        $normalized = [];
+                        foreach ($cachedData as $key => $value) {
+                            if (is_string($key)) {
+                                $normalized[$key] = $value;
+                            }
+                        }
+
+                        return $this->unserializeMetadata($normalized);
+                    }
+                } catch (\Exception $e) {
+                    $this->logger?->warning('Failed to read cached metadata', [
+                        'exception' => $e->getMessage(),
+                        'cache_key' => $cacheKey,
+                        'class' => $className,
+                    ]);
+                }
+            }
+        } catch (\Exception $e) {
+            $this->logger?->warning('Failed to get cache item', [
+                'exception' => $e->getMessage(),
+                'cache_key' => $cacheKey,
+                'class' => $className,
+            ]);
+        }
+
+        return null;
+    }
+
+    /**
+     * 反射解析并构建类元数据.
+     *
+     * @throws \ReflectionException
+     */
+    private function buildMetadata(string $className): ClassMetadata
+    {
         $metadata = new ClassMetadata($className);
         /** @var class-string $className */
         $class = $this->getReflectionClass($className);
@@ -101,25 +120,31 @@ class ClassMetadataFactory implements LoggerAwareInterface
         $this->parseMethods($class, $metadata);
         $this->parseProperties($class, $metadata);
 
-        // 4. 保存到持久化缓存
-        if ($this->cache) {
-            $cacheKey = $this->getCacheKey($className);
-            try {
-                $serializedData = $this->serializeMetadata($metadata);
-                $item = $this->cache->getItem($cacheKey);
-                $item->set($serializedData);
-                $item->expiresAfter(3600);
-                $this->cache->save($item);
-            } catch (\Exception $e) {
-                $this->logger?->warning('Failed to write metadata to cache', [
-                    'exception' => $e->getMessage(),
-                    'cache_key' => $cacheKey,
-                    'class' => $className,
-                ]);
-            }
+        return $metadata;
+    }
+
+    /**
+     * 把元数据写入持久化缓存（失败只告警不中断）.
+     */
+    private function writeToCache(string $className, ClassMetadata $metadata): void
+    {
+        if (null === $this->cache) {
+            return;
         }
 
-        return $this->save($className, $metadata);
+        $cacheKey = $this->getCacheKey($className);
+        try {
+            $item = $this->cache->getItem($cacheKey);
+            $item->set($this->serializeMetadata($metadata));
+            $item->expiresAfter(3600);
+            $this->cache->save($item);
+        } catch (\Exception $e) {
+            $this->logger?->warning('Failed to write metadata to cache', [
+                'exception' => $e->getMessage(),
+                'cache_key' => $cacheKey,
+                'class' => $className,
+            ]);
+        }
     }
 
     /**
