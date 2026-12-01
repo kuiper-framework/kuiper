@@ -66,7 +66,7 @@ final class TraceRpcClient implements MiddlewareInterface
         $startMonotonic = hrtime(true);
         $startEpochNanos = SystemClock::create()->now();
         $spanBuilder = $this->telemetry->tracer('kuiper.rpc')
-            ->spanBuilder(sprintf('%s/%s', self::shortClassName($rpcService), $rpcName))
+            ->spanBuilder(sprintf('%s/%s', RpcTraceSupport::shortClassName($rpcService), $rpcName))
             ->setSpanKind(SpanKind::KIND_CLIENT)
             ->setAttribute(RpcAttributes::RPC_SYSTEM_NAME, 'jsonrpc')
             ->setAttribute(RpcIncubatingAttributes::RPC_SERVICE, $rpcService)
@@ -95,7 +95,7 @@ final class TraceRpcClient implements MiddlewareInterface
                 $span->setAttribute(ErrorAttributes::ERROR_TYPE, $error::class);
             }
             $span->end();
-            $this->recordMetric($startMonotonic, self::shortClassName($rpcService), null !== $error ? $error::class : null);
+            $this->recordMetric($startMonotonic, RpcTraceSupport::shortClassName($rpcService), null !== $error ? $error::class : null);
 
             return $response;
         } catch (\Throwable $exception) {
@@ -103,7 +103,7 @@ final class TraceRpcClient implements MiddlewareInterface
             $span->setStatus(StatusCode::STATUS_ERROR, $exception->getMessage());
             $span->setAttribute(ErrorAttributes::ERROR_TYPE, $exception::class);
             $span->end();
-            $this->recordMetric($startMonotonic, self::shortClassName($rpcService), $exception::class);
+            $this->recordMetric($startMonotonic, RpcTraceSupport::shortClassName($rpcService), $exception::class);
 
             throw $exception;
         } finally {
@@ -124,20 +124,5 @@ final class TraceRpcClient implements MiddlewareInterface
             (hrtime(true) - $startMonotonicNanos) / 1_000_000_000,
             $attributes
         );
-    }
-
-    /**
-     * 客户端 targetClass 是 PHP 接口名（\ 分隔），服务端是服务定位器名（. 分隔）；
-     * 统一取末段，保证两端 span 名一致（与 TraceRpcServer::shortClassName 保持相同算法）.
-     */
-    private static function shortClassName(string $className): string
-    {
-        $pos = strrpos($className, '\\');
-        if (false !== $pos) {
-            $className = substr($className, $pos + 1);
-        }
-        $pos = strrpos($className, '.');
-
-        return false === $pos ? $className : substr($className, $pos + 1);
     }
 }

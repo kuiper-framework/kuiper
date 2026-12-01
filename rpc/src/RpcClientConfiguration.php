@@ -32,6 +32,7 @@ use kuiper\rpc\codec\RequestCodecInterface;
 use kuiper\rpc\codec\ResponseCodecInterface;
 use kuiper\rpc\codec\TarsHttpJsonRpcCodec;
 use kuiper\rpc\middleware\MiddlewareInterface;
+use kuiper\rpc\otel\RpcTraceSupport;
 use kuiper\rpc\otel\TraceRpcClient;
 use kuiper\rpc\servicediscovery\DnsServiceResolver;
 use kuiper\rpc\servicediscovery\StaticServiceResolver;
@@ -538,25 +539,7 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
      */
     private function registerOtelMiddleware(): void
     {
-        if (!class_exists(Telemetry::class)) {
-            return;
-        }
-        if ('true' !== env('OTEL_ENABLED', 'false') || 'true' !== env('OTEL_INSTRUMENTATION_RPC_ENABLED', 'true')) {
-            return;
-        }
-        /** @var array<mixed> $rpcConfig */
-        $rpcConfig = $this->config->get('application.rpc', []);
-        $rpcConfig = is_array($rpcConfig) ? $rpcConfig : [];
-        $default = $rpcConfig['default'] ?? [];
-        $default = is_array($default) ? $default : [];
-        /** @var array<mixed> $middlewares */
-        $middlewares = $default['middlewares'] ?? [];
-        $middlewares = is_array($middlewares) ? $middlewares : [];
-        if (!in_array(TraceRpcClient::class, $middlewares, true)) {
-            $middlewares[] = TraceRpcClient::class;
-            $default['middlewares'] = $middlewares;
-            $rpcConfig['default'] = $default;
-            $this->config->set('application.rpc', $rpcConfig);
-        }
+        // 客户端/服务端注册逻辑共用 RpcTraceSupport（历史上复制了两份）
+        RpcTraceSupport::registerOtelMiddleware($this->config, 'default', 'middlewares', TraceRpcClient::class, false);
     }
 }
