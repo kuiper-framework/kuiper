@@ -104,7 +104,9 @@ class ConnectionSqliteTest extends TestCase
         $events = $this->filterEvents(SqlQueriedEvent::class);
         $this->assertCount(1, $events);
         $this->assertSame('SELECT name FROM users ORDER BY id', $events[0]->getSql());
-        $this->assertSame(['SELECT name FROM users ORDER BY id'], $events[0]->getParams());
+        // 原断言固化了 params 语义混乱：事件属性叫 params，实际装的是
+        // func_get_args()（首元素是 SQL 本身），现已改名为 getArgs()
+        $this->assertSame(['SELECT name FROM users ORDER BY id'], $events[0]->getArgs());
     }
 
     public function testQueryRejectsNonStringStatement(): void
