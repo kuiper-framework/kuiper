@@ -75,16 +75,30 @@ class Runtime extends SymfonyRuntime
     {
         // Symfony Runtime 7.4 起原生支持 project_dir_var 选项：把 project_dir
         // 暴露成 $_SERVER/$_ENV 环境变量（默认名 APP_PROJECT_DIR）。
-        // 旧版本（6.4~7.3）完全忽略该选项，这里在父类构造前补齐同样的行为。
-        // 已装 7.4+ 时重复赋同一个值，语义不变（原生路径也是在 dotenv 之前赋值）。
+        // 旧版本（6.4~7.3）完全忽略该选项，这里只在旧版本补齐同样的行为；
+        // 7.4+ 原生路径也是在 dotenv 之前赋值，语义一致，无需重复
         if (isset($options['project_dir']) && $projectDirVar = $options['project_dir_var'] ?? 'APP_PROJECT_DIR') {
-            $_SERVER[$projectDirVar] = $_ENV[$projectDirVar] = $options['project_dir'];
-            if ($options['use_putenv'] ?? false) {
-                putenv($projectDirVar.'='.$options['project_dir']);
+            if (self::isLegacySymfonyRuntime()) {
+                $_SERVER[$projectDirVar] = $_ENV[$projectDirVar] = $options['project_dir'];
+                if ($options['use_putenv'] ?? false) {
+                    putenv($projectDirVar.'='.$options['project_dir']);
+                }
             }
         }
 
         parent::__construct($options);
+    }
+
+    /**
+     * 是否为缺少 project_dir_var 原生支持的旧版 symfony/runtime（< 7.4）.
+     */
+    private static function isLegacySymfonyRuntime(): bool
+    {
+        if (!class_exists(\Composer\InstalledVersions::class)) {
+            return true;
+        }
+
+        return version_compare((string) \Composer\InstalledVersions::getPrettyVersion('symfony/runtime'), '7.4', '<');
     }
 
     public function getContainer(): ContainerInterface
