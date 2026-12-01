@@ -24,6 +24,9 @@ final class Text
      *    echo CaseFormat::camelCase('co_co-bon_go', '_-'); // CoCoBonGo
      * </code>
      *
+     * $delimiter 的每个字符都视为分隔符（字符集合语义，与既有示例/测试一致）；
+     * 需要整体多字符分隔符（如 '->'）时请先自行 str_replace 成单字符再调用.
+     *
      * @param string      $str
      * @param string|null $delimiter
      *
@@ -80,7 +83,8 @@ final class Text
      *
      * @return bool
      *
-     * @deprecated
+     * @deprecated 使用 PHP 8.0+ 原生 {@see str_starts_with()}（大小写敏感）；
+     *             需要忽略大小写时用 0 === strncasecmp()
      */
     public static function startsWith(string $haystack, string $needle, bool $ignoreCase = true): bool
     {
@@ -107,7 +111,8 @@ final class Text
      *
      * @return bool
      *
-     * @deprecated
+     * @deprecated 使用 PHP 8.0+ 原生 {@see str_ends_with()}（大小写敏感）；
+     *             需要忽略大小写时用 stripos 等方式
      */
     public static function endsWith(string $haystack, string $needle, bool $ignoreCase = true): bool
     {
