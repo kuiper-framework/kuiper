@@ -13,7 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\db\sharding\rule;
 
-abstract class AbstractRule implements RuleInterface
+abstract class AbstractRule implements FieldAwareRuleInterface
 {
     public function __construct(private readonly string $field)
     {

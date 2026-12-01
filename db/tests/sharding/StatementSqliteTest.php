@@ -15,10 +15,10 @@ namespace kuiper\db\tests\sharding;
 
 use Aura\SqlQuery\QueryFactory;
 use kuiper\db\Connection;
-use kuiper\db\SingleConnectionPool;
 use kuiper\db\sharding\Cluster;
-use kuiper\db\sharding\Strategy;
 use kuiper\db\sharding\rule\HashRule;
+use kuiper\db\sharding\Strategy;
+use kuiper\db\SingleConnectionPool;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -155,6 +155,33 @@ class StatementSqliteTest extends TestCase
         );
     }
 
+    public function testWhereWithMultipleShardValuesIsRejected(): void
+    {
+        // 原实现把数组条件只取首元素并入分片路由：where(['user_id' => [1, 2]])
+        // 生成 IN (1, 2) 却只路由到 1 的分区，2 所在分片被静默漏查
+        $statement = $this->cluster->from('orders');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('must be fanned out per partition');
+
+        $statement->where(['user_id' => [1, 2]]);
+    }
+
+    public function testWhereArrayConditionOnNonShardFieldIsIgnoredForRouting(): void
+    {
+        $this->connectionOne->exec('INSERT INTO orders_01 (user_id, amount) VALUES (5, 50)');
+
+        $statement = $this->cluster->from('orders');
+        $statement->shardBy(['user_id' => 5]);
+        $statement->select('user_id')->where(['amount' => [50, 60]]);
+
+        $this->assertSame(
+            [['user_id' => 5]],
+            $statement->query()->fetchAll(\PDO::FETCH_ASSOC)
+        );
+        $this->assertSame(['user_id' => 5], $statement->getShardBy());
+    }
+
     public function testExecutionWithoutShardFieldsIsRejected(): void
     {
         $statement = $this->cluster->from('orders');
@@ -215,8 +242,8 @@ class StatementSqliteTest extends TestCase
     {
         $this->markTestSkipped(
             '前置条件：db/src/sharding/Statement.php:156 用 SQLSTATE 42S02（MySQL 的表不存在错误码）'
-            . '判断缺表并派发 ShardTableNotExistEvent 以触发自动建表；SQLite 缺表时 SQLSTATE 为 HY000，'
-            . '该分支不会命中。自动建表重试路径需要 MySQL 语义，SQLite 无法离线覆盖。'
+            .'判断缺表并派发 ShardTableNotExistEvent 以触发自动建表；SQLite 缺表时 SQLSTATE 为 HY000，'
+            .'该分支不会命中。自动建表重试路径需要 MySQL 语义，SQLite 无法离线覆盖。'
         );
     }
 }

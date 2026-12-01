@@ -13,7 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\db\sharding\rule;
 
-class EqualToRule implements RuleInterface
+class EqualToRule implements FieldAwareRuleInterface
 {
     public function __construct(private readonly string $field)
     {

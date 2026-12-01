@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\db\sharding;
 
+use kuiper\db\sharding\rule\FieldAwareRuleInterface;
 use kuiper\db\sharding\rule\RuleInterface;
 
 class Strategy implements StrategyInterface
@@ -67,5 +68,20 @@ class Strategy implements StrategyInterface
         $partition = $this->dbRule->getPartition($fields);
 
         return is_int($partition) ? $partition : (int) $partition;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getFields(): array
+    {
+        $fields = [];
+        foreach ([$this->dbRule, $this->tableRule] as $rule) {
+            if ($rule instanceof FieldAwareRuleInterface) {
+                $fields[] = $rule->getField();
+            }
+        }
+
+        return array_values(array_unique($fields));
     }
 }

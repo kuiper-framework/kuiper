@@ -98,7 +98,7 @@ class Statement extends \kuiper\db\Statement implements StatementInterface
      */
     public function cols(array $values): static
     {
-        $this->shardBy = array_merge($this->shardBy, $values);
+        $this->mergeShardValues($values);
 
         return parent::cols($values);
     }
@@ -111,7 +111,7 @@ class Statement extends \kuiper\db\Statement implements StatementInterface
     public function addRow(array $values = []): static
     {
         if (!empty($values)) {
-            $this->shardBy = array_merge($this->shardBy, $values);
+            $this->mergeShardValues($values);
         }
 
         return parent::addRow($values);
@@ -126,14 +126,35 @@ class Statement extends \kuiper\db\Statement implements StatementInterface
     public function where($condition, ...$args): static
     {
         if (is_array($condition)) {
-            $cols = [];
-            foreach ($condition as $key => $val) {
-                $cols[$key] = is_array($val) && isset($val[0]) ? $val[0] : $val;
-            }
-            $this->shardBy = array_merge($this->shardBy, $cols);
+            $this->mergeShardValues($condition);
         }
 
         return parent::where($condition, ...$args);
+    }
+
+    /**
+     * 把列值或查询条件并入分片路由字段.
+     *
+     * 分片键的值必须是标量：数组值（如 user_id IN (1, 2)）需要跨分片
+     * fan-out，单分区路由无法表达，静默取首元素会让其它分片的行被漏查。
+     * 非分片键的数组条件不参与路由。
+     *
+     * @param array<mixed> $values
+     */
+    private function mergeShardValues(array $values): void
+    {
+        $shardFields = $this->strategy->getFields();
+        $cols = [];
+        foreach ($values as $key => $val) {
+            if (is_array($val)) {
+                if (in_array($key, $shardFields, true)) {
+                    throw new \InvalidArgumentException(sprintf('Sharding field "%s" has multiple values, query must be fanned out per partition', $key));
+                }
+                continue;
+            }
+            $cols[$key] = $val;
+        }
+        $this->shardBy = array_merge($this->shardBy, $cols);
     }
 
     protected function getTableName(): string
