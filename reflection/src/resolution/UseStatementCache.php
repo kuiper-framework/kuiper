@@ -7,6 +7,8 @@ namespace kuiper\reflection\resolution;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 /**
  * Caches parsed use statements to avoid reparsing files.
@@ -30,6 +32,27 @@ class UseStatementCache implements LoggerAwareInterface
     ) {
         $this->cache = $cache;
         $this->parser = $parser ?? new UseStatementParser();
+        $this->logger = new NullLogger();
+        $this->propagateLogger();
+    }
+
+    /**
+     * {@inheritdoc}
+     *
+     * 注入 logger 时同步透传给内部 parser：解析失败的告警只在 parser 侧记录，
+     * 不透传则告警被 parser 的 NullLogger 吞掉（真实装配路径）.
+     */
+    public function setLogger(LoggerInterface $logger): void
+    {
+        $this->logger = $logger;
+        $this->propagateLogger();
+    }
+
+    private function propagateLogger(): void
+    {
+        // parser 实现 LoggerAwareInterface（类型由属性声明保证）；
+        // trait 的 logger 可空，未注入时用 NullLogger 兜底
+        $this->parser->setLogger($this->logger ?? new NullLogger());
     }
 
     /**

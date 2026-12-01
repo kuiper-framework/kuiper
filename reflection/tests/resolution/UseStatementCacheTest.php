@@ -8,6 +8,7 @@ use kuiper\reflection\resolution\UseStatementCache;
 use kuiper\reflection\resolution\UseStatementMap;
 use kuiper\reflection\resolution\fixtures\SimpleCacheItemPool;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
 
 class UseStatementCacheTest extends TestCase
 {
@@ -132,6 +133,47 @@ PHP
         // Second call should return empty map (file doesn't exist)
         $map = $cache->getUseStatements($this->tempFile);
         $this->assertInstanceOf(UseStatementMap::class, $map);
+    }
+
+    /**
+     * logger 必须透传给内部 parser：解析失败的告警只在 parser 侧记录，
+     * 不透传则被 parser 的 NullLogger 吞掉（真实装配路径看不到告警）.
+     */
+    public function testLoggerIsPropagatedToParser(): void
+    {
+        $logger = new class() extends AbstractLogger {
+            /**
+             * @var array<int, array{level: mixed, message: string, context: array<mixed>}>
+             */
+            public array $records = [];
+
+            /**
+             * @param mixed             $level
+             * @param string            $message
+             * @param array<mixed>      $context
+             */
+            public function log($level, $message, array $context = []): void
+            {
+                $this->records[] = ['level' => $level, 'message' => $message, 'context' => $context];
+            }
+        };
+
+        $brokenFile = sys_get_temp_dir().'/test_use_broken_'.uniqid().'.php';
+        file_put_contents($brokenFile, "<?php\nnamespace App;\nuse ;\n");
+
+        try {
+            $cache = new UseStatementCache();
+            $cache->setLogger($logger);
+            $cache->getUseStatements($brokenFile);
+
+            $messages = array_column($logger->records, 'message');
+            $this->assertNotEmpty($messages, '解析失败的告警必须透传到外部 logger');
+            $this->assertStringContainsString('Failed to parse use statements', implode('|', $messages));
+        } finally {
+            if (file_exists($brokenFile)) {
+                unlink($brokenFile);
+            }
+        }
     }
 
     public function testGetUseStatementsWithNonExistentFile(): void
