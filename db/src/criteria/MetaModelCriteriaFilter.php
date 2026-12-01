@@ -52,21 +52,21 @@ class MetaModelCriteriaFilter implements CriteriaFilterInterface
                 return $equalClause ?? $clause;
             }
             if ($clause->isInClause()) {
+                // 非数组或空数组会生成引用不存在列的原始子句或 `IN ()` 非法 SQL，
+                // 都要到数据库执行期才报错，必须入口显式拒绝
+                if (!is_array($clause->getValue()) || [] === $clause->getValue()) {
+                    throw new \InvalidArgumentException('IN clause expects a non-empty array value for '.$property->getEntityClass()->getName().'.'.$property->getPath());
+                }
                 $fields = array_map(static function (Column $column): string {
                     return $column->getName();
                 }, $columns);
-                $rawValues = $clause->getValue();
-                $values = is_array($rawValues)
-                    ? array_map(static function (mixed $item) use ($property): array {
-                        return $property->getColumnValues($item);
-                    }, $rawValues)
-                    : [];
+                $values = array_map(static function (mixed $item) use ($property): array {
+                    return $property->getColumnValues($item);
+                }, $clause->getValue());
 
-                $inClause = Criteria::create()
+                return Criteria::create()
                     ->matches($values, $fields)
-                    ->getClause();
-
-                return $inClause ?? $clause;
+                    ->getClause() ?? $clause;
             }
             throw new \InvalidArgumentException('only = or in can apply to '.$property->getEntityClass()->getName().'.'.$property->getPath());
         }
@@ -78,13 +78,15 @@ class MetaModelCriteriaFilter implements CriteriaFilterInterface
 
         $value = $clause->getValue();
         if ($clause->isInClause()) {
-            $value = is_array($value)
-                ? array_map(static function (mixed $item) use ($property): mixed {
-                    $columnValues = $property->getColumnValues($item);
+            // 非数组或空数组会生成 `column IN ()` 非法 SQL，必须入口显式拒绝
+            if (!is_array($value) || [] === $value) {
+                throw new \InvalidArgumentException('IN clause expects a non-empty array value for '.$property->getEntityClass()->getName().'.'.$property->getPath());
+            }
+            $value = array_map(static function (mixed $item) use ($property): mixed {
+                $columnValues = $property->getColumnValues($item);
 
-                    return current($columnValues);
-                }, $value)
-                : [];
+                return current($columnValues);
+            }, $value);
         } elseif (!$clause->isLikeClause()) {
             $columnValues = $property->getColumnValues($value);
             $value = current($columnValues);
