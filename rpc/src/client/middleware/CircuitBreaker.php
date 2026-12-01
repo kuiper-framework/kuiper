@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\client\middleware;
 
+use kuiper\rpc\exception\ConnectionException;
+use kuiper\rpc\exception\RequestException;
 use kuiper\rpc\message\RpcRequestInterface;
 use kuiper\rpc\message\RpcResponseInterface;
 use kuiper\rpc\RpcRequestHandlerInterface;
@@ -75,7 +77,9 @@ class CircuitBreaker implements MiddlewareInterface
             }
 
             return $response;
-        } catch (\Throwable $e) {
+        } catch (ConnectionException|RequestException $e) {
+            // 只对传输层异常计熔断：业务异常（如服务端返回的 RpcResponseException）
+            // 计入失败会让一次业务 404/参数错误累计打开整个服务的熔断，其余异常直接冒泡
             $this->lock();
             try {
                 $this->onFailure();
