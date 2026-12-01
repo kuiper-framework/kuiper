@@ -75,7 +75,7 @@ class HalfOpenState implements CircuitBreakerState
     /**
      * {@inheritDoc}
      */
-    public function onError(int $duration, \Exception $exception): void
+    public function onError(int $duration, \Throwable $exception): void
     {
         $this->checkIfThresholdsExceeded($this->metrics->onError($duration));
     }

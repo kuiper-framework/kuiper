@@ -66,7 +66,7 @@ class ForcedOpenState implements CircuitBreakerState
     /**
      * {@inheritDoc}
      */
-    public function onError(int $duration, \Exception $exception): void
+    public function onError(int $duration, \Throwable $exception): void
     {
         // 强制打开状态不统计调用结果
     }

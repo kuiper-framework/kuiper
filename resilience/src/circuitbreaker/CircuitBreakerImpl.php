@@ -71,6 +71,9 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
             $config
         );
         $this->permittedNumberOfCallsInHalfOpenState = $counterFactory->create($name.self::CALLS_HALF_OPEN);
+        // 默认事件分发器在构造期注入，避免 getEventDispatcher() 在读取时
+        // 惰性写入（getter 有副作用），与 RetryImpl 的 null-safe 分发保持一致
+        $this->eventDispatcher = new NullEventDispatcher();
         $this->state = new ClosedState($this);
         $this->reset();
     }
@@ -90,7 +93,9 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
                 $this->onResult($duration, $result);
 
                 return $result;
-            } catch (\Exception $exception) {
+            } catch (\Throwable $exception) {
+                // 与 RetryImpl 一致捕获 \Throwable：\Error（TypeError 等）
+                // 绕过统计会让熔断器对编程错误视而不见
                 $duration = $this->getCurrentTimestamp() - $start;
                 $this->onError($duration, $exception);
                 throw $exception;
@@ -102,10 +107,10 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
      * 记录一次异常.
      *
      * @param int        $duration        本次调用耗时（毫秒）
-     * @param \Exception $exception       捕获到的异常
+     * @param \Throwable $exception       捕获到的异常（含 \Error）
      * @param bool       $shouldNotIgnore 是否忽略配置中的忽略规则
      */
-    public function onError(int $duration, \Exception $exception, bool $shouldNotIgnore = false): void
+    public function onError(int $duration, \Throwable $exception, bool $shouldNotIgnore = false): void
     {
         if ($shouldNotIgnore) {
             $this->dispatch(new CircuitBreakerOnError($this, $duration, $exception));
@@ -222,11 +227,7 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
      */
     public function getEventDispatcher(): EventDispatcherInterface
     {
-        if (null === $this->eventDispatcher) {
-            $this->eventDispatcher = new NullEventDispatcher();
-        }
-
-        return $this->eventDispatcher;
+        return $this->eventDispatcher ?? new NullEventDispatcher();
     }
 
     public function getConfig(): CircuitBreakerConfig
@@ -254,7 +255,7 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
      */
     private function dispatch(object $event): void
     {
-        $this->getEventDispatcher()->dispatch($event);
+        $this->eventDispatcher?->dispatch($event);
     }
 
     /**

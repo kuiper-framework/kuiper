@@ -81,7 +81,7 @@ class CircuitBreakerConfig
     /**
      * 该异常是否被忽略，既不计入成功也不计入失败.
      */
-    public function shouldIgnoreException(\Exception $exception): bool
+    public function shouldIgnoreException(\Throwable $exception): bool
     {
         foreach ($this->ignoreExceptions as $type) {
             if (is_a($exception, $type)) {
@@ -98,7 +98,7 @@ class CircuitBreakerConfig
     /**
      * 该异常是否计为失败.
      */
-    public function isFailureException(\Exception $exception): bool
+    public function isFailureException(\Throwable $exception): bool
     {
         foreach ($this->recordExceptions as $type) {
             if (is_a($exception, $type)) {

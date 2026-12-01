@@ -226,6 +226,27 @@ class CircuitBreakerImplTest extends TestCase
         $this->assertSame(State::HALF_OPEN, $breaker->getState());
     }
 
+    public function testErrorIsCountedAsFailure(): void
+    {
+        // 与 RetryImpl 一致：\Error（TypeError 等）也计入熔断失败
+        for ($i = 0; $i < 4; ++$i) {
+            try {
+                $this->circuitBreaker->call(static fn () => throw new \TypeError('boom'));
+                $this->fail('call should rethrow the error');
+            } catch (\TypeError) {
+                // expected
+            }
+        }
+
+        $this->assertSame(State::OPEN, $this->circuitBreaker->getState());
+    }
+
+    public function testGetEventDispatcherIsStable(): void
+    {
+        // getEventDispatcher 不再惰性写入：未注入时返回构造期设置的空实现
+        $this->assertSame($this->circuitBreaker->getEventDispatcher(), $this->circuitBreaker->getEventDispatcher());
+    }
+
     private function openCircuit(): void
     {
         $this->openBreakerAfterFailures($this->circuitBreaker);
