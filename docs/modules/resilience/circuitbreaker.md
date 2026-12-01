@@ -37,8 +37,9 @@ stateDiagram-v2
    - 其余情况 → 记为成功
 5. 记录后检查阈值，超标则转入 `OPEN` 并分发事件
 
-> 注意：只捕获 `\Exception`。`\Error`（`TypeError`、`Error` 等编程错误）不经过
-> 熔断统计，直接向上抛出。
+> 注意：捕获 `\Throwable`（含 `\Error`）。`TypeError` 等编程错误同样计入
+> 失败统计——绕过统计会让熔断器对编程错误视而不见；如需豁免，把它加入
+> `ignore_exceptions`。
 
 ## 触发条件
 
@@ -170,11 +171,12 @@ $impl->transitionToCloseState();                    // 恢复
 
 ## 已知行为与限制
 
-1. **`\Error` 不统计**：只捕获 `\Exception`，`TypeError` 等编程错误直接向上
-   抛出，不经过熔断（重试器同样默认不重试 `\Error`，行为对称）。
+1. **`\Error` 同样统计**：捕获 `\Throwable`，`TypeError` 等编程错误计入失败
+   统计（重试器默认不重试 `\Error`，如需豁免加入 `ignore_exceptions`）。
 2. **多进程下指标是近似值**：滑动窗口的分片轮转指针（headIndex）是进程内的，
    分片与总量计数器是共享的；多 worker 并发写时「最近 N 次」窗口的减法更新会
    失真，跨进程部署请以失败率趋势参考，勿当精确值。
-3. **状态恢复后 attempts 重置**：`reset()` 从存储恢复 OPEN 状态时按第 1 次进入
-   计算（attempts=1），自定义等待时间函数在跨进程 / 多次熔断场景下拿不到累计
-   次数；固定等待时长不受影响。
+3. **attempts 随状态持久化**：转入 OPEN 等状态时 attempts 会写入 StateStore，
+   `reset()` 从存储恢复状态时一并恢复累计次数（未存储时按第 1 次计算），
+   自定义等待时间函数在跨进程 / 多次熔断场景下能拿到累计次数；内存实现的
+   StateStore 进程重启后 attempts 归零，等待时长退回首次值。

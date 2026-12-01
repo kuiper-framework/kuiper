@@ -31,8 +31,9 @@
 装配默认注入 `ignore_exceptions`（`RpcResponseException`、
 `\InvalidArgumentException`），见[总览](/modules/resilience/index#默认异常策略)。
 
-> 与熔断器对称：重试器捕获 `\Throwable` 但默认只重试 `\Exception`，熔断器只
-> 捕获并统计 `\Exception`——编程错误既不重试也不计入熔断。
+> 与熔断器对称：重试器捕获 `\Throwable` 但默认只重试 `\Exception`，熔断器
+> 捕获并统计 `\Throwable`（`\Error` 计入失败统计，可通过 `ignore_exceptions`
+> 豁免）——编程错误会打开熔断但不会触发重试。
 
 ## 配置
 
