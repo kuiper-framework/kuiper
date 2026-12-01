@@ -60,6 +60,10 @@ class ClusterConnectionPool implements ConnectionPoolInterface
 
     public function release(ConnectionInterface $connection): void
     {
+        if (!$this->hasConnection()) {
+            throw new \InvalidArgumentException('connection id not set');
+        }
+
         $this->poolList[$this->connectionId]->release($connection);
     }
 }

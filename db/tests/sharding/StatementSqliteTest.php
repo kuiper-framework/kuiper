@@ -199,7 +199,7 @@ class StatementSqliteTest extends TestCase
         $statement->shardBy(['user_id' => 5]);
 
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('connection not consist with previous');
+        $this->expectExceptionMessage('is not consistent with the previous shardBy() call');
 
         $statement->shardBy(['user_id' => 6]);
     }

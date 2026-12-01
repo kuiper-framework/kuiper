@@ -36,6 +36,14 @@ abstract class AbstractRule implements FieldAwareRuleInterface
      */
     public function getPartition(array $fields): int|string
     {
-        return $this->getPartitionFor($fields[$this->field] ?? null);
+        if (!array_key_exists($this->field, $fields)) {
+            throw new \InvalidArgumentException(sprintf('Sharding field "%s" is missing', $this->field));
+        }
+        $value = $fields[$this->field];
+        if (!is_int($value) && !is_string($value)) {
+            throw new \InvalidArgumentException(sprintf('Sharding field "%s" must be int or string, %s given', $this->field, get_debug_type($value)));
+        }
+
+        return $this->getPartitionFor($value);
     }
 }

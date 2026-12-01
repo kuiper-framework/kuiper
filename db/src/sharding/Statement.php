@@ -67,7 +67,7 @@ class Statement extends \kuiper\db\Statement implements StatementInterface
         }
         $connectionId = $this->strategy->getDb($this->shardBy);
         if ($this->cluster->hasConnection() && $connectionId !== $this->cluster->getConnectionId()) {
-            throw new \InvalidArgumentException('connection not consist with previous');
+            throw new \InvalidArgumentException(sprintf('Connection id %d is not consistent with the previous shardBy() call', $connectionId));
         }
         $this->cluster->setConnectionId($connectionId);
         if (method_exists($this->getQuery(), 'resetTables')) {

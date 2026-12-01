@@ -13,27 +13,15 @@ declare(strict_types=1);
 
 namespace kuiper\db\sharding\rule;
 
-class EqualToRule implements FieldAwareRuleInterface
+class EqualToRule extends AbstractRule
 {
-    public function __construct(private readonly string $field)
+    /**
+     * {@inheritDoc}
+     *
+     * @param int|string $value AbstractRule::getPartition() 已校验为 int|string
+     */
+    protected function getPartitionFor(mixed $value): int|string
     {
-    }
-
-    public function getField(): string
-    {
-        return $this->field;
-    }
-
-    public function getPartition(array $fields): int|string
-    {
-        if (!array_key_exists($this->field, $fields)) {
-            throw new \InvalidArgumentException(sprintf('Sharding field "%s" is missing', $this->field));
-        }
-        $value = $fields[$this->field];
-        if (!is_int($value) && !is_string($value)) {
-            throw new \InvalidArgumentException(sprintf('Sharding field "%s" must be int or string, %s given', $this->field, get_debug_type($value)));
-        }
-
         return $value;
     }
 }
