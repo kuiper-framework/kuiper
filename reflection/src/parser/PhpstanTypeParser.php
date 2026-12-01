@@ -13,9 +13,11 @@ declare(strict_types=1);
 
 namespace kuiper\reflection\parser;
 
+use kuiper\reflection\exception\SyntaxErrorException;
 use kuiper\reflection\ReflectionTypeInterface;
 use kuiper\reflection\type\ArrayType;
 use kuiper\reflection\type\CompositeType;
+use kuiper\reflection\type\IterableType;
 use kuiper\reflection\type\MapType;
 use kuiper\reflection\type\MixedType;
 use kuiper\reflection\type\ObjectShapeType;
@@ -25,6 +27,7 @@ use PHPStan\PhpDocParser\Ast\Type\ArrayShapeNode;
 use PHPStan\PhpDocParser\Ast\Type\ArrayTypeNode;
 use PHPStan\PhpDocParser\Ast\Type\GenericTypeNode;
 use PHPStan\PhpDocParser\Ast\Type\IdentifierTypeNode;
+use PHPStan\PhpDocParser\Ast\Type\IntersectionTypeNode;
 use PHPStan\PhpDocParser\Ast\Type\NullableTypeNode;
 use PHPStan\PhpDocParser\Ast\Type\ObjectShapeNode;
 use PHPStan\PhpDocParser\Ast\Type\TypeNode;
@@ -72,22 +75,17 @@ class PhpstanTypeParser implements TypeParserInterface
             return ArrayType::create($this->fromTypeNode($typeNode->type));
         }
 
-        if (($typeNode instanceof GenericTypeNode)
-            && $typeNode->type instanceof IdentifierTypeNode
-            && 'array' === $typeNode->type->name) {
-            $variances = array_unique($typeNode->variances);
-            if (1 === count($variances) && GenericTypeNode::VARIANCE_INVARIANT === $variances[0]) {
-                if (1 === count($typeNode->genericTypes)) {
-                    return ArrayType::create($this->fromTypeNode($typeNode->genericTypes[0]));
-                }
-
-                if (2 === count($typeNode->genericTypes)) {
-                    return new MapType(
-                        $this->fromTypeNode($typeNode->genericTypes[0]),
-                        $this->fromTypeNode($typeNode->genericTypes[1])
-                    );
-                }
+        if ($typeNode instanceof GenericTypeNode) {
+            $parsed = $this->parseGenericType($typeNode);
+            if (null !== $parsed) {
+                return $parsed;
             }
+        }
+
+        if ($typeNode instanceof IntersectionTypeNode) {
+            // 交集类型（Foo&Bar）没有对应的类型对象，静默降级为 mixed 会让
+            // isValid 对任意值放行，必须显式报错而不是丢失类型信息
+            throw new SyntaxErrorException(sprintf('Unsupported intersection type "%s"', (string) $typeNode));
         }
 
         if ($typeNode instanceof UnionTypeNode) {
@@ -108,6 +106,56 @@ class PhpstanTypeParser implements TypeParserInterface
         }
 
         return new MixedType();
+    }
+
+    /**
+     * 解析泛型类型 list<T>/array<K,V>/iterable<T>/non-empty-* 等。
+     *
+     * 无法识别的泛型（未知宿主类型、不支持的参数个数）返回 null，由上层继续
+     * 兜底处理。注意 non-empty-* 的"非空"约束没有对应类型对象承载，这里保留
+     * 元素类型信息、放宽非空约束。
+     */
+    private function parseGenericType(GenericTypeNode $typeNode): ?ReflectionTypeInterface
+    {
+        if (!$typeNode->type instanceof IdentifierTypeNode) {
+            return null;
+        }
+
+        $variances = array_unique($typeNode->variances);
+        if ($variances !== [GenericTypeNode::VARIANCE_INVARIANT]) {
+            return null;
+        }
+
+        $genericTypes = array_map($this->fromTypeNode(...), $typeNode->genericTypes);
+
+        switch ($typeNode->type->name) {
+            case 'array':
+            case 'non-empty-array':
+                if (1 === count($genericTypes)) {
+                    return ArrayType::create($genericTypes[0]);
+                }
+                if (2 === count($genericTypes)) {
+                    return new MapType($genericTypes[0], $genericTypes[1]);
+                }
+
+                return null;
+            case 'list':
+            case 'non-empty-list':
+                if (1 === count($genericTypes)) {
+                    return ArrayType::create($genericTypes[0]);
+                }
+
+                return null;
+            case 'iterable':
+                if (1 === count($genericTypes)) {
+                    // IterableType 不携带元素类型，只保证"可遍历"语义，比 mixed 更精确
+                    return new IterableType();
+                }
+
+                return null;
+            default:
+                return null;
+        }
     }
 
     public function parse(string $typeString): ReflectionTypeInterface
