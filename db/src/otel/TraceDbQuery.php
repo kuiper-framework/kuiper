@@ -24,6 +24,7 @@ use OpenTelemetry\SemConv\Attributes\DbAttributes;
 use OpenTelemetry\SemConv\Attributes\ErrorAttributes;
 use OpenTelemetry\SemConv\Incubating\Attributes\DbIncubatingAttributes;
 use PDO;
+use Psr\Log\LoggerInterface;
 use Webmozart\Assert\Assert;
 
 /**
@@ -42,6 +43,7 @@ final class TraceDbQuery implements EventListenerInterface
     public function __construct(
         private readonly Telemetry $telemetry,
         private readonly TelemetryMetrics $metrics,
+        private readonly LoggerInterface $logger,
     ) {
     }
 
@@ -54,7 +56,7 @@ final class TraceDbQuery implements EventListenerInterface
             $this->trace($event);
         } catch (\Throwable $e) {
             // 埋点失败不能影响业务查询：吞掉异常并记录，方便排查
-            error_log('[kuiper\otel] trace db query failed: '.$e->getMessage());
+            $this->logger->warning('trace db query failed', ['exception' => $e]);
         }
     }
 

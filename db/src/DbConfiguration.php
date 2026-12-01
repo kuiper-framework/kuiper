@@ -44,6 +44,7 @@ use kuiper\otel\TelemetryMetrics;
 use kuiper\swoole\Application;
 use kuiper\swoole\pool\PoolFactoryInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
+use Psr\Log\LoggerInterface;
 use Swoole\Coroutine\Channel;
 
 #[Configuration]
@@ -196,9 +197,9 @@ class DbConfiguration implements DefinitionConfiguration, ConfigAwareInterface
      */
     #[Bean]
     #[ConditionalOnClass(Telemetry::class)]
-    public function traceDbQuery(Telemetry $telemetry, TelemetryMetrics $metrics): TraceDbQuery
+    public function traceDbQuery(Telemetry $telemetry, TelemetryMetrics $metrics, LoggerInterface $logger): TraceDbQuery
     {
-        return new TraceDbQuery($telemetry, $metrics);
+        return new TraceDbQuery($telemetry, $metrics, $logger);
     }
 
     /**

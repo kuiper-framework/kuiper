@@ -13,20 +13,20 @@ declare(strict_types=1);
 
 namespace kuiper\db\otel\test;
 
+use kuiper\db\event\StatementQueriedEvent;
+use kuiper\db\otel\TraceDbQuery;
+use kuiper\db\Statement;
 use kuiper\otel\Telemetry;
 use kuiper\otel\TelemetryMetrics;
-use kuiper\db\otel\TraceDbQuery;
-use kuiper\db\event\StatementQueriedEvent;
-use kuiper\db\Statement;
 use OpenTelemetry\API\Trace\Propagation\TraceContextPropagator;
 use OpenTelemetry\API\Trace\StatusCode;
 use OpenTelemetry\SDK\Trace\SpanExporter\InMemoryExporter;
 use OpenTelemetry\SDK\Trace\SpanProcessor\SimpleSpanProcessor;
 use OpenTelemetry\SDK\Trace\TracerProvider;
 use PDO;
-use PDOException;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 
 class TraceDbQueryTest extends TestCase
 {
@@ -42,7 +42,7 @@ class TraceDbQueryTest extends TestCase
             ->build();
         $this->telemetry = new Telemetry(true, $provider, null, null, TraceContextPropagator::getInstance());
         Telemetry::setInstance($this->telemetry);
-        $this->listener = new TraceDbQuery($this->telemetry, new TelemetryMetrics($this->telemetry));
+        $this->listener = new TraceDbQuery($this->telemetry, new TelemetryMetrics($this->telemetry), new NullLogger());
     }
 
     protected function tearDown(): void
@@ -59,10 +59,10 @@ class TraceDbQueryTest extends TestCase
         $statement->method('getBindValues')->willReturn(['id' => 1]);
         $statement->method('withConnection')->willReturnCallback(static function (callable $call): void {
             // ConnectionInterface 只需要 getAttribute 返回 PDO 驱动名
-            $call(new class() {
+            $call(new class {
                 public function getAttribute(int $attribute): mixed
                 {
-                    return PDO::ATTR_DRIVER_NAME === $attribute ? 'mysql' : null;
+                    return \PDO::ATTR_DRIVER_NAME === $attribute ? 'mysql' : null;
                 }
             });
         });
@@ -96,7 +96,7 @@ class TraceDbQueryTest extends TestCase
         $this->assertCount(1, $spans);
         $this->assertSame(StatusCode::STATUS_ERROR, $spans[0]->getStatus()->getCode());
         $attributes = $spans[0]->getAttributes()->toArray();
-        $this->assertSame(PDOException::class, $attributes['error.type']);
+        $this->assertSame(\PDOException::class, $attributes['error.type']);
     }
 
     public function testDoesNothingWhenTelemetryDisabled(): void
@@ -110,7 +110,7 @@ class TraceDbQueryTest extends TestCase
     public function testSwallowsForeignEventsWithoutThrowing(): void
     {
         // 埋点失败不能影响业务查询：外来事件只记录日志
-        $this->listener->__invoke(new class() {
+        $this->listener->__invoke(new class {
         });
 
         $this->assertEmpty($this->storage->getSpans());
