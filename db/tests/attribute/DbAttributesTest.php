@@ -117,7 +117,16 @@ class DbAttributesTest extends TestCase
     public function testGeneratedValueDefaultsToAuto(): void
     {
         $this->assertSame('AUTO', (new GeneratedValue())->getType());
-        $this->assertSame('SEQUENCE', (new GeneratedValue('SEQUENCE'))->getType());
+    }
+
+    public function testGeneratedValueRejectsUnsupportedStrategy(): void
+    {
+        // 原断言固化了「任何字符串都静默等价 AUTO」的假配置开关：拼错的
+        // 'auto' 也照常工作，使用者无从得知策略未生效
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('only AUTO is implemented');
+
+        new GeneratedValue('SEQUENCE');
     }
 
     public function testNaturalIdNameIsOptional(): void
