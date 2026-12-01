@@ -92,7 +92,7 @@ class DbEventTest extends TestCase
         $this->assertSame('orders_01', $event->getTable());
         $this->assertFalse($event->isTableCreated());
 
-        $event->setTableCreated(true);
+        $event->markTableCreated();
 
         $this->assertTrue($event->isTableCreated());
     }
