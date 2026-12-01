@@ -120,6 +120,14 @@ final class Telemetry
      * （未启用时相关类甚至不在 vendor 里），调用方（业务库）只拿到不透明的
      * 句柄与字符串属性，避免在没装 SDK 的环境里因类型引用而致命错误。
      *
+     * 注意：框架自身的中间件与 Redis 埋点直接使用 OTel SDK API，并未走这组
+     * 封装；其 docblock 声称的「可选依赖」承诺与 Telemetry 构造器里直接
+     * 声明 SDK 类型相互矛盾。
+     *
+     * @deprecated 零生产调用方的投机性 API。保留以兼容可能的外部业务库；
+     *             新代码请直接使用 OTel SDK API（或注入的 Telemetry::tracer()/meter()），
+     *             待确认无外部使用者后在主版本移除。
+     *
      * @param non-empty-string                               $name
      * @param array<non-empty-string, string|int|float|bool> $attributes
      * @param string|null                                    $parentTraceparent 父 trace 的 traceparent 头；给定时接续该 trace
@@ -154,6 +162,8 @@ final class Telemetry
     /**
      * 结束由 {@see startSpan()} 创建的 span。
      *
+     * @deprecated 与 startSpan() 同属零生产调用方的投机性 API，见其说明
+     *
      * @param object|null                          $span
      * @param array<string, string|int|float|bool> $attributes
      */
@@ -180,6 +190,9 @@ final class Telemetry
     /**
      * 记录一个计数指标。
      *
+     * @deprecated 零生产调用方的投机性 API，见 startSpan() 说明；
+     *             框架内指标记录走 TelemetryMetrics 的预建仪表
+     *
      * @param array<non-empty-string, string|int|float|bool> $attributes
      */
     public function recordCounter(
@@ -199,6 +212,9 @@ final class Telemetry
     /**
      * 记录一个直方图指标（如处理耗时）。
      *
+     * @deprecated 零生产调用方的投机性 API，见 startSpan() 说明；
+     *             框架内指标记录走 TelemetryMetrics 的预建仪表
+     *
      * @param array<non-empty-string, string|int|float|bool> $attributes
      */
     public function recordHistogram(
@@ -217,6 +233,9 @@ final class Telemetry
 
     /**
      * 当前上下文的 traceparent 头（无活动 span 时返回 null）。
+     *
+     * @deprecated 零生产调用方的投机性 API，见 startSpan() 说明；
+     *             需要当前 traceparent 时可直接用 injectIntoCarrier()
      */
     public function currentTraceparent(): ?string
     {
