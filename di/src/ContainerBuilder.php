@@ -365,9 +365,6 @@ class ContainerBuilder implements ContainerBuilderInterface
     }
 
     /**
-     * @param array<mixed> $namespaces
-     */
-    /**
      * @param array<int, string> $namespaces
      *
      * @return ContainerBuilder<ContainerClass>

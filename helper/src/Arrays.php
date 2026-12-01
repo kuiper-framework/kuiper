@@ -302,11 +302,6 @@ class Arrays
      * @param mixed        $arr
      * @param array<mixed> $includedKeys
      *
-     * @return array<mixed>
-     */
-    /**
-     * @param array<mixed> $includedKeys
-     *
      * @return array<string, mixed>
      */
     public static function select(mixed $arr, array $includedKeys): array
