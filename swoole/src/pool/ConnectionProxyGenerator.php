@@ -40,9 +40,12 @@ class ConnectionProxyGenerator
     /**
      * @template T of object
      *
-     * @param PoolFactoryInterface $poolFactory
-     * @param class-string<T>      $className
-     * @param callable(): T        $connectionFactory
+     * @param PoolFactoryInterface               $poolFactory
+     * @param class-string<T>                    $className
+     * @param callable(int, mixed &$resource): T $connectionFactory
+     *                                                              连接工厂：第一个参数是连接 id；第二个参数为引用，
+     *                                                              工厂可对引用赋值（如扩展函数的 out 参数），否则以返回值作为资源
+     * @param string|null                        $cacheDir          自定义代理缓存目录（默认按用户隔离的临时目录）
      *
      * @return T
      */
@@ -50,8 +53,9 @@ class ConnectionProxyGenerator
         PoolFactoryInterface $poolFactory,
         string $className,
         callable $connectionFactory,
+        ?string $cacheDir = null,
     ): object {
-        $generator = new self();
+        $generator = new self($cacheDir);
         $generator->validateClassName($className);
 
         $proxyClassName = $generator->generateProxyClass($className);
