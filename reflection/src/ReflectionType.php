@@ -84,6 +84,10 @@ abstract class ReflectionType implements ReflectionTypeInterface
         return self::$PARSER;
     }
 
+    /**
+     * @internal 仅供测试或顶层装配修改全局解析器；业务代码应通过
+     *           ReflectionConfiguration 装配 parser（全局静态状态会污染进程）
+     */
     public static function setParser(TypeParserInterface $parser): void
     {
         self::$PARSER = $parser;
@@ -93,6 +97,8 @@ abstract class ReflectionType implements ReflectionTypeInterface
      * Sets the type filter registry.
      *
      * Allows custom type and filter mapping relationships
+     *
+     * @internal 仅供测试或顶层装配修改全局过滤器注册表
      */
     public static function setFilterRegistry(TypeFilterRegistryInterface $registry): void
     {

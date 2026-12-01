@@ -39,12 +39,19 @@ class ReflectionDocBlockFactory implements ReflectionDocBlockFactoryInterface
 
     /**
      * Backward compatible singleton factory.
+     *
+     * @deprecated 0.9 请通过 ReflectionConfiguration 获取
+     *             ReflectionDocBlockFactoryInterface 实例（容器注入），
+     *             静态单例与 DI 装配并存会导致缓存/配置不一致
      */
     public static function getInstance(): self
     {
         return self::$instance ??= new self(1000, new UseStatementCache());
     }
 
+    /**
+     * @deprecated 0.9 随 getInstance() 一并废弃，仅测试装配需要
+     */
     public static function setInstance(?self $instance): void
     {
         self::$instance = $instance;
