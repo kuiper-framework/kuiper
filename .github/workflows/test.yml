@@ -39,6 +39,16 @@ jobs:
           --health-interval=5s
           --health-timeout=3s
           --health-retries=30
+      # cache 模块的集成测试（含多进程并发专项）需要真实 Redis
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
     strategy:
       fail-fast: false
       matrix:
@@ -92,6 +102,10 @@ jobs:
           KUIPER_TEST_PGSQL_DSN: 'pgsql:dbname=kuiper_test;host=127.0.0.1;port=5432'
           KUIPER_TEST_PGSQL_USER: postgres
           KUIPER_TEST_PGSQL_PASS: kuiper_test
+          # Redis service 无认证，端口映射为标准 6379，默认连接即命中；
+          # 显式声明避免歧义
+          KUIPER_TEST_REDIS_HOST: 127.0.0.1
+          KUIPER_TEST_REDIS_PORT: '6379'
 
   # 可选：Swoole 矩阵（pecl 安装较慢，需要时再启用）
   # swoole:
