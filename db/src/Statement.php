@@ -553,6 +553,9 @@ class Statement implements StatementInterface
 
     protected function doQuery(): bool
     {
+        // 重置为本次执行的起点：构造期的查询构建耗时不应计入执行时长，
+        // 同一语句重复 execute 也不应累加
+        $this->startTime = microtime(true);
         $conn = $this->pool->take();
         try {
             try {
