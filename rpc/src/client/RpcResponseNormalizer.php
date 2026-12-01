@@ -13,6 +13,10 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\client;
 
+/**
+ * @deprecated 全仓库无调用方，保留仅为向后兼容；响应结果的规整由
+ *             RpcExecutor::denormalizeResult 负责，将于下个大版本删除
+ */
 class RpcResponseNormalizer
 {
     /**
@@ -20,7 +24,6 @@ class RpcResponseNormalizer
      *
      * @param mixed $data
      *
-     * @return array<mixed>
      * @return array<mixed>
      */
     public function normalize(mixed $data): array

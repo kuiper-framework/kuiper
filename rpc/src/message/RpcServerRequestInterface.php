@@ -13,6 +13,10 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\message;
 
+/**
+ * @deprecated 全仓库零引用零实现，保留仅为向后兼容，将于下个大版本删除；
+ *             服务端请求请使用 RpcRequestInterface
+ */
 interface RpcServerRequestInterface
 {
     public function getRpcMethod(): RpcMethodInterface;
