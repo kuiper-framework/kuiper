@@ -70,16 +70,34 @@ class RedisFactory
     ];
 
     /**
-     * @param array<mixed> $options
+     * @param array<mixed> $options 支持 host/port/password/database，
+     *                              以及可选的 user（Redis 6 ACL）与 scheme（redis|rediss）
      */
     public static function buildDsn(array $options): string
     {
+        // 支持 rediss://（TLS），非法 scheme 回落 redis
+        $scheme = $options['scheme'] ?? 'redis';
+        if (!is_string($scheme) || !\in_array($scheme, ['redis', 'rediss'], true)) {
+            $scheme = 'redis';
+        }
         $password = $options['password'] ?? '';
+        $user = $options['user'] ?? '';
         $host = $options['host'] ?? 'localhost';
         $port = $options['port'] ?? 6379;
+
+        // 凭据必须 rawurlencode：密码含 '@' / ':' 会使 DSN 解析错位
+        $auth = '';
+        if (is_scalar($password) && '' !== (string) $password) {
+            $auth = (is_scalar($user) && '' !== (string) $user ? rawurlencode((string) $user).':' : '')
+                .rawurlencode((string) $password).'@';
+        } elseif (is_scalar($user) && '' !== (string) $user) {
+            $auth = rawurlencode((string) $user).'@';
+        }
+
         $dsn = sprintf(
-            'redis://%s%s:%d',
-            is_scalar($password) && '' !== (string) $password ? $password.'@' : '',
+            '%s://%s%s:%d',
+            $scheme,
+            $auth,
             is_scalar($host) ? (string) $host : 'localhost',
             is_numeric($port) ? (int) $port : 6379
         );
@@ -122,12 +140,20 @@ class RedisFactory
             throw new \RuntimeException(sprintf('Cannot find the "redis" extension nor the "predis/predis" package: "%s".', $dsn));
         }
 
-        $params = preg_replace_callback('#^'.$scheme.':(//)?(?:(?:[^:@]*+:)?([^@]*+)@)?#', function ($m) use (&$auth) {
-            if (isset($m[2])) {
-                $auth = $m[2];
-
-                if ('' === $auth) {
+        // 解析凭证：支持 user:password@（Redis 6 ACL）与 password@ 两种形态；
+        // buildDsn 会 rawurlencode，这里对应 rawurldecode
+        $auth = null;
+        $params = preg_replace_callback('#^'.$scheme.':(//)?(?:(?:([^:@]*+):)?([^@]*+)@)?#', function ($m) use (&$auth) {
+            if (isset($m[3])) {
+                $user = '' !== ($m[2] ?? '') ? rawurldecode($m[2]) : '';
+                $password = rawurldecode($m[3]);
+                if ('' === $user && '' === $password) {
                     $auth = null;
+                } elseif ('' === $user) {
+                    $auth = $password;
+                } else {
+                    // \Redis::auth() 支持 [user, password] 数组
+                    $auth = [$user, $password];
                 }
             }
 
@@ -328,7 +354,13 @@ class RedisFactory
                 $params['parameters']['database'] = $params['dbindex'];
             }
             if (null !== $auth) {
-                $params['parameters']['password'] = $auth;
+                if (is_array($auth)) {
+                    // Predis 的 ACL 凭证：username 与 password 分开传
+                    $params['parameters']['username'] = $auth[0];
+                    $params['parameters']['password'] = $auth[1];
+                } else {
+                    $params['parameters']['password'] = $auth;
+                }
             }
             if (1 === \count($hosts) && !($params['redis_cluster'] || $params['redis_sentinel'])) {
                 $hosts = $hosts[0];
