@@ -55,7 +55,6 @@
         "open-telemetry/exporter-otlp": "*",
         "open-telemetry/sdk": "*",
         "open-telemetry/sem-conv": "*",
-        "phpspec/prophecy-phpunit": "^2.0",
         "phpstan/extension-installer": "^1.0",
         "phpstan/phpstan": "^2.1",
         "phpstan/phpstan-phpunit": "^2.0",
