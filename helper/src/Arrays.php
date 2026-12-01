@@ -107,6 +107,11 @@ class Arrays
     /**
      * Creates associated array.
      *
+     * 第二参数为字符串时按字段名解释；只有非字符串的 callable（Closure、
+     * 可调用对象）才作为回调执行。字符串不能当作 callable：PHP 内置函数名
+     * （sort/date/key 等）本身就是合法 callable，字段名恰好叫 sort 时会把
+     * 元素当参数传给内置函数，产生错误结果或 TypeError.
+     *
      * @param iterable<mixed, mixed> $arr
      * @param callable|string        $name
      *
@@ -117,7 +122,7 @@ class Arrays
         $ret = [];
 
         foreach ($arr as $elem) {
-            if (is_callable($name)) {
+            if (!is_string($name)) {
                 $ret[$name($elem)] = $elem;
             } elseif (is_object($elem)) {
                 $method = 'get'.$name;
@@ -159,11 +164,9 @@ class Arrays
     }
 
     /**
-     * @param iterable<mixed> $arr
+     * 第二参数为字符串时按字段名解释（与 assoc() 相同的约定：字符串不作
+     * callable 执行，避免内置函数名撞上字段名）.
      *
-     * @return array<mixed>
-     */
-    /**
      * @template T
      *
      * @param iterable<T> $arr
@@ -177,7 +180,7 @@ class Arrays
             // 用副本做类型判断，避免窄化 $elem 导致返回值类型丢失模板参数
             $item = $elem;
             $key = null;
-            if (is_callable($groupBy)) {
+            if (!is_string($groupBy)) {
                 $key = $groupBy($item);
             } elseif (is_object($item)) {
                 $method = 'get'.$groupBy;

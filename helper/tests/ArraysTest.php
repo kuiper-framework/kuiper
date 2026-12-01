@@ -116,6 +116,22 @@ class ArraysTest extends TestCase
         $this->assertEquals([1 => $arrays[0], 2 => $arrays[1]], $result);
     }
 
+    public function testAssocStringKeyIsAlwaysTreatedAsFieldName(): void
+    {
+        // 字符串参数曾用 is_callable() 判断，PHP 内置函数名（sort/date 等）
+        // 本身是合法 callable，字段名撞上内置函数名时会把元素当参数传给
+        // 内置函数（sort 返回 bool、date 抛 TypeError）。字符串现在一律按
+        // 字段名解释
+        $rows = [
+            ['sort' => 'b', 'v' => 1],
+            ['sort' => 'a', 'v' => 2],
+        ];
+        $this->assertSame(['b' => $rows[0], 'a' => $rows[1]], Arrays::assoc($rows, 'sort'));
+
+        $rows2 = [['date' => '2026-01-01', 'v' => 1]];
+        $this->assertSame(['2026-01-01' => $rows2[0]], Arrays::assoc($rows2, 'date'));
+    }
+
     // groupBy 测试
     public function testGroupByScalarField(): void
     {
