@@ -122,6 +122,23 @@ class SwooleTableCacheTest extends TestCase
         $this->assertNull($cache->get('key3'));
     }
 
+    /**
+     * setMultiple 必须传播失败：超长序列化被 set() 拒绝时不能恒 true.
+     */
+    public function testSetMultiplePropagatesFailure(): void
+    {
+        // dataSize(size) 足够放一条正常值；超大条目触发 set() 返回 false
+        $cache = new SwooleTableCache(60, 100, 100);
+
+        $this->assertTrue($cache->set('ok', 'fine'));
+        $this->assertFalse($cache->set('too-large', str_repeat('x', 200)));
+
+        $this->assertFalse($cache->setMultiple([
+            'ok2' => 'fine',
+            'too-large2' => str_repeat('x', 200),
+        ]));
+    }
+
     public function testHas(): void
     {
         $cache = new SwooleTableCache();

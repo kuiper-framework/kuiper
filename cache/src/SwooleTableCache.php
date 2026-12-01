@@ -208,11 +208,13 @@ class SwooleTableCache implements CacheInterface
             $normalized[KeyValidator::normalize($key)] = $value;
         }
 
+        // 与 set() 一致聚合结果：超长序列化被拒绝时不能恒 true
+        $ok = true;
         foreach ($normalized as $key => $value) {
-            $this->set($key, $value, $ttl);
+            $ok = $this->set($key, $value, $ttl) && $ok;
         }
 
-        return true;
+        return $ok;
     }
 
     /**
@@ -222,11 +224,13 @@ class SwooleTableCache implements CacheInterface
     {
         $keys = KeyValidator::normalizeKeys($keys);
 
+        // 与 delete() 一致聚合结果
+        $ok = true;
         foreach ($keys as $key) {
-            $this->delete($key);
+            $ok = $this->delete($key) && $ok;
         }
 
-        return true;
+        return $ok;
     }
 
     /**

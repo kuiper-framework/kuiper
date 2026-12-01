@@ -141,11 +141,14 @@ class ChainedCache implements CacheInterface
             $normalized[KeyValidator::normalize($key)] = $value;
         }
 
+        // 与 set() 一致聚合各层结果：任何一层失败都要暴露，
+        // 不能恒 true（写失败被静默吞掉）
+        $ok = true;
         foreach ($normalized as $key => $value) {
-            $this->set($key, $value, $ttl);
+            $ok = $this->set($key, $value, $ttl) && $ok;
         }
 
-        return true;
+        return $ok;
     }
 
     /**
@@ -155,11 +158,13 @@ class ChainedCache implements CacheInterface
     {
         $keys = KeyValidator::normalizeKeys($keys);
 
+        // 与 delete() 一致聚合各层结果
+        $ok = true;
         foreach ($keys as $key) {
-            $this->delete($key);
+            $ok = $this->delete($key) && $ok;
         }
 
-        return true;
+        return $ok;
     }
 
     /**
