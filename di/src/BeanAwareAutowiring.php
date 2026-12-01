@@ -22,21 +22,20 @@ use DI\Definition\Source\DefinitionSource;
 class BeanAwareAutowiring implements DefinitionSource, Autowiring
 {
     /**
-     * AwareAutowiring constructor.
-     *
-     * @param BeanAwareInjection[] $awareInjections
-     * @param Autowiring|null      $autowiring
+     * @param array<string, BeanAwareInjection> $awareInjections 接口名 => 注入定义
+     * @param Autowiring|null                   $autowiring
      */
     public function __construct(private array $awareInjections = [], private ?Autowiring $autowiring = null)
     {
     }
 
-    public function add(BeanAwareInjection $awareInjection, bool $ignoreExist = false): void
+    public function add(BeanAwareInjection $awareInjection): void
     {
-        if (!$ignoreExist && isset($this->awareInjections[$awareInjection->getInterfaceName()])) {
-            throw new \InvalidArgumentException($awareInjection->getInterfaceName().' is injected');
+        $interfaceName = $awareInjection->getInterfaceName();
+        if (isset($this->awareInjections[$interfaceName])) {
+            throw new \InvalidArgumentException($interfaceName.' is injected');
         }
-        $this->awareInjections[$awareInjection->getInterfaceName()] = $awareInjection;
+        $this->awareInjections[$interfaceName] = $awareInjection;
     }
 
     public function setAutowiring(?Autowiring $autowiring): void
