@@ -95,7 +95,7 @@ class Composite extends AbstractDriver implements LoggerAwareInterface
 
     public function storeData(string $key, mixed $data, int $expiration): bool
     {
-        return $this->actOnAll('storeData', [$key, $data, $expiration]);
+        return $this->storeDataToAll($key, $data, $expiration);
     }
 
     public function delete(string $key): bool
@@ -110,16 +110,49 @@ class Composite extends AbstractDriver implements LoggerAwareInterface
 
     public function clear(?string $key = null): bool
     {
-        return $this->actOnAll('clear', [$key]);
+        return $this->clearFromAll($key);
     }
 
     public function purge(): bool
     {
-        return $this->actOnAll('purge');
+        return $this->purgeAll();
+    }
+
+    private function storeDataToAll(string $key, mixed $data, int $expiration): bool
+    {
+        $return = true;
+        foreach (array_reverse($this->drivers) as $driver) {
+            $return = $driver->storeData($key, $data, $expiration) && $return;
+        }
+
+        return $return;
+    }
+
+    private function clearFromAll(?string $key): bool
+    {
+        $return = true;
+        foreach (array_reverse($this->drivers) as $driver) {
+            $return = $driver->clear($key) && $return;
+        }
+
+        return $return;
+    }
+
+    private function purgeAll(): bool
+    {
+        $return = true;
+        foreach (array_reverse($this->drivers) as $driver) {
+            $return = $driver->purge() && $return;
+        }
+
+        return $return;
     }
 
     /**
-     * This function runs the suggested action on all drivers in the reverse order, passing arguments when called for.
+     * 字符串 action 分发的旧入口，保留仅为兼容可能覆写/调用的子类.
+     *
+     * @deprecated 内部已改为显式方法（storeDataToAll/clearFromAll/purgeAll），
+     *             子类请覆写对应的 public 方法；本方法将在下一个大版本移除
      *
      * @param string       $action purge|clear|storeData
      * @param array<mixed> $args
@@ -128,30 +161,23 @@ class Composite extends AbstractDriver implements LoggerAwareInterface
      */
     protected function actOnAll(string $action, array $args = [])
     {
-        $drivers = array_reverse($this->drivers);
-        /* @var DriverInterface[] $drivers */
+        switch ($action) {
+            case 'purge':
+                return $this->purgeAll();
+            case 'clear':
+                $clearKey = $args[0] ?? null;
 
-        $return = true;
-        $results = false;
-        foreach ($drivers as $driver) {
-            switch ($action) {
-                case 'purge':
-                    $results = $driver->purge();
-                    break;
-                case 'clear':
-                    $clearKey = $args[0] ?? null;
-                    $results = $driver->clear(is_string($clearKey) || null === $clearKey ? $clearKey : null);
-                    break;
-                case 'storeData':
-                    $storeKey = $args[0] ?? null;
-                    $expiration = $args[2] ?? null;
-                    $results = is_string($storeKey)
-                        && $driver->storeData($storeKey, $args[1] ?? null, is_numeric($expiration) ? (int) $expiration : time());
-                    break;
-            }
-            $return = $return && $results;
+                return $this->clearFromAll(is_string($clearKey) || null === $clearKey ? $clearKey : null);
+            case 'storeData':
+                $storeKey = $args[0] ?? null;
+                $expiration = $args[2] ?? null;
+                if (!is_string($storeKey)) {
+                    return false;
+                }
+
+                return $this->storeDataToAll($storeKey, $args[1] ?? null, is_numeric($expiration) ? (int) $expiration : time());
+            default:
+                return true;
         }
-
-        return $return;
     }
 }
