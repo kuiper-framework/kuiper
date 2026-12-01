@@ -103,7 +103,6 @@ class CustomSerializerConfiguration
 | 环境变量 | 默认值 | 说明 |
 |---------|-------|------|
 | `SERIALIZER_TYPE` | `kuiper` | 序列化器类型，可选 `kuiper` 或 `valinor` |
-| `SERIALIZER_SECRET_KEY` | - | 内部签名密钥，传入编译类型验证器；生产环境必须设置 |
 
 ### 元数据缓存配置
 
@@ -134,7 +133,6 @@ Serializer 的元数据缓存通过 `application.cache.metadata` 配置：
 ```bash
 # 核心配置
 export SERIALIZER_TYPE=kuiper
-export SERIALIZER_SECRET_KEY=$(openssl rand -base64 32)
 
 # 元数据缓存配置（通过 application.cache.metadata）
 export CACHE_METADATA_ENABLED=true
@@ -162,9 +160,6 @@ return [
         'serializer' => [
             // 序列化器类型: kuiper 或 valinor
             'type' => env('SERIALIZER_TYPE', 'kuiper'),
-
-            // 签名密钥（传入编译类型验证器）
-            'secret_key' => env('SERIALIZER_SECRET_KEY'),
 
             // Valinor 适配器配置
             'valinor' => [
@@ -328,16 +323,10 @@ App\Entity\User,App\Entity\Order
    export SERIALIZER_ALLOWED_CLASSES="App\Entity\*"
    ```
 
-2. **设置签名密钥**
-   ```bash
-   # 生成随机密钥
-   export SERIALIZER_SECRET_KEY=$(openssl rand -base64 32)
-   ```
-
-3. **限制 JSON 大小**
+2. **限制 JSON 大小**
    `fromJson()` 的输入上限固定为 10MB（`Serializer::MAX_JSON_SIZE`），不可配置。若需要更严格的限制，应在 Web/网关层限制请求体大小。
 
-4. **监控反序列化异常**
+3. **监控反序列化异常**
    ```php
    use kuiper\serializer\exception\ClassNotFoundException;
    use kuiper\serializer\exception\NotSerializableException;
@@ -480,7 +469,6 @@ composer require cuyz/valinor
 
 部署到生产环境前，请检查以下配置：
 
-- 设置了 `SERIALIZER_SECRET_KEY` 环境变量
 - 启用了元数据缓存（`CACHE_METADATA_ENABLED=true`）
 - 配置了合适的缓存目录（`CACHE_METADATA_FILE_DIR`）
 - 生产环境启用严格模式（`SERIALIZER_STRICT_MODE=true`）

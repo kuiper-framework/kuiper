@@ -71,7 +71,8 @@ class CacheStoreSessionFactory implements SessionFactoryInterface
         $this->cookieSecure = array_key_exists('cookie_secure', $options) && null !== $options['cookie_secure']
             ? (bool) $options['cookie_secure']
             : null;
-        $this->cookieHttpOnly = isset($options['cookie_httponly']) && (bool) $options['cookie_httponly'];
+        // 缺省为 true（与 CacheStoreSession 的默认一致）：只有显式传 false 才关闭
+        $this->cookieHttpOnly = !array_key_exists('cookie_httponly', $options) || (bool) $options['cookie_httponly'];
         $this->cookieSameSite = isset($options['cookie_samesite']) && is_string($options['cookie_samesite'])
             ? $options['cookie_samesite']
             : 'Lax';

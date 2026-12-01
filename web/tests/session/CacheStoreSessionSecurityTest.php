@@ -387,4 +387,68 @@ class CacheStoreSessionSecurityTest extends WebTestCase
         // Assert - 应该返回空数组
         $this->assertEmpty($decoded);
     }
+
+    public function testLegacyObjectPayloadIsDroppedInsteadOfThrowing(): void
+    {
+        // 旧框架版本允许会话里直存 UserIdentity 对象（Auth.php 向后兼容分支）。
+        // 加固后 allowed_classes=false 会把它反序列化成 __PHP_Incomplete_Class：
+        // 若原样交给调用方，Auth::getIdentity() 既拿不到对象也不是数组，只能抛
+        // UnauthorizedException。行为应为：丢弃该键（登出）、其余键保留。
+
+        $this->sessionHandler->method('read')->willReturn(serialize([
+            'auth' => new LegacySessionIdentity('legacy-user'),
+            'nested' => ['deep' => ['obj' => new LegacySessionIdentity('legacy-user')]],
+            'plain' => 'kept',
+        ]));
+
+        $logger = $this->createMock(\Psr\Log\LoggerInterface::class);
+        $warnedKeys = [];
+        $logger->method('warning')->willReturnCallback(function (string $message, array $context) use (&$warnedKeys): void {
+            $this->assertStringContainsString('会话数据包含被禁止实例化的对象', $message);
+            $warnedKeys[] = $context['key'];
+        });
+
+        $request = $this->createServerRequest()->withCookieParams(['TESTSESSION' => 'aaaaaaaaaaaaaaaaaaaaaaaa']);
+        $session = new CacheStoreSession(
+            $this->sessionHandler,
+            $request,
+            'TESTSESSION',
+            1800,
+            true,
+            null,
+            null,
+            null,
+            true,
+            'Lax',
+            '/',
+            null,
+            $logger
+        );
+        $session->start();
+
+        $this->assertFalse($session->has('auth'), '对象 payload 的键应被丢弃');
+        $this->assertFalse($session->has('nested'), '嵌套对象 payload 的键应被丢弃');
+        $this->assertSame('kept', $session->get('plain'), '不含对象的键应保留');
+        $this->assertSame(['auth', 'nested'], $warnedKeys);
+    }
+}
+
+/**
+ * 模拟旧版本直存进会话的 UserIdentity 对象（可序列化的命名类）.
+ */
+class LegacySessionIdentity implements \kuiper\web\security\UserIdentity
+{
+    public function __construct(private readonly string $username)
+    {
+    }
+
+    public function getUsername(): string
+    {
+        return $this->username;
+    }
+
+    public function getAuthorities(): array
+    {
+        return ['admin'];
+    }
 }

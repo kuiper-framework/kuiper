@@ -59,6 +59,44 @@ class LoggerTest extends TestCase
         $this->assertNull(Logger::getLevel('invalid'));
     }
 
+    public function testConstructorAcceptsUpperCaseLevel(): void
+    {
+        // 配置层（LoggerFactory）用 Monolog Level::fromName 校验，大小写不敏感，
+        // 放行 "DEBUG"；构造器若仍按大小写敏感查表会在构造期抛 "Unknown log level"
+        $logger = new Logger($this->mockLogger, 'DEBUG');
+
+        $this->assertInstanceOf(Logger::class, $logger);
+        $this->assertSame(8, Logger::getLevel('DEBUG'));
+        $this->assertSame(8, Logger::getLevel('debug'));
+    }
+
+    public function testConstructorAcceptsMixedCaseLevel(): void
+    {
+        $logger = new Logger($this->mockLogger, 'Warning');
+
+        $this->assertInstanceOf(Logger::class, $logger);
+        $this->assertSame(5, Logger::getLevel('Warning'));
+    }
+
+    public function testUpperCaseLevelStillFiltersCorrectly(): void
+    {
+        // 大写级别不仅要能构造，过滤语义也要与小写一致
+        $this->mockLogger->expects($this->once())
+            ->method('log')
+            ->with(LogLevel::ERROR, 'error message', []);
+
+        $logger = new Logger($this->mockLogger, 'ERROR');
+        $logger->error('error message');
+    }
+
+    public function testConstructorRejectsUnknownLevelRegardlessOfCase(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("Unknown log level 'INVALID'");
+
+        new Logger($this->mockLogger, 'INVALID');
+    }
+
     public function testLogWithHigherLevel(): void
     {
         $this->mockLogger->expects($this->once())

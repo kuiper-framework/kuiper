@@ -222,6 +222,14 @@ class ApiController
 >     limit: 100,      // 窗口内配额
 > );
 > ```
+>
+> ::: warning 反向代理部署必须配置 `trusted_proxies`
+> 默认的 IP 限流键取自 `REMOTE_ADDR`。应用部署在反向代理（nginx / Ingress）
+> 之后时，所有请求的 `REMOTE_ADDR` 都是代理 IP，全站会共享同一个限流桶。
+> 需要配置 `application.web.trusted_proxies`（IP 或 CIDR 网段，环境变量
+> `WEB_TRUSTED_PROXIES`）——框架会从 `X-Forwarded-For` **右侧**向左跳过可信
+> 代理链，取首个非可信地址作为客户端 IP（最左侧的值可被客户端伪造）。
+> :::
 
 ::: details 速率限制响应头
 速率限制中间件会在响应中添加以下头部：

@@ -131,6 +131,34 @@ class LoggerFactoryTest extends TestCase
         $this->createFactory($config);
     }
 
+    public function testUpperCaseLogLevelIsAccepted(): void
+    {
+        // 配置层用 Monolog Level::fromName 校验（大小写不敏感），大写级别
+        // 能通过校验；构造 Logger 时若仍按大小写敏感查表会在构造期抛
+        // "Unknown log level"
+        $config = [
+            'loggers' => [
+                'root' => [
+                    'name' => 'test',
+                    'level' => 'INFO',
+                ],
+            ],
+            'level' => [
+                'App\\Service\\' => 'DEBUG',
+            ],
+        ];
+
+        $factory = $this->createFactory($config);
+
+        // 类级配置命中时会被 Logger 包装（构造器按传入的级别名建表）
+        $logger = $factory->create('App\\Service\\MyService');
+        $this->assertInstanceOf(Logger::class, $logger);
+
+        // 无类级配置时直接返回 Monolog logger（不做级别过滤包装）
+        $rootLogger = $factory->create();
+        $this->assertInstanceOf(MonologLogger::class, $rootLogger);
+    }
+
     public function testLoggerNameMustBeNonEmptyString(): void
     {
         $config = [

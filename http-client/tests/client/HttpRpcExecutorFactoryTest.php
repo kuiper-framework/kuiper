@@ -81,6 +81,36 @@ class HttpRpcExecutorFactoryTest extends TestCase
             $this->assertInstanceOf(ServerException::class, $e->getPrevious());
         }
     }
+
+    public function testVoidMethodAcceptsEmptyResponseBody(): void
+    {
+        // 204/空 body 对 void 方法是正常情况：allowsNull() 对 void 返回 false，
+        // 旧实现会误抛「声明了非空返回类型」
+        $mock = new MockHandler([new Response(204, [], '')]);
+        $factory = new HttpProxyClientFactory(
+            new Client(['handler' => HandlerStack::create($mock)]),
+            new Serializer(),
+            ReflectionDocBlockFactory::getInstance()
+        );
+        $client = $factory->create(VoidDemoClient::class);
+
+        $this->assertNull($client->ping());
+    }
+
+    public function testNonNullableReturnTypeStillRejectsEmptyBody(): void
+    {
+        // 非空返回类型仍应报错，避免把空响应伪装成合法结果
+        $mock = new MockHandler([new Response(200, [], '')]);
+        $factory = new HttpProxyClientFactory(
+            new Client(['handler' => HandlerStack::create($mock)]),
+            new Serializer(),
+            ReflectionDocBlockFactory::getInstance()
+        );
+        $client = $factory->create(PlainContentDemoClient::class);
+
+        $this->expectException(\UnexpectedValueException::class);
+        $client->fetch();
+    }
 }
 
 #[HttpClient(url: 'https://api.test')]
@@ -96,4 +126,11 @@ interface PlainContentDemoClient
 {
     #[PostMapping('/fetch')]
     public function fetch(): array;
+}
+
+#[HttpClient(url: 'https://api.test')]
+interface VoidDemoClient
+{
+    #[PostMapping('/ping')]
+    public function ping(): void;
 }

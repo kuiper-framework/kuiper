@@ -47,8 +47,9 @@ return [
 ];
 ```
 
-Redis 存储使用两个键：`{keyPrefix}{name}`（状态值）与 `{keyPrefix}open{name}`
-（进入 OPEN 的时间戳），`keyPrefix` 默认 `circuitbreaker`。
+Redis 存储使用三个键：`{keyPrefix}{name}`（状态值）、`{keyPrefix}open{name}`
+（进入 OPEN 的时间戳）与 `{keyPrefix}attempts{name}`（累计尝试次数，用于
+递增退避），`keyPrefix` 默认 `circuitbreaker`。
 
 三个 StateStore 实现都接受可选的 `Clock` 构造参数（默认 `SimpleClock`），
 进入 OPEN 的时间戳经它记录——与熔断器共用同一 `Clock` 实例即可保证 OPEN

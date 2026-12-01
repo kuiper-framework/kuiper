@@ -32,11 +32,13 @@ final class RpcTraceSupport
      *
      * @param ConfigInterface $config     全局配置
      * @param string          $section    rpcConfig 下的配置节（客户端 default / 服务端 server）
-     * @param string          $key        中间件列表的配置键（客户端 middlewares / 服务端 middleware）
+     * @param string          $key        中间件列表的配置键（客户端与服务端均为 middlewares）
      * @param class-string    $middleware TraceRpcClient / TraceRpcServer
      * @param bool            $prepend    true 插到链首（服务端要求最早执行），false 追加
+     * @param string|null     $legacyKey  同义的旧单数键；写入复数键前先迁移其内容，
+     *                                    避免读取端（复数键优先）把旧配置静默挤出
      */
-    public static function registerOtelMiddleware(ConfigInterface $config, string $section, string $key, string $middleware, bool $prepend): void
+    public static function registerOtelMiddleware(ConfigInterface $config, string $section, string $key, string $middleware, bool $prepend, ?string $legacyKey = null): void
     {
         if (!class_exists(Telemetry::class)) {
             return;
@@ -52,6 +54,14 @@ final class RpcTraceSupport
         /** @var array<mixed> $middlewares */
         $middlewares = $sectionConfig[$key] ?? [];
         $middlewares = is_array($middlewares) ? $middlewares : [];
+        // 迁移期兼容：服务端历史上用单数键 middleware，写入复数键前先把它
+        // 迁移过来，否则复数键落地后读取端（复数键优先）会静默挤出旧中间件
+        if (null !== $legacyKey && !array_key_exists($key, $sectionConfig)) {
+            $legacy = $sectionConfig[$legacyKey] ?? [];
+            if (is_array($legacy)) {
+                $middlewares = $legacy;
+            }
+        }
         if (!in_array($middleware, $middlewares, true)) {
             if ($prepend) {
                 array_unshift($middlewares, $middleware);

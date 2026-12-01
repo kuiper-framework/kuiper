@@ -51,6 +51,7 @@ use kuiper\web\logging\LogFormatterInterface;
 use kuiper\web\logging\TextFormatter;
 use kuiper\web\middleware\AccessLog;
 use kuiper\web\middleware\HealthyStatus;
+use kuiper\web\middleware\RemoteAddress;
 use kuiper\web\middleware\Session;
 use kuiper\web\ratelimit\FixedWindowRateLimiter;
 use kuiper\web\ratelimit\RateLimiterInterface;
@@ -74,6 +75,7 @@ use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Psr\Log\LoggerInterface;
 use Slim\App;
 use Slim\Error\Renderers\HtmlErrorRenderer;
 use Slim\Error\Renderers\JsonErrorRenderer;
@@ -212,6 +214,9 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
                         'window' => (int) env('WEB_RATE_LIMIT_WINDOW', '60'),
                         'limit' => (int) env('WEB_RATE_LIMIT_LIMIT', '100'),
                     ],
+                    // 可信反向代理列表：IP 或 CIDR 网段，逗号分隔。
+                    // 反向代理部署必须配置，否则所有请求共享 REMOTE_ADDR 一个限流桶
+                    'trusted_proxies' => self::splitTrustedProxies(env('WEB_TRUSTED_PROXIES', '')),
                 ],
                 'logging' => [
                     'loggers' => [
@@ -225,6 +230,14 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
         ]);
         $this->validateConfig();
         $this->addMiddleware();
+
+        // 可信反向代理：RemoteAddress 的静态配置在装配期统一绑定，
+        // 用户配置优先于 WEB_TRUSTED_PROXIES 环境变量
+        $trustedProxies = $this->config->get('application.web.trusted_proxies', []);
+        if (is_string($trustedProxies)) {
+            $trustedProxies = self::splitTrustedProxies($trustedProxies);
+        }
+        RemoteAddress::setTrustedProxies(is_array($trustedProxies) ? array_values($trustedProxies) : []);
 
         // 安全组件实现可通过 application.web.security.components 在装配期声明替换
         $securityComponents = $this->config->get('application.web.security.components', []);
@@ -412,7 +425,7 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
         $logger = $loggerFactory->create(ErrorHandler::class);
 
         // 根据配置和环境确定堆栈跟踪策略
-        $strategy = $this->determineIncludeStacktraceStrategy($includeStacktrace);
+        $strategy = $this->determineIncludeStacktraceStrategy($includeStacktrace, $logger);
 
         $renderers = [];
         foreach ($errorRenderers as $contentType => $renderer) {
@@ -441,19 +454,17 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
      *
      * @return string 最终的策略值
      */
-    private function determineIncludeStacktraceStrategy(?string $configuredStrategy): string
+    private function determineIncludeStacktraceStrategy(?string $configuredStrategy, LoggerInterface $logger): string
     {
         // 生产环境强制 NEVER：堆栈可能包含文件路径、SQL、密钥等敏感信息，
         // 配置为非 never 时仅告警，但最终策略仍强制为 NEVER
         if (!$this->isDevelopmentEnvironment()) {
             if (null !== $configuredStrategy && IncludeStacktrace::NEVER !== $configuredStrategy) {
-                @trigger_error(
-                    \sprintf(
-                        '生产环境不允许启用堆栈跟踪显示 (当前值: %s)，已强制为 "never"。',
-                        $configuredStrategy
-                    ),
-                    E_USER_WARNING
-                );
+                // 经 logger 告警：@trigger_error 在无 set_error_handler 时会被静默吞掉
+                $logger->warning(\sprintf(
+                    '生产环境不允许启用堆栈跟踪显示 (当前值: %s)，已强制为 "never"。',
+                    $configuredStrategy
+                ));
             }
 
             return IncludeStacktrace::NEVER;
@@ -569,6 +580,19 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
         ?string $redirectParam,
     ): LoginUrlBuilderInterface {
         return new DefaultLoginUrlBuilder($loginUrl ?? '/login', $redirectParam ?? 'redirect');
+    }
+
+    /**
+     * 把逗号分隔的可信代理配置拆成列表.
+     *
+     * @return list<string>
+     */
+    private static function splitTrustedProxies(?string $value): array
+    {
+        return array_values(array_filter(
+            array_map('trim', explode(',', $value ?? '')),
+            static fn (string $proxy): bool => '' !== $proxy
+        ));
     }
 
     private function addMiddleware(): void
