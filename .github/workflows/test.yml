@@ -18,6 +18,8 @@ jobs:
         # 在用的两个 PHP 版本
         # 8.6：aura/sqlquery 7.0.0 起要求 php ^8.4，依赖可正常解析安装，
         # 不再需要 continue-on-error 兜底。
+        # aura/sqlquery 的版本随 PHP 约束隐式选择：8.2 → 3.x，8.4+ → 7.x，
+        # 两列各自覆盖一条 aura 兼容线。
         php: ['8.2', '8.6']
         # Symfony 7.1/7.2/7.3 已 EOL 且无安全补丁，Packagist 公告阻断策略会拒绝安装；
         # 6.4（LTS）与 7.4（7.x 维护线）都有含修复的版本可装。
