@@ -95,15 +95,23 @@ class Ephemeral extends AbstractDriver
         }
         $data = $this->store[$key];
         if ($this->serialized && isset($data['data']) && is_string($data['data'])) {
-            // unserialize 内部可能因反序列化对象的 __wakeup 抛出异常（phpstan 无法推断），
-            // 通过 callable 间接调用以保留对这类异常的捕获
-            $unserialize = \Closure::fromCallable('unserialize');
+            // unserialize 对损坏数据返回 false 并抛 warning（不抛异常），
+            // 对象 __wakeup 抛出的异常则是 \Throwable：两者都要按 miss 处理
             try {
-                $data['data'] = $unserialize($data['data'], ['allowed_classes' => $this->allowedClasses]);
-            } catch (\Exception $e) {
-                // 反序列化失败，返回空数组
+                $unserialized = @unserialize($data['data'], ['allowed_classes' => $this->allowedClasses]);
+            } catch (\Throwable $e) {
+                unset($this->store[$key]);
+
                 return [];
             }
+            // 'b:0;' 是合法的 serialize(false)，不能误判为损坏
+            if (false === $unserialized && 'b:0;' !== $data['data']) {
+                // 损坏条目清除，避免反复解析失败
+                unset($this->store[$key]);
+
+                return [];
+            }
+            $data['data'] = $unserialized;
         }
         $now = $this->currentTime();
         if (isset($data['expiration']) && $data['expiration'] > $now) {
