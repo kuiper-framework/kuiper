@@ -15,6 +15,7 @@ namespace kuiper\swoole;
 
 use DI\Definition\FactoryDefinition;
 use DI\Definition\Helper\FactoryDefinitionHelper;
+use kuiper\swoole\coroutine\Coroutine;
 use kuiper\swoole\pool\DefaultConnectionPool;
 use kuiper\swoole\pool\PoolFactory;
 use kuiper\swoole\pool\PoolFactoryInterface;
@@ -43,7 +44,7 @@ class PoolConfigurationTest extends TestCase
         $this->assertInstanceOf(PoolFactoryInterface::class, $factory);
     }
 
-    public function testCreatedPoolMatchesSwooleAvailability(): void
+    public function testCreatedPoolMatchesRuntimeEnvironment(): void
     {
         $factory = $this->createPoolFactory();
 
@@ -52,8 +53,10 @@ class PoolConfigurationTest extends TestCase
         $this->assertInstanceOf(PoolInterface::class, $pool);
         // 原断言无条件要求 SingleConnectionPool，固化了"即使 Swoole 可用也只拿到
         // 单连接池、DefaultConnectionPool 永远不会被 DI 使用"的缺陷；
-        // 修复后池实现随 Swoole 扩展可用性选择
-        $expectedClass = SwooleHelper::isEnabled() ? DefaultConnectionPool::class : SingleConnectionPool::class;
+        // 修复后池实现随运行环境（当前是否处于协程）选择——判据必须与
+        // DefaultConnectionPool 内部通道实现的判据一致，装了扩展的非协程
+        // FPM 拿到 DefaultConnectionPool 会退化为 SplQueueChannel 忙等阻塞 worker
+        $expectedClass = Coroutine::isEnabled() ? DefaultConnectionPool::class : SingleConnectionPool::class;
         $this->assertInstanceOf($expectedClass, $pool);
     }
 
