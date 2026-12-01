@@ -245,7 +245,7 @@ class StatementSqliteTest extends TestCase
                 $this->builder->from('users')->{$method}('id', []);
                 $this->fail(sprintf('%s() should reject an empty value list', $method));
             } catch (\InvalidArgumentException $e) {
-                $this->assertSame('Cannot bind empty value for in statment', $e->getMessage());
+                $this->assertSame('Cannot bind empty value for in statement', $e->getMessage());
             }
         }
     }
