@@ -23,6 +23,7 @@ use kuiper\helper\ConfigAwareInterface;
 use kuiper\helper\ConfigAwareTrait;
 
 use function kuiper\helper\env;
+use function kuiper\helper\env_bool;
 
 use kuiper\otel\event\FlushTelemetryOnRequest;
 use kuiper\otel\middleware\TraceGuzzleRequest;
@@ -44,12 +45,24 @@ class OtelConfiguration implements DefinitionConfiguration, ConfigAwareInterface
 {
     use ConfigAwareTrait;
 
+    /**
+     * 合并环境变量默认值并挂载埋点.
+     *
+     * 注意：本方法在容器构建期被 ConfigurationDefinitionLoader 调用，
+     * 除了返回定义（本配置类的 Bean 由 #[Bean] 方法单独声明，返回空数组）
+     * 外还会写回 application.* 配置（web/http_client 中间件链、redis 连接
+     * 类、事件监听器），见 mountInstrumentation()。
+     *
+     * @return array<mixed>
+     */
     public function getDefinitions(): array
     {
         $this->config->mergeWhenAbsent([
             'application' => [
                 'otel' => [
-                    'enabled' => 'true' === env('OTEL_ENABLED', 'false'),
+                    // env_bool 大小写不敏感并对非法值抛异常；此前 'true' === env(...)
+                    // 使 OTEL_ENABLED=TRUE 这类写法静默关闭全部可观测性
+                    'enabled' => env_bool('OTEL_ENABLED', false),
                     'service_name' => env('OTEL_SERVICE_NAME'),
                     'service_version' => env('OTEL_SERVICE_VERSION'),
                     'exporter' => [
@@ -59,19 +72,19 @@ class OtelConfiguration implements DefinitionConfiguration, ConfigAwareInterface
                         'timeout' => (int) env('OTEL_EXPORTER_OTLP_TIMEOUT', '10000'),
                     ],
                     'traces' => [
-                        'enabled' => 'true' === env('OTEL_TRACES_ENABLED', 'true'),
+                        'enabled' => env_bool('OTEL_TRACES_ENABLED', true),
                         'sampler_arg' => (float) env('OTEL_SAMPLER_ARG', '1.0'),
                     ],
                     'metrics' => [
-                        'enabled' => 'true' === env('OTEL_METRICS_ENABLED', 'true'),
+                        'enabled' => env_bool('OTEL_METRICS_ENABLED', true),
                         'export_interval_ms' => (int) env('OTEL_METRIC_EXPORT_INTERVAL_MS', '60000'),
                     ],
                     'instrumentation' => [
-                        'db' => 'true' === env('OTEL_INSTRUMENTATION_DB_ENABLED', 'true'),
-                        'redis' => 'true' === env('OTEL_INSTRUMENTATION_REDIS_ENABLED', 'true'),
-                        'http_server' => 'true' === env('OTEL_INSTRUMENTATION_HTTP_SERVER_ENABLED', 'true'),
-                        'http_client' => 'true' === env('OTEL_INSTRUMENTATION_HTTP_CLIENT_ENABLED', 'true'),
-                        'rpc' => 'true' === env('OTEL_INSTRUMENTATION_RPC_ENABLED', 'true'),
+                        'db' => env_bool('OTEL_INSTRUMENTATION_DB_ENABLED', true),
+                        'redis' => env_bool('OTEL_INSTRUMENTATION_REDIS_ENABLED', true),
+                        'http_server' => env_bool('OTEL_INSTRUMENTATION_HTTP_SERVER_ENABLED', true),
+                        'http_client' => env_bool('OTEL_INSTRUMENTATION_HTTP_CLIENT_ENABLED', true),
+                        'rpc' => env_bool('OTEL_INSTRUMENTATION_RPC_ENABLED', true),
                     ],
                 ],
             ],
@@ -79,22 +92,30 @@ class OtelConfiguration implements DefinitionConfiguration, ConfigAwareInterface
 
         /** @var array<mixed> $otelConfig */
         $otelConfig = $this->config->get('application.otel', []);
-        $options = TelemetryOptions::fromConfig($otelConfig);
-        if ($options->isEnabled()) {
-            if ($options->isHttpServerEnabled()) {
-                $this->prependWebMiddleware(TraceWebRequest::class);
-            }
-            if ($options->isHttpClientEnabled()) {
-                $this->pushHttpClientMiddleware(TraceGuzzleRequest::class);
-            }
-            if ($options->isRedisEnabled()) {
-                $this->enableRedisTracing();
-            }
-            // 请求生命周期事件：请求结束时冲刷 span 与指标
-            $this->appendListener(FlushTelemetryOnRequest::class);
-        }
+        $this->mountInstrumentation(TelemetryOptions::fromConfig($otelConfig));
 
         return [];
+    }
+
+    /**
+     * 按配置把埋点挂到中间件链/redis 连接/监听器上（写回 application.* 配置）.
+     */
+    private function mountInstrumentation(TelemetryOptions $options): void
+    {
+        if (!$options->isEnabled()) {
+            return;
+        }
+        if ($options->isHttpServerEnabled()) {
+            $this->prependWebMiddleware(TraceWebRequest::class);
+        }
+        if ($options->isHttpClientEnabled()) {
+            $this->pushHttpClientMiddleware(TraceGuzzleRequest::class);
+        }
+        if ($options->isRedisEnabled()) {
+            $this->enableRedisTracing();
+        }
+        // 请求生命周期事件：请求结束时冲刷 span 与指标
+        $this->appendListener(FlushTelemetryOnRequest::class);
     }
 
     /**
