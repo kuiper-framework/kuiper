@@ -77,7 +77,19 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
         $autoIncrementColumn = $this->metaModel->getAutoIncrement();
         foreach ($entities as $entity) {
             $this->checkEntityClassMatch($entity);
-
+        }
+        if (null !== $autoIncrementColumn) {
+            // 回填假设自增值连续，混合显式 id 与自增 id 时数据库生成值不连续
+            // （显式值会推进计数器），回填会得到错误的 id
+            $unsetCount = count(array_filter(
+                $entities,
+                fn (object $entity): bool => $this->isIdUnset($entity)
+            ));
+            if (0 < $unsetCount && $unsetCount < count($entities)) {
+                throw new \InvalidArgumentException('Cannot batch insert entities with mixed assigned and unassigned primary keys');
+            }
+        }
+        foreach ($entities as $entity) {
             $this->setCreationTimestamp($entity);
             $this->setUpdateTimestamp($entity);
             $cols = $this->metaModel->freeze($entity, false);
