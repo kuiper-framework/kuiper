@@ -105,9 +105,15 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
                 $response->getHeaders(),
             );
             $rpcResponse = $this->responseFactory->createResponse($rpcRequest, $transportResponse);
+            $error = $rpcResponse->getError();
+            if (null !== $error) {
+                // 响应工厂已把业务错误转成异常时直接抛出，不能静默转成 null
+                throw $error;
+            }
             $result = $rpcResponse->getResult();
 
-            return $result[0] ?? null;
+            // TARS 协议按参数名返回（"": 返回值），此时 result[0] 不存在
+            return $result[''] ?? ($result[0] ?? null);
         }
 
         return $this->parseResponse($reflectionMethod, (string) $response->getBody(), $response->getHeaderLine('Content-Type'));
