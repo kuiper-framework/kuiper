@@ -150,6 +150,35 @@ class TypeValidationCodeGeneratorTest extends TestCase
         $this->assertFalse($validator([]));
     }
 
+    /**
+     * 含 null 的联合类型不能恒真：null 必须是独立分支（只接受 null），
+     * 否则 int|string|null 对任意值都验证通过.
+     */
+    public function testGenerateValidatorWithNullInUnion(): void
+    {
+        $type = $this->parser->parse('int|string|null');
+        $validator = $this->generator->generateValidator($type);
+
+        $this->assertTrue($validator(42));
+        $this->assertTrue($validator('hello'));
+        $this->assertTrue($validator(null));
+        $this->assertFalse($validator(['x']));
+        $this->assertFalse($validator(new \stdClass()));
+    }
+
+    /**
+     * 单独的 null 类型只接受 null.
+     */
+    public function testGenerateValidatorForNullType(): void
+    {
+        $type = $this->parser->parse('null');
+        $validator = $this->generator->generateValidator($type);
+
+        $this->assertTrue($validator(null));
+        $this->assertFalse($validator(0));
+        $this->assertFalse($validator(''));
+    }
+
     public function testGenerateClassValidator()
     {
         $type = $this->parser->parse(\DateTime::class);

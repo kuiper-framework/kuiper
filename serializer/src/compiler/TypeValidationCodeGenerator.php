@@ -18,6 +18,7 @@ use kuiper\reflection\type\ArrayType;
 use kuiper\reflection\type\ClassType;
 use kuiper\reflection\type\CompositeType;
 use kuiper\reflection\type\MapType;
+use kuiper\reflection\type\NullType;
 
 /**
  * 类型验证代码生成器.
@@ -37,6 +38,12 @@ class TypeValidationCodeGenerator
     {
         if ($type instanceof MapType) {
             return $this->generateMapValidator($type);
+        }
+
+        // NullType 必须单独判定：没有分支时它会落到最后的「恒真」兜底，
+        // 含 null 的联合类型（int|string|null）验证恒为 true，任何值都放行
+        if ($type instanceof NullType) {
+            return static fn (mixed $value): bool => null === $value;
         }
 
         if ($type->isScalar()) {
