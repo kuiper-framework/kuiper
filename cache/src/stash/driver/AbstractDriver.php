@@ -52,4 +52,18 @@ abstract class AbstractDriver implements DriverInterface
     {
         KeyValidator::assertValid($key);
     }
+
+    /**
+     * {@see DriverInterface::delete()} 的默认实现：降级为 clear($key) 兜底.
+     *
+     * 精确删除是后来追加到 DriverInterface 的方法；继承本基类的自定义驱动
+     * 未覆写 delete() 时，用 clear($key) 的键树语义兜底（会多删该键的子键，
+     * 但不会因为抽象方法未实现而致命），存量驱动不受接口扩展影响。
+     */
+    public function delete(string $key): bool
+    {
+        $this->assertValidKey($key);
+
+        return $this->clear($key);
+    }
 }
