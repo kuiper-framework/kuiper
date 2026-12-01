@@ -164,6 +164,9 @@ class RetryConfig
 
     /**
      * 判断返回值是否需要重试的回调.
+     *
+     * 回调签名为 function (Retry $retry, mixed $result): bool，
+     * 返回 true 表示该返回值需要重试。
      */
     public function getRetryOnResult(): ?callable
     {
