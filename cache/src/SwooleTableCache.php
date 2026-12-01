@@ -41,7 +41,8 @@ class SwooleTableCache implements CacheInterface
     /**
      * @param int           $ttl
      * @param int           $capacity       number of entries to save
-     * @param int           $size           size for the data
+     * @param int           $size           data column size in bytes, must fit the *serialized* value
+     *                                      （Swoole Table 对超长字符串会静默截断，size 需按序列化后长度评估）
      * @param bool|string[] $allowedClasses classes allowed during unserialize, default true (symfony/cache strategy)
      */
     public function __construct(
@@ -95,7 +96,17 @@ class SwooleTableCache implements CacheInterface
         $result = $this->table->get($key);
         $data = $result[self::KEY_DATA] ?? null;
         if ($result && is_string($data) && time() < $result[self::KEY_EXPIRES]) {
-            return $this->unserialize($data);
+            $value = $this->unserialize($data);
+            // unserialize 对损坏数据返回 false 并抛 warning（不抛异常）：
+            // 数据列超长被 Swoole 截断就是这种情形，此时应视为 miss 返回默认值，
+            // 而不是把 false 当作命中值返回给调用方
+            if (false === $value && 'b:0;' !== $data) {
+                $this->table->del($key);
+
+                return $default;
+            }
+
+            return $value;
         }
 
         return $default;
@@ -108,8 +119,15 @@ class SwooleTableCache implements CacheInterface
     {
         KeyValidator::assertValid($key);
 
+        $serialized = $this->serialize($value);
+        // Swoole Table 对超长字符串会静默截断，导致后续 unserialize 失败、数据损坏，
+        // 必须在写入前拒绝并如实报告失败
+        if (\strlen($serialized) > $this->dataSize) {
+            return false;
+        }
+
         $this->table->set($key, [
-            self::KEY_DATA => $this->serialize($value),
+            self::KEY_DATA => $serialized,
             self::KEY_EXPIRES => time() + $this->ttlSeconds($ttl),
         ]);
 
