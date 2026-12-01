@@ -55,11 +55,12 @@ class Ephemeral extends AbstractDriver
         }
         $allowedClasses = $options['allowed_classes'] ?? $options['allowedClasses'] ?? true;
         if (is_array($allowedClasses)) {
-            // unserialize 需要类名列表，兼容 ['Foo' => true] 这种映射写法
-            $this->allowedClasses = array_values(array_filter(
-                array_is_list($allowedClasses) ? $allowedClasses : array_values($allowedClasses),
-                'is_string'
-            ));
+            // list 写法取值（类名列表）；map 写法 ['Foo' => true] 取键名。
+            // 原实现对 map 写法做 array_values + array_filter('is_string')，
+            // 得到的是空数组（值是 bool 不是 string），unserialize 随之禁止一切类
+            $this->allowedClasses = array_is_list($allowedClasses)
+                ? array_values(array_filter($allowedClasses, 'is_string'))
+                : array_keys($allowedClasses);
         } else {
             $this->allowedClasses = true === $allowedClasses;
         }

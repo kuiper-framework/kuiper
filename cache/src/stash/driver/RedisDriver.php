@@ -46,9 +46,11 @@ class RedisDriver extends AbstractDriver
         $this->prefix = is_string($prefix) ? $prefix : '';
         $allowedClasses = $options['allowed_classes'] ?? false;
         if (is_array($allowedClasses)) {
-            /** @var array<int, string> $classNames */
-            $classNames = array_values(array_filter($allowedClasses, 'is_string'));
-            $this->allowedClasses = $classNames;
+            // list 写法取值（类名列表）；map 写法 ['Foo' => true] 取键名
+            // （原实现 array_filter('is_string') 会把 map 写法解析成空数组）
+            $this->allowedClasses = array_is_list($allowedClasses)
+                ? array_values(array_filter($allowedClasses, 'is_string'))
+                : array_keys($allowedClasses);
         } else {
             $this->allowedClasses = true === $allowedClasses;
         }
