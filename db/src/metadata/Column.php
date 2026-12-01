@@ -54,8 +54,9 @@ class Column implements ColumnInterface
     public function getValue(object $entity): mixed
     {
         $value = $this->property->getValue($entity);
-        if ($this->isNull($value)) {
-            return $value;
+        // null（含未赋值属性）直接透传，不进入 converter
+        if (null === $value) {
+            return null;
         }
 
         return $this->converter->convertToDatabaseColumn($value, $this);
@@ -100,10 +101,5 @@ class Column implements ColumnInterface
     public function isUpdateTimestamp(): bool
     {
         return $this->property->hasAttribute(UpdateTimestamp::class);
-    }
-
-    private function isNull(mixed $value): bool
-    {
-        return !isset($value) || $value instanceof NullValue;
     }
 }

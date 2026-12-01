@@ -134,9 +134,7 @@ class MetaModel implements MetaModelInterface
         $columnValues = [];
         foreach ($this->columns as $name => $column) {
             $value = $column->getValue($entity);
-            if ($this->isNull($value)) {
-                $columnValues[$name] = null;
-            } elseif (!$ignoreNull || isset($value)) {
+            if (!$ignoreNull || isset($value)) {
                 $columnValues[$name] = $value;
             }
         }
@@ -396,11 +394,6 @@ class MetaModel implements MetaModelInterface
     protected function createEntity(): object
     {
         return $this->entityClass->newInstanceWithoutConstructor();
-    }
-
-    protected function isNull(mixed $value): bool
-    {
-        return $value instanceof NullValue;
     }
 
     protected function getCriteriaFilter(): CriteriaFilterInterface
