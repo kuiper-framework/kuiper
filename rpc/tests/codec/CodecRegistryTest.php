@@ -15,11 +15,11 @@ class CodecRegistryTest extends TestCase
     {
         $httpCodec = $this->createMock(CodecInterface::class);
         $httpCodec->method('supports')
-            ->willReturnCallback(fn (string $p, string $s) => $p === 'http' && $s === 'jsonrpc');
+            ->willReturnCallback(fn (string $p, string $s) => 'http' === $p && 'jsonrpc' === $s);
 
         $tcpCodec = $this->createMock(CodecInterface::class);
         $tcpCodec->method('supports')
-            ->willReturnCallback(fn (string $p, string $s) => $p === 'tcp' && $s === 'jsonrpc');
+            ->willReturnCallback(fn (string $p, string $s) => 'tcp' === $p && 'jsonrpc' === $s);
 
         $registry = new CodecRegistry([$httpCodec, $tcpCodec]);
 
@@ -29,13 +29,15 @@ class CodecRegistryTest extends TestCase
 
     public function testGetResponseCodecReturnsFirstMatchingCodec(): void
     {
-        $httpCodec = $this->createMock(ResponseCodecInterface::class);
+        // 注册表要求同时实现请求与响应两个接口（CodecInterface），
+        // 原 fixture 的 ResponseCodecInterface mock 违反了构造签名
+        $httpCodec = $this->createMock(CodecInterface::class);
         $httpCodec->method('supports')
-            ->willReturnCallback(fn (string $p, string $s) => $p === 'http' && $s === 'jsonrpc');
+            ->willReturnCallback(fn (string $p, string $s) => 'http' === $p && 'jsonrpc' === $s);
 
-        $tcpCodec = $this->createMock(ResponseCodecInterface::class);
+        $tcpCodec = $this->createMock(CodecInterface::class);
         $tcpCodec->method('supports')
-            ->willReturnCallback(fn (string $p, string $s) => $p === 'tcp' && $s === 'jsonrpc');
+            ->willReturnCallback(fn (string $p, string $s) => 'tcp' === $p && 'jsonrpc' === $s);
 
         $registry = new CodecRegistry([$httpCodec, $tcpCodec]);
 
@@ -58,7 +60,7 @@ class CodecRegistryTest extends TestCase
     {
         $httpCodec = $this->createMock(CodecInterface::class);
         $httpCodec->method('supports')
-            ->willReturnCallback(fn (string $p, string $s) => $p === 'http' && $s === 'jsonrpc');
+            ->willReturnCallback(fn (string $p, string $s) => 'http' === $p && 'jsonrpc' === $s);
 
         $registry = (new CodecRegistry())->register($httpCodec);
 

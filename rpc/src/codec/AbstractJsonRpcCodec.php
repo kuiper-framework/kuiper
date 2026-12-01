@@ -34,6 +34,9 @@ abstract class AbstractJsonRpcCodec implements RequestCodecInterface, ResponseCo
 
     public function supports(string $protocol, string $serialization): bool
     {
+        // $serialization 是序列化格式名（如 jsonrpc/tars），不是 JSON-RPC 协议版本；
+        // 协议匹配由子类负责（Http/Tcp 各自限定），基类只判断序列化格式，
+        // 子类忘记限定协议时 http/tcp 报文会被错误的 codec 编码
         return 'jsonrpc' === $serialization;
     }
 
@@ -77,7 +80,7 @@ abstract class AbstractJsonRpcCodec implements RequestCodecInterface, ResponseCo
         $method = $request->getRpcMethod();
 
         return [
-            'jsonrpc' => '2.0',
+            'jsonrpc' => self::JSONRPC_VERSION,
             'method' => $method->getServiceLocator()->getName().'.'.$method->getMethodName(),
             // params 用 by-name 的 JSON 对象形式：JSON-RPC 2.0 规范允许
             // "Either by-position through an Array or by-name through an Object"，
@@ -94,7 +97,7 @@ abstract class AbstractJsonRpcCodec implements RequestCodecInterface, ResponseCo
      */
     protected function buildJsonRpcResponseData(RpcResponseInterface $message): array
     {
-        $data = ['jsonrpc' => '2.0'];
+        $data = ['jsonrpc' => self::JSONRPC_VERSION];
         $error = $message->getError();
         if (null !== $error) {
             $errorPayload = [

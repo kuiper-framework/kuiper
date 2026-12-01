@@ -37,27 +37,23 @@ class CodecRegistry
      */
     public function getCodec(string $protocol, string $serialization): RequestCodecInterface&ResponseCodecInterface
     {
-        foreach ($this->codecs as $codec) {
-            if ($codec->supports($protocol, $serialization)) {
-                return $codec;
-            }
-        }
-
-        throw new CodecNotFoundException($protocol, $serialization);
+        return $this->find($protocol, $serialization) ?? throw new CodecNotFoundException($protocol, $serialization);
     }
 
     public function getRequestCodec(string $protocol, string $serialization): ?RequestCodecInterface
     {
-        foreach ($this->codecs as $codec) {
-            if ($codec->supports($protocol, $serialization)) {
-                return $codec;
-            }
-        }
-
-        return null;
+        return $this->find($protocol, $serialization);
     }
 
     public function getResponseCodec(string $protocol, string $serialization): ?ResponseCodecInterface
+    {
+        return $this->find($protocol, $serialization);
+    }
+
+    /**
+     * @return (RequestCodecInterface&ResponseCodecInterface)|null
+     */
+    private function find(string $protocol, string $serialization): (RequestCodecInterface&ResponseCodecInterface)|null
     {
         foreach ($this->codecs as $codec) {
             if ($codec->supports($protocol, $serialization)) {
