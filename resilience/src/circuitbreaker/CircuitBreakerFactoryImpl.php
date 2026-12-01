@@ -55,6 +55,10 @@ class CircuitBreakerFactoryImpl implements CircuitBreakerFactory
      * @param MetricsFactory           $metricsFactory  指标工厂
      * @param EventDispatcherInterface $eventDispatcher 事件分发器
      * @param ConfigInterface|null     $config          应用配置，未提供时使用默认配置
+     * @param Clock|null               $clock           时间源，默认使用 SimpleClock；
+     *                                                  Swoole 协程环境应注入协程版
+     *                                                  {@see \kuiper\resilience\core\SwooleCoroutineClock}
+     *                                                  避免阻塞整个 worker
      */
     public function __construct(
         private readonly StateStore $stateStore,
@@ -62,8 +66,9 @@ class CircuitBreakerFactoryImpl implements CircuitBreakerFactory
         private readonly MetricsFactory $metricsFactory,
         private readonly EventDispatcherInterface $eventDispatcher,
         private readonly ?ConfigInterface $config = null,
+        ?Clock $clock = null,
     ) {
-        $this->clock = new SimpleClock();
+        $this->clock = $clock ?? new SimpleClock();
     }
 
     /**

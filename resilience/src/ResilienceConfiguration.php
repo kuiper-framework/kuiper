@@ -33,6 +33,7 @@ use kuiper\resilience\core\MetricsFactory;
 use kuiper\resilience\core\MetricsFactoryImpl;
 use kuiper\resilience\core\SimpleClock;
 use kuiper\resilience\core\SimpleCounterFactory;
+use kuiper\resilience\core\SwooleCoroutineClock;
 use kuiper\resilience\retry\RetryFactory;
 use kuiper\resilience\retry\RetryFactoryImpl;
 use Psr\Container\ContainerInterface;
@@ -80,7 +81,11 @@ class ResilienceConfiguration implements DefinitionConfiguration, ConfigAwareInt
 
                 return $store instanceof StateStore ? $store : new InMemoryStateStore();
             }),
-            Clock::class => autowire(SimpleClock::class),
+            // 有 Swoole 协程时使用协程版时钟，重试退避的 sleep 只让出当前协程；
+            // 否则 usleep 会阻塞整个 worker
+            Clock::class => class_exists(\Swoole\Coroutine::class)
+                ? autowire(SwooleCoroutineClock::class)
+                : autowire(SimpleClock::class),
             MetricsFactory::class => autowire(MetricsFactoryImpl::class),
             // 两个工厂从 ConfigInterface 里按段读取配置：
             // 熔断器读 application.resilience.circuitbreaker，重试读 application.resilience.retry
