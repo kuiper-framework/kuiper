@@ -80,6 +80,17 @@ class MetaModelTestNullDefaultEntity
     public ?int $score = 0;
 }
 
+#[Entity]
+#[Table('meta_model_non_nullable_typed')]
+class MetaModelTestNonNullableTypedEntity
+{
+    #[Id]
+    public int $id = 0;
+
+    // 非 nullable typed 属性：NULL 列值不允许写入（写 null 抛 TypeError）
+    public int $count = 7;
+}
+
 #[Embeddable]
 class MetaModelTestGeo
 {
@@ -310,6 +321,26 @@ class MetaModelTest extends TestCase
         $entity = $metaModel->thaw(['id' => 1, 'score' => null]);
 
         $this->assertNull($entity->score);
+    }
+
+    public function testThawSkipsNullForNonNullableTypedProperty(): void
+    {
+        // 原实现无条件把 NULL 列值写进实体：非 nullable typed 属性（如
+        // public int \$count = 7）抛 PHP 原生 TypeError，catch(\Exception)
+        // 接不住。非 nullable 属性跳过赋值，保持声明默认值（旧行为）
+        $factory = new MetaModelFactory(
+            AttributeConverterRegistry::createDefault(),
+            new NamingStrategy(''),
+            ReflectionDocBlockFactory::getInstance()
+        );
+        $metaModel = $factory->create(MetaModelTestNonNullableTypedEntity::class);
+
+        $entity = $metaModel->thaw(['id' => 1, 'count' => null]);
+
+        $this->assertSame(7, $entity->count);
+        // 非 null 值仍正常写入
+        $entity = $metaModel->thaw(['id' => 1, 'count' => 3]);
+        $this->assertSame(3, $entity->count);
     }
 
     public function testThawIgnoresUnknownColumns(): void

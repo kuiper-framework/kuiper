@@ -67,6 +67,12 @@ class Column implements ColumnInterface
     public function setValue(object $entity, mixed $value): void
     {
         $attributeValue = isset($value) ? $this->converter->convertToEntityAttribute($value, $this) : null;
+        if (null === $attributeValue && !$this->getType()->allowsNull()) {
+            // 非 nullable 的 typed 属性写 null 会抛 PHP 原生 TypeError（如
+            // public int $col = 0 读到 NULL 列值），让实现与 thaw 的声明一致：
+            // 跳过赋值，属性保持声明默认值（旧行为），不让 TypeError 泄漏到读路径
+            return;
+        }
         $this->property->setValue($entity, $attributeValue);
     }
 
