@@ -312,6 +312,23 @@ class MetaModelTest extends TestCase
         $this->assertSame('X', $user->address->geo->code);
     }
 
+    public function testUnknownColumnNameIsRejectedWithClearMessage(): void
+    {
+        // 原实现直接访问 \$this->columns[\$columnName]：未知列名先触发 PHP
+        // Warning 再抛 "on null"，无法定位原因
+        $user = new MetaModelTestUser();
+
+        try {
+            $this->metaModel->setValue($user, 'no_such_column', 1);
+            $this->fail('setValue() must reject unknown column');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('no_such_column', $e->getMessage());
+        }
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->metaModel->getValue($user, 'no_such_column');
+    }
+
     public function testGetValueAndSetValueRoundTrip(): void
     {
         $user = new MetaModelTestUser();

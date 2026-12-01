@@ -166,6 +166,7 @@ class MetaModel implements MetaModelInterface
     public function getValue($entity, string $columnName): mixed
     {
         $this->checkEntityMatch($entity);
+        $this->requireColumn($columnName);
 
         return $this->columns[$columnName]->getValue($entity);
     }
@@ -176,7 +177,15 @@ class MetaModel implements MetaModelInterface
     public function setValue($entity, string $columnName, $value): void
     {
         $this->checkEntityMatch($entity);
+        $this->requireColumn($columnName);
         $this->columns[$columnName]->setValue($entity, $value);
+    }
+
+    private function requireColumn(string $columnName): void
+    {
+        if (!isset($this->columns[$columnName])) {
+            throw new \InvalidArgumentException(sprintf('Unknown column "%s" for %s', $columnName, $this->entityClass->getName()));
+        }
     }
 
     /**
