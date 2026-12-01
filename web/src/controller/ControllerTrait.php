@@ -50,10 +50,14 @@ trait ControllerTrait
         return SecurityContext::fromRequest($this->getRequest())->getFlash();
     }
 
-    protected function json($data): ResponseInterface
+    protected function json(mixed $data): ResponseInterface
     {
         $response = $this->getResponse();
-        $response->getBody()->write(json_encode($data));
+        // JSON_THROW_ON_ERROR：编码失败时抛异常（由错误处理器转 500），
+        // 而不是静默返回 200 + 空 body
+        $response->getBody()->write(
+            json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)
+        );
 
         return $response->withHeader('content-type', 'application/json');
     }
