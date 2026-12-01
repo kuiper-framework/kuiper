@@ -144,4 +144,31 @@ class RedisStateStoreTest extends TestCase
         $this->expectException(\RuntimeException::class);
         (new RedisStateStore($redis))->getOpenAt('demo');
     }
+
+    public function testGetStateIsNotFooledByStaleConnectionError(): void
+    {
+        // 模拟连接级残留错误：clearLastError() 之后 getLastError 返回 null
+        $redis = new class extends \Redis {
+            public bool $cleared = false;
+
+            public function get($key): mixed
+            {
+                return false;
+            }
+
+            public function getLastError(): ?string
+            {
+                return $this->cleared ? null : 'WRONGTYPE';
+            }
+
+            public function clearLastError(): bool
+            {
+                $this->cleared = true;
+
+                return true;
+            }
+        };
+
+        $this->assertSame(State::CLOSED, (new RedisStateStore($redis))->getState('demo'));
+    }
 }

@@ -144,6 +144,82 @@ class RedisCounterTest extends TestCase
         $this->assertSame(7, $counter->get());
     }
 
+    public function testGetIsNotFooledByStaleConnectionError(): void
+    {
+        // 模拟 phpredis 连接级残留状态：上一条命令 WRONGTYPE 后，getLastError
+        // 在 clearLastError() 之前一直返回旧错误；本次 get 的键其实只是不存在
+        $this->requireRedisExtension();
+        $redis = new class extends \Redis {
+            public bool $cleared = false;
+
+            public function get($key): mixed
+            {
+                return false;
+            }
+
+            public function getLastError(): ?string
+            {
+                return $this->cleared ? null : 'WRONGTYPE Operation against a key holding the wrong kind of value';
+            }
+
+            public function clearLastError(): bool
+            {
+                $this->cleared = true;
+
+                return true;
+            }
+        };
+        $counter = new RedisCounter($redis, 'k');
+
+        $this->assertSame(0, $counter->get());
+    }
+
+    public function testGetStaleErrorDoesNotHideRealFailure(): void
+    {
+        // 清掉残留错误后本次命令仍失败：必须照样抛异常，不能漏报
+        $this->requireRedisExtension();
+        $redis = new class extends \Redis {
+            public function get($key): mixed
+            {
+                return false;
+            }
+
+            public function getLastError(): ?string
+            {
+                return 'READONLY You cannot write against a read only replica';
+            }
+        };
+        $counter = new RedisCounter($redis, 'k');
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('READONLY');
+        $counter->get();
+    }
+
+    public function testFailureThrowsRedisBackendExceptionWhichRetryIgnoresByDefault(): void
+    {
+        $this->requireRedisExtension();
+        $redis = new class extends \Redis {
+            public function incrBy($key, $value = 1): int|false
+            {
+                return false;
+            }
+
+            public function getLastError(): ?string
+            {
+                return 'WRONGTYPE';
+            }
+        };
+        $counter = new RedisCounter($redis, 'k');
+
+        try {
+            $counter->increment();
+            $this->fail('increment should throw');
+        } catch (RedisBackendException $e) {
+            $this->assertInstanceOf(ResilienceException::class, $e);
+        }
+    }
+
     public function testTryConsumeOnRealRedis(): void
     {
         $this->requireRedisExtension();

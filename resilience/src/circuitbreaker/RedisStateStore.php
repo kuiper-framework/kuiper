@@ -14,15 +14,20 @@ declare(strict_types=1);
 namespace kuiper\resilience\circuitbreaker;
 
 use kuiper\resilience\core\Clock;
+use kuiper\resilience\core\RedisBackendException;
 use kuiper\resilience\core\SimpleClock;
 
 /**
  * 基于 Redis 的状态存储，可在多个进程间共享熔断器状态.
  *
  * 失败策略是 fail-fast：键不存在时视为 CLOSED（正常初始化），但 Redis
- * 读取失败（如 WRONGTYPE）或存储的值损坏时抛出 {@see \RuntimeException}，
+ * 读取失败（如 WRONGTYPE）或存储的值损坏时抛出 {@see RedisBackendException}，
  * 不把错误静默当成"未熔断"——那会让熔断状态被悄悄重置且无任何痕迹。
  * 需要降级的调用方应捕获该异常并自行决定兜底行为。
+ *
+ * phpredis 的 getLastError() 是连接级残留状态：一次失败（如 WRONGTYPE）后，
+ * 即使后续命令成功，该错误也会一直留在连接上。因此每条命令执行前都要先
+ * clearLastError()，否则「键不存在」等正常返回会被残留错误误判为失败。
  */
 class RedisStateStore implements StateStore
 {
@@ -56,24 +61,23 @@ class RedisStateStore implements StateStore
      */
     public function getState(string $name): State
     {
+        $this->clearLastError();
         $value = $this->redis->get($this->keyPrefix.$name);
         if (false === $value) {
             $error = $this->redis->getLastError();
             if (null !== $error) {
-                $this->redis->clearLastError();
-
-                throw new \RuntimeException(sprintf('RedisStateStore failed to read state for "%s": %s', $name, $error));
+                throw new RedisBackendException(sprintf('RedisStateStore failed to read state for "%s": %s', $name, $error));
             }
 
             // 键不存在：该熔断器从未进入过非默认状态
             return State::CLOSED;
         }
         if (!is_numeric($value)) {
-            throw new \RuntimeException(sprintf('Corrupted state value for "%s": %s', $name, get_debug_type($value)));
+            throw new RedisBackendException(sprintf('Corrupted state value for "%s": %s', $name, get_debug_type($value)));
         }
         $state = State::tryFrom((int) $value);
         if (null === $state) {
-            throw new \RuntimeException(sprintf('Unknown state value %s for "%s"', $value, $name));
+            throw new RedisBackendException(sprintf('Unknown state value %s for "%s"', $value, $name));
         }
 
         return $state;
@@ -90,6 +94,7 @@ class RedisStateStore implements StateStore
         if (State::OPEN === $state) {
             $value[$this->keyPrefix.self::OPEN.$name] = $this->clock->getTimeInMillis();
         }
+        $this->clearLastError();
         $this->redis->mSet($value);
     }
 
@@ -98,17 +103,15 @@ class RedisStateStore implements StateStore
      */
     public function getOpenAt(string $name): int
     {
+        $this->clearLastError();
         $values = $this->redis->mGet([
             $this->keyPrefix.$name,
             $this->keyPrefix.self::OPEN.$name,
         ]);
         if (false === $values) {
             $error = $this->redis->getLastError();
-            if (null !== $error) {
-                $this->redis->clearLastError();
-            }
 
-            throw new \RuntimeException(sprintf('RedisStateStore failed to read open time for "%s": %s', $name, $error ?? 'unknown error'));
+            throw new RedisBackendException(sprintf('RedisStateStore failed to read open time for "%s": %s', $name, $error ?? 'unknown error'));
         }
         $state = $values[0] ?? null;
         $openAt = $values[1] ?? null;
@@ -118,6 +121,16 @@ class RedisStateStore implements StateStore
         }
 
         return is_numeric($openAt) ? (int) $openAt : 0;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function getAttempts(string $name): int
+    {
+        $this->clearLastError();
+
+        return $this->toInt($this->redis->get($this->keyPrefix.'attempts'.$name));
     }
 
     /**
@@ -133,18 +146,9 @@ class RedisStateStore implements StateStore
     /**
      * {@inheritDoc}
      */
-    public function getAttempts(string $name): int
-    {
-        $value = $this->toInt($this->redis->get($this->keyPrefix.'attempts'.$name));
-
-        return $value;
-    }
-
-    /**
-     * {@inheritDoc}
-     */
     public function setAttempts(string $name, int $attempts): void
     {
+        $this->clearLastError();
         $this->redis->set($this->keyPrefix.'attempts'.$name, $attempts);
     }
 
@@ -154,6 +158,15 @@ class RedisStateStore implements StateStore
     public function clear(string $name): void
     {
         // 状态键、OPEN 时间戳键与 attempts 键一并清理
+        $this->clearLastError();
         $this->redis->del($this->keyPrefix.$name, $this->keyPrefix.self::OPEN.$name, $this->keyPrefix.'attempts'.$name);
+    }
+
+    /**
+     * 清除连接上残留的上一条命令错误，避免 getLastError() 误报本次命令状态.
+     */
+    private function clearLastError(): void
+    {
+        $this->redis->clearLastError();
     }
 }

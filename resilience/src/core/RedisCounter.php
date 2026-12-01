@@ -17,6 +17,10 @@ namespace kuiper\resilience\core;
  * 基于 Redis 的计数器（多实例共享计数）.
  *
  * 需要 redis 扩展，未安装时构造会抛出 {@see \RuntimeException}。
+ *
+ * phpredis 的 getLastError() 是连接级残留状态：一次失败（如 WRONGTYPE）后，
+ * 即使后续命令成功，该错误也会一直留在连接上。因此每条命令执行前都要先
+ * clearLastError()，否则「键不存在」等正常返回会被残留错误误判为失败。
  */
 class RedisCounter implements Counter
 {
@@ -57,14 +61,15 @@ LUA;
     /**
      * {@inheritDoc}
      *
-     * @throws \RuntimeException Redis 自增失败时（如键类型不匹配）抛出，
-     *                           不再把失败静默映射为 0
+     * @throws RedisBackendException Redis 自增失败时（如键类型不匹配）抛出，
+     *                               不再把失败静默映射为 0
      */
     public function increment(int $value = 1): int
     {
+        $this->clearLastError();
         $result = $this->redis->incrBy($this->key, $value);
         if (!\is_int($result)) {
-            throw new \RuntimeException(sprintf('Redis counter "%s" increment failed: %s', $this->key, $this->redis->getLastError() ?: 'unknown error'));
+            throw new RedisBackendException(sprintf('Redis counter "%s" increment failed: %s', $this->key, $this->redis->getLastError() ?: 'unknown error'));
         }
 
         return $result;
@@ -73,27 +78,26 @@ LUA;
     /**
      * {@inheritDoc}
      *
-     * 键不存在时返回 0；读取失败或存的不是数字时抛出 {@see \RuntimeException}，
+     * 键不存在时返回 0；读取失败或存的不是数字时抛出 {@see RedisBackendException}，
      * 避免把错误伪装成合法的 0 计数。
      *
-     * @throws \RuntimeException Redis 读取失败或值不是数字时抛出
+     * @throws RedisBackendException Redis 读取失败或值不是数字时抛出
      */
     public function get(): int
     {
+        $this->clearLastError();
         $value = $this->redis->get($this->key);
         if (false === $value) {
             $error = $this->redis->getLastError();
             if (null !== $error) {
-                $this->redis->clearLastError();
-
-                throw new \RuntimeException(sprintf('Redis counter "%s" read failed: %s', $this->key, $error));
+                throw new RedisBackendException(sprintf('Redis counter "%s" read failed: %s', $this->key, $error));
             }
 
             // 键不存在，视为 0
             return 0;
         }
         if (!is_numeric($value)) {
-            throw new \RuntimeException(sprintf('Redis counter "%s" contains non-numeric value: %s', $this->key, get_debug_type($value)));
+            throw new RedisBackendException(sprintf('Redis counter "%s" contains non-numeric value: %s', $this->key, get_debug_type($value)));
         }
 
         return (int) $value;
@@ -101,6 +105,7 @@ LUA;
 
     public function set(int $value): void
     {
+        $this->clearLastError();
         $this->redis->set($this->key, $value);
     }
 
@@ -108,13 +113,14 @@ LUA;
     {
         // 判断与递减必须在 Redis 端原子完成（Lua 脚本），否则协程切换会让
         // 配额被多扣成负数
+        $this->clearLastError();
         $result = $this->redis->eval(
             self::TRY_CONSUME_SCRIPT,
             [$this->key, $n],
             1
         );
         if (!\is_int($result)) {
-            throw new \RuntimeException(sprintf('Redis counter "%s" tryConsume failed: %s', $this->key, $this->redis->getLastError() ?: 'unknown error'));
+            throw new RedisBackendException(sprintf('Redis counter "%s" tryConsume failed: %s', $this->key, $this->redis->getLastError() ?: 'unknown error'));
         }
 
         return 1 === $result;
@@ -123,15 +129,24 @@ LUA;
     /**
      * {@inheritDoc}
      *
-     * @throws \RuntimeException Redis 自减失败时（如键类型不匹配）抛出
+     * @throws RedisBackendException Redis 自减失败时（如键类型不匹配）抛出
      */
     public function decrement(int $value = 1): int
     {
+        $this->clearLastError();
         $result = $this->redis->decrBy($this->key, $value);
         if (!\is_int($result)) {
-            throw new \RuntimeException(sprintf('Redis counter "%s" decrement failed: %s', $this->key, $this->redis->getLastError() ?: 'unknown error'));
+            throw new RedisBackendException(sprintf('Redis counter "%s" decrement failed: %s', $this->key, $this->redis->getLastError() ?: 'unknown error'));
         }
 
         return $result;
+    }
+
+    /**
+     * 清除连接上残留的上一条命令错误，避免 getLastError() 误报本次命令状态.
+     */
+    private function clearLastError(): void
+    {
+        $this->redis->clearLastError();
     }
 }
