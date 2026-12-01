@@ -298,7 +298,8 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
     private function registerOtelMiddleware(): void
     {
         // 客户端/服务端注册逻辑共用 RpcTraceSupport（历史上复制了两份）
-        // 与客户端键名统一为复数 middlewares（读取端兼容旧的单数 middleware）
-        RpcTraceSupport::registerOtelMiddleware($this->config, 'server', 'middlewares', TraceRpcServer::class, true);
+        // 与客户端键名统一为复数 middlewares（读取端兼容旧的单数 middleware）：
+        // 写入复数键前先把旧单数键内容迁移过来，避免旧配置被静默挤出
+        RpcTraceSupport::registerOtelMiddleware($this->config, 'server', 'middlewares', TraceRpcServer::class, true, 'middleware');
     }
 }
