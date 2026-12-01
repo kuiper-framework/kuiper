@@ -81,4 +81,13 @@ class LogicClauseTest extends TestCase
 
         $this->assertSame([], $clause->getBindValues());
     }
+
+    public function testLogicClauseExposesItsOperator(): void
+    {
+        $left = new ExpressionClause('a', '=', 1);
+        $right = new ExpressionClause('b', '=', 2);
+
+        $this->assertSame('AND', (new AndClause($left, $right))->getOperator());
+        $this->assertSame('OR', (new OrClause($left, $right))->getOperator());
+    }
 }

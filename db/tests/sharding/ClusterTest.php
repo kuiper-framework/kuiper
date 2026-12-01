@@ -15,12 +15,12 @@ namespace kuiper\db\tests\sharding;
 
 use Aura\SqlQuery\QueryFactory;
 use kuiper\db\Connection;
-use kuiper\db\SingleConnectionPool;
 use kuiper\db\sharding\Cluster;
+use kuiper\db\sharding\rule\HashRule;
 use kuiper\db\sharding\Statement as ShardingStatement;
 use kuiper\db\sharding\Strategy;
 use kuiper\db\sharding\StrategyInterface;
-use kuiper\db\sharding\rule\HashRule;
+use kuiper\db\SingleConnectionPool;
 use PHPUnit\Framework\TestCase;
 
 /**

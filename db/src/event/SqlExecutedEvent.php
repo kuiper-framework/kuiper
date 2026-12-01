@@ -13,17 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\db\event;
 
-use kuiper\db\ConnectionInterface;
-
-class SqlExecutedEvent extends AbstractEvent
+class SqlExecutedEvent extends AbstractSqlEvent
 {
-    public function __construct(ConnectionInterface $connection, private readonly string $sql)
-    {
-        parent::__construct($connection);
-    }
-
-    public function getSql(): string
-    {
-        return $this->sql;
-    }
 }

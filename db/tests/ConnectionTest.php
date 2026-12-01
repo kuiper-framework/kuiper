@@ -18,8 +18,8 @@ use kuiper\db\ConnectionInterface;
 use kuiper\db\constants\ErrorCode;
 use kuiper\db\event\ConnectedEvent;
 use kuiper\db\event\DisconnectedEvent;
-use Psr\EventDispatcher\EventDispatcherInterface;
 use PHPUnit\Framework\TestCase;
+use Psr\EventDispatcher\EventDispatcherInterface;
 
 /**
  * 懒连接：构造时不建立连接，属性先缓存到本地，连上后再交给 PDO.
@@ -95,8 +95,10 @@ class ConnectionTest extends TestCase
         $fatal = new \PDOException('syntax');
         $fatal->errorInfo = ['42000', 1064, 'syntax'];
 
-        $this->assertTrue(Connection::isRetryableError($retryable));
-        $this->assertFalse(Connection::isRetryableError($fatal));
+        // 原断言固化了 Connection::isRetryableError 这层与 ErrorCode::isRetryable
+        // 逐字重复的包装（已弃用，仅委托），真实契约在 ErrorCode 上
+        $this->assertTrue(ErrorCode::isRetryable($retryable));
+        $this->assertFalse(ErrorCode::isRetryable($fatal));
     }
 
     public function testConnectedAndDisconnectedEventsAreDispatched(): void

@@ -17,7 +17,7 @@ use kuiper\db\criteria\Sort;
 use PHPUnit\Framework\TestCase;
 
 /**
- * 排序子句：升序不输出方向关键字，降序输出 "column DESC".
+ * 排序子句：恒定输出 "column ASC|DESC"，direction 必须是 ASC/DESC 白名单值.
  */
 class SortTest extends TestCase
 {
@@ -51,9 +51,24 @@ class SortTest extends TestCase
         $this->assertSame(Sort::DESC, $sort->getDirection());
     }
 
-    public function testAscendingIsRenderedWithoutDirection(): void
+    public function testAscendingIsRenderedWithDirection(): void
     {
-        $this->assertSame('created_at', (string) Sort::ascend('created_at'));
+        // 原断言固化了升序不输出方向关键字的实现（ASC 时省略），该实现同时让
+        // direction 未经白名单校验就原样拼进 ORDER BY，可被外部输入注入 SQL
+        $this->assertSame('created_at ASC', (string) Sort::ascend('created_at'));
+    }
+
+    public function testOfAcceptsLowercaseDirection(): void
+    {
+        $sort = Sort::of('name', 'desc');
+
+        $this->assertSame(Sort::DESC, $sort->getDirection());
+    }
+
+    public function testOfRejectsInvalidDirection(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        Sort::of('name', 'ASC; DROP TABLE users');
     }
 
     public function testDescendingIsRenderedWithDirection(): void

@@ -11,8 +11,12 @@
 
 declare(strict_types=1);
 
-namespace kuiper\db\event;
+namespace kuiper\db\sharding\rule;
 
-class AfterPersistEvent extends AbstractPersistEvent
+interface FieldAwareRuleInterface extends RuleInterface
 {
+    /**
+     * Gets the sharding field name.
+     */
+    public function getField(): string;
 }

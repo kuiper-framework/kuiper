@@ -41,7 +41,8 @@ class DbExceptionTest extends TestCase
     {
         $exception = new MetaModelException('bad model');
 
-        $this->assertInstanceOf(\Exception::class, $exception);
+        // 原实现直接 extends \Exception，catch (\RuntimeException) 捕不到元模型错误
+        $this->assertInstanceOf(\RuntimeException::class, $exception);
         $this->assertInstanceOf(Exception::class, $exception);
         $this->assertSame('bad model', $exception->getMessage());
     }

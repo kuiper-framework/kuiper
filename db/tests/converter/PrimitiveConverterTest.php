@@ -47,6 +47,17 @@ class PrimitiveConverterTest extends TestCase
         $converter->convertToDatabaseColumn([1, 2], $this->createColumn());
     }
 
+    public function testInvalidScalarForTypedColumnIsRejected(): void
+    {
+        // 原实现只挡非标量：int 列收到 'abc' 原样写库，与读路径的 sanitize 强转不对称
+        $converter = new PrimitiveConverter(ReflectionType::parse('int'));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Cannot convert');
+
+        $converter->convertToDatabaseColumn('abc', $this->createColumn());
+    }
+
     public function testNonScalarObjectIsRejected(): void
     {
         $converter = new PrimitiveConverter(ReflectionType::parse('string'));

@@ -56,7 +56,9 @@ class HashRuleTest extends TestCase
     public function testFractionalNumberIsRejected(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage("Value of column 'user_id' must be an integer, Got float");
+        // 原 AbstractRule 不校验 field 存在与值类型，由子类报 'must be an integer'；
+        // 校验统一上移到 AbstractRule::getPartition 后文案变化
+        $this->expectExceptionMessage('Sharding field "user_id" must be int or string, float given');
 
         $this->rule->getPartition(['user_id' => 1.5]);
     }
@@ -64,7 +66,7 @@ class HashRuleTest extends TestCase
     public function testMissingFieldIsRejected(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage("Value of column 'user_id' must be an integer, Got null");
+        $this->expectExceptionMessage('Sharding field "user_id" is missing');
 
         $this->rule->getPartition([]);
     }

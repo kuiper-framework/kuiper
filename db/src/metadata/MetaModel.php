@@ -13,14 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\db\metadata;
 
-use kuiper\db\attribute\CreationTimestamp;
 use kuiper\db\attribute\Id;
 use kuiper\db\attribute\NaturalId;
-use kuiper\db\attribute\UpdateTimestamp;
 use kuiper\db\Criteria;
 use kuiper\db\criteria\CriteriaFilterInterface;
 use kuiper\db\criteria\MetaModelCriteriaFilter;
 use kuiper\helper\Arrays;
+use kuiper\helper\Text;
 
 class MetaModel implements MetaModelInterface
 {
@@ -35,9 +34,18 @@ class MetaModel implements MetaModelInterface
     private array $columns = [];
 
     /**
-     * @var array<class-string, Column|Column[]>
+     * @var Column[]
      */
-    private array $annotatedColumns = [];
+    private array $idColumns = [];
+
+    /**
+     * @var Column[]
+     */
+    private array $naturalIdColumns = [];
+
+    private ?Column $creationTimestampColumn = null;
+
+    private ?Column $updateTimestampColumn = null;
 
     private ?MetaModelProperty $idProperty = null;
 
@@ -75,20 +83,14 @@ class MetaModel implements MetaModelInterface
             foreach ($property->getColumns() as $column) {
                 $this->columns[$column->getName()] = $column;
                 if ($column->isId()) {
-                    /** @var array<int, Column> $idColumns */
-                    $idColumns = $this->annotatedColumns[Id::class] ?? [];
-                    $idColumns[] = $column;
-                    $this->annotatedColumns[Id::class] = $idColumns;
+                    $this->idColumns[] = $column;
                 } elseif ($column->isNaturalId()) {
-                    /** @var array<int, Column> $naturalIdColumns */
-                    $naturalIdColumns = $this->annotatedColumns[NaturalId::class] ?? [];
-                    $naturalIdColumns[] = $column;
-                    $this->annotatedColumns[NaturalId::class] = $naturalIdColumns;
+                    $this->naturalIdColumns[] = $column;
                 }
                 if ($column->isCreationTimestamp()) {
-                    $this->annotatedColumns[CreationTimestamp::class] = $column;
+                    $this->creationTimestampColumn = $column;
                 } elseif ($column->isUpdateTimestamp()) {
-                    $this->annotatedColumns[UpdateTimestamp::class] = $column;
+                    $this->updateTimestampColumn = $column;
                 }
             }
         }
@@ -133,9 +135,7 @@ class MetaModel implements MetaModelInterface
         $columnValues = [];
         foreach ($this->columns as $name => $column) {
             $value = $column->getValue($entity);
-            if ($this->isNull($value)) {
-                $columnValues[$name] = null;
-            } elseif (!$ignoreNull || isset($value)) {
+            if (!$ignoreNull || isset($value)) {
                 $columnValues[$name] = $value;
             }
         }
@@ -152,9 +152,12 @@ class MetaModel implements MetaModelInterface
     {
         $entity = $this->createEntity();
         foreach ($columnValues as $column => $value) {
-            if (isset($this->columns[$column], $value)) {
-                $this->columns[$column]->setValue($entity, $value);
+            // 只跳过未知列；NULL 列值仍要写入实体，否则 nullable 属性会
+            // 停留在声明默认值（如 0）而不是 null，误导后续逻辑
+            if (!isset($this->columns[$column])) {
+                continue;
             }
+            $this->columns[$column]->setValue($entity, $value);
         }
 
         return $entity;
@@ -163,9 +166,10 @@ class MetaModel implements MetaModelInterface
     /**
      * {@inheritdoc}
      */
-    public function getValue($entity, string $columnName): mixed
+    public function getValue(object $entity, string $columnName): mixed
     {
         $this->checkEntityMatch($entity);
+        $this->requireColumn($columnName);
 
         return $this->columns[$columnName]->getValue($entity);
     }
@@ -173,10 +177,18 @@ class MetaModel implements MetaModelInterface
     /**
      * {@inheritdoc}
      */
-    public function setValue($entity, string $columnName, $value): void
+    public function setValue(object $entity, string $columnName, $value): void
     {
         $this->checkEntityMatch($entity);
+        $this->requireColumn($columnName);
         $this->columns[$columnName]->setValue($entity, $value);
+    }
+
+    private function requireColumn(string $columnName): void
+    {
+        if (!isset($this->columns[$columnName])) {
+            throw new \InvalidArgumentException(sprintf('Unknown column "%s" for %s', $columnName, $this->entityClass->getName()));
+        }
     }
 
     /**
@@ -184,9 +196,7 @@ class MetaModel implements MetaModelInterface
      */
     public function getCreationTimestamp(): ?string
     {
-        $column = $this->annotatedColumns[CreationTimestamp::class] ?? null;
-
-        return $column instanceof Column ? $column->getName() : null;
+        return $this->creationTimestampColumn?->getName();
     }
 
     /**
@@ -194,9 +204,7 @@ class MetaModel implements MetaModelInterface
      */
     public function getUpdateTimestamp(): ?string
     {
-        $column = $this->annotatedColumns[UpdateTimestamp::class] ?? null;
-
-        return $column instanceof Column ? $column->getName() : null;
+        return $this->updateTimestampColumn?->getName();
     }
 
     /**
@@ -226,10 +234,8 @@ class MetaModel implements MetaModelInterface
      */
     public function getAutoIncrement(): ?string
     {
-        /** @var Column[] $idColumns */
-        $idColumns = $this->annotatedColumns[Id::class];
-        if (1 === count($idColumns) && $idColumns[0]->isGeneratedValue()) {
-            return $idColumns[0]->getName();
+        if (1 === count($this->idColumns) && $this->idColumns[0]->isGeneratedValue()) {
+            return $this->idColumns[0]->getName();
         }
 
         return null;
@@ -242,7 +248,7 @@ class MetaModel implements MetaModelInterface
     {
         $this->checkEntityMatch($entity);
 
-        return $this->getUniqueKeyValues($entity, Id::class);
+        return $this->getUniqueKeyValuesByColumns($entity, $this->idColumns);
     }
 
     /**
@@ -252,7 +258,7 @@ class MetaModel implements MetaModelInterface
     {
         $this->checkEntityMatch($entity);
 
-        return $this->getUniqueKeyValues($entity, NaturalId::class);
+        return $this->getUniqueKeyValuesByColumns($entity, $this->naturalIdColumns);
     }
 
     /**
@@ -261,47 +267,31 @@ class MetaModel implements MetaModelInterface
     public function getUniqueKey(object $entity, string $joiner = "\x01", bool $ignoreCase = true): string
     {
         $this->checkEntityMatch($entity);
-        $values = $this->getUniqueKeyValues($entity, NaturalId::class);
+        $values = $this->getUniqueKeyValuesByColumns($entity, $this->naturalIdColumns);
         if (null === $values) {
-            throw new \InvalidArgumentException($this->getEntityClass()->getName().' does not has natural id');
+            $message = empty($this->naturalIdColumns)
+                ? ' does not have natural id'
+                : ' natural id values are all null';
+            throw new \InvalidArgumentException($this->getEntityClass()->getName().$message);
         }
 
-        // implode 对元素做与 (string) 一致的转换，stringifyValue 复刻该语义
-        $key = implode($joiner, array_map(self::stringifyValue(...), $values));
+        // implode 对元素做与 (string) 一致的转换，stringify 复刻该语义
+        $key = implode($joiner, array_map(Text::stringify(...), $values));
 
         return $ignoreCase ? strtolower($key) : $key;
     }
 
     /**
-     * 复刻 implode 元素转换（即 (string) 强转）的语义；
-     * 数组和无法字符串化的对象在原实现中会告警或抛错，这里返回空串.
+     * @param Column[] $columns
+     *
+     * @return array<mixed>|null
      */
-    private static function stringifyValue(mixed $value): string
+    protected function getUniqueKeyValuesByColumns(object $entity, array $columns): ?array
     {
-        if (is_string($value)) {
-            return $value;
-        }
-        if (is_scalar($value)) {
-            return (string) $value;
-        }
-        if (null === $value) {
-            return '';
-        }
-
-        return $value instanceof \Stringable ? $value->__toString() : '';
-    }
-
-    /**
-     * @return array<mixed>
-     */
-    protected function getUniqueKeyValues(object $entity, string $idAnnotation): ?array
-    {
-        if (!isset($this->annotatedColumns[$idAnnotation])) {
+        if (empty($columns)) {
             return null;
         }
-        $annotated = $this->annotatedColumns[$idAnnotation] ?? [];
-        $columns = $annotated instanceof Column ? [$annotated] : $annotated;
-        $values = $this->getColumnValues($entity, $columns) ?? [];
+        $values = $this->getColumnValues($entity, $columns);
         $nonNullValues = Arrays::filter($values);
         if (empty($nonNullValues)) {
             return null;
@@ -354,11 +344,9 @@ class MetaModel implements MetaModelInterface
         if (!isset($this->properties[$parts[0]])) {
             return null;
         }
-        if (1 === count($parts)) {
-            return $this->properties[$propertyPath] ?? null;
-        }
+        $property = $this->properties[$parts[0]];
 
-        return $this->properties[$parts[0]]->getSubProperty($parts[1]);
+        return isset($parts[1]) ? $property->getSubProperty($parts[1]) : $property;
     }
 
     /**
@@ -376,7 +364,7 @@ class MetaModel implements MetaModelInterface
      *
      * @return array<mixed>
      */
-    protected function getColumnValues(object $entity, array $columns): ?array
+    protected function getColumnValues(object $entity, array $columns): array
     {
         $values = [];
         foreach ($columns as $column) {
@@ -392,11 +380,6 @@ class MetaModel implements MetaModelInterface
     protected function createEntity(): object
     {
         return $this->entityClass->newInstanceWithoutConstructor();
-    }
-
-    protected function isNull(mixed $value): bool
-    {
-        return $value instanceof NullValue;
     }
 
     protected function getCriteriaFilter(): CriteriaFilterInterface

@@ -31,4 +31,9 @@ interface DateTimeFactoryInterface
      * Formats time string.
      */
     public function timeToString(\DateTimeInterface $time): string;
+
+    /**
+     * Formats date string（仅日期部分，如 'Y-m-d'）.
+     */
+    public function dateToString(\DateTimeInterface $time): string;
 }

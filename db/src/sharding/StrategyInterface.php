@@ -33,4 +33,11 @@ interface StrategyInterface
      * @return int the connection id
      */
     public function getDb(array $fields): int;
+
+    /**
+     * Gets the field names used by the sharding rules.
+     *
+     * @return string[]
+     */
+    public function getFields(): array;
 }

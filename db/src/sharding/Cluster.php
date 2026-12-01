@@ -105,14 +105,14 @@ class Cluster implements ClusterInterface, EventDispatcherAwareInterface
 
     protected function createStatement(string $table, QueryInterface $query): \kuiper\db\StatementInterface
     {
-        if (!isset($this->tables[$table])) {
-            throw new \InvalidArgumentException("Table '{$table}' strategy was not configured, call setTableStrategy first");
-        }
-
-        if (null === $this->eventDispatcher) {
-            throw new \LogicException('event dispatcher is not set');
-        }
-
-        return new Statement(new ClusterConnectionPool($this->poolList), $query, $table, $this->tables[$table], $this->eventDispatcher);
+        // getTableStrategy 复用「策略未配置」校验；eventDispatcher 由构造器
+        // 非空注入，无需再判空
+        return new Statement(
+            new ClusterConnectionPool($this->poolList),
+            $query,
+            $table,
+            $this->getTableStrategy($table),
+            $this->getEventDispatcher()
+        );
     }
 }

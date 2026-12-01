@@ -30,4 +30,9 @@ abstract class LogicClause implements CriteriaClauseInterface
     {
         return $this->right;
     }
+
+    /**
+     * 逻辑连接符（AND/OR）.
+     */
+    abstract public function getOperator(): string;
 }

@@ -20,12 +20,20 @@ interface MetaModelFactoryInterface
     /**
      * Creates the table metadata.
      *
-     * @throws MetaModelException if column not valid
+     * @param class-string $entityClass the entity class name
+     *
+     * @throws MetaModelException   if column not valid
+     * @throws \ReflectionException if the entity class does not exist
      */
     public function create(string $entityClass): MetaModelInterface;
 
     /**
      * Creates the table metadata by repository.
+     *
+     * @param class-string $repositoryClass the repository class name
+     *
+     * @throws MetaModelException   if column not valid
+     * @throws \ReflectionException if the repository class does not exist
      */
     public function createFromRepository(string $repositoryClass): MetaModelInterface;
 }

@@ -24,6 +24,8 @@ use Aura\SqlQuery\Common\WhereInterface;
 use Aura\SqlQuery\QueryInterface;
 use kuiper\db\constants\ErrorCode;
 use kuiper\db\event\StatementQueriedEvent;
+use kuiper\db\exception\ExecutionFailException;
+use kuiper\db\exception\PdoExceptionTranslator;
 use Psr\EventDispatcher\EventDispatcherInterface;
 
 /**
@@ -77,7 +79,7 @@ class Statement implements StatementInterface
         $this->close();
     }
 
-    public function __toString()
+    public function __toString(): string
     {
         return $this->getStatement();
     }
@@ -114,7 +116,9 @@ class Statement implements StatementInterface
             $this->requirePdoStatement()->closeCursor();
             $this->pdoStatement = null;
         }
-        unset($this->lastInsertId);
+        // 不能 unset：typed property 未初始化后再访问会抛 Error，
+        // 契约要求 close 后 getLastInsertId() 仍返回 null
+        $this->lastInsertId = null;
     }
 
     public function withConnection(callable $call): void
@@ -320,10 +324,6 @@ class Statement implements StatementInterface
      */
     public function in(string $column, array $values): static
     {
-        if (empty($values)) {
-            throw new \InvalidArgumentException('Cannot bind empty value for in statment');
-        }
-
         return $this->addInWhere($column, $values);
     }
 
@@ -334,10 +334,6 @@ class Statement implements StatementInterface
      */
     public function orIn(string $column, array $values): static
     {
-        if (empty($values)) {
-            throw new \InvalidArgumentException('Cannot bind empty value for in statment');
-        }
-
         return $this->addInWhere($column, $values, self::OPERATOR_OR);
     }
 
@@ -348,10 +344,6 @@ class Statement implements StatementInterface
      */
     public function notIn(string $column, array $values): static
     {
-        if (empty($values)) {
-            throw new \InvalidArgumentException('Cannot bind empty value for in statment');
-        }
-
         return $this->addInWhere($column, $values, self::OPERATOR_AND, 'not IN');
     }
 
@@ -362,10 +354,6 @@ class Statement implements StatementInterface
      */
     public function orNotIn(string $column, array $values): static
     {
-        if (empty($values)) {
-            throw new \InvalidArgumentException('Cannot bind empty value for in statment');
-        }
-
         return $this->addInWhere($column, $values, self::OPERATOR_OR, 'not IN');
     }
 
@@ -414,9 +402,11 @@ class Statement implements StatementInterface
      */
     public function offset(int $offset): static
     {
-        if (method_exists($this->query, 'offset')) {
-            $this->query->offset($offset);
+        // Insert/Delete 语句不支持分页，静默忽略会让调用方拿到未偏移的结果集
+        if (!method_exists($this->query, 'offset')) {
+            throw new \LogicException('offset is not supported for '.get_class($this->query));
         }
+        $this->query->offset($offset);
 
         return $this;
     }
@@ -563,32 +553,37 @@ class Statement implements StatementInterface
 
     protected function doQuery(): bool
     {
+        // 重置为本次执行的起点：构造期的查询构建耗时不应计入执行时长，
+        // 同一语句重复 execute 也不应累加
+        $this->startTime = microtime(true);
         $conn = $this->pool->take();
         try {
-            $result = $this->doQueryOnce($conn);
-            $this->eventDispatcher->dispatch(new StatementQueriedEvent($this));
-
-            return $result;
-        } catch (\PDOException $e) {
-            if (ErrorCode::isRetryable($e)) {
-                $conn->disconnect();
-                $conn->connectToDatabase();
-                try {
-                    $result = $this->doQueryOnce($conn);
-                    $this->eventDispatcher->dispatch(new StatementQueriedEvent($this));
-
-                    return $result;
-                } catch (\PDOException $e) {
-                    $this->eventDispatcher->dispatch(new StatementQueriedEvent($this, $e));
+            try {
+                return $this->queryAndDispatch($conn);
+            } catch (\PDOException $e) {
+                if (!ErrorCode::isRetryable($e)) {
                     throw $e;
                 }
-            } else {
-                $this->eventDispatcher->dispatch(new StatementQueriedEvent($this, $e));
-                throw $e;
             }
+            // 连接丢失类错误：断开重连后重试一次
+            $conn->disconnect();
+            $conn->connectToDatabase();
+
+            return $this->queryAndDispatch($conn);
+        } catch (\PDOException $e) {
+            $this->eventDispatcher->dispatch(new StatementQueriedEvent($this, $e));
+            throw PdoExceptionTranslator::translate($e);
         } finally {
             $this->pool->release($conn);
         }
+    }
+
+    private function queryAndDispatch(ConnectionInterface $conn): bool
+    {
+        $result = $this->doQueryOnce($conn);
+        $this->eventDispatcher->dispatch(new StatementQueriedEvent($this));
+
+        return $result;
     }
 
     private function requirePdoStatement(): \PDOStatement
@@ -608,6 +603,7 @@ class Statement implements StatementInterface
             throw new \RuntimeException('Failed to prepare statement');
         }
         $this->pdoStatement = $statement;
+        $pdoStatement = $this->requirePdoStatement();
         foreach ($bindValues as $key => $value) {
             if ($value instanceof \DateTimeInterface) {
                 $value = $value->format('Y-m-d H:i:s');
@@ -615,17 +611,22 @@ class Statement implements StatementInterface
             if (is_int($key)) {
                 // "?" 占位符按位置绑定，PDO 位置参数从 1 开始
                 if (is_int($value)) {
-                    $this->requirePdoStatement()->bindValue($key + 1, $value, \PDO::PARAM_INT);
+                    $pdoStatement->bindValue($key + 1, $value, \PDO::PARAM_INT);
                 } else {
-                    $this->requirePdoStatement()->bindValue($key + 1, $value);
+                    $pdoStatement->bindValue($key + 1, $value);
                 }
             } elseif (is_int($value)) {
-                $this->requirePdoStatement()->bindValue(':'.$key, $value, \PDO::PARAM_INT);
+                $pdoStatement->bindValue(':'.$key, $value, \PDO::PARAM_INT);
             } else {
-                $this->requirePdoStatement()->bindValue(':'.$key, $value);
+                $pdoStatement->bindValue(':'.$key, $value);
             }
         }
-        $result = @$this->requirePdoStatement()->execute();
+        $result = @$pdoStatement->execute();
+        if (false === $result) {
+            // 执行失败的信息必须带 SQL 上下文，否则无法定位是哪条语句出错
+            $errorInfo = $pdoStatement->errorInfo();
+            throw new ExecutionFailException(sprintf('Execution of statement failed: %s: %s%s', implode(',', $errorInfo), "\n", $this->getStatement()));
+        }
         if ($this->query instanceof InsertInterface) {
             try {
                 $lastInsertId = $conn->lastInsertId();
@@ -750,16 +751,18 @@ class Statement implements StatementInterface
      */
     protected function addInWhere(string $field, array $values, string $op = self::OPERATOR_AND, string $in = 'IN'): static
     {
-        if (!empty($values)) {
-            $condition = sprintf('%s %s (%s)', $field, $in, implode(',', array_fill(0, count($values), '?')));
-            [$condition, $bind] = $this->expandPositionalBinds($condition, array_values($values));
-            /** @var WhereInterface $query */
-            $query = $this->query; // @phpstan-ignore varTag.nativeType
-            if (self::OPERATOR_AND === $op) {
-                $query->where($condition, $bind);
-            } else {
-                $query->orWhere($condition, $bind);
-            }
+        // 空值集生成 `field IN ()` 非法 SQL，统一在此显式拒绝
+        if (empty($values)) {
+            throw new \InvalidArgumentException('Cannot bind empty value for in statement');
+        }
+        $condition = sprintf('%s %s (%s)', $field, $in, implode(',', array_fill(0, count($values), '?')));
+        [$condition, $bind] = $this->expandPositionalBinds($condition, array_values($values));
+        /** @var WhereInterface $query */
+        $query = $this->query; // @phpstan-ignore varTag.nativeType
+        if (self::OPERATOR_AND === $op) {
+            $query->where($condition, $bind);
+        } else {
+            $query->orWhere($condition, $bind);
         }
 
         return $this;

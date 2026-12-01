@@ -46,6 +46,22 @@ class StrategyTest extends TestCase
         $this->assertSame(1, $strategy->getDb(['user_id' => 5]));
     }
 
+    public function testGetFieldsReturnsFieldAwareRuleFields(): void
+    {
+        $strategy = $this->createStrategy();
+
+        $this->assertSame(['user_id'], $strategy->getFields());
+    }
+
+    public function testGetFieldsIsSkippedForFieldlessRules(): void
+    {
+        $strategy = new Strategy();
+        $strategy->setDbRule(new IdentityRule(0));
+        $strategy->setTableRule(new IdentityRule('x'));
+
+        $this->assertSame([], $strategy->getFields());
+    }
+
     public function testDbIdIsCastToInt(): void
     {
         $strategy = new Strategy();

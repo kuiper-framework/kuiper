@@ -47,11 +47,11 @@ class StringHashRuleTest extends TestCase
 
     public function testNonCallableHashFunctionIsRejected(): void
     {
-        $rule = new StringHashRule('name', 4, 'this_function_does_not_exist');
-
+        // 原断言固化了「非法 callable 首次分区计算才暴露」：校验在热路径上
+        // 重复执行且非法配置要等到查询期才报错，现改为构造期一次性校验
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('hashFunction is not callable');
 
-        $rule->getPartition(['name' => 'abc']);
+        new StringHashRule('name', 4, 'this_function_does_not_exist');
     }
 }

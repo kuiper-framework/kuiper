@@ -65,6 +65,26 @@ class TransactionManagerTest extends TestCase
         });
     }
 
+    public function testRollbackFailureDoesNotReplaceTheOriginalException(): void
+    {
+        // 原实现 commit 失败后直接 rollBack()：连接丢失时 rollBack 会抛
+        // "There is no active transaction" 替换原始异常，根因丢失
+        $connection = $this->createMock(ConnectionInterface::class);
+        $connection->method('inTransaction')->willReturn(false);
+        $connection->method('beginTransaction')->willReturn(true);
+        $connection->method('commit')->willThrowException(new \RuntimeException('server has gone away'));
+        $connection->method('rollBack')->willThrowException(new \RuntimeException('There is no active transaction'));
+
+        $manager = new TransactionManager($connection);
+
+        try {
+            $manager->transaction(fn (): string => 'ignored');
+            $this->fail('transaction() must rethrow the original exception');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('server has gone away', $e->getMessage());
+        }
+    }
+
     public function testNestedTransactionIsNotStartedAgain(): void
     {
         $connection = $this->createMock(ConnectionInterface::class);

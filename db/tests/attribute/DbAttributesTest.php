@@ -117,7 +117,16 @@ class DbAttributesTest extends TestCase
     public function testGeneratedValueDefaultsToAuto(): void
     {
         $this->assertSame('AUTO', (new GeneratedValue())->getType());
-        $this->assertSame('SEQUENCE', (new GeneratedValue('SEQUENCE'))->getType());
+    }
+
+    public function testGeneratedValueRejectsUnsupportedStrategy(): void
+    {
+        // 原断言固化了「任何字符串都静默等价 AUTO」的假配置开关：拼错的
+        // 'auto' 也照常工作，使用者无从得知策略未生效
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('only AUTO is implemented');
+
+        new GeneratedValue('SEQUENCE');
     }
 
     public function testNaturalIdNameIsOptional(): void
@@ -128,8 +137,10 @@ class DbAttributesTest extends TestCase
 
     public function testEnumeratedKeepsItsConstants(): void
     {
-        $this->assertSame(Enumerated::ORDINAL, (new Enumerated())->value);
-        $this->assertSame(Enumerated::STRING, (new Enumerated(Enumerated::STRING))->value);
+        // 原断言直接访问 public readonly $value；现改为 getValue()（与兄弟
+        // 属性类的 private + getter 风格一致）
+        $this->assertSame(Enumerated::ORDINAL, (new Enumerated())->getValue());
+        $this->assertSame(Enumerated::STRING, (new Enumerated(Enumerated::STRING))->getValue());
         $this->assertSame('ORDINAL', Enumerated::ORDINAL);
         $this->assertSame('STRING', Enumerated::STRING);
     }

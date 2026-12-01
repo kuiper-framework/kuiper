@@ -16,12 +16,13 @@ namespace kuiper\db\tests;
 use Aura\SqlQuery\QueryFactory;
 use Aura\SqlQuery\QueryInterface;
 use kuiper\db\Connection;
+use kuiper\db\event\StatementQueriedEvent;
+use kuiper\db\exception\DataIntegrityViolationException;
 use kuiper\db\QueryBuilder;
 use kuiper\db\SingleConnectionPool;
 use kuiper\db\Statement;
-use kuiper\db\event\StatementQueriedEvent;
-use Psr\EventDispatcher\EventDispatcherInterface;
 use PHPUnit\Framework\TestCase;
+use Psr\EventDispatcher\EventDispatcherInterface;
 
 /**
  * Statement 的真实 SQL 执行路径：查询、写入、受影响行数、参数绑定（SQLite 内存库）.
@@ -244,7 +245,7 @@ class StatementSqliteTest extends TestCase
                 $this->builder->from('users')->{$method}('id', []);
                 $this->fail(sprintf('%s() should reject an empty value list', $method));
             } catch (\InvalidArgumentException $e) {
-                $this->assertSame('Cannot bind empty value for in statment', $e->getMessage());
+                $this->assertSame('Cannot bind empty value for in statement', $e->getMessage());
             }
         }
     }
@@ -563,6 +564,18 @@ class StatementSqliteTest extends TestCase
             42,
             $this->pool->take()->getPdo()->query('SELECT status FROM users WHERE name = \'foo\'')->fetchColumn()
         );
+    }
+
+    public function testIntegrityConstraintViolationIsTranslated(): void
+    {
+        // 翻译前唯一键/主键冲突原样抛 PDOException，
+        // catch (DataIntegrityViolationException) 永远捕不到
+        $this->seed();
+
+        $statement = $this->builder->update('users')->cols(['id' => 1])->where('id = 2');
+
+        $this->expectException(DataIntegrityViolationException::class);
+        $statement->execute();
     }
 
     public function testDeleteWithPositionalConditionRemovesOnlyMatchingRows(): void

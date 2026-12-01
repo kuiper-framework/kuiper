@@ -15,11 +15,6 @@ namespace kuiper\db\tests;
 
 use Aura\SqlQuery\QueryFactory;
 use kuiper\db\AbstractCrudRepository;
-use kuiper\db\Connection;
-use kuiper\db\DateTimeFactory;
-use kuiper\db\QueryBuilder;
-use kuiper\db\SingleConnectionPool;
-use kuiper\db\StatementInterface;
 use kuiper\db\attribute\Convert;
 use kuiper\db\attribute\CreationTimestamp;
 use kuiper\db\attribute\Embeddable;
@@ -30,11 +25,16 @@ use kuiper\db\attribute\NaturalId;
 use kuiper\db\attribute\Repository;
 use kuiper\db\attribute\Table;
 use kuiper\db\attribute\UpdateTimestamp;
+use kuiper\db\Connection;
 use kuiper\db\converter\AttributeConverterRegistry;
 use kuiper\db\converter\DateConverter;
 use kuiper\db\converter\DateTimeConverter;
+use kuiper\db\DateTimeFactory;
 use kuiper\db\metadata\MetaModelFactory;
 use kuiper\db\metadata\NamingStrategy;
+use kuiper\db\QueryBuilder;
+use kuiper\db\SingleConnectionPool;
+use kuiper\db\StatementInterface;
 use kuiper\reflection\ReflectionDocBlockFactory;
 use PHPUnit\Framework\TestCase;
 
@@ -661,6 +661,29 @@ class AbstractCrudRepositorySqliteTest extends TestCase
             ],
             $rows
         );
+    }
+
+    public function testBatchUpdateKeepsNullColumnValuesUntouched(): void
+    {
+        // 原缺陷：batchUpdate 用 freeze($entity)（ignoreNull=true）收集列，
+        // 缺失列被 `?? null` 回填成 NULL 写进 CASE 表达式，未赋值的 nullable
+        // 字段会被批量更新静默清空，而单条 update() 的语义是跳过 null 列不改库
+        $repository = $this->createLogRepository();
+        $a = new SqliteLog();
+        $a->message = 'a';
+        $b = new SqliteLog();
+        $b->message = 'b';
+        $repository->batchInsert([$a, $b]);
+        $this->assertInstanceOf(\DateTimeImmutable::class, $createdAtB = $b->createdAt);
+
+        // createdAt 置为 null 表示「未赋值」，期望与单条 update 一致：保持列原值
+        $b->createdAt = null;
+        $a->message = 'a2';
+        $repository->batchUpdate([$a, $b]);
+
+        $rows = $repository->query(fn (StatementInterface $stmt) => $stmt->where('1 = 1')->orderBy(['id' => 'ASC']));
+        $this->assertSame('a2', $rows[0]['message']);
+        $this->assertSame($createdAtB->format('Y-m-d'), $rows[1]['created_at']);
     }
 
     public function testSaveUpdatesExistingEntity(): void

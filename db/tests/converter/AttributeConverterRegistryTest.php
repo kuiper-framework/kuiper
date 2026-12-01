@@ -15,9 +15,13 @@ namespace kuiper\db\tests\converter;
 
 use kuiper\db\converter\AttributeConverterRegistry;
 use kuiper\db\converter\BoolConverter;
-use kuiper\db\converter\JsonConverter;
+use kuiper\db\converter\DateConverter;
+use kuiper\db\converter\DateTimeConverter;
 use kuiper\db\converter\JoinerConverter;
+use kuiper\db\converter\JsonConverter;
+use kuiper\db\converter\PhpEnumConverter;
 use kuiper\db\converter\PrimitiveConverter;
+use kuiper\db\DateTimeFactory;
 use kuiper\reflection\ReflectionType;
 use PHPUnit\Framework\TestCase;
 
@@ -52,6 +56,32 @@ class AttributeConverterRegistryTest extends TestCase
 
         $this->assertInstanceOf(JsonConverter::class, $registry->get(JsonConverter::class));
         $this->assertInstanceOf(JoinerConverter::class, $registry->get(JoinerConverter::class));
+    }
+
+    public function testDefaultRegistryRegistersClassNamesForTypelessConverters(): void
+    {
+        // 原实现只有 JsonConverter::class 可作为 #[Convert(...)] 标注使用，
+        // 其它内置转换器（如 BoolConverter::class）会抛 "is not registered"
+        $registry = AttributeConverterRegistry::createDefault();
+
+        $this->assertInstanceOf(BoolConverter::class, $registry->get(BoolConverter::class));
+    }
+
+    public function testDefaultRegistryContainsEnumConverter(): void
+    {
+        $registry = AttributeConverterRegistry::createDefault();
+
+        $this->assertInstanceOf(PhpEnumConverter::class, $registry->get(\UnitEnum::class));
+    }
+
+    public function testDefaultRegistryWithDateTimeFactoryRegistersDateConverters(): void
+    {
+        // 日期转换器原本散落在 DbConfiguration 注册，独立调用 createDefault() 拿不到默认全集
+        $registry = AttributeConverterRegistry::createDefault(new DateTimeFactory());
+
+        $this->assertInstanceOf(DateTimeConverter::class, $registry->get(\DateTimeInterface::class));
+        $this->assertInstanceOf(DateTimeConverter::class, $registry->get(DateTimeConverter::class));
+        $this->assertInstanceOf(DateConverter::class, $registry->get(DateConverter::class));
     }
 
     public function testUnknownConverterReturnsNull(): void

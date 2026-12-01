@@ -13,24 +13,16 @@ declare(strict_types=1);
 
 namespace kuiper\db\sharding;
 
+use kuiper\db\sharding\rule\FieldAwareRuleInterface;
 use kuiper\db\sharding\rule\RuleInterface;
 
 class Strategy implements StrategyInterface
 {
-    /**
-     * @var string
-     */
-    private $tableFormat;
+    private string $tableFormat;
 
-    /**
-     * @var RuleInterface
-     */
-    private $dbRule;
+    private ?RuleInterface $dbRule = null;
 
-    /**
-     * @var RuleInterface
-     */
-    private $tableRule;
+    private ?RuleInterface $tableRule = null;
 
     public function __construct(string $tableFormat = '%s_%02d')
     {
@@ -52,9 +44,9 @@ class Strategy implements StrategyInterface
      *
      * @param array<mixed> $fields
      */
-    public function getTable(array $fields, $table): string
+    public function getTable(array $fields, string $table): string
     {
-        return sprintf($this->tableFormat, $table, $this->tableRule->getPartition($fields));
+        return sprintf($this->tableFormat, $table, $this->getTableRule()->getPartition($fields));
     }
 
     /**
@@ -64,8 +56,45 @@ class Strategy implements StrategyInterface
      */
     public function getDb(array $fields): int
     {
-        $partition = $this->dbRule->getPartition($fields);
+        $partition = $this->getDbRule()->getPartition($fields);
+        // 非数字字符串被 (int) 静默归零会误路由到 0 号库
+        if (!is_int($partition) && !ctype_digit($partition)) {
+            throw new \InvalidArgumentException(sprintf('Database partition must be an integer, got %s', get_debug_type($partition)));
+        }
 
-        return is_int($partition) ? $partition : (int) $partition;
+        return (int) $partition;
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function getFields(): array
+    {
+        $fields = [];
+        foreach ([$this->dbRule, $this->tableRule] as $rule) {
+            if ($rule instanceof FieldAwareRuleInterface) {
+                $fields[] = $rule->getField();
+            }
+        }
+
+        return array_values(array_unique($fields));
+    }
+
+    private function getDbRule(): RuleInterface
+    {
+        if (null === $this->dbRule) {
+            throw new \LogicException('Sharding db rule is not configured, call setDbRule() first');
+        }
+
+        return $this->dbRule;
+    }
+
+    private function getTableRule(): RuleInterface
+    {
+        if (null === $this->tableRule) {
+            throw new \LogicException('Sharding table rule is not configured, call setTableRule() first');
+        }
+
+        return $this->tableRule;
     }
 }

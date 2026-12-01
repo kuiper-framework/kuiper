@@ -35,6 +35,12 @@ class NamingStrategy implements NamingStrategyInterface
      */
     public function toColumnName(NamingContext $context): string
     {
-        return $context->getAnnotationValue() ?? Text::snakeCase($context->getPropertyName() ?? '');
+        $propertyName = $context->getPropertyName();
+        if (null === $propertyName) {
+            // 空属性名会产出空列名，生成非法 SQL，必须显式报错
+            throw new \LogicException('property name is not set in naming context');
+        }
+
+        return $context->getAnnotationValue() ?? Text::snakeCase($propertyName);
     }
 }

@@ -121,6 +121,39 @@ class MetaModelCriteriaFilterTest extends TestCase
         $filter->filter(new \kuiper\db\criteria\ExpressionClause('empty', '=', new MetaModelCriteriaFilterEmpty()));
     }
 
+    public function testInClauseWithNonArrayValueIsRejected(): void
+    {
+        // 原实现把非数组值静默置空数组，生成 `id IN ()` 非法 SQL，到数据库执行期才报错
+        $filter = new MetaModelCriteriaFilter($this->metaModel);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('non-empty array');
+
+        $filter->filter(new \kuiper\db\criteria\ExpressionClause('id', 'IN', 3));
+    }
+
+    public function testInClauseWithEmptyArrayValueIsRejected(): void
+    {
+        $filter = new MetaModelCriteriaFilter($this->metaModel);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('non-empty array');
+
+        $filter->filter(new \kuiper\db\criteria\ExpressionClause('id', 'IN', []));
+    }
+
+    public function testInClauseOnEmbeddablePropertyWithNonArrayValueIsRejected(): void
+    {
+        // 多列路径原实现把非数组值置空后回退为原始子句（列名仍是属性路径），
+        // 生成引用不存在列的 SQL
+        $filter = new MetaModelCriteriaFilter($this->metaModel);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('non-empty array');
+
+        $filter->filter(new \kuiper\db\criteria\ExpressionClause('address', 'IN', 3));
+    }
+
     public function testNonExpressionClauseIsReturnedUnchanged(): void
     {
         $filter = new MetaModelCriteriaFilter($this->metaModel);

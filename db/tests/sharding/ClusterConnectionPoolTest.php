@@ -16,8 +16,8 @@ namespace kuiper\db\tests\sharding;
 use kuiper\db\Connection;
 use kuiper\db\ConnectionInterface;
 use kuiper\db\ConnectionPoolInterface;
-use kuiper\db\SingleConnectionPool;
 use kuiper\db\sharding\ClusterConnectionPool;
+use kuiper\db\SingleConnectionPool;
 use PHPUnit\Framework\TestCase;
 
 /**

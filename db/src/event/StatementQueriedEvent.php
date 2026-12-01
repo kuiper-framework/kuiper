@@ -14,9 +14,13 @@ declare(strict_types=1);
 namespace kuiper\db\event;
 
 use kuiper\db\StatementInterface;
+use kuiper\event\StoppableEventTrait;
+use Psr\EventDispatcher\StoppableEventInterface;
 
-class StatementQueriedEvent
+class StatementQueriedEvent implements StoppableEventInterface
 {
+    use StoppableEventTrait;
+
     public function __construct(
         private readonly StatementInterface $statement,
         private readonly ?\PDOException $exception = null,

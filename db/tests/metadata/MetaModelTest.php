@@ -23,8 +23,8 @@ use kuiper\db\attribute\NaturalId;
 use kuiper\db\attribute\Table;
 use kuiper\db\converter\AttributeConverterRegistry;
 use kuiper\db\converter\DateConverter;
-use kuiper\db\criteria\Sort;
 use kuiper\db\Criteria;
+use kuiper\db\criteria\Sort;
 use kuiper\db\metadata\MetaModel;
 use kuiper\db\metadata\MetaModelFactory;
 use kuiper\db\metadata\MetaModelInterface;
@@ -68,6 +68,41 @@ class MetaModelTestWithoutNaturalId
     public int $id = 0;
 
     public string $name = '';
+}
+
+#[Entity]
+#[Table('meta_model_null_default')]
+class MetaModelTestNullDefaultEntity
+{
+    #[Id]
+    public int $id = 0;
+
+    public ?int $score = 0;
+}
+
+#[Embeddable]
+class MetaModelTestGeo
+{
+    public string $code = '';
+}
+
+#[Embeddable]
+class MetaModelTestNestedAddress
+{
+    public string $city = '';
+
+    public MetaModelTestGeo $geo;
+}
+
+#[Entity]
+#[Table('meta_model_nested_user')]
+class MetaModelTestNestedUser
+{
+    #[Id]
+    #[GeneratedValue('AUTO')]
+    public int $id = 0;
+
+    public MetaModelTestNestedAddress $address;
 }
 
 /**
@@ -207,7 +242,7 @@ class MetaModelTest extends TestCase
         $model = $factory->create(MetaModelTestWithoutNaturalId::class);
 
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('does not has natural id');
+        $this->expectExceptionMessage('does not have natural id');
 
         $model->getUniqueKey(new MetaModelTestWithoutNaturalId());
     }
@@ -261,11 +296,63 @@ class MetaModelTest extends TestCase
         $this->assertSame('St', $user->address->street);
     }
 
+    public function testThawWritesNullValuesIntoNullableProperties(): void
+    {
+        // 原实现 isset($columns[$column], $value) 把「DB 值为 NULL」与
+        // 「未知列」一起吞掉：nullable 属性停留声明默认值（0）而不是 null
+        $factory = new MetaModelFactory(
+            AttributeConverterRegistry::createDefault(),
+            new NamingStrategy(''),
+            ReflectionDocBlockFactory::getInstance()
+        );
+        $metaModel = $factory->create(MetaModelTestNullDefaultEntity::class);
+
+        $entity = $metaModel->thaw(['id' => 1, 'score' => null]);
+
+        $this->assertNull($entity->score);
+    }
+
     public function testThawIgnoresUnknownColumns(): void
     {
         $user = $this->metaModel->thaw(['id' => 9, 'unknown_column' => 'x']);
 
         $this->assertSame(9, $user->id);
+    }
+
+    public function testThawCreatesTwoLevelEmbeddableInstances(): void
+    {
+        // 原缺陷：ancestors 按「最近父级优先」收集，setValue() 从根实体开始遍历时
+        // 先拿内层属性访问根实体，两级内嵌的列在 thaw 时抛
+        // ReflectionException: Given object is not an instance of the class this
+        // property was declared in（单级内嵌不受影响）
+        $factory = new MetaModelFactory(
+            AttributeConverterRegistry::createDefault(),
+            new NamingStrategy(''),
+            ReflectionDocBlockFactory::getInstance()
+        );
+        $metaModel = $factory->create(MetaModelTestNestedUser::class);
+
+        $user = $metaModel->thaw(['id' => 1, 'city' => 'BJ', 'code' => 'X']);
+
+        $this->assertSame('BJ', $user->address->city);
+        $this->assertSame('X', $user->address->geo->code);
+    }
+
+    public function testUnknownColumnNameIsRejectedWithClearMessage(): void
+    {
+        // 原实现直接访问 \$this->columns[\$columnName]：未知列名先触发 PHP
+        // Warning 再抛 "on null"，无法定位原因
+        $user = new MetaModelTestUser();
+
+        try {
+            $this->metaModel->setValue($user, 'no_such_column', 1);
+            $this->fail('setValue() must reject unknown column');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('no_such_column', $e->getMessage());
+        }
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->metaModel->getValue($user, 'no_such_column');
     }
 
     public function testGetValueAndSetValueRoundTrip(): void

@@ -16,9 +16,6 @@ namespace kuiper\db\attribute;
 #[\Attribute(\Attribute::TARGET_PROPERTY)]
 final class Column implements Attribute
 {
-    /**
-     * @param string $name
-     */
     public function __construct(private readonly string $name)
     {
     }

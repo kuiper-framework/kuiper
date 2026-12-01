@@ -23,4 +23,13 @@ trait EventDispatcherAwareTrait
     {
         $this->eventDispatcher = $eventDispatcher;
     }
+
+    public function getEventDispatcher(): EventDispatcherInterface
+    {
+        if (null === $this->eventDispatcher) {
+            throw new \LogicException('Event dispatcher is not set');
+        }
+
+        return $this->eventDispatcher;
+    }
 }

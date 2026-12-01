@@ -104,7 +104,20 @@ class ConnectionSqliteTest extends TestCase
         $events = $this->filterEvents(SqlQueriedEvent::class);
         $this->assertCount(1, $events);
         $this->assertSame('SELECT name FROM users ORDER BY id', $events[0]->getSql());
-        $this->assertSame(['SELECT name FROM users ORDER BY id'], $events[0]->getParams());
+        // 原断言固化了 params 语义混乱：事件属性叫 params，实际装的是
+        // func_get_args()（首元素是 SQL 本身），现已改名为 getArgs()
+        $this->assertSame(['SELECT name FROM users ORDER BY id'], $events[0]->getArgs());
+    }
+
+    public function testQueryRejectsNonStringStatement(): void
+    {
+        // 原实现把非字符串首参静默替换成空串发给数据库执行
+        $connection = $this->createConnectedConnection();
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('query must be a string');
+
+        $connection->query(null);
     }
 
     public function testQueryAcceptsFetchModeArguments(): void
@@ -223,6 +236,23 @@ class ConnectionSqliteTest extends TestCase
 
         $this->assertSame("'it''s'", $connection->quote("it's"));
         $this->assertSame("'a', 'b'", $connection->quote(['a', 'b']));
+    }
+
+    public function testToStringShowsNeverForUnconnected(): void
+    {
+        // 原实现未连接时 connectedAt = -1，__toString 显示 1969-12-31
+        $connection = $this->createConnection();
+
+        $this->assertStringEndsWith('connected at never', (string) $connection);
+    }
+
+    public function testErrorQueriesDoNotConnect(): void
+    {
+        // 查询方法不应有建连副作用
+        $connection = $this->createConnection();
+
+        $this->assertSame('', $connection->errorCode());
+        $this->assertSame(['', null, null], $connection->errorInfo());
     }
 
     public function testErrorCodeAndErrorInfoExposeDriverState(): void

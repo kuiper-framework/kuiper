@@ -429,21 +429,22 @@ class Criteria
         if (!empty($this->columns)) {
             $stmt->select(...$this->getColumns());
         }
-        if (isset($this->limit)) {
-            $limit = $this->getLimit();
-            if (null !== $limit) {
-                $stmt->limit($limit);
-            }
-            if (isset($this->offset)) {
-                $offset = $this->getOffset();
-                if (null !== $offset) {
-                    $stmt->offset($offset);
-                }
+        $limit = $this->getLimit();
+        if (null !== $limit) {
+            $stmt->limit($limit);
+            $offset = $this->getOffset();
+            if (null !== $offset) {
+                $stmt->offset($offset);
             }
         }
         if (!empty($this->orderBy)) {
             $stmt->orderBy(array_map(static function (mixed $sort): string {
-                return $sort instanceof Sort ? (string) $sort : '';
+                // 非 Sort 元素静默变空串会生成 `ORDER BY ,`，显式拒绝
+                if (!$sort instanceof Sort) {
+                    throw new \InvalidArgumentException('orderBy expects Sort instances, got '.get_debug_type($sort));
+                }
+
+                return (string) $sort;
             }, $this->getOrderBy()));
         }
         if (!empty($this->groupBy)) {
@@ -464,7 +465,7 @@ class Criteria
             $stmtLeft = array_shift($left);
             $stmtRight = array_shift($right);
             $bindValues = array_merge($left, $right);
-            $op = $clause instanceof AndClause ? 'AND' : 'OR';
+            $op = $clause->getOperator();
             $stmt = sprintf(
                 '(%s) %s (%s)',
                 is_scalar($stmtLeft) ? (string) $stmtLeft : '',

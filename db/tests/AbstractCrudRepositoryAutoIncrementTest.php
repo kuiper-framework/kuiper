@@ -15,20 +15,20 @@ namespace kuiper\db\tests;
 
 use Aura\SqlQuery\QueryFactory;
 use kuiper\db\AbstractCrudRepository;
-use kuiper\db\Connection;
-use kuiper\db\DateTimeFactory;
-use kuiper\db\QueryBuilder;
-use kuiper\db\SingleConnectionPool;
-use kuiper\db\StatementInterface;
 use kuiper\db\attribute\Entity;
 use kuiper\db\attribute\GeneratedValue;
 use kuiper\db\attribute\Id;
 use kuiper\db\attribute\NaturalId;
 use kuiper\db\attribute\Repository;
 use kuiper\db\attribute\Table;
+use kuiper\db\Connection;
 use kuiper\db\converter\AttributeConverterRegistry;
+use kuiper\db\DateTimeFactory;
 use kuiper\db\metadata\MetaModelFactory;
 use kuiper\db\metadata\NamingStrategy;
+use kuiper\db\QueryBuilder;
+use kuiper\db\SingleConnectionPool;
+use kuiper\db\StatementInterface;
 use kuiper\reflection\ReflectionDocBlockFactory;
 use PHPUnit\Framework\TestCase;
 
@@ -217,6 +217,23 @@ class AbstractCrudRepositoryAutoIncrementTest extends TestCase
             [['id' => 1, 'name' => 'a'], ['id' => 2, 'name' => 'b']],
             $repository->query(fn (StatementInterface $stmt) => $stmt->where('1 = 1')->orderBy(['id' => 'ASC']))
         );
+    }
+
+    public function testBatchInsertRejectsMixedAssignedAndUnassignedIds(): void
+    {
+        // 原实现按「自增值连续」回填：显式 id 会推进数据库自增计数器，
+        // 生成值不连续，回填到实体的 id 是错的，后续 update()/delete() 会操作错误记录
+        $repository = $this->createRepository();
+        $a = new SqliteAutoUser();
+        $a->name = 'a';
+        $b = new SqliteAutoUser();
+        $b->id = 100;
+        $b->name = 'b';
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('mixed assigned and unassigned primary keys');
+
+        $repository->batchInsert([$a, $b]);
     }
 
     public function testUpdateRejectsEntityWhoseIdIsStillTheDeclaredDefault(): void

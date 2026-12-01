@@ -28,7 +28,8 @@ class PrimitiveConverter implements AttributeConverterInterface
      */
     public function convertToDatabaseColumn(mixed $attribute, ColumnInterface $column): mixed
     {
-        if (isset($attribute) && !is_scalar($attribute)) {
+        // 只挡非标量会让 int 列收到 'abc' 原样写库，与读路径的 sanitize 强转不对称
+        if (null !== $attribute && !$this->type->isValid($attribute)) {
             throw new \InvalidArgumentException(sprintf('Cannot convert %s to %s', ReflectionType::describe($attribute), $this->type->getName()));
         }
 

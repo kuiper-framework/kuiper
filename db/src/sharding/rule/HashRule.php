@@ -18,6 +18,10 @@ class HashRule extends AbstractRule
     public function __construct(string $field, private readonly int $bucket)
     {
         parent::__construct($field);
+        // bucket = 0 会在查询期抛 DivisionByZeroError
+        if ($bucket < 1) {
+            throw new \InvalidArgumentException(sprintf('Bucket must be a positive integer, got %d', $bucket));
+        }
     }
 
     public function getBucket(): int
@@ -31,6 +35,7 @@ class HashRule extends AbstractRule
             throw new \InvalidArgumentException("Value of column '{$this->getField()}' must be an integer, Got ".get_debug_type($value));
         }
 
-        return $value % $this->bucket;
+        // PHP 的 % 保留被除数符号（-5 % 4 === -1），取绝对值保证分区编号非负
+        return abs((int) $value) % $this->bucket;
     }
 }

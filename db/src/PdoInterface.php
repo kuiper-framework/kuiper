@@ -112,7 +112,7 @@ interface PdoInterface
      *
      * @see http://php.net/manual/en/pdo.query.php
      */
-    public function query($statement, $mode = \PDO::ATTR_DEFAULT_FETCH_MODE, ...$fetch_mode_args): \PDOStatement|false;
+    public function query($statement, $mode = null, ...$fetch_mode_args): \PDOStatement|false;
 
     /**
      * Quotes a value for use in an SQL statement.

@@ -81,6 +81,28 @@ class JoinerConverterTest extends TestCase
         $this->assertSame([], $converter->convertToEntityAttribute(null, $this->createColumn()));
     }
 
+    public function testArrayElementIsRejected(): void
+    {
+        // 原实现把非 Stringable 对象/数组元素静默压成空串，
+        // 多个不同的值会坍缩为同一个分隔串，写库后无声丢失
+        $converter = new JoinerConverter();
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('cannot be converted to string');
+
+        $converter->convertToDatabaseColumn([['nested']], $this->createColumn());
+    }
+
+    public function testNonStringableObjectElementIsRejected(): void
+    {
+        $converter = new JoinerConverter();
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('cannot be converted to string');
+
+        $converter->convertToDatabaseColumn([new \stdClass()], $this->createColumn());
+    }
+
     public function testAroundModeWrapsValueWithDelimiter(): void
     {
         $converter = new JoinerConverter('|', true);

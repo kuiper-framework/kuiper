@@ -22,11 +22,20 @@ use kuiper\db\event\SqlExecutedEvent;
 use kuiper\db\event\SqlPreparedEvent;
 use kuiper\db\event\SqlQueriedEvent;
 use kuiper\db\event\TimedOutEvent;
+use kuiper\db\exception\PdoExceptionTranslator;
 use kuiper\event\EventDispatcherAwareInterface;
 use kuiper\event\EventDispatcherAwareTrait;
 use kuiper\event\NullEventDispatcher;
 use PDO;
 
+/**
+ * 惰性连接的 PDO 包装.
+ *
+ * 注意：本类继承 \PDO 但构造器不调用 parent::__construct（连接推迟到
+ * 首次使用时建立），因此只有本类覆写/声明的方法可用；直接调用继承来的
+ * 未覆写 PDO 方法（如 sqliteCreateFunction、pgsql* 系列）会操作一个从未
+ * 初始化的父句柄并失败。
+ */
 class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwareInterface, \Stringable
 {
     use EventDispatcherAwareTrait;
@@ -138,7 +147,10 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
 
     public function __toString(): string
     {
-        return sprintf('PDO[%d] connected at %s', $this->uniqueId, date('Y-m-d H:i:s', $this->connectedAt));
+        // 未连接时 connectedAt = -1，直接格式化会显示 1969-12-31
+        $connectedAt = $this->connectedAt > 0 ? date('Y-m-d H:i:s', $this->connectedAt) : 'never';
+
+        return sprintf('PDO[%d] connected at %s', $this->uniqueId, $connectedAt);
     }
 
     /**
@@ -195,9 +207,8 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
      */
     public function errorCode(): string
     {
-        $this->connectToDatabase();
-
-        return $this->requirePdo()->errorCode() ?? '';
+        // 查询方法不应触发建连副作用
+        return null === $this->pdo ? '' : ($this->pdo->errorCode() ?? '');
     }
 
     /**
@@ -207,9 +218,8 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
      */
     public function errorInfo(): array
     {
-        $this->connectToDatabase();
-
-        return $this->requirePdo()->errorInfo();
+        // 查询方法不应触发建连副作用
+        return null === $this->pdo ? ['', null, null] : $this->pdo->errorInfo();
     }
 
     /**
@@ -244,9 +254,13 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
         } catch (\PDOException $e) {
             if (ErrorCode::isRetryable($e)) {
                 $this->reconnect();
-                $affectedRows = $this->requirePdo()->exec($statement);
+                try {
+                    $affectedRows = @$this->requirePdo()->exec($statement);
+                } catch (\PDOException $retryError) {
+                    throw PdoExceptionTranslator::translate($retryError);
+                }
             } else {
-                throw $e;
+                throw PdoExceptionTranslator::translate($e);
             }
         }
         $this->dispatch(new SqlExecutedEvent($this, $statement));
@@ -260,7 +274,7 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
      * @param string $statement
      * @param int    $mode
      */
-    public function query($statement, $mode = \PDO::ATTR_DEFAULT_FETCH_MODE, ...$fetch_mode_args): \PDOStatement|false
+    public function query($statement, $mode = null, ...$fetch_mode_args): \PDOStatement|false
     {
         $this->connectToDatabase();
 
@@ -272,8 +286,9 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
 
         $queryArgs = array_values($args);
         $query = array_shift($queryArgs);
+        // 执行入口是信任边界，非法输入必须显式报错
         if (!is_string($query)) {
-            $query = '';
+            throw new \InvalidArgumentException('query must be a string, got '.get_debug_type($query));
         }
 
         $this->beforeQuery();
@@ -282,9 +297,13 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
         } catch (\PDOException $e) {
             if (ErrorCode::isRetryable($e)) {
                 $this->reconnect();
-                $sth = $this->requirePdo()->query($query, ...$queryArgs);
+                try {
+                    $sth = @$this->requirePdo()->query($query, ...$queryArgs);
+                } catch (\PDOException $retryError) {
+                    throw PdoExceptionTranslator::translate($retryError);
+                }
             } else {
-                throw $e;
+                throw PdoExceptionTranslator::translate($e);
             }
         }
         $this->dispatch(new SqlQueriedEvent($this, $statement, $args));
@@ -433,9 +452,12 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
         return \PDO::getAvailableDrivers();
     }
 
+    /**
+     * @deprecated 与 {@see ErrorCode::isRetryable()} 逐字重复且生产零调用，
+     *             请直接使用 ErrorCode::isRetryable()
+     */
     public static function isRetryableError(\PDOException $e): bool
     {
-        return isset($e->errorInfo[1])
-            && in_array($e->errorInfo[1], [ErrorCode::CR_SERVER_LOST, ErrorCode::CR_SERVER_GONE_ERROR], true);
+        return ErrorCode::isRetryable($e);
     }
 }

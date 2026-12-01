@@ -11,8 +11,8 @@
 
 declare(strict_types=1);
 
-namespace kuiper\db\event;
+namespace kuiper\db\exception;
 
-class BeforePersistEvent extends AbstractPersistEvent
+class DeadlockException extends TransientDataAccessException
 {
 }

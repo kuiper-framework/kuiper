@@ -17,6 +17,8 @@ class DateTimeFactory implements DateTimeFactoryInterface
 {
     public const TIME_FORMAT = 'Y-m-d H:i:s';
 
+    public const DATE_FORMAT = 'Y-m-d';
+
     /**
      * {@inheritdoc}
      */
@@ -39,5 +41,13 @@ class DateTimeFactory implements DateTimeFactoryInterface
     public function timeToString(\DateTimeInterface $time): string
     {
         return $time->format(self::TIME_FORMAT);
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function dateToString(\DateTimeInterface $time): string
+    {
+        return $time->format(self::DATE_FORMAT);
     }
 }

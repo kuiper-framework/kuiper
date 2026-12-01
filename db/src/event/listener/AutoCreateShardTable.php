@@ -27,7 +27,6 @@ class AutoCreateShardTable implements EventListenerInterface
     public function __invoke(object $event): void
     {
         Assert::isInstanceOf($event, ShardTableNotExistEvent::class);
-        /** @var ShardTableNotExistEvent $event */
         $statement = $event->getStatement();
 
         $sql = sprintf(
@@ -38,7 +37,7 @@ class AutoCreateShardTable implements EventListenerInterface
         $statement->withConnection(function ($conn) use ($sql) {
             $conn->exec($sql);
         });
-        $event->setTableCreated(true);
+        $event->markTableCreated();
     }
 
     /**

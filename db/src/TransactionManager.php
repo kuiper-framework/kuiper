@@ -35,7 +35,13 @@ class TransactionManager implements TransactionManagerInterface
 
             return $ret;
         } catch (\Throwable $e) {
-            $connection->rollBack();
+            // commit 因连接丢失失败时 rollBack() 会抛 "There is no active transaction"
+            // 替换原始异常，必须吞掉回滚自身的错误，保留根因
+            try {
+                $connection->rollBack();
+            } catch (\Throwable) {
+                // 回滚失败（如连接已断开）不影响原始异常上抛
+            }
             throw $e;
         }
     }
