@@ -58,12 +58,10 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
                     'file' => [
                         'enabled' => 'true' === env('CACHE_FILE_ENABLED', 'false'),
                         'dir' => env('CACHE_FILE_DIR', sys_get_temp_dir().'/kuiper-cache'),
-                        'ttl' => (int) env('CACHE_FILE_TTL', '3600'),
                     ],
                     'metadata' => [
                         'enabled' => 'true' === env('CACHE_METADATA_ENABLED', 'true'),
                         'dir' => env('CACHE_METADATA_FILE_DIR', sys_get_temp_dir().'/kuiper-metadata-cache'),
-                        'ttl' => (int) env('CACHE_METADATA_FILE_TTL', '3600'),
                     ],
                     // Redis 缓存驱动（L3）：与 memory/file 一样可以通过环境变量启用；
                     // null 表示不挂载 Redis 驱动（连接信息见 application.redis）
@@ -209,8 +207,9 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
     {
         $config = $config ?? [];
         $config['dir'] = $config['dir'] ?? sys_get_temp_dir().'/kuiper-cache';
-        $config['ttl'] = $config['ttl'] ?? 3600;
 
+        // 注意：条目的过期时间由 CacheItem 的 expiration 决定（池的默认 TTL 在
+        // getItem() 时注入），FileDriver 不再消费 'ttl' 选项——该选项此前从未生效
         return new FileDriver($config);
     }
 

@@ -26,8 +26,6 @@ class FileDriver extends AbstractDriver
     private const CACHE_FILE_VERSION = 'v1';
 
     private string $cacheDir;
-    /** @phpstan-ignore property.onlyWritten */
-    private int $defaultTtl;
 
     /**
      * @param array<mixed> $options
@@ -36,8 +34,6 @@ class FileDriver extends AbstractDriver
     {
         $dir = $options['dir'] ?? null;
         $this->cacheDir = is_string($dir) ? $dir : sys_get_temp_dir().'/kuiper-cache';
-        $ttl = $options['ttl'] ?? null;
-        $this->defaultTtl = is_int($ttl) ? $ttl : 3600;
 
         // 创建缓存目录
         // 多线程 worker 可能并发创建目录：抑制 warning 并以最终目录是否存在为准
