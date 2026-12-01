@@ -70,6 +70,9 @@ class SwooleTableCache implements CacheInterface
 
     /**
      * @return Table
+     *
+     * @deprecated 全仓库无调用方，且 clear() 会重建 Table 使此前返回的
+     *             引用失效；如需访问底层 Table 请说明用途后自行持有
      */
     public function getTable(): Table
     {
@@ -78,6 +81,8 @@ class SwooleTableCache implements CacheInterface
 
     /**
      * @return int
+     *
+     * @deprecated 全仓库无调用方，将在下一个大版本移除
      */
     public function getTtl(): int
     {
