@@ -21,6 +21,9 @@ jobs:
         php: ['8.2', '8.6']
         # Symfony 7.1/7.2/7.3 已 EOL 且无安全补丁，Packagist 公告阻断策略会拒绝安装；
         # 6.4（LTS）与 7.4（7.x 维护线）都有含修复的版本可装。
+        # require-dev 里所有 symfony/* 组件（console/runtime/event-dispatcher/
+        # dotenv/serializer/cache）都在 Install dependencies 步骤用 --with 钉到
+        # 同一版本线，避免某组件不受矩阵约束时两列环境混版。
         symfony: ['6.4.*', '7.4.*']
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +45,7 @@ jobs:
             --with="symfony/event-dispatcher:${{ matrix.symfony }}" \
             --with="symfony/dotenv:${{ matrix.symfony }}" \
             --with="symfony/serializer:${{ matrix.symfony }}" \
+            --with="symfony/cache:${{ matrix.symfony }}" \
             --prefer-dist --no-interaction --no-progress
 
       - name: Unit tests
