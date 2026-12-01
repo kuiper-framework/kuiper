@@ -15,7 +15,7 @@ namespace kuiper\serializer;
 
 use kuiper\reflection\ReflectionTypeInterface;
 
-final class Field implements \Serializable
+final class Field
 {
     private ?ReflectionTypeInterface $type = null;
 
@@ -175,15 +175,6 @@ final class Field implements \Serializable
             }
         }
         call_user_func($this->setFunction, $object, $value);
-    }
-
-    public function serialize()
-    {
-        return null;
-    }
-
-    public function unserialize(string $data): void
-    {
     }
 
     public function __serialize(): array
