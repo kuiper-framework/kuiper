@@ -1,0 +1,48 @@
+# db 模块集成测试用的双库容器（MySQL + PostgreSQL）
+#
+# 端口刻意避开常用端口（本机 3306/5432 等开发库）：
+#   MySQL      127.0.0.1:23306
+#   PostgreSQL 127.0.0.1:25432
+#
+# 用法：
+#   docker compose -f tests/integration/db/docker-compose.yml up -d
+#   KUIPER_TEST_MYSQL_DSN='mysql:dbname=kuiper_test;host=127.0.0.1;port=23306' \
+#   KUIPER_TEST_MYSQL_PASS=root \
+#   KUIPER_TEST_PGSQL_DSN='pgsql:dbname=kuiper_test;host=127.0.0.1;port=25432' \
+#   KUIPER_TEST_PGSQL_PASS=kuiper_test \
+#   vendor/bin/phpunit --testsuite integration --filter DatabaseIntegration
+#
+# 数据库 kuiper_test 由镜像的环境变量自动创建；不设置对应环境变量时
+# 集成测试默认连 127.0.0.1 的标准端口，连不上自动 skip。
+
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: kuiper_test
+    ports:
+      - "23306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-proot"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    tmpfs:
+      - /var/lib/mysql
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: kuiper_test
+      POSTGRES_DB: kuiper_test
+    ports:
+      - "25432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d kuiper_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    tmpfs:
+      - /var/lib/postgresql/data
