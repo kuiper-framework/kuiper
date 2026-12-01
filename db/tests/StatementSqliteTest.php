@@ -16,12 +16,12 @@ namespace kuiper\db\tests;
 use Aura\SqlQuery\QueryFactory;
 use Aura\SqlQuery\QueryInterface;
 use kuiper\db\Connection;
+use kuiper\db\event\StatementQueriedEvent;
 use kuiper\db\QueryBuilder;
 use kuiper\db\SingleConnectionPool;
 use kuiper\db\Statement;
-use kuiper\db\event\StatementQueriedEvent;
-use Psr\EventDispatcher\EventDispatcherInterface;
 use PHPUnit\Framework\TestCase;
+use Psr\EventDispatcher\EventDispatcherInterface;
 
 /**
  * Statement 的真实 SQL 执行路径：查询、写入、受影响行数、参数绑定（SQLite 内存库）.

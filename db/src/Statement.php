@@ -114,7 +114,9 @@ class Statement implements StatementInterface
             $this->requirePdoStatement()->closeCursor();
             $this->pdoStatement = null;
         }
-        unset($this->lastInsertId);
+        // 不能 unset：typed property 未初始化后再访问会抛 Error，
+        // 契约要求 close 后 getLastInsertId() 仍返回 null
+        $this->lastInsertId = null;
     }
 
     public function withConnection(callable $call): void
@@ -414,9 +416,11 @@ class Statement implements StatementInterface
      */
     public function offset(int $offset): static
     {
-        if (method_exists($this->query, 'offset')) {
-            $this->query->offset($offset);
+        // Insert/Delete 语句不支持分页，静默忽略会让调用方拿到未偏移的结果集
+        if (!method_exists($this->query, 'offset')) {
+            throw new \LogicException('offset is not supported for '.get_class($this->query));
         }
+        $this->query->offset($offset);
 
         return $this;
     }
