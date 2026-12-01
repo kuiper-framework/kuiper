@@ -85,7 +85,18 @@
 | ~~35~~ | `db/src/sharding/Cluster.php:97-100`（低）（**已修**） | `getTableStrategy()` 未配置表时直接读数组键 → PHP warning + `TypeError: Return value must be of type StrategyInterface, null returned`；同文件 `createStatement()`（105 行）对同场景有清晰的 InvalidArgumentException，行为不一致 | `Cluster::getTableStrategy('unknown_table')` |
 | ~~36~~ | `db/src/AbstractCrudRepository.php:47-57`（低）（**已修**） | 仅当 id 当前值为 `null` 才回填 lastInsertId；实体写成 `public int $id = 0` 时 0 被当作已赋值 → 显式插入 id=0 且不回填真实 id | `int $id = 0` + `#[GeneratedValue('AUTO')]` 的实体 insert 后 `$entity->id` 仍为 0，库里行 id 也是 0（实测） |
 
-## 七、修复进展（2026-12-01 全部完成）
+## 八、Symfony 7.1 兼容（CI 矩阵实测发现，3 条，待修）
+
+> 测试矩阵（PHP 8.2 × Symfony 7.1.10/7.1.7）实测：console 与 runtime 各有一处 7.1 兼容问题。
+> CI 的 7.1 列已标记 `continue-on-error`，修复后即可转为必需列。
+
+| # | 位置 | 问题 | 证据 |
+|---|---|---|---|
+| 37 | `console/src/ConsoleApplicationConfiguration.php` | Symfony Console 7.1 下 invokable 命令（`__invoke()`）的调用计数与默认命令分发不符合预期（`ConsoleApplicationConfigurationTest::testInvokableCommandIsCalledThroughInvoke` / `testDefaultCommandIsUsedWhenNoCommandIsGiven` 失败：`Failed asserting that 1 is identical to 0`） | Symfony 7.0.8 下全绿、7.1.10 下失败，实测复现 |
+| 38 | `console/src/ConsoleApplicationConfiguration.php` | 同上，默认命令路径（`testDefaultCommandIsUsedWhenNoCommandIsGiven`） | 同上 |
+| 39 | `runtime/src/Runtime.php` | Symfony Runtime 7.1 下 `project_dir` 选项未透传到 SymfonyRuntime（`RuntimeOptionsTest::testProjectDirIsForwardedToSymfonyRuntime` 失败：`null` vs `'/tmp/kuiper-project'`） | Symfony Runtime 7.0.8 下全绿、7.1.7 下失败，实测复现 |
+
+## 九、修复进展（2026-12-01 全部完成）
 
 本清单 **36 条缺陷已全部修复**，分三批提交：
 

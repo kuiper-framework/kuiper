@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: PHP ${{ matrix.php }} / Symfony ${{ matrix.symfony }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # 在用的两个 PHP 版本
+        php: ['8.2', '8.6']
+        symfony: ['6.4.*', '7.1.*']
+        include:
+          # Symfony 7.1 兼容尚有 3 处待修（见 docs/reviews/audit-test-gaps-2026-12-01.md 八），
+          # 先以实验列持续暴露，修复后转正
+          - symfony: '7.1.*'
+            experimental: true
+          - symfony: '6.4.*'
+            experimental: false
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          # composer.json require 的扩展：json/pcntl/pdo/posix/redis；
+          # sqlite 由 pdo_sqlite 提供（本机是 swoole.so 附带，CI 用 setup-php 的）。
+          # Swoole 相关测试无扩展时自动跳过（SwooleHelper 守卫），不在此安装。
+          extensions: redis, pcntl, posix, sqlite
+          coverage: none
+
+      - name: Install dependencies (Symfony ${{ matrix.symfony }})
+        run: |
+          composer update \
+            --with="symfony/console:${{ matrix.symfony }}" \
+            --with="symfony/runtime:${{ matrix.symfony }}" \
+            --with="symfony/event-dispatcher:${{ matrix.symfony }}" \
+            --with="symfony/dotenv:${{ matrix.symfony }}" \
+            --prefer-dist --no-interaction --no-progress
+
+      - name: Unit tests
+        run: vendor/bin/phpunit --testsuite unit --no-coverage
+
+      - name: Integration tests
+        run: vendor/bin/phpunit --testsuite integration --no-coverage
+
+  # 可选：Swoole 矩阵（pecl 安装较慢，需要时再启用）
+  # swoole:
+  #   runs-on: ubuntu-latest
+  #   strategy:
+  #     matrix:
+  #       php: ['8.2', '8.6']
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - uses: shivammathur/setup-php@v2
+  #       with:
+  #         php-version: ${{ matrix.php }}
+  #         extensions: redis, swoole
+  #         coverage: none
+  #     - run: composer install --prefer-dist --no-interaction --no-progress
+  #     - run: vendor/bin/phpunit --testsuite unit --testsuite integration --no-coverage
