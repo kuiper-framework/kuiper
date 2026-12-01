@@ -79,6 +79,10 @@ abstract class AbstractJsonRpcCodec implements RequestCodecInterface, ResponseCo
         return [
             'jsonrpc' => '2.0',
             'method' => $method->getServiceLocator()->getName().'.'.$method->getMethodName(),
+            // params 用 by-name 的 JSON 对象形式：JSON-RPC 2.0 规范允许
+            // "Either by-position through an Array or by-name through an Object"，
+            // kuiper 服务端 RpcArgumentValidator/RpcArgumentResolver 两种形式都支持；
+            // TARS 协议覆写为位置数组
             'params' => $method->getArguments(),
             // int id: 0.8 服务端校验 is_int($id)，字符串 id 会被拒绝(ERROR_INVALID_REQUEST)
             'id' => random_int(1, PHP_INT_MAX),
