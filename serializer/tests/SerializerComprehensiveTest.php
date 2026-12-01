@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\serializer;
 
+use kuiper\serializer\exception\MalformedJsonException;
 use kuiper\serializer\exception\TypeException;
 use PHPUnit\Framework\TestCase;
 
@@ -258,34 +259,34 @@ class SerializerComprehensiveTest extends TestCase
 
     public function testFromJsonWithEmptyString(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(MalformedJsonException::class);
         $this->expectExceptionMessage('JSON string cannot be empty');
         $this->serializer->fromJson('', 'string');
     }
 
     public function testFromJsonWithWhitespaceOnly(): void
     {
-        $this->expectException(\JsonException::class);
+        $this->expectException(MalformedJsonException::class);
         $this->serializer->fromJson('   ', 'string');
     }
 
     public function testFromJsonWithTooLargeJson(): void
     {
         $largeJson = str_repeat('a', 11_000_000); // > 10MB
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(MalformedJsonException::class);
         $this->expectExceptionMessage('exceeds maximum size');
         $this->serializer->fromJson($largeJson, 'string');
     }
 
     public function testFromJsonWithInvalidJson(): void
     {
-        $this->expectException(\JsonException::class);
+        $this->expectException(MalformedJsonException::class);
         $this->serializer->fromJson('{invalid json}', 'array');
     }
 
     public function testFromJsonWithMalformedJson(): void
     {
-        $this->expectException(\JsonException::class);
+        $this->expectException(MalformedJsonException::class);
         $this->serializer->fromJson('{"unclosed": true', 'array');
     }
 

@@ -21,6 +21,7 @@ use kuiper\reflection\type\ArrayType;
 use kuiper\reflection\type\CompositeType;
 use kuiper\reflection\type\MapType;
 use kuiper\serializer\compiler\CompiledTypeValidator;
+use kuiper\serializer\exception\MalformedJsonException;
 use kuiper\serializer\exception\SerializeException;
 use kuiper\serializer\exception\TypeException;
 use kuiper\serializer\exception\UnexpectedValueException;
@@ -101,11 +102,11 @@ class Serializer implements SerializerInterface
     {
         // 输入验证
         if (empty($jsonString)) {
-            throw new \InvalidArgumentException('JSON string cannot be empty');
+            throw new MalformedJsonException('JSON string cannot be empty');
         }
 
         if (strlen($jsonString) > self::MAX_JSON_SIZE) {
-            throw new \InvalidArgumentException('JSON string exceeds maximum size of '.self::MAX_JSON_SIZE.' bytes');
+            throw new MalformedJsonException('JSON string exceeds maximum size of '.self::MAX_JSON_SIZE.' bytes');
         }
 
         return $this->denormalize(self::decodeJson($jsonString), self::normalizeDataType($type));
@@ -387,14 +388,16 @@ class Serializer implements SerializerInterface
     }
 
     /**
-     * @throws \JsonException
+     * @throws MalformedJsonException
      */
     public static function decodeJson(string $json): mixed
     {
-        // Use JSON_THROW_ON_ERROR to handle malformed JSON
-        // Note: json_decode('false', true) returns false which is a valid decoded value
-        // The JSON_THROW_ON_ERROR flag ensures exceptions are thrown for actual errors
-        return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        try {
+            return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            // 包内异常词汇统一：调用方无需 catch 全局 \JsonException
+            throw new MalformedJsonException('Malformed JSON: '.$e->getMessage(), 0, $e);
+        }
     }
 
     public static function getMaxJsonSize(): int
