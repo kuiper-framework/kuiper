@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\web\view;
 
+use kuiper\web\exception\ViewException;
+
 class PhpView implements ViewInterface
 {
     public function __construct(
@@ -25,7 +27,16 @@ class PhpView implements ViewInterface
 
     public function render(string $name, array $context = []): string
     {
-        return $this->renderTemplate($this->baseDir.'/'.$name.$this->extension, $this->prepareContext($context));
+        $file = $this->baseDir.'/'.$name.$this->extension;
+        // 校验模板文件位于模板目录之内，防止 $name 携带 ../ 读取目录外文件
+        $realFile = realpath($file);
+        $realBase = realpath($this->baseDir);
+        if (false === $realFile || false === $realBase
+            || !str_starts_with($realFile, $realBase.DIRECTORY_SEPARATOR)) {
+            throw new ViewException(sprintf('模板 "%s" 不存在或超出模板目录', $name));
+        }
+
+        return $this->renderTemplate($realFile, $this->prepareContext($context));
     }
 
     /**
