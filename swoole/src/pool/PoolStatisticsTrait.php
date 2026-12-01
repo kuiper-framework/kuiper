@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\pool;
 
-use kuiper\swoole\coroutine\Channel;
 use kuiper\swoole\coroutine\ChannelInterface;
 
 /**
@@ -101,9 +100,6 @@ trait PoolStatisticsTrait
 
     /**
      * {@inheritdoc}
-     */
-    /**
-     * 正在等待连接的协程数量.
      *
      * 协程模式下等待方阻塞在通道的 pop() 上，
      * Swoole Channel::stats() 的 consumer_num 正是这个数量；
@@ -111,12 +107,7 @@ trait PoolStatisticsTrait
      */
     public function getWaitingCoroutines(): int
     {
-        $channel = $this->getChannel();
-        if (!$channel instanceof Channel) {
-            return 0;
-        }
-
-        return $channel->waitingConsumers();
+        return $this->getChannel()->waitingConsumers();
     }
 
     /**

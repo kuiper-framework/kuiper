@@ -70,4 +70,12 @@ class SplQueueChannel implements ChannelInterface
     {
         return $this->queue->count();
     }
+
+    /**
+     * 非协程环境 pop 不阻塞等待，等待消费者恒为 0.
+     */
+    public function waitingConsumers(): int
+    {
+        return 0;
+    }
 }
