@@ -37,6 +37,16 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
     private ArrayCache $keyCache;
 
     /**
+     * 分组索引版本号本地缓存的 TTL（秒）.
+     *
+     * 跨进程失效广播（kuiper\cache\invalidation）把脏读窗口从 TTL 级
+     * 缩到毫秒级；广播丢失（pub/sub at-most-once、订阅掉线）时由本 TTL
+     * 兜底。默认 1 秒：足够吸收正常读写热点，又把「订阅不可用」时的
+     * 脏读窗口限制在秒级。
+     */
+    private int $indexCacheTtl = 1;
+
+    /**
      * @var bool|string[] 允许反序列化的类。
      *                    Redis 是信任边界（可能承载其它业务的写入方），默认 false 防止
      *                    任意类实例化（PHP 对象注入 / POP 链）；需要存对象时显式配置白名单
@@ -67,9 +77,34 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
         } else {
             $this->allowedClasses = true === $allowedClasses;
         }
-        // 分组索引版本号的本地缓存：100 秒是 TTL（第一个位置参数是 ttl 而非
-        // capacity），容量保持默认 256
-        $this->keyCache = new ArrayCache(ttl: 100);
+        $indexCacheTtl = $options['index_cache_ttl'] ?? $this->indexCacheTtl;
+        if (is_numeric($indexCacheTtl)) {
+            // 0 表示禁用索引本地缓存（每次直读 Redis 索引键，一致性最强）
+            $this->indexCacheTtl = max(0, (int) $indexCacheTtl);
+        }
+        // 分组索引版本号的本地缓存：TTL 由 index_cache_ttl 决定（默认 1 秒，
+        // 见 $indexCacheTtl 属性注释），容量保持默认 256
+        $this->keyCache = new ArrayCache(ttl: $this->indexCacheTtl);
+    }
+
+    /**
+     * 失效本进程缓存的分组索引版本号（跨进程失效广播的本地侧）.
+     *
+     * 订阅方收到 group 失效消息后调用：清掉 keyCache 里该组路径的旧版本号，
+     * 下次拼键直读 Redis 索引。$groupKey 为组键名（如 'group.users'），
+     * 传空（''/null）时清空全部索引缓存（配合整池失效）.
+     */
+    public function invalidateLocalGroupIndex(?string $groupKey = null): void
+    {
+        if (null === $groupKey || '' === $groupKey) {
+            $this->keyCache->clear();
+
+            return;
+        }
+        if (!$this->isGroupKey($groupKey)) {
+            $groupKey = self::GROUP_KEY_PREFIX.$groupKey;
+        }
+        $this->keyCache->delete($this->makeKeyString($groupKey, true));
     }
 
     public function getData(string $key): array
@@ -141,7 +176,7 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
                 // 这里删除同键上可能残留的旧值，避免旧值继续可读（陈旧命中），
                 // 然后返回 true —— 池中状态已与「条目已过期」的语义一致，
                 // 也满足 PSR-16 set(ttl=0) 必须返回 true 的约定。
-                $this->redis->del($this->makeKeyString($key));
+                $this->redis->del($this->makeKeyString($key, false, $this->isGroupKey($key)));
 
                 return true;
             }
@@ -152,7 +187,7 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
                 // "invalid expire time" 并让整条写入失败。改用不带 EX 的 SET：
                 // Redis 侧是永久键，payload 里仍记录真实 expiration，
                 // 读取侧按 expiration 判定过期，语义不变。
-                $written = $this->redis->set($this->makeKeyString($key), $store);
+                $written = $this->redis->set($this->makeKeyString($key, false, $this->isGroupKey($key)), $store);
                 if (false === $written) {
                     $this->logWriteFailure($key, 'set');
 
@@ -162,7 +197,7 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
                 return true;
             }
 
-            $written = $this->redis->setex($this->makeKeyString($key), $ttl, $store);
+            $written = $this->redis->setex($this->makeKeyString($key, false, $this->isGroupKey($key)), $ttl, $store);
             if (false === $written) {
                 $this->logWriteFailure($key, 'setex');
 
@@ -189,7 +224,7 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
         $this->assertValidKey($key);
 
         try {
-            $deleted = $this->redis->del($this->makeKeyString($key));
+            $deleted = $this->redis->del($this->makeKeyString($key, false, $this->isGroupKey($key)));
         } catch (\Throwable $e) {
             if ($this->logger) {
                 $this->logger->warning('Redis cache delete failed', [
@@ -303,7 +338,7 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
      * - makeKeyString('group.foo')      → prefix . md5('cache:::' . md5('group.foo') . '_:::')
      * - makeKeyString('group.foo', true) → prefix . md5(':pathdb::cache:::' . md5('group.foo'))
      */
-    protected function makeKeyString(string $key, bool $path = false): string
+    protected function makeKeyString(string $key, bool $path = false, bool $bypassIndexCache = false): string
     {
         $keyString = 'cache:::';
         $pathKey = ':pathdb::';
@@ -326,11 +361,16 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
             $pathKey = ':pathdb::'.$keyString;
             $pathKey = $this->prefix.md5($pathKey);
 
-            if ($this->keyCache->has($pathKey)) {
+            // bypass：写/删路径直读索引（不经过本地缓存），保证拼出的是
+            // 当前最新版本——收窄「group clear 与并发写」的非线性窗口；
+            // 读路径仍走本地缓存（广播失效 + index_cache_ttl 兜底）
+            if (!$bypassIndexCache && $this->keyCache->has($pathKey)) {
                 $index = $this->keyCache->get($pathKey);
             } else {
                 $index = $redis->get($pathKey);
-                $this->keyCache->set($pathKey, $index);
+                if (!$bypassIndexCache) {
+                    $this->keyCache->set($pathKey, $index);
+                }
             }
 
             // a. cache:::name0:::

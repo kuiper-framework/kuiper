@@ -13,13 +13,14 @@ declare(strict_types=1);
 
 namespace kuiper\cache;
 
+use kuiper\cache\invalidation\LocalInvalidationInterface;
 use kuiper\cache\stash\KeyValidator;
 use Psr\SimpleCache\CacheInterface;
 
 /**
  * An in-memory cache storage which implements PSR-16.
  */
-class ArrayCache implements CacheInterface
+class ArrayCache implements CacheInterface, LocalInvalidationInterface
 {
     public const KEY_DATA = 0;
     public const KEY_EXPIRE = 1;
@@ -124,6 +125,23 @@ class ArrayCache implements CacheInterface
         $this->values = [];
 
         return true;
+    }
+
+    /**
+     * 失效本地条目（跨进程失效广播的本地侧）：进程内缓存本身就是本地层，
+     * 与 delete() 等价，不会触碰任何共享层.
+     */
+    public function invalidateLocal(string $key): void
+    {
+        $this->delete($key);
+    }
+
+    /**
+     * 清空本地条目（跨进程失效广播的本地侧）：与 clear() 等价.
+     */
+    public function clearLocal(): void
+    {
+        $this->clear();
     }
 
     /**

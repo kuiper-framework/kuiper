@@ -13,13 +13,14 @@ declare(strict_types=1);
 
 namespace kuiper\cache;
 
+use kuiper\cache\invalidation\LocalInvalidationInterface;
 use kuiper\cache\stash\KeyValidator;
 use Psr\SimpleCache\CacheInterface;
 
 /**
  * Chains several cache storage together.
  */
-class ChainedCache implements CacheInterface
+class ChainedCache implements CacheInterface, LocalInvalidationInterface
 {
     /**
      * @var CacheInterface[]
@@ -181,5 +182,36 @@ class ChainedCache implements CacheInterface
         }
 
         return false;
+    }
+
+    /**
+     * 失效本进程内的本地层（跨进程失效广播的本地侧）.
+     *
+     * 只清理实现 {@see LocalInvalidationInterface} 的层（如 ArrayCache L1、
+     * 内嵌的本地 ChainedCache）；包装 Redis 等共享层的实现不实现该接口，
+     * 会被跳过——这是刻意设计：失效消息是给「其它进程的本地缓存」的，
+     * 共享层数据在本进程 delete 时已删，订阅方再删共享层会造成广播回环
+     * 与失效风暴.
+     */
+    public function invalidateLocal(string $key): void
+    {
+        KeyValidator::assertValid($key);
+        foreach ($this->cacheList as $cache) {
+            if ($cache instanceof LocalInvalidationInterface) {
+                $cache->invalidateLocal($key);
+            }
+        }
+    }
+
+    /**
+     * 清空本进程内的本地层（跨进程失效广播的本地侧），共享层不动.
+     */
+    public function clearLocal(): void
+    {
+        foreach ($this->cacheList as $cache) {
+            if ($cache instanceof LocalInvalidationInterface) {
+                $cache->clearLocal();
+            }
+        }
     }
 }
