@@ -67,7 +67,9 @@ class ArrayCache implements CacheInterface
         }
 
         if ($count > $this->capacity) {
-            $this->values = array_slice($this->values, -1 * (int) ($this->capacity * $this->fillRate));
+            // preserve_keys 必须为 true：数字字符串键（如 "123"）在 PHP 数组中是 int 键，
+            // array_slice 默认会重排为 0..N，造成键映射错乱与跨键数据泄漏
+            $this->values = array_slice($this->values, -1 * (int) ($this->capacity * $this->fillRate), null, true);
         }
     }
 

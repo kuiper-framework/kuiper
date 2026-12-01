@@ -160,7 +160,9 @@ class Ephemeral extends AbstractDriver
         }
 
         if ($count > $this->maxItems) {
-            $this->store = array_slice($this->store, -1 * (int) ($this->maxItems * $this->fillRate));
+            // preserve_keys 必须为 true：数字字符串键（如 "123"）在 PHP 数组中是 int 键，
+            // array_slice 默认会重排为 0..N，导致原有条目按原键读取时丢失
+            $this->store = array_slice($this->store, -1 * (int) ($this->maxItems * $this->fillRate), null, true);
         }
 
         return true;
