@@ -22,7 +22,7 @@ class ConnectionProxyGenerator
 {
     private const PROXY_NAMESPACE = 'KuiperGeneratedProxies';
     private const CACHE_SUBDIR = 'kuiper-proxies';
-    private const GENERATOR_VERSION = '5';
+    private const GENERATOR_VERSION = '6';
 
     /**
      * @var array<class-string, string>
@@ -333,17 +333,25 @@ class ConnectionProxyGenerator
             $method->getParameters()
         );
 
-        // Build return type
+        // Build return type：与参数类型共用同一套 self/parent 解析，
+        // 保证代理签名在父类约束下合法，且各 PHP 版本生成的代码一致
         $returnType = $method->getReturnType();
         $returnTypeStr = '';
         if (null !== $returnType) {
-            $returnTypeStr = ': '.$this->normalizeType($returnType);
+            $returnTypeStr = ': '.$this->normalizeType($returnType, $declaringClass);
         }
+
+        // 返回类型里的 static 不能改成具体类名（PHP 禁止子类把父类方法的
+        // static 返回类型收窄成具体类名），只能保留 static 声明，
+        // 由方法体把连接实例转换成代理自身
+        $returnsStatic = null !== $returnType && $this->typeContainsStatic($returnType);
 
         $methodName = $method->getName();
         $methodCode = "    public function {$methodName}(".implode(', ', $paramSignatures)."){$returnTypeStr}\n";
         $methodCode .= "    {\n";
-        $methodCode .= '        '.$this->buildMethodBody($method)."\n";
+        foreach (explode("\n", $this->buildMethodBody($method, $returnsStatic)) as $line) {
+            $methodCode .= '' === $line ? "\n" : '        '.$line."\n";
+        }
         $methodCode .= "    }\n";
 
         return $methodCode;
@@ -387,8 +395,14 @@ class ConnectionProxyGenerator
 
     /**
      * 拼装代理方法体：经 PoolExecutor::withConnection 借出连接后转发调用.
+     *
+     * $returnsStatic 为真时，返回类型含 static（late static binding）：
+     * 代理方法体拿到的是被代理的连接实例，不是代理实例，直接返回会触发
+     * TypeError（"Return value must be of type Proxy, Connection returned"）；
+     * PHP 又禁止子类把父类方法的 static 返回类型收窄成具体类名，签名只能
+     * 保留 static，因此由这里把连接实例转换成代理自身。
      */
-    private function buildMethodBody(\ReflectionMethod $method): string
+    private function buildMethodBody(\ReflectionMethod $method, bool $returnsStatic = false): string
     {
         $methodName = $method->getName();
 
@@ -411,9 +425,30 @@ class ConnectionProxyGenerator
         $returnTypeName = $method->getReturnType()?->__toString();
         $returnsValue = 'void' !== $returnTypeName && 'never' !== $returnTypeName;
 
-        return ($returnsValue ? 'return ' : '').'PoolExecutor::withConnection($this->pool, function ('.$closureParam.')'.$useClause.' {'."\n"
-            .($returnsValue ? '    return ' : '    ').$closureParam."->$methodName($args);\n"
+        $forward = 'PoolExecutor::withConnection($this->pool, function ('.$closureParam.')'.$useClause." {\n"
+            .'    '.($returnsValue ? 'return ' : '').$closureParam."->$methodName($args);\n"
             .'});';
+
+        if (!$returnsStatic) {
+            return ($returnsValue ? 'return ' : '').$forward;
+        }
+
+        // static 返回类型：late static binding 要求返回「调用类」的实例，
+        // 而代理方法体借到的是被代理的连接实例。连接返回的连接对象是声明类
+        // （或子类）的实例，与 static 的约定等价，转换成代理自身即可满足
+        // 类型约束；非连接实例（例如 static|string 里的 string）原样转发。
+        // （各行不带缩进，由 createProxyMethod 统一加。）
+        $declaringClassName = '\\'.$method->getDeclaringClass()->getName();
+
+        return implode("\n", [
+            '// 源方法返回类型为 static（late static binding）：代理方法体拿到的是',
+            '// 被代理的连接实例而非代理实例，直接返回会触发 TypeError；PHP 又禁止',
+            '// 子类把父类的 static 返回类型收窄成具体类名，签名只能保留 static，',
+            '// 因此这里把连接实例转换成代理自身（$this）以满足类型约束。',
+            '$__kuiperResult = '.$forward,
+            '',
+            'return $__kuiperResult instanceof '.$declaringClassName.' ? $this : $__kuiperResult;',
+        ]);
     }
 
     /**
@@ -423,10 +458,13 @@ class ConnectionProxyGenerator
      * PHP 会把 Psr\Http\Message\RequestInterface 解析成
      * KuiperGeneratedProxies\Psr\... 导致方法签名不兼容。
      *
-     * $declaringClass 只在参数场景传入：参数里的 self/parent 必须解析成
-     * 声明方的具体类名（见 resolveSelfOrParentType）；返回类型保持原样。
+     * $declaringClass 必须传声明该方法的类：参数与返回类型里的 self/parent
+     * 都要解析成声明方的具体类名（见 resolveSelfOrParentType）。
+     * static 只出现在返回类型里，特意保留原样——PHP 禁止子类把父类方法的
+     * static 返回类型收窄成具体类名，改写会导致代理类编译期 fatal，
+     * 由 buildMethodBody 在方法体里转换返回值（见 typeContainsStatic）。
      *
-     * @param \ReflectionClass<object>|null $declaringClass 声明该方法的类，self/parent 参数类型按它解析
+     * @param \ReflectionClass<object>|null $declaringClass 声明该方法的类，self/parent 类型按它解析
      */
     private function normalizeType(\ReflectionType $type, ?\ReflectionClass $declaringClass = null): string
     {
@@ -474,15 +512,21 @@ class ConnectionProxyGenerator
     }
 
     /**
-     * 把参数里的 self / parent 解析成声明方的具体类名.
+     * 把 self / parent 解析成声明方的具体类名.
      *
      * 代理类是源类的子类，代理方法若照抄 "self $other"，self 会被解析成代理类，
      * 参数类型相对父类（self 即父类自身）被收窄，PHP 直接 fatal：
      * "Declaration of Proxy::withSelf(Proxy $other): static must be compatible with
      *  Target::withSelf(Target $other): static"。
      *
-     * PHP 8.6 起反射会把 self 解析成具体类名，8.2/8.4 仍返回 "self"，
-     * 这里统一按声明类解析，保证各 PHP 版本生成的代理签名一致。
+     * 返回类型同理：照抄 "self" 会让代理方法声明返回代理类，而方法体返回的
+     * 是被代理的连接实例，运行期 TypeError：
+     * "Return value must be of type Proxy, Target returned"。
+     *
+     * PHP 8.5.9 起编译器把 self/parent 解包成具体类名（8.2/8.4 反射仍返回
+     * "self"/"parent"），这里统一按声明类解析，保证各 PHP 版本生成的代理
+     * 签名一致。static 不在此处理：它无法解析成具体类名（PHP 禁止子类把
+     * 父类的 static 返回类型收窄），改由 typeContainsStatic 单独识别。
      *
      * @param \ReflectionClass<object> $declaringClass 声明该方法的类
      */
@@ -494,6 +538,45 @@ class ConnectionProxyGenerator
             'parent' => ($parent = $declaringClass->getParentClass()) instanceof \ReflectionClass ? $parent->getName() : $name,
             default => $name,
         };
+    }
+
+    /**
+     * 判断返回类型里是否含 static.
+     *
+     * static 只允许出现在返回类型（PHP 8.0 起），且 PHP 编译器把它存成独立
+     * 的类型码 IS_STATIC，不会像 self/parent 那样被解包成具体类名，因此
+     * 各 PHP 版本（含 8.5.9 起解包 self/parent 的版本）都能稳定识别。
+     *
+     * 交叉类型里不允许出现 static/self（PHP 编译期错误），此处仍递归检查，
+     * 以防未来 PHP 放开该限制。
+     */
+    private function typeContainsStatic(\ReflectionType $type): bool
+    {
+        if ($type instanceof \ReflectionNamedType) {
+            return 'static' === strtolower($type->getName());
+        }
+
+        if ($type instanceof \ReflectionUnionType) {
+            foreach ($type->getTypes() as $innerType) {
+                if ($this->typeContainsStatic($innerType)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if ($type instanceof \ReflectionIntersectionType) {
+            foreach ($type->getTypes() as $innerType) {
+                if ($this->typeContainsStatic($innerType)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return false;
     }
 
     /**
