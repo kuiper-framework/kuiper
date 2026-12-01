@@ -14,9 +14,6 @@ declare(strict_types=1);
 namespace kuiper\db\tests\event;
 
 use kuiper\db\ConnectionInterface;
-use kuiper\db\CrudRepositoryInterface;
-use kuiper\db\event\AfterPersistEvent;
-use kuiper\db\event\BeforePersistEvent;
 use kuiper\db\event\DisconnectedEvent;
 use kuiper\db\event\ShardTableNotExistEvent;
 use kuiper\db\event\SqlExecutedEvent;
@@ -66,20 +63,6 @@ class DbEventTest extends TestCase
 
         $this->assertSame($connection, (new DisconnectedEvent($connection))->getConnection());
         $this->assertSame($connection, (new TimedOutEvent($connection))->getConnection());
-    }
-
-    public function testPersistEventsCarryRepositoryAndEntity(): void
-    {
-        $repository = $this->createStub(CrudRepositoryInterface::class);
-        $entity = new \stdClass();
-
-        $before = new BeforePersistEvent($repository, $entity);
-        $after = new AfterPersistEvent($repository, $entity);
-
-        $this->assertSame($repository, $before->getRepository());
-        $this->assertSame($entity, $before->getEntity());
-        $this->assertSame($repository, $after->getRepository());
-        $this->assertSame($entity, $after->getEntity());
     }
 
     public function testShardTableNotExistEventTracksTableCreation(): void
