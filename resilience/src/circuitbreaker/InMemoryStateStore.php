@@ -36,6 +36,13 @@ final class InMemoryStateStore implements StateStore
      */
     private array $openAt = [];
 
+    /**
+     * 名称 → 当前累计的尝试次数.
+     *
+     * @var array<string, int>
+     */
+    private array $attempts = [];
+
     private readonly Clock $clock;
 
     /**
@@ -79,8 +86,24 @@ final class InMemoryStateStore implements StateStore
     /**
      * {@inheritDoc}
      */
+    public function getAttempts(string $name): int
+    {
+        return $this->attempts[$name] ?? 0;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function setAttempts(string $name, int $attempts): void
+    {
+        $this->attempts[$name] = $attempts;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
     public function clear(string $name): void
     {
-        unset($this->states[$name], $this->openAt[$name]);
+        unset($this->states[$name], $this->openAt[$name], $this->attempts[$name]);
     }
 }

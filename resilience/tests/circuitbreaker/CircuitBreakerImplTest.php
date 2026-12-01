@@ -168,15 +168,72 @@ class CircuitBreakerImplTest extends TestCase
         $this->assertSame(State::HALF_OPEN, $this->circuitBreaker->getState());
     }
 
+    public function testOpenWaitIntervalUsesPersistedAttempts(): void
+    {
+        $breaker = new CircuitBreakerImpl(
+            'breaker.backoff',
+            CircuitBreakerConfig::builder()
+                ->setSlidingWindowSize(4)
+                ->setMinimumNumberOfCalls(4)
+                ->setFailureRateThreshold(50)
+                ->setPermittedNumberOfCallsInHalfOpenState(2)
+                // 递增退避：第 N 次尝试等待 N * 1000ms
+                ->setWaitIntervalFunctionInOpenState(static fn (int $attempts): int => $attempts * 1000)
+                ->build(),
+            $this->clock,
+            new InMemoryStateStore($this->clock),
+            $this->counterFactory,
+            new MetricsFactoryImpl($this->clock, $this->counterFactory)
+        );
+
+        // 第一次 OPEN：attempts=1，等待 1000ms
+        $this->openBreakerAfterFailures($breaker);
+        $this->assertSame(State::OPEN, $breaker->getState());
+
+        // 等待到期进入 HALF_OPEN，探测 1/2 成功，保持半开
+        $this->clock->tick(1001);
+        $breaker->call(static fn (): string => 'ok');
+        $this->assertSame(State::HALF_OPEN, $breaker->getState());
+
+        // 第二次探测失败，2/2 达到失败率阈值 -> 重新 OPEN，attempts 递增到 3
+        try {
+            $breaker->call(static fn () => throw new \RuntimeException('boom'));
+        } catch (\RuntimeException) {
+            // expected
+        }
+        $this->assertSame(State::OPEN, $breaker->getState());
+
+        // 距第二次 OPEN 只过 1001ms。若 reset() 未恢复持久化的 attempts（仍是 1），
+        // 会按 1000ms 等待误判为到期而放行；正确实现应按 attempts=3 等待 3000ms
+        $this->clock->tick(1001);
+        try {
+            $breaker->call(static fn (): string => 'ok');
+            $this->fail('short wait should stay open when attempts are persisted');
+        } catch (CallNotPermittedException) {
+            // expected
+        }
+        $this->assertSame(State::OPEN, $breaker->getState());
+
+        // 累计满 3000ms 后才进入 HALF_OPEN
+        $this->clock->tick(2000);
+        $breaker->call(static fn (): string => 'ok');
+        $this->assertSame(State::HALF_OPEN, $breaker->getState());
+    }
+
     private function openCircuit(): void
+    {
+        $this->openBreakerAfterFailures($this->circuitBreaker);
+    }
+
+    private function openBreakerAfterFailures(CircuitBreakerImpl $breaker): void
     {
         for ($i = 0; $i < 4; ++$i) {
             try {
-                $this->circuitBreaker->call(static fn () => throw new \RuntimeException('boom'));
+                $breaker->call(static fn () => throw new \RuntimeException('boom'));
             } catch (\RuntimeException) {
                 // expected
             }
         }
-        $this->assertSame(State::OPEN, $this->circuitBreaker->getState());
+        $this->assertSame(State::OPEN, $breaker->getState());
     }
 }

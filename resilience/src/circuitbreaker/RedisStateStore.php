@@ -104,9 +104,27 @@ class RedisStateStore implements StateStore
     /**
      * {@inheritDoc}
      */
+    public function getAttempts(string $name): int
+    {
+        $value = $this->toInt($this->redis->get($this->keyPrefix.'attempts'.$name));
+
+        return $value;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function setAttempts(string $name, int $attempts): void
+    {
+        $this->redis->set($this->keyPrefix.'attempts'.$name, $attempts);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
     public function clear(string $name): void
     {
-        // 状态键与 OPEN 时间戳键一并清理
-        $this->redis->del($this->keyPrefix.$name, $this->keyPrefix.self::OPEN.$name);
+        // 状态键、OPEN 时间戳键与 attempts 键一并清理
+        $this->redis->del($this->keyPrefix.$name, $this->keyPrefix.self::OPEN.$name, $this->keyPrefix.'attempts'.$name);
     }
 }

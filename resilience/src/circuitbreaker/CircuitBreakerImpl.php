@@ -148,16 +148,21 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
                     return;
                 }
 
-                $this->state = new OpenState($this, 1, $openAt);
+                $this->state = new OpenState($this, $this->restoreAttempts(), $openAt);
                 break;
             case State::HALF_OPEN:
                 if (State::HALF_OPEN !== $this->state->getState()) {
                     $this->resetPermittedNumberOfCallsInHalfOpenState();
                 }
-                $this->state = $this->createHalfOpenState();
+                $this->state = new HalfOpenState(
+                    $this,
+                    $this->restoreAttempts(),
+                    $this->halfStateMetrics,
+                    $this->permittedNumberOfCallsInHalfOpenState
+                );
                 break;
             case State::FORCED_OPEN:
-                $this->state = new ForcedOpenState($this, 1);
+                $this->state = new ForcedOpenState($this, $this->restoreAttempts());
                 break;
             case State::DISABLED:
                 $this->state = new DisabledState();
@@ -262,6 +267,9 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
         }
         $this->state = $newStateGenerator($this->state);
         $this->stateStore->setState($this->name, $this->state->getState());
+        // attempts 必须与状态一起持久化：reset() 会在每次调用前从存储恢复状态，
+        // 若只存状态不存 attempts，OPEN 等待时长将永远按第一次的值计算
+        $this->stateStore->setAttempts($this->name, $this->state->attempts());
         $this->dispatch(new CircuitBreakerOnStateTransition($this, $currentState, $newState));
     }
 
@@ -330,5 +338,13 @@ class CircuitBreakerImpl implements CircuitBreaker, EventDispatcherAwareInterfac
     private function resetPermittedNumberOfCallsInHalfOpenState(): void
     {
         $this->permittedNumberOfCallsInHalfOpenState->set($this->config->getPermittedNumberOfCallsInHalfOpenState());
+    }
+
+    /**
+     * 从状态存储恢复 attempts；未存储时按第一次尝试（1）处理.
+     */
+    private function restoreAttempts(): int
+    {
+        return max(1, $this->stateStore->getAttempts($this->name));
     }
 }
