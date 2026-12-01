@@ -113,6 +113,15 @@ class RateLimitMiddleware implements MiddlewareInterface, LoggerAwareInterface
 
         // 获取客户端标识符
         $clientId = $this->getClientId($request);
+        if (null === $clientId) {
+            // 标识缺失时 fail-open 并告警：所有无标识客户端共享同一个令牌桶时，
+            // 单个高频调用方可耗尽全局配额，误伤全部无标识客户端
+            $this->logger?->warning('Rate limit skipped: client identifier is missing', [
+                'rate' => $this->rate,
+            ]);
+
+            return $handler->handle($request);
+        }
 
         // 检查速率限制
         if (!$this->tryConsume($clientId)) {
@@ -181,26 +190,21 @@ class RateLimitMiddleware implements MiddlewareInterface, LoggerAwareInterface
     }
 
     /**
-     * 获取客户端标识符.
+     * 获取客户端标识符；无法确定时返回 null（调用方 fail-open）.
      */
-    private function getClientId(RpcRequestInterface $request): string
+    private function getClientId(RpcRequestInterface $request): ?string
     {
         // 如果指定了自定义标识符，使用它
         if (null !== $this->clientIdentifier) {
             $value = $request->getAttribute($this->clientIdentifier);
 
-            return is_string($value) && '' !== $value ? $value : 'default';
+            return is_string($value) && '' !== $value ? $value : null;
         }
 
         // 使用 IP 地址作为标识符
         $ip = $this->getClientIp($request);
 
-        // 如果获取不到 IP，使用唯一 ID
-        if ('' === $ip) {
-            return 'unknown';
-        }
-
-        return $ip;
+        return '' !== $ip ? $ip : null;
     }
 
     /**
