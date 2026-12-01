@@ -39,8 +39,8 @@ class PhpSession implements SessionInterface
             return;
         }
 
-        if (!$this->started && !headers_sent() && PHP_SESSION_NONE === session_status()) {
-            // 检查 headers 是否已发送,如果已发送则抛出异常而不是抑制错误
+        if (!$this->started && PHP_SESSION_NONE === session_status()) {
+            // 检查 headers 是否已发送,如果已发送则抛出异常而不是静默跳过
             if (headers_sent($file, $line)) {
                 throw new SessionNotStartException(sprintf('Cannot start session: headers already sent in %s on line %d', $file ?: 'unknown', $line ?: 0));
             }
