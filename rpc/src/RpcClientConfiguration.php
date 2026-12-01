@@ -296,7 +296,9 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
 
         return DnsServiceResolver::create(
             is_string($template) ? $template : DnsServiceResolver::DEFAULT_HOSTNAME_TEMPLATE,
-            is_string($protocol) ? $protocol : 'tcp',
+            // 默认 http：客户端 CodecRegistry 只有 HTTP codec，生成 tcp endpoint
+            // 会在 DefaultRpcRequestHandler 的 codec 查找时抛 "No request codec found"
+            is_string($protocol) ? $protocol : 'http',
             is_string($queryPrefix) ? $queryPrefix : '',
         );
     }

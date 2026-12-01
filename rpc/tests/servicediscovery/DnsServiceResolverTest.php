@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace kuiper\rpc\tests\servicediscovery;
 
 use kuiper\rpc\message\ServiceLocatorImpl;
-use kuiper\rpc\servicediscovery\DnsServiceResolver;
 use kuiper\rpc\servicediscovery\dns\DnsResolverInterface;
 use kuiper\rpc\servicediscovery\dns\NativeDnsResolver;
+use kuiper\rpc\servicediscovery\DnsServiceResolver;
 use kuiper\rpc\transporter\Endpoint;
 use PHPUnit\Framework\TestCase;
 
@@ -15,7 +15,8 @@ use PHPUnit\Framework\TestCase;
  * @phpstan-import-type DnsRecord from DnsResolverInterface
  */
 class DnsServiceResolverTest extends TestCase
-{    public function testDefaultTemplateUsesNamespaceAndServerSegment(): void
+{
+    public function testDefaultTemplateUsesNamespaceAndServerSegment(): void
     {
         $dns = new FakeDnsResolver();
         $resolver = new DnsServiceResolver($dns);
@@ -64,7 +65,9 @@ class DnsServiceResolverTest extends TestCase
         $this->assertCount(2, $endpoints);
         $first = $endpoints[0];
         $this->assertInstanceOf(Endpoint::class, $first);
-        $this->assertSame('tcp', $first->getProtocol());
+        // 原断言「默认 tcp」固化了缺陷：客户端 CodecRegistry 只有 HTTP codec，
+        // 默认生成 tcp endpoint 会在 codec 查找时抛 "No request codec found for protocol 'tcp'"
+        $this->assertSame('http', $first->getProtocol());
         $this->assertSame('10.0.0.1', $first->getHost());
         $this->assertSame(8080, $first->getPort());
         $this->assertSame(100, $first->getOption('weight'));

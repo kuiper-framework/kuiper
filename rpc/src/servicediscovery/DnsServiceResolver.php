@@ -41,14 +41,16 @@ class DnsServiceResolver implements ServiceResolverInterface
      * @param DnsResolverInterface $dnsResolver      DNS 解析器
      * @param string               $hostnameTemplate 主机名模板，支持 `{namespace}`、`{name}`、
      *                                               `{version}`、`{app}`、`{server}` 占位符
-     * @param string               $protocol         生成的 Endpoint 协议，默认 `tcp`
+     * @param string               $protocol         生成的 Endpoint 协议，默认 `http`
+     *                                               （客户端 CodecRegistry 只有 HTTP codec，
+     *                                               生成 tcp endpoint 会在 codec 查找时报错）
      * @param string               $queryPrefix      追加在主机名前的查询前缀，SRV 记录一般
      *                                               需要 `_service._proto.` 这样的前缀
      */
     public function __construct(
         private readonly DnsResolverInterface $dnsResolver,
         private readonly string $hostnameTemplate = self::DEFAULT_HOSTNAME_TEMPLATE,
-        private readonly string $protocol = 'tcp',
+        private readonly string $protocol = 'http',
         private readonly string $queryPrefix = '',
     ) {
     }
@@ -58,7 +60,7 @@ class DnsServiceResolver implements ServiceResolverInterface
      */
     public static function create(
         string $hostnameTemplate = self::DEFAULT_HOSTNAME_TEMPLATE,
-        string $protocol = 'tcp',
+        string $protocol = 'http',
         string $queryPrefix = '',
     ): self {
         $dnsResolver = class_exists('Net_DNS2_Resolver')
