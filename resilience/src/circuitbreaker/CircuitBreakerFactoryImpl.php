@@ -154,79 +154,96 @@ class CircuitBreakerFactoryImpl implements CircuitBreakerFactory
     /**
      * 将配置项设置到构建器上，配置键支持下划线与驼峰两种写法.
      *
+     * 边界上的外部配置必须校验：未识别的键或非法的值直接抛出
+     * {@see \InvalidArgumentException}，避免 `failure_rate_treshold` 这类
+     * 拼写错误让熔断器静默使用默认阈值。
+     *
      * @param string $key   配置键
      * @param mixed  $value 配置值
      */
     private function applyOption(CircuitBreakerConfigBuilder $builder, string $key, mixed $value): void
     {
-        $name = strtolower(str_replace(['_', '-'], '', $key));
-        switch ($name) {
+        switch (strtolower(str_replace(['_', '-'], '', $key))) {
             case 'failureratethreshold':
-                if (is_numeric($value)) {
-                    $builder->setFailureRateThreshold((float) $value);
-                }
+                $builder->setFailureRateThreshold($this->requireNumber($key, $value));
                 break;
             case 'slowcallratethreshold':
-                if (is_numeric($value)) {
-                    $builder->setSlowCallRateThreshold((float) $value);
-                }
+                $builder->setSlowCallRateThreshold($this->requireNumber($key, $value));
                 break;
             case 'slowcalldurationthreshold':
-                if (is_numeric($value)) {
-                    $builder->setSlowCallDurationThreshold((int) $value);
-                }
+                $builder->setSlowCallDurationThreshold($this->requireInt($key, $value));
                 break;
             case 'permittednumberofcallsinhalfopenstate':
-                if (is_numeric($value)) {
-                    $builder->setPermittedNumberOfCallsInHalfOpenState((int) $value);
-                }
+                $builder->setPermittedNumberOfCallsInHalfOpenState($this->requireInt($key, $value));
                 break;
             case 'maxwaitdurationinhalfopenstate':
-                if (is_numeric($value)) {
-                    $builder->setMaxWaitDurationInHalfOpenState((int) $value);
-                }
+                // setter 已标记 @deprecated：配置键保留解析，避免旧配置直接报错
+                $builder->setMaxWaitDurationInHalfOpenState($this->requireInt($key, $value));
                 break;
             case 'slidingwindowtype':
-                if (is_string($value)) {
-                    $type = match (strtoupper($value)) {
-                        'TIME_BASED' => SlideWindowType::TIME_BASED,
-                        'COUNT_BASED' => SlideWindowType::COUNT_BASED,
-                        default => null,
-                    };
-                    if (null !== $type) {
-                        $builder->setSlidingWindowType($type);
-                    }
-                }
+                $builder->setSlidingWindowType($this->requireWindowType($key, $value));
                 break;
             case 'slidingwindowsize':
-                if (is_numeric($value)) {
-                    $builder->setSlidingWindowSize((int) $value);
-                }
+                $builder->setSlidingWindowSize($this->requireInt($key, $value));
                 break;
             case 'minimumnumberofcalls':
-                if (is_numeric($value)) {
-                    $builder->setMinimumNumberOfCalls((int) $value);
-                }
+                $builder->setMinimumNumberOfCalls($this->requireInt($key, $value));
                 break;
             case 'waitintervalinopenstate':
-                if (is_numeric($value)) {
-                    $builder->setWaitIntervalInOpenState((int) $value);
-                }
+                $builder->setWaitIntervalInOpenState($this->requireInt($key, $value));
                 break;
             case 'ignoreexceptions':
-                if (is_array($value)) {
-                    $builder->setIgnoreExceptions($this->toStringList($value));
-                }
+                $builder->setIgnoreExceptions($this->toStringList($this->requireList($key, $value)));
                 break;
             case 'recordexceptions':
-                if (is_array($value)) {
-                    $builder->setRecordExceptions($this->toStringList($value));
-                }
+                $builder->setRecordExceptions($this->toStringList($this->requireList($key, $value)));
                 break;
             default:
-                // 未识别的配置项直接忽略
-                break;
+                throw new \InvalidArgumentException(sprintf('Unknown circuit breaker option "%s" in %s, supported options: failure_rate_threshold, slow_call_rate_threshold, slow_call_duration_threshold, permitted_number_of_calls_in_half_open_state, max_wait_duration_in_half_open_state, sliding_window_type, sliding_window_size, minimum_number_of_calls, wait_interval_in_open_state, ignore_exceptions, record_exceptions', $key, self::CONFIG_KEY));
         }
+    }
+
+    private function requireNumber(string $key, mixed $value): float
+    {
+        if (!is_numeric($value)) {
+            throw new \InvalidArgumentException(sprintf('Option "%s" expects a number, got %s', $key, get_debug_type($value)));
+        }
+
+        return (float) $value;
+    }
+
+    private function requireInt(string $key, mixed $value): int
+    {
+        if (!is_numeric($value)) {
+            throw new \InvalidArgumentException(sprintf('Option "%s" expects an integer, got %s', $key, get_debug_type($value)));
+        }
+
+        return (int) $value;
+    }
+
+    /**
+     * @return array<mixed>
+     */
+    private function requireList(string $key, mixed $value): array
+    {
+        if (!is_array($value)) {
+            throw new \InvalidArgumentException(sprintf('Option "%s" expects an array, got %s', $key, get_debug_type($value)));
+        }
+
+        return $value;
+    }
+
+    private function requireWindowType(string $key, mixed $value): SlideWindowType
+    {
+        if (!is_string($value)) {
+            throw new \InvalidArgumentException(sprintf('Option "%s" expects a string, got %s', $key, get_debug_type($value)));
+        }
+
+        return match (strtoupper($value)) {
+            'TIME_BASED' => SlideWindowType::TIME_BASED,
+            'COUNT_BASED' => SlideWindowType::COUNT_BASED,
+            default => throw new \InvalidArgumentException(sprintf('Option "%s" expects TIME_BASED or COUNT_BASED, got "%s"', $key, $value)),
+        };
     }
 
     /**
