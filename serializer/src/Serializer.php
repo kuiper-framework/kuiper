@@ -81,9 +81,13 @@ class Serializer implements SerializerInterface
      */
     public function toJson($data, int $options = 0): string
     {
-        $json = json_encode($this->normalize($data), $options);
-
-        return false === $json ? '' : $json;
+        // 编码失败（非法 UTF-8、INF/NAN 等）静默返回 '' 是数据丢失，
+        // 接口契约要求抛 SerializeException
+        try {
+            return json_encode($this->normalize($data), $options | JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            throw new SerializeException('Failed to encode JSON', 0, $e);
+        }
     }
 
     /**
