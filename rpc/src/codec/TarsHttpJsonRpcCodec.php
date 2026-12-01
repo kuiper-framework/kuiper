@@ -83,13 +83,6 @@ class TarsHttpJsonRpcCodec extends HttpJsonRpcCodec
         return $request;
     }
 
-    public function encodeRequest(RpcRequestInterface $request): TransportRequestInterface
-    {
-        // TARS 客户端与 v0.8 客户端一致，请求总是携带 @extended: 1.0，
-        // 服务端据此返回完整的 [返回值, ...out 参数]
-        return parent::encodeRequest($request->withAttribute('jsonrpc.extended', self::EXTENDED_VERSION));
-    }
-
     /**
      * @return array<string, mixed>
      */

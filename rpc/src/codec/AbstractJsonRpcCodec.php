@@ -42,7 +42,7 @@ abstract class AbstractJsonRpcCodec implements RequestCodecInterface, ResponseCo
         $data = $this->buildJsonRpcData($request);
         $content = json_encode($data, JSON_THROW_ON_ERROR);
 
-        return $this->createTransportRequest($content);
+        return $this->createTransportRequest($request, $content);
     }
 
     public function decodeRequest(\kuiper\rpc\transporter\message\TransportRequestInterface $message): RpcRequestInterface
@@ -186,7 +186,7 @@ abstract class AbstractJsonRpcCodec implements RequestCodecInterface, ResponseCo
     }
 
     /**
-     * Create a transport request from encoded content.
+     * Create a transport request from the RPC request and encoded content.
      */
-    abstract protected function createTransportRequest(string $content): \kuiper\rpc\transporter\message\TransportRequestInterface;
+    abstract protected function createTransportRequest(RpcRequestInterface $request, string $content): \kuiper\rpc\transporter\message\TransportRequestInterface;
 }

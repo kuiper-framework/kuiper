@@ -9,8 +9,10 @@ use GuzzleHttp\Psr7\Response;
 use kuiper\rpc\client\DefaultRpcRequestHandler;
 use kuiper\rpc\client\ProxyGenerator;
 use kuiper\rpc\client\RpcExecutorFactory;
+use kuiper\rpc\client\RpcRequestFactory;
 use kuiper\rpc\codec\CodecRegistry;
 use kuiper\rpc\codec\HttpJsonRpcCodec;
+use kuiper\rpc\transporter\Endpoint;
 use kuiper\rpc\transporter\GuzzleHttpTransporter;
 use kuiper\serializer\normalizer\DateTimeNormalizer;
 use kuiper\serializer\Serializer;
@@ -40,7 +42,7 @@ class RpcClientIntegrationTest extends TestCase
         $transporter = new GuzzleHttpTransporter($httpClient);
         $handler = new DefaultRpcRequestHandler($transporter, new CodecRegistry([new HttpJsonRpcCodec()]));
         $serializer = new Serializer(null, [\DateTimeImmutable::class => new DateTimeNormalizer()]);
-        $executorFactory = new RpcExecutorFactory($handler, [], null, $serializer, null);
+        $executorFactory = new RpcExecutorFactory($handler, [], new RpcRequestFactory($serializer, Endpoint::fromString('http://127.0.0.1:8080/rpc')), $serializer, null);
         $proxyGenerator = new ProxyGenerator();
         $generated = $proxyGenerator->generate(fixtures\OrderServiceInterface::class);
 
@@ -73,7 +75,7 @@ class RpcClientIntegrationTest extends TestCase
         $transporter = new GuzzleHttpTransporter($httpClient);
         $handler = new DefaultRpcRequestHandler($transporter, new CodecRegistry([new HttpJsonRpcCodec()]));
         $serializer = new Serializer(null, [\DateTimeImmutable::class => new DateTimeNormalizer()]);
-        $executorFactory = new RpcExecutorFactory($handler, [], null, $serializer, null);
+        $executorFactory = new RpcExecutorFactory($handler, [], new RpcRequestFactory($serializer, Endpoint::fromString('http://127.0.0.1:8080/rpc')), $serializer, null);
         $proxyGenerator = new ProxyGenerator();
         $generated = $proxyGenerator->generate(fixtures\OrderServiceInterface::class);
 
@@ -102,7 +104,7 @@ class RpcClientIntegrationTest extends TestCase
         $transporter = new GuzzleHttpTransporter($httpClient);
         $handler = new DefaultRpcRequestHandler($transporter, new CodecRegistry([new HttpJsonRpcCodec()]));
         $serializer = new Serializer(null, [\DateTimeImmutable::class => new DateTimeNormalizer()]);
-        $executorFactory = new RpcExecutorFactory($handler, [], null, $serializer, null);
+        $executorFactory = new RpcExecutorFactory($handler, [], new RpcRequestFactory($serializer, Endpoint::fromString('http://127.0.0.1:8080/rpc')), $serializer, null);
         $proxyGenerator = new ProxyGenerator();
         $generated = $proxyGenerator->generate(fixtures\OrderServiceInterface::class);
 
