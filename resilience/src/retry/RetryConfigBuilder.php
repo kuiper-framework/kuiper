@@ -263,8 +263,15 @@ class RetryConfigBuilder
         return $this;
     }
 
+    /**
+     * @throws \InvalidArgumentException maxAttempts 小于 1 时抛出
+     */
     public function build(): RetryConfig
     {
+        if ($this->maxAttempts < 1) {
+            throw new \InvalidArgumentException(sprintf('max_attempts must be >= 1, got %d', $this->maxAttempts));
+        }
+
         return new RetryConfig(
             $this->maxAttempts,
             $this->waitDuration,

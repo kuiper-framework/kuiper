@@ -61,4 +61,12 @@ class RetryConfigTest extends TestCase
 
         $this->assertTrue($config->shouldRetryOnException(new \TypeError('explicitly retryable')));
     }
+
+    public function testRejectsNonPositiveMaxAttempts(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('max_attempts');
+
+        RetryConfig::builder()->setMaxAttempts(0)->build();
+    }
 }
