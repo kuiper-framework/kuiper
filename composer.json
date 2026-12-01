@@ -42,7 +42,6 @@
     },
     "require-dev": {
         "ext-redis": "*",
-        "aura/sqlquery": "*",
         "cuyz/valinor": "^2.3",
         "guzzlehttp/guzzle": "*",
         "guzzlehttp/psr7": "^2.8",

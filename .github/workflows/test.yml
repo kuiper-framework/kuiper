@@ -16,9 +16,14 @@ jobs:
       fail-fast: false
       matrix:
         # 在用的两个 PHP 版本
+        # 8.6：aura/sqlquery ^3.0 尚未声明支持 PHP 8.6（7.0.0 才跟进），
+        # 该版本依赖暂时无法在 8.6 上解析安装，先按非阻断（continue-on-error）跑，
+        # 等依赖跟进后去掉这行。
         php: ['8.2', '8.6']
-        # Symfony 7.1 已 EOL（2025-11），Packagist 安全公告阻断策略会拒绝安装全部 7.1.* 版本
-        symfony: ['6.4.*', '7.2.*']
+        # Symfony 7.1/7.2/7.3 已 EOL 且无安全补丁，Packagist 公告阻断策略会拒绝安装；
+        # 6.4（LTS）与 7.4（7.x 维护线）都有含修复的版本可装。
+        symfony: ['6.4.*', '7.4.*']
+    continue-on-error: ${{ matrix.php == '8.6' }}
 
     steps:
       - uses: actions/checkout@v4
