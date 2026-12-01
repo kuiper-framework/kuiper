@@ -246,8 +246,13 @@ class RedisFactory
 
                     return true;
                 });
-                $isConnected = $redis->isConnected();
-                restore_error_handler();
+                try {
+                    $isConnected = $redis->isConnected();
+                } finally {
+                    // isConnected() 抛异常时也必须恢复全局错误处理器，
+                    // 否则处理器泄漏并吞掉进程内后续所有 warning
+                    restore_error_handler();
+                }
 
                 if (!$isConnected) {
                     $errorDetail = '';
