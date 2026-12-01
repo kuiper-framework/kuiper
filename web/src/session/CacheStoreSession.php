@@ -250,6 +250,45 @@ class CacheStoreSession implements SessionInterface
     }
 
     /**
+     * 丢弃反序列化后含 __PHP_Incomplete_Class 的键（含嵌套），并记录告警.
+     *
+     * 旧版本允许会话里直存对象；加固改用 allowed_classes=false 后，这类
+     * 值反序列化为 __PHP_Incomplete_Class。与其让调用方拿到一个既不是
+     * 原对象也不是数组的残缺值再抛错，不如按未登录处理（该键被丢弃）。
+     *
+     * @param array<mixed> $sessionData
+     *
+     * @return array<mixed>
+     */
+    private function discardIncompleteClassEntries(array $sessionData): array
+    {
+        foreach ($sessionData as $key => $value) {
+            if ($this->containsIncompleteClass($value)) {
+                unset($sessionData[$key]);
+                $this->logger?->warning('会话数据包含被禁止实例化的对象，已丢弃该键（用户需重新登录）', ['key' => $key]);
+            }
+        }
+
+        return $sessionData;
+    }
+
+    private function containsIncompleteClass(mixed $value): bool
+    {
+        if ($value instanceof \__PHP_Incomplete_Class) {
+            return true;
+        }
+        if (is_array($value)) {
+            foreach ($value as $item) {
+                if ($this->containsIncompleteClass($item)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param string $data
      *
      * @return array<mixed>
@@ -266,8 +305,15 @@ class CacheStoreSession implements SessionInterface
             $sessionData = @unserialize($data, [
                 'allowed_classes' => false,
             ]);
+            if (!is_array($sessionData)) {
+                return [];
+            }
 
-            return !is_array($sessionData) ? [] : $sessionData;
+            // allowed_classes=false 会把旧格式里直存的对象 payload 变成
+            // __PHP_Incomplete_Class：调用方（如 Auth::getIdentity）拿到它既
+            // 不是原对象也不是数组，只能抛 UnauthorizedException。这里按键
+            // 丢弃并告警，让用户重新登录而不是收到一个硬错误。
+            return $this->discardIncompleteClassEntries($sessionData);
         }
 
         // 安全模式：验证签名和/或解密
