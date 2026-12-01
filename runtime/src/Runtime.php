@@ -8,10 +8,13 @@ use Composer\Autoload\ClassLoader;
 use kuiper\cache\stash\CacheItemPool;
 use kuiper\cache\stash\driver\Ephemeral;
 use kuiper\cache\stash\driver\FileDriver;
+use kuiper\di\ComponentCollection;
 use kuiper\di\ContainerBuilder;
+use kuiper\di\ContainerRegistry;
 use kuiper\helper\ComposerJson;
 use kuiper\helper\Config;
 
+use function kuiper\helper\describe_error;
 use function kuiper\helper\env;
 
 use kuiper\logger\LoggerConfiguration;
@@ -373,6 +376,14 @@ class Runtime extends SymfonyRuntime
      */
     private function createComponentScanLogger(Config $config, ClassLoader $classLoader): ?LoggerInterface
     {
+        // 临时容器的 build() 会无条件覆盖 ComponentCollection 与 ContainerRegistry
+        // 两个进程级全局状态（见 ContainerBuilder::build()），不恢复会让此前通过
+        // ComponentCollection::register() 静态登记的组件被清空、全局容器被替换。
+        // 先保存两个状态并在 finally 恢复。
+        // 注：为拿一个 logger 构建完整容器成本较高；彻底修复需要 LoggerConfiguration
+        // 提供不依赖容器的静态工厂（涉及 logger 包，建议单独立项）。
+        $previousComponentCollection = ComponentCollection::getInstance();
+        $previousContainer = ContainerRegistry::get();
         try {
             $loggerBuilder = new ContainerBuilder($classLoader, $config);
             $loggerBuilder->addConfiguration(new LoggerConfiguration());
@@ -381,8 +392,13 @@ class Runtime extends SymfonyRuntime
 
             return $logger instanceof LoggerInterface ? $logger : null;
         } catch (\Throwable $e) {
-            // If logger creation fails, return null to disable component scan logging
+            // 日志创建失败不应阻止启动，但必须留下痕迹便于排查
+            error_log('Cannot create component scan logger: '.describe_error($e));
+
             return null;
+        } finally {
+            ComponentCollection::setInstance($previousComponentCollection);
+            ContainerRegistry::set($previousContainer);
         }
     }
 
