@@ -33,6 +33,13 @@ class Serializer implements SerializerInterface
     private const MAX_JSON_SIZE = 10485760; // 10MB
 
     /**
+     * 兜底 ReflectionDocBlockFactory 的缓存大小，与 ReflectionConfiguration
+     * 的 doc_block_cache_size 默认值保持一致（reflection 包未向 serializer
+     * 暴露该常量，两处各自维护）.
+     */
+    public const DEFAULT_DOC_BLOCK_CACHE_SIZE = 1000;
+
+    /**
      * @var ObjectNormalizer
      */
     private readonly ObjectNormalizer $objectNormalizer;
@@ -64,7 +71,7 @@ class Serializer implements SerializerInterface
         // 如果没有提供 ClassMetadataFactory，创建一个默认的
         if (null === $classMetadataFactory) {
             $classMetadataFactory = new ClassMetadataFactory(
-                new ReflectionDocBlockFactory(1000, new UseStatementCache()),
+                new ReflectionDocBlockFactory(self::DEFAULT_DOC_BLOCK_CACHE_SIZE, new UseStatementCache()),
             );
         }
 
