@@ -34,6 +34,7 @@ use kuiper\swoole\pool\ConnectionProxyGenerator;
 use kuiper\swoole\pool\PoolFactoryInterface;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\Container\ContainerInterface;
+use Psr\Log\LoggerInterface;
 use Psr\SimpleCache\CacheInterface;
 
 class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterface
@@ -220,7 +221,7 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
     }
 
     #[Bean]
-    public function cacheItemPool(ContainerInterface $container): CacheItemPoolInterface
+    public function cacheItemPool(ContainerInterface $container, ?LoggerInterface $logger = null): CacheItemPoolInterface
     {
         /** @var array<string, mixed> $options */
         $options = $container->get('application.cache');
@@ -257,6 +258,9 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
                     'prefix' => is_string($prefix) ? $prefix : '',
                     'allowed_classes' => $allowedClasses,
                 ]);
+                if (null !== $logger) {
+                    $redisDriver->setLogger($logger);
+                }
                 $drivers[] = $redisDriver;
             }
         }
@@ -269,7 +273,13 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
             }
         }
 
-        $cacheItemPool = new CacheItemPool(new Composite(['drivers' => $drivers]));
+        $composite = new Composite(['drivers' => $drivers]);
+        // Composite/RedisDriver 的读写失败、__PHP_Incomplete_Class 降级都依赖
+        // logger 才可见：装配期注入，否则新增日志永不触发
+        if (null !== $logger) {
+            $composite->setLogger($logger);
+        }
+        $cacheItemPool = new CacheItemPool($composite);
         $rawLifetime = $options['lifetime'] ?? 0;
         $lifetime = is_numeric($rawLifetime) ? (int) $rawLifetime : 0;
         if ($lifetime > 0) {
