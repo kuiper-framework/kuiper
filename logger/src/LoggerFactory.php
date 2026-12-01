@@ -18,6 +18,7 @@ use Monolog\Handler\FormattableHandlerInterface;
 use Monolog\Handler\HandlerInterface;
 use Monolog\Handler\RotatingFileHandler;
 use Monolog\Handler\StreamHandler;
+use Monolog\Level;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 
@@ -86,6 +87,8 @@ class LoggerFactory implements LoggerFactoryInterface
      * Gets all created logger instances.
      *
      * @return LoggerInterface[] Array of all logger instances
+     *
+     * @internal 仅供测试与诊断使用，不构成 LoggerFactory 的公共契约
      */
     public function getLoggers(): array
     {
@@ -151,9 +154,34 @@ class LoggerFactory implements LoggerFactoryInterface
     }
 
     /**
+     * 把命名空间子树深合并进配置（同层已有配置保留，冲突键以后写入的为准）.
+     *
+     * @param array<string, mixed> $config
+     * @param array<int, string>   $parts
+     * @param array<mixed>         $value
+     */
+    private static function mergeLogConfig(array &$config, array $parts, array $value): void
+    {
+        $first = array_shift($parts);
+        if (null === $first) {
+            $config = array_replace_recursive($config, $value);
+
+            return;
+        }
+        $next = $config[$first] ?? [];
+        if (!is_array($next)) {
+            $next = [];
+        }
+        self::mergeLogConfig($next, $parts, $value);
+        $config[$first] = $next;
+    }
+
+    /**
      * @param array<array-key, mixed> $config
      *
      * @return array<string, mixed>
+     *
+     * @internal 仅供本类构造器与测试使用
      */
     public static function createLogConfig(array $config, callable $checker): array
     {
@@ -162,16 +190,18 @@ class LoggerFactory implements LoggerFactoryInterface
             if (!is_string($name)) {
                 throw new \InvalidArgumentException('Log config value should only contain string key');
             }
+            // 键统一按命名空间层级展开：数组形式同样参与深合并，
+            // 否则 'App\Foo' => 'debug' 与 'App' => [...] 会因书写顺序互相覆盖
+            $parts = explode('\\', $name);
+            $parts = array_values(array_filter($parts, static fn ($part) => '' !== $part)); // Filter empty strings
+            if (in_array(self::ROOT, $parts, true)) {
+                throw new \InvalidArgumentException("The namespace '$name' is invalid");
+            }
             if (is_array($value)) {
                 $checker($value, $name);
-                $logConfig[$name] = $value;
+                self::mergeLogConfig($logConfig, $parts, $value);
             } else {
                 $checker([self::ROOT => $value], $name);
-                $parts = explode('\\', $name);
-                $parts = array_values(array_filter($parts, static fn ($part) => '' !== $part)); // Filter empty strings
-                if (in_array(self::ROOT, $parts, true)) {
-                    throw new \InvalidArgumentException("The namespace '$name' is invalid");
-                }
                 self::assignLogConfig($logConfig, $parts, $value);
             }
         }
@@ -180,24 +210,39 @@ class LoggerFactory implements LoggerFactoryInterface
     }
 
     /**
+     * 递归校验命名空间配置树：__root 叶子交给 $checkLeaf，中间节点必须是数组.
+     *
+     * @param array<mixed>                  $config
+     * @param callable(mixed, string): void $checkLeaf
+     * @param string                        $kind      错误信息里的配置类型名
+     */
+    private static function validateConfigTree(array $config, string $prefix, callable $checkLeaf, string $kind): void
+    {
+        foreach ($config as $item => $value) {
+            if (!is_string($item)) {
+                throw new \InvalidArgumentException(ucfirst($kind).' should only contain string key');
+            }
+            if (self::ROOT === $item) {
+                $checkLeaf($value, $prefix.'.'.$item);
+            } elseif (is_array($value)) {
+                self::validateConfigTree($value, $prefix.'.'.$item, $checkLeaf, $kind);
+            } else {
+                throw new \InvalidArgumentException('Invalid '.$kind.' config');
+            }
+        }
+    }
+
+    /**
      * @param array<mixed> $logLevels
      */
     private function validateLogLevels(array $logLevels, string $prefix): void
     {
-        foreach ($logLevels as $item => $level) {
-            if (!is_string($item)) {
-                throw new \InvalidArgumentException('Log level should only contain string key');
+        self::validateConfigTree($logLevels, $prefix, static function (mixed $level, string $path): void {
+            if (!is_string($level) || !self::isValidLogLevel($level)) {
+                $levelText = is_scalar($level) ? (string) $level : get_debug_type($level);
+                throw new \InvalidArgumentException("Invalid log level '{$levelText}' for '{$path}'");
             }
-            if (self::ROOT === $item) {
-                if (!is_string($level) || null === Logger::getLevel($level)) {
-                    throw new \InvalidArgumentException("Invalid log level '".get_debug_type($level)."' for '$prefix.$item'");
-                }
-            } elseif (is_array($level)) {
-                self::validateLogLevels($level, $prefix.'.'.$item);
-            } else {
-                throw new \InvalidArgumentException('Invalid log level config');
-            }
-        }
+        }, 'log level');
     }
 
     /**
@@ -205,20 +250,26 @@ class LoggerFactory implements LoggerFactoryInterface
      */
     private function validateLogNames(array $logNames, string $prefix): void
     {
-        foreach ($logNames as $item => $name) {
-            if (!is_string($item)) {
-                throw new \InvalidArgumentException('Log name should only contain string key');
+        self::validateConfigTree($logNames, $prefix, function (mixed $name, string $path): void {
+            if (!is_string($name) || !isset($this->loggers[$name])) {
+                $nameText = is_scalar($name) ? (string) $name : get_debug_type($name);
+                throw new \InvalidArgumentException("Invalid log name '{$nameText}' for '{$path}'");
             }
-            if (self::ROOT === $item) {
-                if (!is_string($name) || !isset($this->loggers[$name])) {
-                    $nameText = is_scalar($name) ? (string) $name : get_debug_type($name);
-                    throw new \InvalidArgumentException("Invalid log name '$nameText' for '$prefix.$item'");
-                }
-            } elseif (is_array($name)) {
-                self::validateLogNames($name, $prefix.'.'.$item);
-            } else {
-                throw new \InvalidArgumentException('Invalid log name config');
-            }
+        }, 'log name');
+    }
+
+    /**
+     * 级别名与 Monolog 一致：大小写不敏感，未知级别无效.
+     */
+    private static function isValidLogLevel(string $level): bool
+    {
+        try {
+            // @phpstan-ignore argument.type (fromName 的 @param 是字面量联合，未知值由 match 抛 UnhandledMatchError)
+            Level::fromName($level);
+
+            return true;
+        } catch (\UnhandledMatchError) {
+            return false;
         }
     }
 
@@ -249,55 +300,24 @@ class LoggerFactory implements LoggerFactoryInterface
     }
 
     /**
-     * Parses a log level string to its Monolog constant value.
+     * 把级别名称解析为 Monolog 级别值.
      *
-     * @param string $level The log level name (e.g., 'info', 'debug', 'error')
+     * 与 Monolog Level::fromName 一致：大小写不敏感（'DEBUG'/'debug'/'Debug' 等价），
+     * 未知级别抛出 InvalidArgumentException——原先经由 Monolog\Logger 常量查找，
+     * 会把 Monolog 内部常量（如 API=3）当作级别并静默落为 ERROR.
      *
-     * @return int The Monolog log level constant value
+     * @return 100|200|250|300|400|500|550|600
      *
      * @throws \InvalidArgumentException if the log level name is invalid
      */
-    /**
-     * @return int
-     */
     private function parseLogLevel(string $level): int
     {
-        $level = strtoupper($level);
-        $constant = \Monolog\Logger::class.'::'.$level;
-
-        if (!defined($constant)) {
-            throw new \InvalidArgumentException("Invalid log level '$level'");
+        try {
+            // @phpstan-ignore argument.type (fromName 的 @param 是字面量联合，未知值由 match 抛 UnhandledMatchError)
+            return Level::fromName($level)->value;
+        } catch (\UnhandledMatchError) {
+            throw new \InvalidArgumentException("Invalid log level '".strtoupper($level)."'");
         }
-
-        $value = constant($constant);
-        if (!is_int($value)) {
-            throw new \InvalidArgumentException("Invalid log level '$level'");
-        }
-
-        return $value;
-    }
-
-    /**
-     * Monolog 3 的 Level 枚举只接受 100~600 这几个合法取值，
-     * 越界时回退到 ERROR，保证传给 Handler 的级别始终合法.
-     *
-     * @param int $level Monolog 日志级别常量值
-     *
-     * @return 100|200|250|300|400|500|550|600
-     */
-    private function normalizeLogLevel(int $level): int
-    {
-        return match ($level) {
-            100 => 100,
-            200 => 200,
-            250 => 250,
-            300 => 300,
-            400 => 400,
-            500 => 500,
-            550 => 550,
-            600 => 600,
-            default => 400,
-        };
     }
 
     /**
@@ -316,7 +336,7 @@ class LoggerFactory implements LoggerFactoryInterface
         $logger = new \Monolog\Logger(is_string($name) ? $name : 'unnamed');
         // disable infinite logging loops, because coroutine reenter addRecord function
         $logger->useLoggingLoopDetection(false);
-        $logLevel = $this->normalizeLogLevel($this->parseLogLevel(is_string($level) ? $level : 'error'));
+        $logLevel = $this->parseLogLevel(is_string($level) ? $level : 'error');
 
         if (!empty($settings['console'])) {
             $logger->pushHandler(new StreamHandler('php://stderr', $logLevel));
@@ -338,12 +358,15 @@ class LoggerFactory implements LoggerFactoryInterface
         if (isset($settings['processors']) && is_array($settings['processors'])) {
             foreach ($settings['processors'] as $processor) {
                 if (!is_string($processor) && !is_array($processor)) {
-                    continue;
+                    // 非法条目不能静默丢弃（与 handlers 分支抛 'handler is required' 一致），
+                    // 否则配置笔误没有任何提示
+                    throw new \InvalidArgumentException('Processor definition must be a class name or a config array');
                 }
                 $processorObject = $this->createObject($processor);
-                if (is_callable($processorObject)) {
-                    $logger->pushProcessor($processorObject);
+                if (!is_callable($processorObject)) {
+                    throw new \InvalidArgumentException(sprintf('Processor %s is not callable', get_debug_type($processorObject)));
                 }
+                $logger->pushProcessor($processorObject);
             }
         }
 

@@ -33,7 +33,9 @@ use Psr\Http\Message\RequestInterface;
  */
 final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
 {
-    private const PLACEHOLDER_RE = '/\{(\w+)(:.*)?\}/';
+    // 类型标注（{id:int}）作为占位符语法的一部分被吞掉：没有类型转换实现，
+    // 用非捕获组保留兼容写法
+    private const PLACEHOLDER_RE = '/\{(\w+)(?::[^}]*)?\}/';
 
     public function __construct(
         private readonly ClientInterface $httpClient,
@@ -86,6 +88,10 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
             throw new HttpClientException('Failed to connect: '.$e->getMessage(), $e);
         } catch (\GuzzleHttp\Exception\RequestException $e) {
             throw new HttpClientException('HTTP request failed: '.$e->getMessage(), $e);
+        } catch (\GuzzleHttp\Exception\TransferException $e) {
+            // ConnectException/RequestException 之外的传输错误（如 body 回读失败）
+            // 不能以原始类型逃逸，统一包装成 HttpClientException
+            throw new HttpClientException('HTTP transfer failed: '.$e->getMessage(), $e);
         }
 
         if (null !== $this->responseFactory) {
@@ -105,9 +111,15 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
                 $response->getHeaders(),
             );
             $rpcResponse = $this->responseFactory->createResponse($rpcRequest, $transportResponse);
+            $error = $rpcResponse->getError();
+            if (null !== $error) {
+                // 响应工厂已把业务错误转成异常时直接抛出，不能静默转成 null
+                throw $error;
+            }
             $result = $rpcResponse->getResult();
 
-            return $result[0] ?? null;
+            // TARS 协议按参数名返回（"": 返回值），此时 result[0] 不存在
+            return $result[''] ?? ($result[0] ?? null);
         }
 
         return $this->parseResponse($reflectionMethod, (string) $response->getBody(), $response->getHeaderLine('Content-Type'));
@@ -127,8 +139,11 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
             $value = $positional ? ($args[$i] ?? null) : ($args[$parameter->getName()] ?? null);
             $parameters[$parameter->getName()] = ['value' => $value, 'parameter' => $parameter];
             $header = $this->getAttribute($parameter, HttpHeader::class);
-            if (null !== $header) {
-                $headers[$header->getName()] = $value;
+            if (null !== $header && null !== $value) {
+                // header 名统一小写（与方法/类级 HttpHeader 一致）：仅大小写不同的
+                // 同名 header 会被 Guzzle 合并成一条多值 header 发出。
+                // 值统一转字符串，避免 int/null 触发 psr7 的 header 值类型问题。
+                $headers[strtolower($header->getName())] = (string) $value;
             }
         }
 
@@ -153,7 +168,7 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
         ) as $attribute) {
             /** @var HttpHeader $header */
             $header = $attribute->newInstance();
-            $headers[strtolower($header->getName())] = preg_replace_callback(self::PLACEHOLDER_RE, $replacePlaceholder, $header->getValue());
+            $headers[strtolower($header->getName())] = (string) preg_replace_callback(self::PLACEHOLDER_RE, $replacePlaceholder, $header->getValue());
         }
 
         $mapping = $this->getAttribute($method, RequestMapping::class, \ReflectionAttribute::IS_INSTANCEOF);
@@ -196,6 +211,8 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
         foreach ($parameters as $name => $parameter) {
             $value = $parameter['value'];
             if ($value instanceof Request) {
+                // request\Request 参数表示「原始 Guzzle 选项」模式：该参数独占本次
+                // 请求的全部选项，其余参数与已收集的 query 一律忽略
                 return $value->getOptions();
             }
             if (is_resource($value) || $value instanceof File) {
@@ -250,6 +267,13 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
     private function parseResponse(\ReflectionMethod $method, string $body, string $contentType): mixed
     {
         if ('' === $body) {
+            // 声明了非空返回类型时空 body 返回 null 会在调用方触发 TypeError；
+            // 提前给出更明确的错误（含方法名与返回类型）
+            $returnType = $method->getReturnType();
+            if (null !== $returnType && !$returnType->allowsNull()) {
+                throw new \UnexpectedValueException(sprintf('Method %s::%s declares return type %s but got an empty response body', $method->getDeclaringClass()->getName(), $method->getName(), (string) $returnType));
+            }
+
             return null;
         }
 
@@ -283,7 +307,9 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
             try {
                 return $this->docBlockFactory->createMethodDocBlock($method)->getReturnType();
             } catch (\Throwable) {
-                // fall back to reflection below
+                // docblock 解析失败（语法错误、依赖异常）时回退到 PHP 反射类型。
+                // 静默回退是有意的容错：docBlockFactory 是可选依赖，这里没有
+                // logger 可用；副作用是反序列化行为随解析成败静默变化。
             }
         }
         $returnType = $method->getReturnType();

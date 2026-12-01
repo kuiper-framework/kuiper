@@ -23,7 +23,9 @@ class HttpClient extends Component implements MetadataComponentInterface
         private readonly string $service = '',
         private readonly string $version = '',
         private readonly string $namespace = '',
+        /** @deprecated v0.9 起不再被读取：协议由 url 的 scheme 决定，下个 major 移除 */
         private readonly string $protocol = '',
+        /** @deprecated v0.9 起不再被读取：端点由 url/path 属性提供，下个 major 移除 */
         private readonly string $endpoint = '',
         private readonly string $url = '',
         private readonly string $path = '',
@@ -46,11 +48,17 @@ class HttpClient extends Component implements MetadataComponentInterface
         return $this->namespace;
     }
 
+    /**
+     * @deprecated v0.9 起不再被读取，下个 major 移除
+     */
     public function getProtocol(): string
     {
         return $this->protocol;
     }
 
+    /**
+     * @deprecated v0.9 起不再被读取，下个 major 移除
+     */
     public function getEndpoint(): string
     {
         return $this->endpoint;

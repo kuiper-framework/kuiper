@@ -62,9 +62,7 @@ class EventConfiguration implements DefinitionConfiguration, ContainerBuilderAwa
             $registry,
             function () use ($container, $registry): void {
                 // 上一次初始化失败时可能已经注册了一部分监听器，先清空再注册，避免重复
-                if ($registry instanceof EventDispatcher) {
-                    $registry->reset();
-                }
+                $registry->reset();
                 $this->registerListeners($container, $registry);
             }
         );
@@ -86,49 +84,111 @@ class EventConfiguration implements DefinitionConfiguration, ContainerBuilderAwa
 
     private function registerListeners(ContainerInterface $container, EventRegistryInterface $dispatcher): void
     {
-        $logger = null;
+        $logger = $this->createLogger($container);
+        $addListener = $this->createAddListener($container, $dispatcher, $logger);
+
+        $this->registerComponentListeners($addListener);
+        $this->registerConfiguredListeners($container, $addListener);
+    }
+
+    /**
+     * 解析监听器工厂可用的 logger：优先 LoggerFactory（按类名过滤级别），回退容器里的 LoggerInterface.
+     */
+    private function createLogger(ContainerInterface $container): ?LoggerInterface
+    {
         if ($container->has(LoggerFactoryInterface::class)) {
             /** @var LoggerFactoryInterface $loggerFactory */
             $loggerFactory = $container->get(LoggerFactoryInterface::class);
-            $logger = $loggerFactory->create(__CLASS__);
-        } elseif ($container->has(LoggerInterface::class)) {
+
+            return $loggerFactory->create(__CLASS__);
+        }
+        if ($container->has(LoggerInterface::class)) {
             /** @var LoggerInterface $logger */
             $logger = $container->get(LoggerInterface::class);
+
+            return $logger;
         }
 
-        /** @var ConfigInterface $config */
-        $config = $container->get(ConfigInterface::class);
-        $addListener = static function (?string $eventName, string|object $listener) use ($container, $logger, $dispatcher): void {
+        return null;
+    }
+
+    /**
+     * 把「解析监听器 → 注册到分发器 → 记日志」收敛成单个注册回调.
+     *
+     * @return \Closure(?string, string|object): void
+     */
+    private function createAddListener(ContainerInterface $container, EventRegistryInterface $dispatcher, ?LoggerInterface $logger): \Closure
+    {
+        return static function (?string $eventName, string|object $listener) use ($container, $dispatcher, $logger): void {
             $eventListener = is_string($listener) ? $container->get($listener) : $listener;
             $listenerName = is_object($listener) ? get_class($listener) : $listener;
-            if (null !== $eventName) {
-                // 显式给出事件名（attribute 上的事件名，或者配置里 map 形式的键）时以事件名为准
-                if (is_callable($eventListener)) {
-                    $dispatcher->addListener($eventName, $eventListener);
-                    $logger?->debug(static::TAG."add event listener {$listenerName} for {$eventName}");
-                } else {
-                    self::reportSkippedListener($logger, $listenerName, 'it is not callable');
-                }
-            } elseif ($eventListener instanceof EventListenerInterface) {
-                $event = $eventListener->getSubscribedEvent();
-                $dispatcher->addListener($event, $eventListener);
+            $registrations = self::resolveListenerRegistrations($eventName, $eventListener);
+            if ([] === $registrations) {
+                // 四条注册规则都不命中：不能静默丢弃，至少要留下痕迹
+                $reason = null !== $eventName && !is_callable($eventListener) ? 'it is not callable' : 'it neither implements EventListenerInterface/EventSubscriberInterface nor is callable';
+                self::reportSkippedListener($logger, $listenerName, $reason);
+
+                return;
+            }
+            foreach ($registrations as [$event, $handler]) {
+                $dispatcher->addListener($event, $handler);
                 $logger?->debug(static::TAG."add event listener {$listenerName} for {$event}");
-            } elseif ($eventListener instanceof EventSubscriberInterface) {
-                foreach ($eventListener->getSubscribedEvents() as $event) {
-                    $dispatcher->addListener($event, $eventListener);
-                    $logger?->debug(static::TAG."add event listener {$listenerName} for {$event}");
-                }
-            } else {
-                // 三个注册规则都不命中：不能静默丢弃，至少要留下痕迹
-                self::reportSkippedListener($logger, $listenerName, 'it neither implements EventListenerInterface/EventSubscriberInterface nor is callable');
             }
         };
+    }
 
+    /**
+     * 解析监听器应注册到的事件（可多个）与回调.
+     *
+     * 注册规则：显式给出事件名（attribute 上的事件名，或配置 map 的键）时以事件名为准，
+     * 监听器必须是 callable；否则监听器需实现 EventListenerInterface（单事件）或
+     * EventSubscriberInterface（多事件）。
+     *
+     * @return array<array{string, callable}> 空数组表示无法注册
+     */
+    private static function resolveListenerRegistrations(?string $eventName, mixed $eventListener): array
+    {
+        if (null !== $eventName) {
+            return is_callable($eventListener) ? [[$eventName, $eventListener]] : [];
+        }
+        if ($eventListener instanceof EventListenerInterface) {
+            return [[$eventListener->getSubscribedEvent(), $eventListener]];
+        }
+        if ($eventListener instanceof EventSubscriberInterface) {
+            $registrations = [];
+            foreach ($eventListener->getSubscribedEvents() as $event) {
+                $registrations[] = [$event, $eventListener];
+            }
+
+            return $registrations;
+        }
+
+        return [];
+    }
+
+    /**
+     * 注册 #[EventListener] 标注的组件.
+     *
+     * @param \Closure(?string, string|object): void $addListener
+     */
+    private function registerComponentListeners(\Closure $addListener): void
+    {
         foreach (ComponentCollection::getComponents(EventListener::class) as $component) {
             /** @var EventListener $attribute */
             $attribute = $component->getComponentAttribute();
             $addListener($attribute->getEventName(), $component->getComponentClass()->getName());
         }
+    }
+
+    /**
+     * 注册 application.listeners（及废弃别名 application.bootstrap_listeners）配置的监听器.
+     *
+     * @param \Closure(?string, string|object): void $addListener
+     */
+    private function registerConfiguredListeners(ContainerInterface $container, \Closure $addListener): void
+    {
+        /** @var ConfigInterface $config */
+        $config = $container->get(ConfigInterface::class);
         // application.bootstrap_listeners 是 application.listeners 的历史遗留别名，
         // 两者语义完全相同，保留兼容但标记废弃
         $bootstrapListeners = (array) $config->get('application.bootstrap_listeners', []);

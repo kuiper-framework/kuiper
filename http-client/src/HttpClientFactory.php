@@ -47,25 +47,24 @@ class HttpClientFactory implements HttpClientFactoryInterface, LoggerAwareInterf
      */
     public function create(array $options = []): ClientInterface
     {
-        // timeout 与 connect_timeout 各自独立处理：配了就用配的（非法值回落到默认值），
-        // 没配的取各自默认值。
-        // 这里不能用「两个参数一起判断」的条件来赋值：isset($a, $b) 要求全部参数
-        // 都不为 null 才返回 true，「只配一个」时条件不成立，已配置的值会被默认值覆盖。
-        if (!isset($options['timeout'], $options['connect_timeout'])
-            || !is_numeric($options['timeout'] ?? null)
-            || !is_numeric($options['connect_timeout'] ?? null)
-        ) {
-            // set default timeout
-            $options['timeout'] = $this->timeoutValue($options['timeout'] ?? null, self::DEFAULT_TIMEOUT);
-            $options['connect_timeout'] = $this->timeoutValue($options['connect_timeout'] ?? null, $options['timeout']);
-        }
+        // timeout 与 connect_timeout 逐键独立归一化：配了且合法就用配的，
+        // 否则回落到各自默认值。不能合并成一个 isset($a, $b) 条件——它要求
+        // 两个键都存在才成立，「只配一个」时会把已配置的值也覆盖成默认值。
+        $options['timeout'] = $this->timeoutValue($options['timeout'] ?? null, self::DEFAULT_TIMEOUT);
+        $options['connect_timeout'] = $this->timeoutValue($options['connect_timeout'] ?? null, $options['timeout']);
         if (!isset($options['handler'])) {
             $options['handler'] = HandlerStack::create();
+        } elseif (!$options['handler'] instanceof HandlerStack) {
+            // Guzzle 文档允许传 callable handler，包一层 HandlerStack 才能 push 中间件
+            $options['handler'] = HandlerStack::create($options['handler']);
         }
         if (!empty($options['logging'])) {
-            $format = strtoupper($options['log_format'] ?? 'clf');
-            if (defined(MessageFormatter::class.'::'.$format)) {
-                $format = constant(MessageFormatter::class.'::'.$format);
+            $format = $options['log_format'] ?? 'clf';
+            // 命名格式（CLF/DEBUG/SHORT）大小写不敏感地映射到 Monolog 常量；
+            // 自定义模板保持原样 —— MessageFormatter 的占位符大小写敏感，
+            // strtoupper 会把 "{method}" 破坏成 "{METHOD}"，输出为空串
+            if (is_string($format) && defined($constName = MessageFormatter::class.'::'.strtoupper($format))) {
+                $format = constant($constName);
             }
             $formatter = new MessageFormatter(is_string($format) ? $format : null);
             $logLevel = $options['log_level'] ?? 'info';
@@ -117,7 +116,8 @@ class HttpClientFactory implements HttpClientFactoryInterface, LoggerAwareInterf
 
     public function createRetryCallback(int $maxRetries): callable
     {
-        return static function ($retries, RequestInterface $req, ?ResponseInterface $resp = null, ?\Exception $e = null) use ($maxRetries): bool {
+        // Guzzle 传入的 retry decider 签名是 ?Throwable
+        return static function ($retries, RequestInterface $req, ?ResponseInterface $resp = null, ?\Throwable $e = null) use ($maxRetries): bool {
             if ($retries >= $maxRetries) {
                 return false;
             }

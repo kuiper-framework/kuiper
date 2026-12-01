@@ -8,6 +8,8 @@ use kuiper\di\BeanAwareInjection;
 use kuiper\di\ContainerBuilder;
 use kuiper\di\ContainerBuilderInterface;
 use kuiper\helper\Config;
+use kuiper\logger\processor\CoroutineIdProcessor;
+use Monolog\Formatter\JsonFormatter;
 use Monolog\Formatter\LineFormatter;
 use Monolog\Handler\StreamHandler;
 use Monolog\Level;
@@ -142,6 +144,25 @@ class LoggerConfigurationTest extends TestCase
         $this->expectExceptionMessage('Path traversal is not allowed');
 
         $method->invoke($config, $this->tempDir, '../../etc/passwd');
+    }
+
+    public function testValidateLogPathRejectsSiblingDirectorySymlink(): void
+    {
+        // 前缀比较不带分隔符时，base-evil（base 的兄弟目录）满足
+        // strpos($realFullPath, $baseRealPath) === 0，symlink 会把日志写到 base 之外
+        $base = $this->tempDir.'/base';
+        $sibling = $this->tempDir.'/base-evil';
+        mkdir($base, 0777, true);
+        mkdir($sibling, 0777, true);
+        symlink($sibling, $base.'/link');
+
+        $config = $this->createLoggerConfiguration();
+        $method = $this->getProtectedMethod($config, 'validateLogPath');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Path must be within base directory');
+
+        $method->invoke($config, $base, 'link/evil.log');
     }
 
     public function testValidateLogPathWithAbsolutePathAttack(): void
@@ -586,10 +607,12 @@ class LoggerConfigurationTest extends TestCase
         $this->assertEquals('/tmp/access.log', $handler['handler']['constructor']['stream']);
         $this->assertEquals("%message% %context% %extra%\n", $handler['formatter']['constructor']['format']);
 
-        if (!extension_loaded('swoole')) {
-            $this->assertArrayHasKey('processors', $result);
-            $this->assertContains(ProcessIdProcessor::class, $result['processors']);
-        }
+        // 原断言在非协程环境期望 ProcessIdProcessor——那固化了「按容器构建期
+        // 求值的 isCoroutineEnabled() 选择处理器」的缺陷：Swoole worker 启动时
+        // getCid() === -1 会永远选中 ProcessIdProcessor，协程 ID 采集不到。
+        // 现在恒用运行期探测的 CoroutineIdProcessor（非协程时自动省略 cid）。
+        $this->assertArrayHasKey('processors', $result);
+        $this->assertContains(CoroutineIdProcessor::class, $result['processors']);
     }
 
     public function testCreateAccessLoggerWithCoroutine(): void
@@ -616,7 +639,9 @@ class LoggerConfigurationTest extends TestCase
 
         $handler = $result['handlers'][0];
         $this->assertEquals('/tmp/json.log', $handler['handler']['constructor']['stream']);
-        $this->assertEquals("%message%\n", $handler['formatter']['constructor']['format']);
+        // 原断言期望 "%message%\n"——那固化了「名不副实」的缺陷：
+        // createJsonLogger 吐纯文本而不是 JSON。现在真用 JsonFormatter。
+        $this->assertSame(JsonFormatter::class, $handler['formatter']['class']);
     }
 
     public function testCreateJsonLoggerFormat(): void
@@ -624,10 +649,11 @@ class LoggerConfigurationTest extends TestCase
         $result = LoggerConfiguration::createJsonLogger('/tmp/json.log');
 
         $handler = $result['handlers'][0];
-        $this->assertEquals("%message%\n", $handler['formatter']['constructor']['format']);
+        $this->assertSame(JsonFormatter::class, $handler['formatter']['class']);
 
-        // JSON 日志器不包含处理器
-        $this->assertArrayNotHasKey('processors', $result);
+        // 与 root logger 一致：恒带运行期探测的协程/进程处理器
+        $this->assertArrayHasKey('processors', $result);
+        $this->assertContains(CoroutineIdProcessor::class, $result['processors']);
     }
 
     // ==================== 优先级 6: DI 容器集成测试 ====================

@@ -15,6 +15,11 @@ namespace kuiper\event;
 
 use Psr\EventDispatcher\EventDispatcherInterface;
 
+/**
+ * 只记录被分发事件、不执行任何监听器的分发器.
+ *
+ * 用于测试：断言某个事件是否被分发、分发了几次。
+ */
 class InMemoryEventDispatcher implements EventDispatcherInterface
 {
     /**

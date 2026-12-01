@@ -29,6 +29,9 @@ use kuiper\helper\ConfigAwareTrait;
 use function kuiper\helper\env;
 
 use kuiper\http\client\attribute\HttpClient;
+use kuiper\reflection\ReflectionDocBlockFactoryInterface;
+use kuiper\rpc\client\RpcResponseFactoryInterface;
+use kuiper\serializer\NormalizerInterface;
 use Psr\Container\ContainerInterface;
 
 #[ConditionalOnClass(ClientInterface::class)]
@@ -114,15 +117,27 @@ class HttpClientConfiguration implements DefinitionConfiguration, ConfigAwareInt
     }
 
     /**
-     * @return array<mixed>
+     * 读取组件级环境变量（HTTP_CLIENT_{组件ID}__*）.
+     *
+     * 与 {@see \kuiper\helper\env()} 使用相同的取值链（$_ENV → $_SERVER → getenv），
+     * php-fpm（variables_order 不含 E）下 $_ENV 为空，只扫 $_ENV 会漏掉
+     * getenv 注入的配置。`logging` 是布尔开关，按字面量归一化，
+     * 避免 'false' 被 !empty() 判成真而反向开启日志。
+     *
+     * @return array<string, mixed>
      */
     private function envOptions(string $componentId): array
     {
         $prefix = 'HTTP_CLIENT_'.str_replace(['.', '\\'], '_', strtoupper($componentId)).'__';
         $options = [];
-        foreach ($_ENV as $key => $value) {
-            if (str_starts_with($key, $prefix)) {
-                $name = strtolower(substr($key, strlen($prefix)));
+        foreach (array_merge($_ENV, $_SERVER, getenv()) as $key => $value) {
+            if (!is_string($key) || !is_string($value) || !str_starts_with($key, $prefix)) {
+                continue;
+            }
+            $name = strtolower(substr($key, strlen($prefix)));
+            if ('logging' === $name) {
+                $options[$name] = 'true' === strtolower($value);
+            } else {
                 $options[$name] = $value;
             }
         }
@@ -131,57 +146,30 @@ class HttpClientConfiguration implements DefinitionConfiguration, ConfigAwareInt
     }
 
     /**
-     * @return array<mixed>
+     * 为标注 #[HttpClient] 的组件创建代理定义，为配置里的命名客户端创建 client 定义.
+     *
+     * @return array<string, mixed>
      */
     private function createHttpClientProxy(): array
     {
-        $self = $this;
         $definitions = [];
         foreach (ComponentCollection::getComponents(HttpClient::class) as $component) {
             $componentId = $component->getComponentClass()->getName();
-            $definitions[$componentId] = factory(function (ContainerInterface $container) use ($self, $component, $componentId) {
+            $definitions[$componentId] = factory(function (ContainerInterface $container) use ($component, $componentId) {
                 /** @var HttpClient $attribute */
                 $attribute = $component->getComponentAttribute();
-                /** @var array<string, mixed> $options */
-                $options = $container->get('application.http_client');
-                $componentOptions = $options[$componentId] ?? [];
-                $defaultOptions = $options['default'] ?? [];
-                $clientOptions = array_merge($this->envOptions($componentId), is_array($componentOptions) ? $componentOptions : []);
-                if (empty($clientOptions)) {
-                    $httpClient = $container->get(ClientInterface::class);
-                } else {
-                    $httpClientFactory = $container->get(HttpClientFactoryInterface::class);
-                    if (!$httpClientFactory instanceof HttpClientFactoryInterface) {
-                        throw new \RuntimeException('HttpClientFactoryInterface is not available');
-                    }
-                    $httpClient = $self->httpClient(
-                        $container,
-                        $httpClientFactory,
-                        array_merge(is_array($defaultOptions) ? $defaultOptions : [], $clientOptions)
-                    );
-                }
-                if (!$httpClient instanceof ClientInterface) {
-                    throw new \RuntimeException('Http client is not available');
-                }
-                $normalizer = $container->get(\kuiper\serializer\NormalizerInterface::class);
-                if (!$normalizer instanceof \kuiper\serializer\NormalizerInterface) {
-                    throw new \RuntimeException('NormalizerInterface is not available');
-                }
-                $docBlockFactory = $container->has(\kuiper\reflection\ReflectionDocBlockFactoryInterface::class)
-                    ? $container->get(\kuiper\reflection\ReflectionDocBlockFactoryInterface::class)
+                $httpClient = $this->createComponentClient($container, $componentId);
+                /** @var NormalizerInterface $normalizer */
+                $normalizer = $container->get(NormalizerInterface::class);
+                /** @var ReflectionDocBlockFactoryInterface|null $docBlockFactory */
+                $docBlockFactory = $container->has(ReflectionDocBlockFactoryInterface::class)
+                    ? $container->get(ReflectionDocBlockFactoryInterface::class)
                     : null;
-                if (null !== $docBlockFactory && !$docBlockFactory instanceof \kuiper\reflection\ReflectionDocBlockFactoryInterface) {
-                    $docBlockFactory = null;
-                }
-                $factory = new HttpProxyClientFactory(
-                    $httpClient,
-                    $normalizer,
-                    $docBlockFactory
-                );
+                $factory = new HttpProxyClientFactory($httpClient, $normalizer, $docBlockFactory);
 
                 if ('' !== $attribute->getResponseParser()) {
                     $responseFactory = $container->get($attribute->getResponseParser());
-                    if ($responseFactory instanceof \kuiper\rpc\client\RpcResponseFactoryInterface) {
+                    if ($responseFactory instanceof RpcResponseFactoryInterface) {
                         $factory->setRpcResponseFactory($responseFactory);
                     }
                 }
@@ -201,16 +189,40 @@ class HttpClientConfiguration implements DefinitionConfiguration, ConfigAwareInt
                 continue;
             }
             $options = (is_array($options) ? $options : []) + $defaultOptions;
-            $definitions[$name] = factory(function (ContainerInterface $container) use ($self, $options): ClientInterface {
+            $definitions[$name] = factory(function (ContainerInterface $container) use ($options): ClientInterface {
+                /** @var HttpClientFactoryInterface $httpClientFactory */
                 $httpClientFactory = $container->get(HttpClientFactoryInterface::class);
-                if (!$httpClientFactory instanceof HttpClientFactoryInterface) {
-                    throw new \RuntimeException('HttpClientFactoryInterface is not available');
-                }
 
-                return $self->httpClient($container, $httpClientFactory, $options);
+                return $this->httpClient($container, $httpClientFactory, $options);
             });
         }
 
         return $definitions;
+    }
+
+    /**
+     * 按组件创建底层 HTTP 客户端：无组件级配置时复用全局 ClientInterface，
+     * 有配置（环境变量或 application.http_client.{id}）时用工厂按 default + 组件选项创建.
+     */
+    private function createComponentClient(ContainerInterface $container, string $componentId): ClientInterface
+    {
+        /** @var array<string, mixed> $options */
+        $options = $container->get('application.http_client');
+        $defaultOptions = $options['default'] ?? [];
+        $componentOptions = $options[$componentId] ?? [];
+        $clientOptions = array_merge($this->envOptions($componentId), is_array($componentOptions) ? $componentOptions : []);
+        if ([] === $clientOptions) {
+            /** @var ClientInterface */
+            return $container->get(ClientInterface::class);
+        }
+
+        /** @var HttpClientFactoryInterface $httpClientFactory */
+        $httpClientFactory = $container->get(HttpClientFactoryInterface::class);
+
+        return $this->httpClient(
+            $container,
+            $httpClientFactory,
+            array_merge(is_array($defaultOptions) ? $defaultOptions : [], $clientOptions)
+        );
     }
 }

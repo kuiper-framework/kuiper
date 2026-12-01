@@ -52,6 +52,12 @@ class HttpProxyClientFactory
             $this->docBlockFactory,
             $this->rpcResponseFactory
         ));
+        if (!$proxy instanceof $interfaceClass) {
+            // 生成的代理类按接口短名命名（\kuiper\rpc\client\generated\{ShortName}Proxy），
+            // 两个不同命名空间的同短名接口会碰撞：同名代理类已存在时 eval() 被跳过，
+            // 这里拿到的代理实现的是第一个接口。宁可快速失败也不能静默返回错误类型。
+            throw new \RuntimeException(sprintf('Generated proxy %s does not implement %s (proxy class name collision)', get_class($proxy), $interfaceClass));
+        }
 
         return $proxy;
     }

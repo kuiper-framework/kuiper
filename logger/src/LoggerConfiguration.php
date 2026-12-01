@@ -29,10 +29,10 @@ use kuiper\helper\ConfigAwareTrait;
 use function kuiper\helper\env;
 
 use kuiper\logger\processor\CoroutineIdProcessor;
+use Monolog\Formatter\JsonFormatter;
 use Monolog\Formatter\LineFormatter;
 use Monolog\Handler\StreamHandler;
 use Monolog\Level;
-use Monolog\Processor\ProcessIdProcessor;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerInterface;
@@ -78,7 +78,11 @@ class LoggerConfiguration implements DefinitionConfiguration, ConfigAwareInterfa
                             'level' => env('LOGGING_LEVEL', 'info'),
                             'log_file' => env('LOGGING_LOG_FILE', 'default.log'),
                             'error_log_file' => env('LOGGING_ERROR_LOG_FILE', 'error.log'),
-                            'processors' => self::isCoroutineEnabled() ? [CoroutineIdProcessor::class] : [ProcessIdProcessor::class],
+                            // 恒用 CoroutineIdProcessor：它在运行期探测协程（非协程时省略 cid、
+                            // 保留 pid）。若在这里按容器构建期求值的 isCoroutineEnabled() 选择，
+                            // Swoole worker 启动时 getCid() === -1 会永远选中 ProcessIdProcessor，
+                            // 协程 ID 生产环境永远采集不到。
+                            'processors' => [CoroutineIdProcessor::class],
                         ],
                     ],
                 ],
@@ -111,7 +115,8 @@ class LoggerConfiguration implements DefinitionConfiguration, ConfigAwareInterfa
         }
         /** @var array<string, mixed> $rootLoggerConfig */
         $levelName = $rootLoggerConfig['level'] ?? 'error';
-        $loggerLevel = Level::fromName(self::normalizeLevelName(is_string($levelName) ? $levelName : 'error'));
+        // @phpstan-ignore argument.type (fromName 的 @param 是字面量联合，未知值由 match 抛 UnhandledMatchError)
+        $loggerLevel = Level::fromName(is_string($levelName) ? $levelName : 'error');
         $handlers = [];
         if (!empty($rootLoggerConfig['console'])) {
             $handlers[] = $this->createStreamHandler('php://stderr', $loggerLevel);
@@ -146,7 +151,6 @@ class LoggerConfiguration implements DefinitionConfiguration, ConfigAwareInterfa
      * @param string $stream The stream path (e.g., 'php://stderr', '/path/to/file.log')
      * @param Level  $level  The log level for this handler
      *
-     * @return array        The handler configuration array
      * @return array<mixed>
      */
     protected function createStreamHandler(string $stream, Level $level): array
@@ -217,7 +221,9 @@ class LoggerConfiguration implements DefinitionConfiguration, ConfigAwareInterfa
             throw new \InvalidArgumentException("Invalid log file path: '$logFile'. Path must be within base directory: $basePath");
         }
         $baseRealPath = is_string($realPath) ? $realPath : $basePath;
-        if (0 !== strpos($realFullPath, $baseRealPath)) {
+        // 必须带分隔符做前缀比较：无分隔符的 strpos 前缀比较会放行兄弟目录
+        // （base/link → base-evil 的 symlink 会把日志写到 base-evil/ 下）
+        if ($realFullPath !== $baseRealPath && !str_starts_with($realFullPath, $baseRealPath.'/')) {
             throw new \InvalidArgumentException("Invalid log file path: '$logFile'. Path must be within base directory: $basePath");
         }
 
@@ -225,27 +231,41 @@ class LoggerConfiguration implements DefinitionConfiguration, ConfigAwareInterfa
     }
 
     /**
+     * 创建访问日志 handler 配置：CLF 风格的 message + context + extra 文本.
+     *
      * @return array<mixed>
      */
     public static function createAccessLogger(string $logFileName): array
     {
-        return self::createLogger($logFileName, false);
+        return self::createLogger($logFileName, [
+            'class' => LineFormatter::class,
+            'constructor' => [
+                'format' => '%message% %context% %extra%'."\n",
+            ],
+        ]);
     }
 
     /**
+     * 创建 JSON 日志 handler 配置.
+     *
+     * 历史行为是输出裸 message 文本（名不副实），v0.9 起真用 JsonFormatter
+     * 输出结构化 JSON；消费方如需解析请按 JSON 处理.
+     *
      * @return array<mixed>
      */
     public static function createJsonLogger(string $logFileName): array
     {
-        return self::createLogger($logFileName, true);
+        return self::createLogger($logFileName, ['class' => JsonFormatter::class]);
     }
 
     /**
+     * @param array<mixed> $formatter handler formatter 定义
+     *
      * @return array<mixed>
      */
-    private static function createLogger(string $logFileName, bool $messageOnly): array
+    private static function createLogger(string $logFileName, array $formatter): array
     {
-        $logger = [
+        return [
             'handlers' => [
                 [
                     'handler' => [
@@ -254,57 +274,11 @@ class LoggerConfiguration implements DefinitionConfiguration, ConfigAwareInterfa
                             'stream' => $logFileName,
                         ],
                     ],
-                    'formatter' => [
-                        'class' => LineFormatter::class,
-                        'constructor' => [
-                            'format' => $messageOnly ? "%message%\n" : "%message% %context% %extra%\n",
-                        ],
-                    ],
+                    'formatter' => $formatter,
                 ],
             ],
+            // 与默认 root logger 一致：恒用 CoroutineIdProcessor（非协程时省略 cid）
+            'processors' => [CoroutineIdProcessor::class],
         ];
-        if (!$messageOnly) {
-            $logger['processors'] = self::isCoroutineEnabled() ? [CoroutineIdProcessor::class] : [ProcessIdProcessor::class];
-        }
-
-        return $logger;
-    }
-
-    /**
-     * 将日志级别名称规范化为 Monolog 支持的字面量.
-     *
-     * 未知级别抛出 UnhandledMatchError，与 Monolog Level::fromName 的行为保持一致.
-     */
-    /**
-     * @return 'alert'|'critical'|'debug'|'emergency'|'error'|'info'|'notice'|'warning'
-     */
-    private static function normalizeLevelName(string $levelName): string
-    {
-        return match (strtolower($levelName)) {
-            'debug' => 'debug',
-            'info' => 'info',
-            'notice' => 'notice',
-            'warning' => 'warning',
-            'error' => 'error',
-            'critical' => 'critical',
-            'alert' => 'alert',
-            'emergency' => 'emergency',
-            default => throw new \UnhandledMatchError(sprintf('Unhandled log level "%s"', $levelName)),
-        };
-    }
-
-    /**
-     * 是否处于 Swoole 协程环境（运行时探测，不依赖 swoole 包）.
-     */
-    private static function isCoroutineEnabled(): bool
-    {
-        if (!class_exists(\Swoole\Coroutine::class)) {
-            return false;
-        }
-        try {
-            return \Swoole\Coroutine::getCid() > 0;
-        } catch (\Throwable) {
-            return false;
-        }
     }
 }
