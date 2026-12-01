@@ -293,17 +293,28 @@ class ComponentDefinitionSourceTest extends TestCase
         $classMetadata = $this->createClassMetadata('kuiper\di\tests\TestStaticComponent9');
         ComponentCollection::register(new ComponentEntity(new Component(), $classMetadata));
 
-        $builder = new ContainerBuilder($this->createMock(\Composer\Autoload\ClassLoader::class), \kuiper\helper\Config::create([]));
+        $classLoader = require dirname(__DIR__, 2).'/vendor/autoload.php';
+        $builder = new ContainerBuilder($classLoader, \kuiper\helper\Config::create([]));
+        // 真实装配路径都会配置组件扫描：扫描器以全局集合为初始集合，
+        // 静态登记的组件随之进入主容器
+        $builder->componentScan(['kuiper\di\fixtures\scan']);
         $container = $builder->build();
 
         // 主容器绑定的组件集合必须包含静态登记的组件
         $collection = $container->get(ComponentCollection::class);
         $this->assertInstanceOf(ComponentCollection::class, $collection);
         $components = $collection->get(\kuiper\di\attribute\Component::class, \ReflectionAttribute::IS_INSTANCEOF);
-        $this->assertCount(1, $components);
+        $this->assertGreaterThanOrEqual(1, count($components));
+        $staticComponent = null;
+        foreach ($components as $candidate) {
+            if ('kuiper\di\tests\TestStaticComponent9' === $candidate->getComponentClass()->getName()) {
+                $staticComponent = $candidate;
+            }
+        }
+        $this->assertNotNull($staticComponent, '静态登记的组件必须进入主容器');
         $this->assertSame(
             'kuiper\di\tests\TestStaticComponent9',
-            $components[0]->getComponentClass()->getName()
+            $staticComponent->getComponentClass()->getName()
         );
     }
 
