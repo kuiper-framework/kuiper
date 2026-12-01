@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\cache;
 
 use kuiper\cache\stash\InvalidArgumentException;
+use kuiper\cache\stash\KeyValidator;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\SimpleCache\CacheInterface;
 
@@ -31,7 +32,7 @@ class SimpleCache implements CacheInterface
      */
     public function get($key, $default = null): mixed
     {
-        $cacheItem = $this->pool->getItem($key);
+        $cacheItem = $this->pool->getItem(KeyValidator::normalize($key));
 
         return $cacheItem->isHit() ? $cacheItem->get() : $default;
     }
@@ -41,7 +42,7 @@ class SimpleCache implements CacheInterface
      */
     public function set($key, $value, $ttl = null): bool
     {
-        $cacheItem = $this->pool->getItem($key);
+        $cacheItem = $this->pool->getItem(KeyValidator::normalize($key));
         $cacheItem->set($value);
         if (null !== $ttl) {
             $cacheItem->expiresAfter($ttl);
@@ -55,7 +56,7 @@ class SimpleCache implements CacheInterface
      */
     public function delete($key): bool
     {
-        return $this->pool->deleteItem($key);
+        return $this->pool->deleteItem(KeyValidator::normalize($key));
     }
 
     /**
@@ -71,7 +72,7 @@ class SimpleCache implements CacheInterface
      */
     public function getMultiple($keys, $default = null): iterable
     {
-        $keys = $this->normalizeKeys($keys);
+        $keys = KeyValidator::normalizeKeys($keys);
         $items = $this->pool->getItems($keys);
 
         $values = [];
@@ -95,10 +96,7 @@ class SimpleCache implements CacheInterface
         }
         $ok = true;
         foreach ($values as $key => $value) {
-            if (!is_string($key) && !is_int($key)) {
-                throw new InvalidArgumentException('Cache key must be string or int, got '.get_debug_type($key));
-            }
-            $item = $this->pool->getItem((string) $key);
+            $item = $this->pool->getItem(KeyValidator::normalize($key));
             $item->set($value);
             if (null !== $ttl) {
                 $item->expiresAfter($ttl);
@@ -114,7 +112,7 @@ class SimpleCache implements CacheInterface
      */
     public function deleteMultiple($keys): bool
     {
-        $keys = $this->normalizeKeys($keys);
+        $keys = KeyValidator::normalizeKeys($keys);
 
         return $this->pool->deleteItems($keys);
     }
@@ -124,29 +122,6 @@ class SimpleCache implements CacheInterface
      */
     public function has($key): bool
     {
-        return $this->pool->hasItem($key);
-    }
-
-    /**
-     * Normalize keys to array format.
-     *
-     * @param iterable<mixed> $keys
-     *
-     * @return array<string>
-     *
-     * @throws InvalidArgumentException 键类型不支持时抛出
-     *                                  （同时实现 PSR-6 / PSR-16 的 InvalidArgumentException 标记接口）
-     */
-    private function normalizeKeys(iterable $keys): array
-    {
-        $normalized = [];
-        foreach ($keys as $key) {
-            if (!is_string($key) && !is_int($key)) {
-                throw new InvalidArgumentException(sprintf('Cache keys must be strings, "%s" given.', get_debug_type($key)));
-            }
-            $normalized[] = (string) $key;
-        }
-
-        return $normalized;
+        return $this->pool->hasItem(KeyValidator::normalize($key));
     }
 }
