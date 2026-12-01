@@ -58,6 +58,7 @@ use kuiper\web\ratelimit\RequestKeyResolver;
 use kuiper\web\ratelimit\Storage\CacheRateLimitStorage;
 use kuiper\web\security\Acl;
 use kuiper\web\security\AclInterface;
+use kuiper\web\security\SecurityContext;
 use kuiper\web\security\UserIdentityNormalizer;
 use kuiper\web\security\UserIdentityNormalizerInterface;
 use kuiper\web\session\CacheSessionHandler;
@@ -224,6 +225,12 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
         ]);
         $this->validateConfig();
         $this->addMiddleware();
+
+        // 安全组件实现可通过 application.web.security.components 在装配期声明替换
+        $securityComponents = $this->config->get('application.web.security.components', []);
+        if (is_array($securityComponents)) {
+            SecurityContext::setComponents($securityComponents);
+        }
 
         $definitions = [
             ErrorRendererInterface::class => autowire(LogErrorRenderer::class),
