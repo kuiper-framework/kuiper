@@ -11,7 +11,7 @@
 
 declare(strict_types=1);
 
-namespace kuiper\resilience\core;
+namespace kuiper\resilience\tests\support;
 
 /**
  * 捕获一次调用结果的辅助对象，仅用于测试.

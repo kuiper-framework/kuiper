@@ -11,7 +11,9 @@
 
 declare(strict_types=1);
 
-namespace kuiper\resilience\core;
+namespace kuiper\resilience\tests\support;
+
+use kuiper\resilience\core\SimpleCounter;
 
 /**
  * 带调用轨迹的内存计数器，仅用于测试断言.

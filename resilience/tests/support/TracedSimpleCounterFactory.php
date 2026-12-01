@@ -11,7 +11,10 @@
 
 declare(strict_types=1);
 
-namespace kuiper\resilience\core;
+namespace kuiper\resilience\tests\support;
+
+use kuiper\resilience\core\AbstractCounterFactory;
+use kuiper\resilience\core\Counter;
 
 /**
  * 带调用轨迹的内存计数器工厂，仅用于测试断言.
