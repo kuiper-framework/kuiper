@@ -88,7 +88,7 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
 
             $stmt->addRow($cols);
         }
-        $stmt->execute();
+        $this->doExecute($stmt);
         if (null !== $autoIncrementColumn) {
             $lastInsertId = $stmt->getLastInsertId();
             if (null !== $lastInsertId) {
