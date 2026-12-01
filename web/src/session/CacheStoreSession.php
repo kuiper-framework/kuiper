@@ -399,24 +399,18 @@ class CacheStoreSession implements SessionInterface
      */
     private function decryptData(string $encryptedData): string
     {
-        $iv = null;
-        $tag = null;
-        $ciphertext = null;
-        if (str_contains($encryptedData, ':')) {
-            $parts = explode(':', $encryptedData, 3);
-            if (3 !== count($parts)) {
-                throw new \RuntimeException('无效的加密数据格式');
-            }
-
-            [$ivBase64, $tagBase64, $ciphertextBase64] = $parts;
-            $iv = base64_decode($ivBase64, true);
-            $tag = base64_decode($tagBase64, true);
-            $ciphertext = base64_decode($ciphertextBase64, true);
-            if (false === $iv || false === $tag || false === $ciphertext) {
-                throw new \RuntimeException('会话数据 Base64 解码失败');
-            }
-        } else {
+        // 格式: {base64(iv)}:{base64(tag)}:{base64(ciphertext)}
+        $parts = explode(':', $encryptedData, 3);
+        if (3 !== count($parts)) {
             throw new \RuntimeException('无效的加密数据格式');
+        }
+
+        [$ivBase64, $tagBase64, $ciphertextBase64] = $parts;
+        $iv = base64_decode($ivBase64, true);
+        $tag = base64_decode($tagBase64, true);
+        $ciphertext = base64_decode($ciphertextBase64, true);
+        if (false === $iv || false === $tag || false === $ciphertext) {
+            throw new \RuntimeException('会话数据 Base64 解码失败');
         }
 
         if (null === $this->encryptionKey) {
