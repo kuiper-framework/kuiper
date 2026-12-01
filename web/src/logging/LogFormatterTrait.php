@@ -39,13 +39,13 @@ trait LogFormatterTrait
     }
 
     /**
-     * 初始化字段处理器.
+     * 默认日志字段与其取值器的映射.
      *
-     * @param string[]|null $fieldNames 要初始化的字段名列表，null 表示使用所有默认字段
+     * @return array<string, callable>
      */
-    protected function initializeDefaultFields(?array $fieldNames = null): void
+    private function defaultFieldMap(): array
     {
-        $defaults = [
+        return [
             'remote_addr' => [$this, 'getRemoteAddress'],
             'remote_user' => [$this, 'getRemoteUser'],
             'time_local' => [$this, 'getTimeLocal'],
@@ -61,6 +61,16 @@ trait LogFormatterTrait
             'request_time' => [$this, 'getRequestTime'],
             'extra' => [$this, 'getExtra'],
         ];
+    }
+
+    /**
+     * 初始化字段处理器.
+     *
+     * @param string[]|null $fieldNames 要初始化的字段名列表，null 表示使用所有默认字段
+     */
+    protected function initializeDefaultFields(?array $fieldNames = null): void
+    {
+        $defaults = $this->defaultFieldMap();
         if (null === $fieldNames) {
             foreach ($defaults as $k => $v) {
                 $this->fields[$k] = $v;
@@ -93,25 +103,7 @@ trait LogFormatterTrait
      */
     private function setFields(array $fields): void
     {
-        $selectedFields = Arrays::select(
-            [
-                'remote_addr' => [$this, 'getRemoteAddress'],
-                'remote_user' => [$this, 'getRemoteUser'],
-                'time_local' => [$this, 'getTimeLocal'],
-                'request_method' => [$this, 'getRequestMethod'],
-                'request_uri' => [$this, 'getRequestUri'],
-                'request' => [$this, 'getRequestString'],
-                'status' => [$this, 'getStatusCode'],
-                'body_bytes_sent' => [$this, 'getResponseSize'],
-                'body_bytes_recv' => [$this, 'getRequestSize'],
-                'http_referer' => $this->getRequestHeaderLine('Referer'),
-                'http_user_agent' => $this->getRequestHeaderLine('User-Agent'),
-                'http_x_forwarded_for' => [$this, 'getHttpXForwardedFor'],
-                'request_time' => [$this, 'getRequestTime'],
-                'extra' => [$this, 'getExtra'],
-            ],
-            $fields
-        );
+        $selectedFields = Arrays::select($this->defaultFieldMap(), $fields);
         /** @var array<string, callable> $filteredFields */
         $filteredFields = array_filter($selectedFields, static fn ($field): bool => is_callable($field));
         $this->fields = $filteredFields;
