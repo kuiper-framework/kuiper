@@ -22,7 +22,7 @@ class ConnectionProxyGenerator
 {
     private const PROXY_NAMESPACE = 'KuiperGeneratedProxies';
     private const CACHE_SUBDIR = 'kuiper-proxies';
-    private const GENERATOR_VERSION = '4';
+    private const GENERATOR_VERSION = '5';
 
     /**
      * @var array<class-string, string>
@@ -326,7 +326,12 @@ class ConnectionProxyGenerator
      */
     private function createProxyMethod(\ReflectionMethod $method): string
     {
-        $paramSignatures = array_map($this->buildParameterSignature(...), $method->getParameters());
+        // self/parent 参数类型要按「声明方」解析，必须拿到声明该方法的类
+        $declaringClass = $method->getDeclaringClass();
+        $paramSignatures = array_map(
+            fn (\ReflectionParameter $param): string => $this->buildParameterSignature($param, $declaringClass),
+            $method->getParameters()
+        );
 
         // Build return type
         $returnType = $method->getReturnType();
@@ -349,8 +354,10 @@ class ConnectionProxyGenerator
      *
      * 引用参数的正确写法是 "Type &$name" / "Type &...$name"，
      * "&" 放在类型前会生成非法语法（phpredis 的 scan 系列即带引用参数）。
+     *
+     * @param \ReflectionClass<object> $declaringClass 声明该方法的类，self/parent 参数类型按它解析
      */
-    private function buildParameterSignature(\ReflectionParameter $param): string
+    private function buildParameterSignature(\ReflectionParameter $param, \ReflectionClass $declaringClass): string
     {
         $name = '$'.$param->getName();
 
@@ -364,7 +371,7 @@ class ConnectionProxyGenerator
 
         $paramType = $param->getType();
         if ($param->hasType() && null !== $paramType) {
-            $signature = $this->normalizeType($paramType).' '.$prefix.$name;
+            $signature = $this->normalizeType($paramType, $declaringClass).' '.$prefix.$name;
         } elseif ('' !== $prefix) {
             $signature = $prefix.$name;
         } else {
@@ -415,11 +422,19 @@ class ConnectionProxyGenerator
      * 生成的代理类位于 KuiperGeneratedProxies 命名空间，如果不加 "\"，
      * PHP 会把 Psr\Http\Message\RequestInterface 解析成
      * KuiperGeneratedProxies\Psr\... 导致方法签名不兼容。
+     *
+     * $declaringClass 只在参数场景传入：参数里的 self/parent 必须解析成
+     * 声明方的具体类名（见 resolveSelfOrParentType）；返回类型保持原样。
+     *
+     * @param \ReflectionClass<object>|null $declaringClass 声明该方法的类，self/parent 参数类型按它解析
      */
-    private function normalizeType(\ReflectionType $type): string
+    private function normalizeType(\ReflectionType $type, ?\ReflectionClass $declaringClass = null): string
     {
         if ($type instanceof \ReflectionNamedType) {
             $name = $type->getName();
+            if (!$type->isBuiltin() && null !== $declaringClass) {
+                $name = $this->resolveSelfOrParentType($name, $declaringClass);
+            }
             // self/static/parent 不是类名，加命名空间前缀会生成非法类名
             if (!$type->isBuiltin() && !in_array($name, ['self', 'static', 'parent'], true)) {
                 $name = '\\'.ltrim($name, '\\');
@@ -436,7 +451,7 @@ class ConnectionProxyGenerator
                     $nullable = true;
                     continue;
                 }
-                $names[] = $this->normalizeType($innerType);
+                $names[] = $this->normalizeType($innerType, $declaringClass);
             }
 
             if ($nullable) {
@@ -449,13 +464,36 @@ class ConnectionProxyGenerator
         if ($type instanceof \ReflectionIntersectionType) {
             $names = [];
             foreach ($type->getTypes() as $innerType) {
-                $names[] = $this->normalizeType($innerType);
+                $names[] = $this->normalizeType($innerType, $declaringClass);
             }
 
             return implode('&', $names);
         }
 
         return (string) $type;
+    }
+
+    /**
+     * 把参数里的 self / parent 解析成声明方的具体类名.
+     *
+     * 代理类是源类的子类，代理方法若照抄 "self $other"，self 会被解析成代理类，
+     * 参数类型相对父类（self 即父类自身）被收窄，PHP 直接 fatal：
+     * "Declaration of Proxy::withSelf(Proxy $other): static must be compatible with
+     *  Target::withSelf(Target $other): static"。
+     *
+     * PHP 8.6 起反射会把 self 解析成具体类名，8.2/8.4 仍返回 "self"，
+     * 这里统一按声明类解析，保证各 PHP 版本生成的代理签名一致。
+     *
+     * @param \ReflectionClass<object> $declaringClass 声明该方法的类
+     */
+    private function resolveSelfOrParentType(string $name, \ReflectionClass $declaringClass): string
+    {
+        return match (strtolower($name)) {
+            'self' => $declaringClass->getName(),
+            // getParentClass() 对无父类场景返回 false，此时保持原样
+            'parent' => ($parent = $declaringClass->getParentClass()) instanceof \ReflectionClass ? $parent->getName() : $name,
+            default => $name,
+        };
     }
 
     /**
