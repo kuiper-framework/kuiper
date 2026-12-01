@@ -23,8 +23,8 @@ use kuiper\db\attribute\NaturalId;
 use kuiper\db\attribute\Table;
 use kuiper\db\converter\AttributeConverterRegistry;
 use kuiper\db\converter\DateConverter;
-use kuiper\db\criteria\Sort;
 use kuiper\db\Criteria;
+use kuiper\db\criteria\Sort;
 use kuiper\db\metadata\MetaModel;
 use kuiper\db\metadata\MetaModelFactory;
 use kuiper\db\metadata\MetaModelInterface;
@@ -68,6 +68,31 @@ class MetaModelTestWithoutNaturalId
     public int $id = 0;
 
     public string $name = '';
+}
+
+#[Embeddable]
+class MetaModelTestGeo
+{
+    public string $code = '';
+}
+
+#[Embeddable]
+class MetaModelTestNestedAddress
+{
+    public string $city = '';
+
+    public MetaModelTestGeo $geo;
+}
+
+#[Entity]
+#[Table('meta_model_nested_user')]
+class MetaModelTestNestedUser
+{
+    #[Id]
+    #[GeneratedValue('AUTO')]
+    public int $id = 0;
+
+    public MetaModelTestNestedAddress $address;
 }
 
 /**
@@ -266,6 +291,25 @@ class MetaModelTest extends TestCase
         $user = $this->metaModel->thaw(['id' => 9, 'unknown_column' => 'x']);
 
         $this->assertSame(9, $user->id);
+    }
+
+    public function testThawCreatesTwoLevelEmbeddableInstances(): void
+    {
+        // 原缺陷：ancestors 按「最近父级优先」收集，setValue() 从根实体开始遍历时
+        // 先拿内层属性访问根实体，两级内嵌的列在 thaw 时抛
+        // ReflectionException: Given object is not an instance of the class this
+        // property was declared in（单级内嵌不受影响）
+        $factory = new MetaModelFactory(
+            AttributeConverterRegistry::createDefault(),
+            new NamingStrategy(''),
+            ReflectionDocBlockFactory::getInstance()
+        );
+        $metaModel = $factory->create(MetaModelTestNestedUser::class);
+
+        $user = $metaModel->thaw(['id' => 1, 'city' => 'BJ', 'code' => 'X']);
+
+        $this->assertSame('BJ', $user->address->city);
+        $this->assertSame('X', $user->address->geo->code);
     }
 
     public function testGetValueAndSetValueRoundTrip(): void

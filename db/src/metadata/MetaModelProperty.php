@@ -57,6 +57,8 @@ class MetaModelProperty
     ) {
         $this->path = (null !== $parent ? $parent->getPath().self::PATH_SEPARATOR : '').$property->getName();
 
+        // 按「最外层优先」收集祖先链（根实体属性在前），保证 setValue() 从
+        // 根实体逐层向下创建内嵌对象时，每个属性都声明在当前对象所属类上
         $ancestors = [];
         $metaProperty = $this->parent;
         while (null !== $metaProperty) {
@@ -72,7 +74,7 @@ class MetaModelProperty
             $metaProperty = $metaProperty->parent;
         }
 
-        $this->ancestors = $ancestors;
+        $this->ancestors = array_reverse($ancestors);
     }
 
     public function getName(): string
