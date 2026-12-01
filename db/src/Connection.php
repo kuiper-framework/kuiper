@@ -272,8 +272,9 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
 
         $queryArgs = array_values($args);
         $query = array_shift($queryArgs);
+        // 执行入口是信任边界，非法输入必须显式报错
         if (!is_string($query)) {
-            $query = '';
+            throw new \InvalidArgumentException('query must be a string, got '.get_debug_type($query));
         }
 
         $this->beforeQuery();

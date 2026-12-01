@@ -107,6 +107,17 @@ class ConnectionSqliteTest extends TestCase
         $this->assertSame(['SELECT name FROM users ORDER BY id'], $events[0]->getParams());
     }
 
+    public function testQueryRejectsNonStringStatement(): void
+    {
+        // 原实现把非字符串首参静默替换成空串发给数据库执行
+        $connection = $this->createConnectedConnection();
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('query must be a string');
+
+        $connection->query(null);
+    }
+
     public function testQueryAcceptsFetchModeArguments(): void
     {
         $connection = $this->createConnectedConnection();
