@@ -143,9 +143,22 @@ class SingleConnectionPoolTest extends TestCase
     {
         $closed = false;
         $factory = function () use (&$closed) {
-            $conn = new \stdClass();
-            $conn->close = function () use (&$closed) {
+            // 原测试用 stdClass 的 close 闭包属性（callable property）模拟资源，
+            // 固化了 Connection::close() 对"名为 close 的可调用属性"的投机性探测；
+            // 真实资源类型（Redis/PDO/Swoole\Client）都以方法而非闭包属性提供
+            // close，且 property_exists + is_callable 会在带 __get 的类上触发副作用，
+            // 该探测分支已删除，测试改为标准方法形式
+            $conn = new class(function () use (&$closed): void {
                 $closed = true;
+            }) {
+                public function __construct(private readonly \Closure $onClose)
+                {
+                }
+
+                public function close(): void
+                {
+                    ($this->onClose)();
+                }
             };
 
             return $conn;
@@ -157,8 +170,6 @@ class SingleConnectionPoolTest extends TestCase
         $pool->take();
         $pool->close();
 
-        // Note: This test depends on Connection::close() implementation
-        // which calls close() method on the resource if it exists
         $this->assertTrue($closed);
     }
 
@@ -166,9 +177,18 @@ class SingleConnectionPoolTest extends TestCase
     {
         $closeCount = 0;
         $factory = function () use (&$closeCount) {
-            $conn = new \stdClass();
-            $conn->close = function () use (&$closeCount) {
+            // 同 testCloseClosesConnection：原断言依赖已删除的 callable 属性探测分支
+            $conn = new class(function () use (&$closeCount): void {
                 ++$closeCount;
+            }) {
+                public function __construct(private readonly \Closure $onClose)
+                {
+                }
+
+                public function close(): void
+                {
+                    ($this->onClose)();
+                }
             };
 
             return $conn;

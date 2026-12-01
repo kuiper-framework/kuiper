@@ -56,74 +56,41 @@ class Connection implements ConnectionInterface, LoggerAwareInterface
             return;
         }
 
-        $closed = false;
         $errors = [];
+        $attemptedMethods = [];
 
-        // Check for callable properties (e.g., closures stored as properties)
-        if (property_exists($this->resource, 'close') && is_callable($this->resource->close)) {
+        foreach (['close', 'disconnect'] as $method) {
+            if (!method_exists($this->resource, $method)) {
+                continue;
+            }
+            $attemptedMethods[] = $method;
             try {
-                ($this->resource->close)();
-                $closed = true;
+                $this->resource->$method();
 
-                $this->logger?->debug('Connection closed successfully via callable property', [
+                $this->logger?->debug('Connection closed successfully', [
                     'connection_id' => $this->id,
                     'resource_class' => \get_class($this->resource),
+                    'method' => $method,
                 ]);
 
                 return;
             } catch (\Throwable $e) {
-                $errors[] = [
-                    'method' => 'close (property)',
-                    'error' => $e->getMessage(),
-                    'trace' => $e->getTraceAsString(),
-                ];
+                $errors[] = sprintf('%s(): %s', $method, $e->getMessage());
 
-                $this->logger?->warning('Failed to close connection using callable property', [
+                $this->logger?->warning('Failed to close connection using method', [
                     'connection_id' => $this->id,
                     'resource_class' => \get_class($this->resource),
+                    'method' => $method,
                     'error' => $e->getMessage(),
                     'trace' => $e->getTraceAsString(),
                 ]);
             }
         }
 
-        // Check for methods
-        foreach (['close', 'disconnect'] as $method) {
-            if (method_exists($this->resource, $method)) {
-                try {
-                    $this->resource->$method();
-                    $closed = true;
-
-                    // 记录成功关闭
-                    $this->logger?->debug('Connection closed successfully', [
-                        'connection_id' => $this->id,
-                        'resource_class' => \get_class($this->resource),
-                        'method' => $method,
-                    ]);
-
-                    break;
-                } catch (\Throwable $e) {
-                    $errors[] = [
-                        'method' => $method,
-                        'error' => $e->getMessage(),
-                        'trace' => $e->getTraceAsString(),
-                    ];
-
-                    // 记录失败
-                    $this->logger?->warning('Failed to close connection using method', [
-                        'connection_id' => $this->id,
-                        'resource_class' => \get_class($this->resource),
-                        'method' => $method,
-                        'error' => $e->getMessage(),
-                        'trace' => $e->getTraceAsString(),
-                    ]);
-                }
-            }
-        }
-
-        // 如果所有方法都失败,抛出包含详细信息的异常
-        if (!$closed && !empty($errors)) {
-            throw ConnectionException::closeFailed($this->resource, $errors[0]['method'], new \Exception(implode('; ', \array_column($errors, 'error'))));
+        // 所有可用方法都失败时抛出聚合全部错误的异常
+        // （原先只取第一条消息，其余失败原因被丢弃）
+        if (!empty($errors)) {
+            throw ConnectionException::closeFailed($this->resource, implode(', ', $attemptedMethods), new \Exception(implode('; ', $errors)));
         }
     }
 }
