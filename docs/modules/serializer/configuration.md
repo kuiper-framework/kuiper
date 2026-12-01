@@ -459,7 +459,7 @@ class OrderController
 
 ### 安装 Valinor
 
-`kuiper/serializer` 已把 `cuyz/valinor` 声明为依赖，使用该组件时通常无需单独安装。如果项目单独引用 Valinor：
+`cuyz/valinor` 已从 `kuiper/serializer` 的依赖降为 **suggest**（可选）：默认的 kuiper 序列化器不需要它，只有 `SERIALIZER_TYPE=valinor` 时才需要。未安装时调用 `serializer()` 会抛 `InvalidArgumentException` 并提示 `composer require cuyz/valinor`。如果项目直接使用 Valinor 适配器：
 
 ```bash
 composer require cuyz/valinor

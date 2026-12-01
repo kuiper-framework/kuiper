@@ -27,7 +27,6 @@ Kuiper 框架大量使用 PHP 8 的特性，包括：
 | `pcntl` | 进程控制（Swoole 多进程模式） | `php -m \| grep pcntl` |
 | `pdo` | 数据库抽象层 | `php -m \| grep pdo` |
 | `posix` | 进程管理 | `php -m \| grep posix` |
-| `redis` | Redis 客户端（缓存/会话） | `php -m \| grep redis` |
 
 ### 可选扩展
 
@@ -35,6 +34,7 @@ Kuiper 框架大量使用 PHP 8 的特性，包括：
 |--------|------|----------|
 | `swoole` | Swoole 服务器模式与协程连接池（`SERVER_MODE=swoole` 必需） | 生产环境、高并发应用 |
 | `pdo_mysql` 等具体驱动 | 对应数据库的连接驱动 | 使用 MySQL 时安装 `pdo_mysql` |
+| `redis` | Redis 客户端（缓存 L3 驱动的 `redis` Bean 需要） | 启用 Redis 缓存时；未装扩展可用纯 PHP 的 predis/predis（仅 `RedisFactory::createConnection` 支持，`redis` Bean 不支持） |
 
 ## 通过 Composer 安装
 
@@ -146,7 +146,7 @@ autoload 失效。请始终使用 `composer require` 引入所需的子包。
 php -v  # 应显示 PHP 8.1 或更高版本
 
 # 检查必需扩展
-php -m | grep -E 'json|mbstring|reflection'
+php -m | grep -E 'json|pcntl|pdo|posix'
 
 # 检查 Composer
 composer --version

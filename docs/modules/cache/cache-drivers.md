@@ -329,6 +329,12 @@ rename($tempPath, $filePath);  // 原子性重命名
 
 RedisDriver 使用 Redis 作为缓存存储，提供高性能的分布式缓存。
 
+::: tip 连接方式与扩展要求
+`kuiper/cache` 的 `ext-redis` 已降为 **suggest**：`RedisFactory::createConnection()`
+支持纯 PHP 的 predis/predis（未装扩展时可用）；但容器里的 **`redis` Bean 只支持
+ext-redis**。启用 Redis 缓存（L3）时按需二选一。
+:::
+
 ### 特性
 
 - **存储介质**：Redis
