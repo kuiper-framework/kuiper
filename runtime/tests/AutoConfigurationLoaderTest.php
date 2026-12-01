@@ -36,6 +36,21 @@ class AutoConfigurationLoaderTest extends TestCase
         ], $aggregate['configuration']);
     }
 
+    public function testAggregateDeduplicatesClassDeclaredByBothRootAndPackage(): void
+    {
+        // vendor 包与根包同时声明同一配置类时只应出现一次：此前根包声明
+        // 单独收集，会在输出里重复，Runtime 对同一配置类 addConfiguration()
+        // 两次、重复执行 getDefinitions() 副作用
+        $aggregate = AutoConfigurationLoader::aggregate(
+            ['configuration' => ['Acme\\Shared']],
+            [
+                ['name' => 'acme/lib', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Shared']]]],
+            ]
+        );
+
+        $this->assertSame(['Acme\\Shared'], $aggregate['configuration']);
+    }
+
     public function testAggregateDeduplicatesAndNormalizesComponentScan(): void
     {
         $aggregate = AutoConfigurationLoader::aggregate(
