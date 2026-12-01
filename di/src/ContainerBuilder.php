@@ -463,9 +463,11 @@ class ContainerBuilder implements ContainerBuilderInterface
         $this->scanComponents();
 
         // Get ComponentCollection from scanner builder if available
+        // 未配置扫描器时同样以进程级全局集合为准：ComponentCollection::register()
+        // 静态登记的组件必须能进主容器
         $componentCollection = null !== $this->scannerBuilder
             ? $this->scannerBuilder->getComponentCollection()
-            : new ComponentCollection();
+            : ComponentCollection::getInstance();
         ComponentCollection::setInstance($componentCollection);
 
         $this->registerConfigurations($componentCollection);
