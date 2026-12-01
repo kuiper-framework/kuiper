@@ -14,7 +14,6 @@ declare(strict_types=1);
 namespace kuiper\db\event\listener;
 
 use kuiper\db\event\StatementQueriedEvent;
-use kuiper\db\Statement;
 use kuiper\event\attribute\EventListener;
 use kuiper\event\EventListenerInterface;
 use Psr\Log\LoggerAwareInterface;
@@ -34,9 +33,7 @@ class LogStatementQuery implements EventListenerInterface, LoggerAwareInterface
     public function __invoke(object $event): void
     {
         Assert::isInstanceOf($event, StatementQueriedEvent::class);
-        /** @var StatementQueriedEvent $event */
         $e = $event->getException();
-        /** @var Statement $stmt */
         $stmt = $event->getStatement();
         $time = 1000 * (microtime(true) - $stmt->getStartTime());
         if (null === $e) {
@@ -46,8 +43,7 @@ class LogStatementQuery implements EventListenerInterface, LoggerAwareInterface
             $level = 'error';
             $message = 'fail query because '.$e->getMessage();
         }
-        $statement = $stmt->getStatement();
-        $sql = preg_replace('/\s+/', ' ', $statement ?? '') ?? '';
+        $sql = preg_replace('/\s+/', ' ', $stmt->getStatement()) ?? '';
         if (strlen($sql) > 500) {
             $sql = substr($sql, 0, 500).sprintf('...(with %d chars)', strlen($sql));
         }

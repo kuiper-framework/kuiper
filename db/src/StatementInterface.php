@@ -16,13 +16,13 @@ namespace kuiper\db;
 /**
  * Interface StatementInterface.
  *
- * @method $this        leftJoin(string $table, string $cond)
- * @method $this        bindValues(array<mixed> $bindValues)
- * @method $this        set(string $column, string $expression)
- * @method string       getStatement()
- * @method array<mixed> getBindValues()
- * @method $this        union()
- * @method $this        unionAll()
+ * 带 @method 注解的方法由实现类透传 Aura\SqlQuery 查询对象。
+ *
+ * @method $this leftJoin(string $table, string $cond)
+ * @method $this bindValues(array<mixed> $bindValues)
+ * @method $this set(string $column, string $expression)
+ * @method $this union()
+ * @method $this unionAll()
  */
 interface StatementInterface
 {
@@ -30,6 +30,23 @@ interface StatementInterface
      * 获取最后插入记录的自增 ID.
      */
     public function getLastInsertId(): ?string;
+
+    /**
+     * 获取生成的 SQL 语句.
+     */
+    public function getStatement(): string;
+
+    /**
+     * 获取 SQL 绑定参数.
+     *
+     * @return array<mixed>
+     */
+    public function getBindValues(): array;
+
+    /**
+     * 获取语句创建时间（微秒时间戳），用于慢查询统计.
+     */
+    public function getStartTime(): float;
 
     /**
      * Sets table alias.
