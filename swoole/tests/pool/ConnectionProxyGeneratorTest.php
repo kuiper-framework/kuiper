@@ -477,6 +477,34 @@ class ConnectionProxyGeneratorTest extends TestCase
         $generator->generateProxyClass(ProxyFinalMethodFixture::class);
     }
 
+    /**
+     * GENERATOR_VERSION 必须参与代理类名的哈希计算.
+     *
+     * 代理类名 = KuiperGeneratedProxies\{短类名}_{sha256(版本号|类名)}：版本号
+     * 一变，类名与缓存文件路径全变，旧代理不会被复用（缓存有效性只看
+     * 源文件 mtime，与生成器自身代码无关）。
+     *
+     * 本断言按当前公式独立算出期望类名再与生成器实际使用的类名比对：
+     * 若未来把版本号移出哈希（如只哈希类名），两者立即不一致而失败。
+     */
+    public function testProxyClassNameHashIncludesGeneratorVersion(): void
+    {
+        $version = (new \ReflectionClass(ConnectionProxyGenerator::class))->getConstant('GENERATOR_VERSION');
+        $this->assertIsString($version);
+
+        $cacheDir = sys_get_temp_dir().'/kuiper-proxy-hash-test-'.bin2hex(random_bytes(6));
+        $generator = new ConnectionProxyGenerator($cacheDir);
+        $proxyClass = $generator->generateProxyClass(SelfTypeConnection::class);
+
+        $expected = 'KuiperGeneratedProxies\\'
+            .(new \ReflectionClass(SelfTypeConnection::class))->getShortName()
+            .'_'.hash('sha256', $version.'|'.SelfTypeConnection::class);
+
+        $this->assertSame($expected, $proxyClass);
+
+        self::removeDirectory($cacheDir);
+    }
+
     public function testNeverReturnTypeDoesNotGenerateReturnStatement(): void
     {
         $code = $this->generateMethod('terminate');
