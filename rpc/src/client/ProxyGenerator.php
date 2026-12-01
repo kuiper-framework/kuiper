@@ -165,6 +165,8 @@ class ProxyGenerator implements ProxyGeneratorInterface
         $parts = explode('\\', $interfaceName);
         $shortName = end($parts);
 
-        return '\\kuiper\\rpc\\client\\generated\\'.$shortName.'Proxy';
+        // 不同命名空间的同名接口（如 A\DemoService 与 B\DemoService）必须生成不同类名：
+        // GeneratedClass::eval() 见 class_exists 会跳过，否则第二个接口拿到的是实现第一个接口的代理
+        return '\\kuiper\\rpc\\client\\generated\\'.$shortName.ucfirst(substr(sha1($interfaceName), 0, 8)).'Proxy';
     }
 }

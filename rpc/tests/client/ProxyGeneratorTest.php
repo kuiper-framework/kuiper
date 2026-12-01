@@ -23,8 +23,10 @@ class ProxyGeneratorTest extends TestCase
 
         $generated = $generator->generate(TestServiceInterface::class);
 
-        $this->assertStringContainsString('TestServiceInterfaceProxy', $generated->getClassName());
-        $this->assertStringContainsString('class TestServiceInterfaceProxy', $generated->getCode());
+        $this->assertStringEndsWith('Proxy', $generated->getClassName());
+        $this->assertStringContainsString('TestServiceInterface', $generated->getClassName());
+        $shortName = substr($generated->getClassName(), (int) strrpos($generated->getClassName(), '\\') + 1);
+        $this->assertStringContainsString('class '.$shortName, $generated->getCode());
         $this->assertStringContainsString('TestServiceInterface', $generated->getCode());
     }
 
@@ -62,7 +64,8 @@ class ProxyGeneratorTest extends TestCase
         $generated = $generator->generate(TestServiceInterface::class);
 
         $code = $generated->getCode();
-        $this->assertStringContainsString('class TestServiceInterfaceProxy', $code);
+        $shortName = substr($generated->getClassName(), (int) strrpos($generated->getClassName(), '\\') + 1);
+        $this->assertStringContainsString('class '.$shortName, $code);
 
         // 真实加载生成代码：签名与接口不兼容会触发 PHP Fatal（不可捕获），
         // 因此 eval 成功本身就是签名兼容的证明
@@ -104,6 +107,24 @@ class ProxyGeneratorTest extends TestCase
         // 生成代码真实加载；签名与接口不兼容时 eval 会触发不可捕获的 Fatal
         $generated->eval();
         $this->assertTrue(class_exists($generated->getClassName(), false));
+    }
+
+    public function testSameShortNameInterfacesGetDistinctProxyClasses(): void
+    {
+        // 不同命名空间的同名接口必须生成不同的代理类，
+        // 否则 GeneratedClass::eval() 见 class_exists 跳过，第二个接口拿到的是实现第一个接口的代理
+        eval('namespace kuiper\rpc\tests\fixtures\a; interface DemoService { public function ping(): string; }');
+        eval('namespace kuiper\rpc\tests\fixtures\b; interface DemoService { public function ping(): string; }');
+
+        $generator = new ProxyGenerator();
+        $first = $generator->generate(\kuiper\rpc\tests\fixtures\a\DemoService::class);
+        $second = $generator->generate(\kuiper\rpc\tests\fixtures\b\DemoService::class);
+
+        $this->assertNotSame($first->getClassName(), $second->getClassName());
+        $first->eval();
+        $second->eval();
+        $this->assertTrue(class_exists($first->getClassName(), false));
+        $this->assertTrue(class_exists($second->getClassName(), false));
     }
 }
 
