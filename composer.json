@@ -62,7 +62,7 @@
         "slim/psr7": "^1.7",
         "slim/slim": "*",
         "swoole/ide-helper": "^6.0",
-        "symfony/cache": "^6.0",
+        "symfony/cache": "^6.4 || ^7.4",
         "symfony/console": "^6.4 || ^7.4",
         "symfony/serializer": "^6.4 || ^7.4",
         "twig/twig": "^3.21",
