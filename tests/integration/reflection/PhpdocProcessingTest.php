@@ -138,7 +138,7 @@ class PhpdocProcessingTest extends TestCase
     }
 
     /**
-     * 测试 {@inheritdoc 处理.}
+     * 测试 {@inheritdoc 处理.}.
      */
     public function testInheritDoc(): void
     {
