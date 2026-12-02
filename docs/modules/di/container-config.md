@@ -46,6 +46,13 @@ $builder->useAutowiring(false);
 
 **建议**：保持自动装配启用，以减少配置工作量。
 
+::: warning 两个开关不是独立的
+`ContainerBuilder::build()` 中属性分支优先：`useAttributes(true)`（默认值）时直接
+使用 `AttributeBasedAutowiring`，此时 `useAutowiring(false)` **不会生效**。
+只有 `useAttributes(false)` 且 `useAutowiring(true)` 时才会回退到
+`ReflectionBasedAutowiring`；两个开关都关掉则容器没有任何自动装配来源。
+:::
+
 ### 属性支持 (Attributes)
 
 控制是否使用 PHP 8 Attribute 进行依赖注入配置。
@@ -62,19 +69,30 @@ $builder->useAttributes(false);
 
 ### 代理文件缓存
 
-在生产环境中，可以将代理类写入文件以提高性能。
+在 PHP 8.4 以下的版本中，可以将代理类写入文件以提高性能。
 
 ```php
-// 开发环境：不写入代理文件
+// 开发环境：不写入代理文件（默认值）
 $builder->writeProxiesToFile(false);
 
-// 生产环境：写入代理文件
+// 生产环境（PHP < 8.4）：写入代理文件
 $builder->writeProxiesToFile(true, 'tmp/proxies');
 ```
 
+::: warning PHP >= 8.4 不能写代理文件
+PHP 8.4 起 PHP-DI 改用**原生惰性代理**（`DI\Proxy\NativeProxyFactory`），
+代理对象永远不落盘。Kuiper 的 `ContainerBuilder::writeProxiesToFile(true, $dir)`
+在 PHP >= 8.4 上会**直接抛出 `InvalidArgumentException`**
+（见 `di/src/ContainerBuilder.php`）。
+
+因此在 PHP 8.4+ 上请保持 `writeProxiesToFile(false)`（默认值）或干脆不调用该方法；
+需要生产环境优化时可改为预热容器、缓存配置等其它手段。
+:::
+
 **性能影响**：
 - 开发环境：`false` - 代理类在内存中生成，便于调试
-- 生产环境：`true` - 代理类写入磁盘，提高启动速度
+- 生产环境（PHP < 8.4）：`true` - 代理类写入磁盘，提高启动速度
+- PHP >= 8.4：不支持写盘，只能用 `false`
 
 ### 容器包装
 
@@ -116,6 +134,11 @@ $builder->componentScanExclude('App\\fixtures');
 ```
 
 **使用场景**：避免扫描测试类、fixtures 等不需要的组件。
+
+::: tip 只能在代码里排除
+`componentScanExclude()` 只能编程式调用——`src/container.php` 里没有对应配置键
+（Runtime 只识别 `configuration` 与 `component_scan`），详见下文「配置文件结构」。
+:::
 
 ## 添加定义
 
@@ -214,13 +237,18 @@ return [
         AppConfiguration::class,
         DatabaseConfiguration::class,
     ],
-
-    // 排除的命名空间
-    'component_scan_exclude' => [
-        'App\\tests',
-    ],
 ];
 ```
+
+::: warning Runtime 只识别 `configuration` 与 `component_scan` 两个键
+`runtime/src/Runtime.php` 读取 `src/container.php` 时**只识别** `configuration`
+与 `component_scan` 两个键。其它键（包括 `component_scan_exclude`）会被**静默忽略**——
+既不报错也不生效，测试替身类、fixtures 等仍会被扫描进容器。
+
+需要排除命名空间时，请在创建 `ContainerBuilder` 之后调用
+`componentScanExclude()`（见下文「排除命名空间」），或在不使用 Runtime 的场景下
+自行读取配置文件并转成 `ContainerBuilder` 调用。
+:::
 
 ### 配置文件使用
 
@@ -230,7 +258,7 @@ use kuiper\di\ContainerBuilder;
 // 加载配置文件
 $containerConfig = require 'src/container.php';
 
-// 应用配置
+// 应用配置（只有这两个键会被 Runtime 读取）
 $builder = new ContainerBuilder($classLoader, $config);
 
 if (isset($containerConfig['component_scan'])) {
@@ -243,11 +271,8 @@ if (isset($containerConfig['configuration'])) {
     }
 }
 
-if (isset($containerConfig['component_scan_exclude'])) {
-    foreach ($containerConfig['component_scan_exclude'] as $exclude) {
-        $builder->componentScanExclude($exclude);
-    }
-}
+// 排除命名空间不在配置文件里配置，只能编程式调用
+$builder->componentScanExclude('App\\tests');
 ```
 
 ## Bean 感知注入
@@ -283,9 +308,18 @@ $builder->useAutowiring(true)
 ```php
 $builder = new ContainerBuilder($classLoader, $config);
 $builder->useAutowiring(true)
-        ->useAttributes(true)
-        ->writeProxiesToFile(true, 'tmp/proxies');  // 生产环境缓存代理
+        ->useAttributes(true);
+
+if (\PHP_VERSION_ID < 80400) {
+    // 仅 PHP < 8.4 支持把代理类写到磁盘；PHP >= 8.4 调用会抛 InvalidArgumentException
+    $builder->writeProxiesToFile(true, 'tmp/proxies');
+}
 ```
+
+::: warning PHP >= 8.4 请勿调用 `writeProxiesToFile(true, ...)`
+PHP 8.4 起代理使用原生惰性加载，永不落盘，调用 `writeProxiesToFile(true, $dir)`
+会抛 `InvalidArgumentException`。详见上文「代理文件缓存」。
+:::
 
 ## 配置最佳实践
 

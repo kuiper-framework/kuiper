@@ -14,7 +14,7 @@ Kuiper DI 模块充分利用 PHP 8 的 Attribute 特性，提供了以下核心�
 - **#[Service]**：标记业务服务层组件，语义更清晰（推荐用于 Service 类）
 - **#[Configuration]**：标记配置类，包含 Bean 定义
 - **#[Bean]**：在配置类的方法上定义 Bean
-- **#[Inject]**：显式指定依赖注入
+- **#[Inject]**：显式指定依赖注入（来自 PHP-DI，类名是 `DI\Attribute\Inject`，不是 Kuiper 自带）
 
 ### 自动组件扫描
 

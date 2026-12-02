@@ -337,9 +337,10 @@ class UserService
 
 ### 基本用法
 
+直接依赖会形成环 `CircularA -> CircularB -> CircularA`：
+
 ```php
 use kuiper\di\attribute\Component;
-use function DI\get;
 
 #[Component]
 class CircularA
@@ -349,6 +350,13 @@ class CircularA
     ) {
     }
 }
+```
+
+改用容器做延迟解析即可打断这个环：
+
+```php
+use kuiper\di\attribute\Component;
+use Psr\Container\ContainerInterface;
 
 // 使用延迟注入避免循环依赖
 #[Component]
@@ -381,7 +389,7 @@ $builder->addDefinitions([
 
 ### 决策树
 
-```
+```text
 是否需要依赖？
 ├─ 是 → 依赖是否可选？
 │       ├─ 否 → 使用构造器注入
@@ -400,7 +408,7 @@ $builder->addDefinitions([
 
 ### 识别循环依赖
 
-```
+```text
 A → B → C → A  (循环依赖)
 ```
 

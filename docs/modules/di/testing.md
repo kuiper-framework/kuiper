@@ -124,6 +124,16 @@ class ConfigurationTest extends PHPUnitTestCase
 
 ### 测试组件扫描
 
+::: tip ComponentScanner 的构造签名
+`new ComponentScanner($classLoader, $componentCollection, $cache = null, $logger = null, $namespacesToScan = [], $excludedNamespaces = [])`。
+
+- 第 5 个参数是**要扫描的命名空间** `namespacesToScan`；
+- 第 6 个参数才是**要排除的命名空间** `excludedNamespaces`；
+- `scan()` 不接受参数、返回 `void`，扫描结果注册到构造时传入的 `ComponentCollection` 实例；
+- `namespacesToScan` 为空时 `scan()` 直接返回，不会扫描任何类。
+
+:::
+
 ```php
 use kuiper\di\ComponentScanner;
 use kuiper\di\ComponentCollection;
@@ -134,31 +144,50 @@ class ComponentScannerTest extends PHPUnitTestCase
     public function testComponentScan(): void
     {
         $classLoader = require 'vendor/autoload.php';
-        $scanner = new ComponentScanner($classLoader, new ComponentCollection());
+
+        // 扫描结果注册到构造时传入的 ComponentCollection 实例；
+        // 静态 ComponentCollection::getComponents() 读的是单例，两者不是同一个
+        $collection = new ComponentCollection();
+        $scanner = new ComponentScanner(
+            $classLoader,
+            $collection,
+            null,   // cache
+            null,   // logger
+            ['App\\Tests\\fixtures']  // namespacesToScan
+        );
 
         $scanner->scan();
 
-        $components = ComponentCollection::getComponents(Component::class);
+        // 传 IS_INSTANCEOF 才能把 #[Service] 等子类属性的组件一并取出来
+        $components = $collection->get(Component::class, \ReflectionAttribute::IS_INSTANCEOF);
         $this->assertNotEmpty($components);
     }
 
     public function testComponentScanExclude(): void
     {
         $classLoader = require 'vendor/autoload.php';
-        // 排除命名空间在构造时传入（构造参数第 5 项为 excludedNamespaces）
+
+        $collection = new ComponentCollection();
         $scanner = new ComponentScanner(
             $classLoader,
-            new ComponentCollection(),
-            null,
-            null,
-            ['App\\Tests\\fixtures'],
-            ['App\\Tests\\fixtures\\exclude']
+            $collection,
+            null,   // cache
+            null,   // logger
+            ['App\\Tests\\fixtures'],          // 第 5 项：namespacesToScan
+            ['App\\Tests\\fixtures\\exclude']  // 第 6 项：excludedNamespaces
         );
 
         $scanner->scan();
 
-        $components = ComponentCollection::getComponents(Component::class);
-        $this->assertCount(2, $components); // 排除后的数量
+        $components = $collection->get(Component::class, \ReflectionAttribute::IS_INSTANCEOF);
+
+        // 被排除命名空间下的类不应出现在扫描结果中
+        foreach ($components as $component) {
+            $this->assertStringStartsNotWith(
+                'App\\Tests\\fixtures\\exclude\\',
+                $component->getComponentClass()->getName()
+            );
+        }
     }
 }
 ```
@@ -202,6 +231,14 @@ class ContainerBuilderTest extends PHPUnitTestCase
         $config = $this->createMock(ConfigInterface::class);
 
         $builder = new ContainerBuilder($classLoader, $config);
+
+        if (\PHP_VERSION_ID >= 80400) {
+            // PHP 8.4+ 代理使用原生惰性加载，不能写盘，调用会抛 InvalidArgumentException
+            $this->expectException(\InvalidArgumentException::class);
+            $builder->writeProxiesToFile(true, 'tmp/test-proxies');
+            return;
+        }
+
         $builder->writeProxiesToFile(true, 'tmp/test-proxies');
 
         $container = $builder->build();
@@ -225,7 +262,9 @@ class BeanDefinitionTest extends PHPUnitTestCase
 
         $definitions = $loader->getDefinitions($configuration);
 
-        $this->assertArrayHasKey('testBean', $definitions);
+        // Bean 名称默认取方法返回类型的 FQN（ConfigurationDefinitionLoader::resolveBeanName），
+        // 不是方法名 'testBean'
+        $this->assertArrayHasKey(TestBean::class, $definitions);
     }
 
     public function testBeanWithDependency(): void
@@ -235,7 +274,7 @@ class BeanDefinitionTest extends PHPUnitTestCase
 
         $definitions = $loader->getDefinitions($configuration);
 
-        $this->assertArrayHasKey('dependentBean', $definitions);
+        $this->assertArrayHasKey(DependentBean::class, $definitions);
     }
 }
 
@@ -243,20 +282,36 @@ class BeanDefinitionTest extends PHPUnitTestCase
 class TestConfiguration
 {
     #[Bean]
-    public function testBean(): stdClass
+    public function testBean(): TestBean
     {
-        return new stdClass();
+        return new TestBean();
     }
 
     #[Bean]
-    public function dependentBean(stdClass $testBean): stdClass
+    public function dependentBean(TestBean $testBean): DependentBean
     {
-        $obj = new stdClass();
-        $obj->dependency = $testBean;
-        return $obj;
+        return new DependentBean($testBean);
+    }
+}
+
+class TestBean
+{
+}
+
+class DependentBean
+{
+    public function __construct(public readonly TestBean $dependency)
+    {
     }
 }
 ```
+
+::: tip Bean 名称规则
+`#[Bean]` 不写名称时，Bean 名称是**方法返回类型的 FQN**（接口也算），
+只有返回类型是内置类型 / `void` / 未声明时才退化为方法名。
+想用 `'testBean'` 这样的短名称，必须显式写 `#[Bean('testBean')]`。
+详见 [Bean 定义](./bean-definition.md)。
+:::
 
 ## Mock 对象注入
 
@@ -609,24 +664,62 @@ class PerformanceTest extends PHPUnitTestCase
 
 ### 测试循环依赖
 
+`ContainerBuilder::addConfiguration()` 在装配配置类时按类名维护一个「正在配置」栈，
+检测到配置类互相依赖就抛出 `RuntimeException`。
+
+::: warning 前置条件
+`#[Configuration(dependsOn: [...])]` 指向的配置类必须**真实存在**且**实现
+`kuiper\di\DefinitionConfiguration`**，否则会先抛
+`InvalidArgumentException`（配置类不存在 / 未实现接口），根本走不到循环依赖检测。
+配置类也不能用匿名类——匿名类没有可用于 `dependsOn` 的类名。
+:::
+
 ```php
+use kuiper\di\ContainerBuilder;
+use kuiper\di\DefinitionConfiguration;
+use kuiper\di\attribute\Configuration;
+
 class CircularDependencyTest extends PHPUnitTestCase
 {
     public function testCircularDependencyDetection(): void
     {
+        $classLoader = require 'vendor/autoload.php';
+        $config = $this->createMock(ConfigInterface::class);
+
+        $builder = new ContainerBuilder($classLoader, $config);
+
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Circular dependency');
 
-        $configA = new #[Configuration(dependsOn: [ConfigB::class])] class {};
-        $configB = new #[Configuration(dependsOn: [ConfigA::class])] class {};
-
-        $builder = new ContainerBuilder($classLoader, $config);
-        $builder->addConfiguration($configA);
-        $builder->addConfiguration($configB);
-
-        $builder->build();
+        // ConfigA -> ConfigB -> ConfigA，装配 ConfigA 时就会检测到环
+        $builder->addConfiguration(new ConfigA());
     }
 }
+
+// 两个配置类都必须是具名类并实现 DefinitionConfiguration
+#[Configuration(dependsOn: [ConfigB::class])]
+class ConfigA implements DefinitionConfiguration
+{
+    public function getDefinitions(): array
+    {
+        return [];
+    }
+}
+
+#[Configuration(dependsOn: [ConfigA::class])]
+class ConfigB implements DefinitionConfiguration
+{
+    public function getDefinitions(): array
+    {
+        return [];
+    }
+}
+```
+
+异常消息形如：
+
+```text
+Circular dependency detected in configuration classes: ConfigA -> ConfigB -> ConfigA
 ```
 
 ### 测试未找到的依赖

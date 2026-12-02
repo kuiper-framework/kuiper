@@ -85,18 +85,26 @@ $builder->componentScanExclude('App\\Entity');
 
 ### 在配置文件中排除
 
+::: warning `src/container.php` 不支持排除配置
+`runtime/src/Runtime.php` 读取 `src/container.php` 时**只识别** `configuration`
+与 `component_scan` 两个键。写 `component_scan_exclude` 既不会报错，也**不会生效**——
+被「排除」的测试替身类、fixtures 仍会被扫描进容器。
+
+排除命名空间只能用编程式调用 `ContainerBuilder::componentScanExclude()`：
+
 ```php
-return [
-    'component_scan' => [
-        'App\\',
-    ],
-    'component_scan_exclude' => [
-        'App\\Tests',
-        'App\\Fixtures',
-        'App\\Entity',
-    ],
-];
+use kuiper\di\ContainerBuilder;
+
+$builder = new ContainerBuilder($classLoader, $config);
+$builder->componentScan(['App\\']);
+$builder->componentScanExclude('App\\Tests');
+$builder->componentScanExclude('App\\Fixtures');
+$builder->componentScanExclude('App\\Entity');
 ```
+
+如果不通过 Runtime 启动（例如自建容器），可以自己读取配置文件再转成
+`ContainerBuilder` 调用，但同样只有 `component_scan` / `configuration` 两个键有意义。
+:::
 
 ## 扫描机制
 
@@ -142,25 +150,82 @@ $scanner->scan();
 
 默认识别以下属性：
 
-1. `#[Component]` - Kuiper 组件属性
-2. `#[AsCommand]` - Symfony Console 命令属性
+| 属性 | 说明 |
+|------|------|
+| `kuiper\di\attribute\Component` | Kuiper 组件属性。扫描时按 `IS_INSTANCEOF` 匹配，`#[Service]`、`#[Cacheable]` 等子类同样会被识别 |
+| `Symfony\Component\Console\Attribute\AsCommand` | Symfony Console 命令属性 |
+
+自定义属性只要**继承 `kuiper\di\attribute\Component`**就会被自动识别，
+**无需任何注册**。仓库内的例子：
+
+- `kuiper\cache\attribute\Cacheable`（继承 `Component`，实现 `PureMetadataComponentInterface`）
+- `kuiper\rpc\attribute\RpcService` / `kuiper\rpc\attribute\RpcClient`（继承 `Component`，实现 `MetadataComponentInterface`）
+- `kuiper\http\client\attribute\HttpClient`（继承 `Component`，实现 `MetadataComponentInterface`）
+
+### 纯元数据属性（PureMetadataComponentInterface）
+
+标记接口上的属性（如 `#[RpcClient]`）不对应可实例化的对象，这类属性实现
+`kuiper\di\MetadataComponentInterface`。如果标注的类**本身是可实例化的具体类**
+（例如 `#[Cacheable]` 标注的 DTO），属性还需要实现更严格的
+`kuiper\di\PureMetadataComponentInterface`，否则该 DTO 会被当成普通组件注册进容器：
+
+- DTO 变成可注入的 Bean（业务代码可以意外注入它）；
+- 多个标注 DTO 实现同一接口时，容器会抛
+  `InvalidAttribute: Ambiguous components for interface ...`。
+
+```php
+use kuiper\di\attribute\Component;
+use kuiper\di\PureMetadataComponentInterface;
+
+// 纯标记属性：只做标注，不产生对象
+#[Attribute(\Attribute::TARGET_CLASS)]
+final class Cacheable extends Component implements PureMetadataComponentInterface
+{
+}
+
+#[Cacheable]
+final class UserDto
+{
+    public function __construct(public readonly string $name)
+    {
+    }
+}
+```
+
+::: tip 一句话规则
+- 只做标记、**不**希望标注类进容器 → 属性继承 `Component` 并实现 `PureMetadataComponentInterface`；
+- 标注类**本身就是要放进容器的服务** → 属性继承 `Component` 并实现
+  `MetadataComponentInterface`（或不实现任何标记接口）。
+:::
 
 ### 注册自定义组件属性
 
-```php
-use kuiper\di\ComponentScanner;
+::: warning `ComponentScanner::register()` 已废弃
+`ComponentScanner::register()` 已标注 `@deprecated`：它维护一个进程级可变的静态
+全局数组，仓库内外均无调用方；扫描注解集合应当保持不可变。框架**当前没有等价的
+公开扩展点**，如确有扩展需求请提出 issue 增加构造参数。
 
-// 注册自定义属性
-ComponentScanner::register(MyCustomAttribute::class);
+推荐做法是让自定义属性**继承 `kuiper\di\attribute\Component`**——扫描器按
+`IS_INSTANCEOF` 匹配，会自动识别，无需注册：
+
+```php
+use kuiper\di\attribute\Component;
+
+// 继承 Component 即可被自动扫描到
+#[Attribute(\Attribute::TARGET_CLASS)]
+final class MyCustomAttribute extends Component
+{
+}
 ```
 
-**使用场景**：当需要支持自定义组件类型时使用。
+纯标记属性请额外实现 `PureMetadataComponentInterface`（见上文）。
+:::
 
 ## 组件注册流程
 
 ### 1. 扫描阶段
 
-```
+```text
 扫描命名空间 → 加载类文件 → 检查属性 → 创建组件定义
 ```
 
@@ -401,22 +466,43 @@ $builder
 
 ### 查看已注册组件
 
+::: tip 第二个参数不能省
+`ComponentCollection::getComponents($componentClass, $flags = 0)` 的第 2 个参数默认 `0`，
+表示**精确匹配属性类名**：这样只能取到用 `#[Component]` 本身标注的组件，
+`#[Service]`（`Component` 的子类）会被漏掉。要包含子类，必须传
+`\ReflectionAttribute::IS_INSTANCEOF`。
+:::
+
 ```php
 use kuiper\di\ComponentCollection;
 use kuiper\di\attribute\Component;
 
 // 获取所有已注册的组件（getComponents 的第 1 个参数必填：组件 attribute 类）
-$components = ComponentCollection::getComponents(Component::class);
+// 传 IS_INSTANCEOF 才会把 #[Service] 等子类属性的组件一并返回
+$components = ComponentCollection::getComponents(
+    Component::class,
+    \ReflectionAttribute::IS_INSTANCEOF
+);
 
 foreach ($components as $component) {
     echo $component->getComponentClass()->getName() . "\n";
 }
 ```
 
+::: tip 静态方法 vs 实例方法
+`ComponentCollection::getComponents()` 读的是**单例**（`ComponentCollection::getInstance()`），
+容器 `build()` 时会把扫描结果写入该单例。
+如果你是自己 `new ComponentCollection()` 并直接传给 `ComponentScanner`，
+请改用实例方法 `$collection->get(Component::class, \ReflectionAttribute::IS_INSTANCEOF)`。
+:::
+
 ### 检查特定组件
 
 ```php
-$components = ComponentCollection::getComponents(Component::class);
+$components = ComponentCollection::getComponents(
+    Component::class,
+    \ReflectionAttribute::IS_INSTANCEOF
+);
 
 foreach ($components as $component) {
     $className = $component->getComponentClass()->getName();

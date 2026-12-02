@@ -10,31 +10,49 @@ Kuiper DI 模块提供了一系列高级特性，用于处理复杂的依赖管�
 
 Kuiper DI 模块内置了循环依赖检测机制。
 
+::: warning 前置条件
+`#[Configuration(dependsOn: [...])]` 指向的配置类必须真实存在并实现
+`kuiper\di\DefinitionConfiguration`，否则 `ContainerBuilder` 会先抛
+`InvalidArgumentException`（配置类不存在 / 未实现接口），走不到循环依赖检测。
+:::
+
 ```php
+use kuiper\di\DefinitionConfiguration;
+
 #[Configuration(dependsOn: [ConfigurationB::class])]
-class ConfigurationA
+class ConfigurationA implements DefinitionConfiguration
 {
     #[Bean]
     public function serviceA(ServiceB $serviceB): ServiceA
     {
         return new ServiceA($serviceB);
     }
+
+    public function getDefinitions(): array
+    {
+        return [];
+    }
 }
 
 #[Configuration(dependsOn: [ConfigurationA::class])]
-class ConfigurationB
+class ConfigurationB implements DefinitionConfiguration
 {
     #[Bean]
     public function serviceB(ServiceA $serviceA): ServiceB
     {
         return new ServiceB($serviceA);  // 循环依赖！
     }
+
+    public function getDefinitions(): array
+    {
+        return [];
+    }
 }
 ```
 
 **结果**：抛出 `RuntimeException` 异常
 
-```
+```text
 Circular dependency detected in configuration classes: ConfigurationA -> ConfigurationB -> ConfigurationA
 ```
 
@@ -241,9 +259,17 @@ class MyConfiguration
 // 开发环境
 $builder->writeProxiesToFile(false);
 
-// 生产环境
+// 生产环境（仅 PHP < 8.4）
 $builder->writeProxiesToFile(true, 'tmp/proxies');
 ```
+
+::: warning PHP >= 8.4 不支持写代理文件
+PHP 8.4 起 PHP-DI 使用原生惰性代理（`DI\Proxy\NativeProxyFactory`），代理永不落盘。
+`ContainerBuilder::writeProxiesToFile(true, $dir)` 在 PHP >= 8.4 上会**直接抛
+`InvalidArgumentException`**（见 `di/src/ContainerBuilder.php`）。
+
+PHP 8.4+ 请保持 `writeProxiesToFile(false)`（默认值）或不调用该方法。
+:::
 
 ### 延迟注入
 
@@ -416,10 +442,9 @@ $builder->wrapContainer($wrapperContainer);
 ### 运行时添加定义
 
 ```php
-$container = $builder->build();
-
 // 注意：容器构建后无法添加定义
-// 必须在 build() 之前添加
+// 必须在 build() 之前添加，否则抛 LogicException:
+// The ContainerBuilder cannot be modified after the container has been built
 $builder->addDefinitions([
     'dynamic.service' => DI\create(DynamicService::class),
 ]);
@@ -448,24 +473,32 @@ $builder->addDefinitions([
 ### 不同环境的不同配置
 
 ```php
-#[Configuration]
-class EnvironmentAwareConfiguration
-{
-    private string $environment;
+use kuiper\helper\ConfigAwareInterface;
+use kuiper\helper\ConfigInterface;
 
-    public function __construct(ConfigInterface $config)
+#[Configuration]
+class EnvironmentAwareConfiguration implements ConfigAwareInterface
+{
+    private ConfigInterface $config;
+
+    // 配置类由容器用 new 无参实例化（不走容器），所以不能靠构造器注入，
+    // 否则会抛 ArgumentCountError。
+    // 实现 ConfigAwareInterface 后，框架会在装配时注入配置对象。
+    public function setConfig(ConfigInterface $config): void
     {
-        $this->environment = $config->get('app.env');
+        $this->config = $config;
     }
 
     #[Bean]
     public function cache(): CacheInterface
     {
-        return match ($this->environment) {
+        $environment = $this->config->get('app.env');
+
+        return match ($environment) {
             'prod' => new RedisCache('redis://prod'),
             'dev' => new ArrayCache(),
             'test' => new ArrayCache(),
-            default => throw new \InvalidArgumentException("Unknown environment: {$this->environment}"),
+            default => throw new \InvalidArgumentException("Unknown environment: {$environment}"),
         };
     }
 }
@@ -494,16 +527,25 @@ $builder = new ContainerBuilder($classLoader, $config);
 
 // 生产环境优化
 $builder->useAutowiring(true)
-        ->useAttributes(true)
-        ->writeProxiesToFile(true, 'tmp/proxies');
+        ->useAttributes(true);
+
+if (\PHP_VERSION_ID < 80400) {
+    // 仅 PHP < 8.4 能把代理类写到磁盘；PHP >= 8.4 调用会抛 InvalidArgumentException
+    $builder->writeProxiesToFile(true, 'tmp/proxies');
+}
 
 $container = $builder->build();
 ```
 
+::: warning PHP >= 8.4 请勿写代理文件
+PHP 8.4 起代理使用原生惰性加载，永不落盘，详见上文「启用代理缓存」。
+:::
+
 ### 性能考虑
 
 - 开发环境：禁用代理缓存，便于调试
-- 生产环境：启用代理缓存，提高性能
+- 生产环境（PHP < 8.4）：启用代理缓存，提高性能
+- PHP >= 8.4：代理缓存不可用，只能关闭
 
 ## 容器继承
 
@@ -528,11 +570,23 @@ $childContainer = $childBuilder->build();
 
 ### 自定义属性处理
 
-```php
-use kuiper\di\ComponentScanner;
+::: warning `ComponentScanner::register()` 已废弃
+该方法已标注 `@deprecated`：它维护一个进程级可变的静态全局数组，仓库内外均无调用方；
+扫描注解集合应当保持不可变。框架**当前没有等价的公开扩展点**，
+如确有扩展需求请提出 issue 增加构造参数。
 
-// 注册自定义组件属性
-ComponentScanner::register(MyCustomAttribute::class);
+推荐做法：让自定义属性**继承 `kuiper\di\attribute\Component`**。
+扫描器按 `IS_INSTANCEOF` 匹配，会自动识别，无需注册。
+:::
+
+```php
+use kuiper\di\attribute\Component;
+
+// 继承 Component 即可被自动扫描为组件
+#[Attribute(\Attribute::TARGET_CLASS)]
+final class MyCustomAttribute extends Component
+{
+}
 
 #[MyCustomAttribute]
 class CustomComponent
@@ -540,6 +594,41 @@ class CustomComponent
     // 将被扫描为组件
 }
 ```
+
+### 纯元数据属性（PureMetadataComponentInterface）
+
+如果自定义属性**只做标记**、不希望标注类进入容器（例如 `#[Cacheable]` 标注的 DTO），
+属性类还需要实现 `kuiper\di\PureMetadataComponentInterface`：
+
+```php
+use kuiper\di\attribute\Component;
+use kuiper\di\PureMetadataComponentInterface;
+
+// 纯标记属性：标注类不会注册为容器 Bean
+#[Attribute(\Attribute::TARGET_CLASS)]
+final class Cacheable extends Component implements PureMetadataComponentInterface
+{
+}
+
+#[Cacheable]
+final class UserDto
+{
+    public function __construct(public readonly string $name)
+    {
+    }
+}
+```
+
+不实现 `PureMetadataComponentInterface` 时，可实例化的标注类会**被注册成容器 Bean**：
+它变成可注入的 Bean，多个标注类实现同一接口时还会触发
+`InvalidAttribute: Ambiguous components for interface ...`。
+
+对照关系：
+
+| 属性的用途 | 属性类应实现 | 标注类的结果 |
+|-----------|-------------|-------------|
+| 只做标记（DTO、缓存白名单等） | `PureMetadataComponentInterface` | 不进容器 |
+| 标注类本身就是要注入的服务 | `MetadataComponentInterface`（或不实现） | 进容器 |
 
 ## 定义源优先级
 
@@ -609,12 +698,37 @@ class DebugConfiguration
 
 ### 检查代理对象
 
-```php
-$service = $container->get(LazyService::class);
+::: warning PHP-DI 7.x 没有 `DI\Proxy\Proxy` 类
+`vendor/php-di/php-di/src/Proxy/` 下只有 `ProxyFactory`、`ProxyFactoryInterface`
+和 `NativeProxyFactory`，**不存在** `DI\Proxy\Proxy`。
+`$service instanceof \DI\Proxy\Proxy` 恒为 `false`，不能用来判断代理。
+:::
 
-if ($service instanceof \DI\Proxy\Proxy) {
+代理实例要按 PHP 版本分别识别：
+
+::: tip 前提
+`->lazy()` 需要 PHP-DI 的懒加载支持：PHP 8.4+ 由原生惰性代理实现，开箱可用；
+PHP 8.4 以下需要额外安装 `friendsofphp/proxy-manager-lts`（PHP-DI 的可选依赖），
+否则创建代理时会抛 `RuntimeException: The ocramius/proxy-manager library is not installed`。
+:::
+
+```php
+// 容器里以 lazy() 定义的服务，取出来的就是代理对象
+$heavy = $container->get(HeavyService::class);
+
+if (\PHP_VERSION_ID >= 80400) {
+    // PHP 8.4+：NativeProxyFactory 生成原生惰性代理，
+    // get_class() 仍是目标类，要用 Reflection 判断是否尚未初始化
+    // （ReflectionClass::isUninitializedLazyObject() 需要 PHP 8.4+）
+    $isProxy = (new \ReflectionObject($heavy))->isUninitializedLazyObject();
+} else {
+    // PHP 8.4 以下：由 ProxyManager 生成代理类，代理类继承自目标类
+    $isProxy = get_parent_class($heavy) === HeavyService::class;
+}
+
+if ($isProxy) {
     echo "This is a proxy object\n";
-    echo "Real class: " . get_parent_class($service) . "\n";
+    echo "Real class: " . HeavyService::class . "\n";
 }
 ```
 
@@ -644,8 +758,13 @@ class RepositoryConfiguration
 
 ### 3. 生产环境启用代理缓存
 
+::: warning PHP >= 8.4 不支持
+PHP >= 8.4 上 `writeProxiesToFile(true, ...)` 会抛 `InvalidArgumentException`，
+请加版本判断。
+:::
+
 ```php
-if ($config->get('app.env') === 'production') {
+if ($config->get('app.env') === 'production' && \PHP_VERSION_ID < 80400) {
     $builder->writeProxiesToFile(true, 'tmp/proxies');
 }
 ```
