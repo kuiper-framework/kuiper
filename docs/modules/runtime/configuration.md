@@ -77,7 +77,7 @@ runtime 的配置有两层：**环境变量**（在 Symfony Runtime 的 dotenv �
 1. **排序**: `kuiper\` 前缀的配置类排最前（框架默认装配优先，按 vendor 包名字典序收集，包内保持声明顺序）；其余配置类（vendor 包与**应用根包**的声明混在同一列表）整体按**类名字典序**排序——根包的声明并不保证排在最后。需要覆盖框架默认装配时，在 `container.php` 显式列出配置类（显式注册的类从自动清单剔除，且注册顺序在自动清单之后，见下一条）
 2. **去重**: 同一配置类只加载一次（vendor 与根包重复声明时保留第一次）；应用 `container.php` 显式列出的类从自动清单中剔除，注册顺序在自动清单之后
 3. **条件装配**: 配置类是否真正生效仍由 `#[ConditionalOnClass]` 等运行时条件决定——可选依赖未安装时对应配置类整体跳过，不报错
-4. **缓存**: 聚合结果缓存到 `<project_dir>/cache/kuiper-auto-configuration.json`（纯 JSON，读取不执行代码）；`composer.json` / `installed.json` 的修改时间变化时自动失效
+4. **缓存**: 聚合结果缓存到 `<project_dir>/cache/kuiper-auto-configuration.json`（纯 JSON，读取不执行代码）；`composer.json` / `installed.json` 的修改时间变化时自动失效。项目目录不可写时（如只读镜像部署）自动回退到 `sys_get_temp_dir()/kuiper-autoconfig-{uid}`（按 uid 隔离、权限 0700），缓存依然可用
 5. **开关**: `AUTO_CONFIGURATION_ENABLED=false` 整体关闭自动装配（布尔值经 `FILTER_VALIDATE_BOOLEAN` 解析，`.env` 里配置同样生效）
 
 注意 composer.json 里声明扫描命名空间的键是**连字符** `component-scan`。
@@ -86,7 +86,7 @@ runtime 的配置有两层：**环境变量**（在 Symfony Runtime 的 dotenv �
 
 配置的叠加顺序（后加载的覆盖/补充先加载的）：
 
-```
+```text
 1. runtime 默认键        application.env / name / config_file / container_config
                          / base_path / logging.path
 2. ENV 快照              顶层 ENV 命名空间 = $_ENV + $_SERVER

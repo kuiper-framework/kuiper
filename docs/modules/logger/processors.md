@@ -14,7 +14,7 @@
 
 处理器按照添加顺序执行（后添加的先执行）：
 
-```
+```text
 日志记录 → Processor 3 → Processor 2 → Processor 1 → Handler
 ```
 
@@ -59,7 +59,7 @@ return [
 
 #### 输出示例
 
-```
+```text
 [2025-03-03 10:30:45] app.INFO: User logged in {"pid":12345}
 ```
 
@@ -103,7 +103,7 @@ return [
 
 #### 输出示例
 
-```
+```text
 [2025-03-03 10:30:45] app.INFO: User logged in {"pid":12345,"cid":2}
 ```
 
@@ -493,7 +493,7 @@ return [
 
 ### 输出示例
 
-```
+```text
 [2025-03-03 10:30:45] app.INFO: Processing payment {
   "pid": 12345,
   "cid": 2,

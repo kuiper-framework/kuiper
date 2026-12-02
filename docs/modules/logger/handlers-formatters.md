@@ -6,7 +6,7 @@
 
 在 Monolog 中，日志记录的处理流程如下：
 
-```
+```text
 日志记录 → 处理器 (Handler) → 格式化器 (Formatter) → 输出目标
 ```
 
@@ -315,7 +315,7 @@ return [
 
 文件名会自动添加日期后缀：
 
-```
+```text
 app-2025-03-01.log
 app-2025-03-02.log
 app-2025-03-03.log
@@ -626,7 +626,7 @@ return [
 ```
 
 输出示例：
-```
+```text
 [2025-03-03 10:30:45] INFO: User logged in
 [2025-03-03 10:30:46] ERROR: Database query failed
 ```

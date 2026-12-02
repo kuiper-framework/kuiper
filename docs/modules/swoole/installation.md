@@ -546,7 +546,7 @@ sudo nano /etc/logrotate.d/swoole
 
 `/etc/logrotate.d/swoole` 内容:
 
-```
+```text
 /var/log/swoole/*.log {
     daily
     rotate 30

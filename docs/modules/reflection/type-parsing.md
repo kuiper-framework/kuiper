@@ -117,7 +117,7 @@ echo $nonNullType->allowsNull(); // false
 
 Kuiper 反射模块实现了完整的类型层次结构：
 
-```
+```text
 ReflectionTypeInterface
     ├── ReflectionType (抽象基类)
     │   ├── PrimitiveType (基本类型)

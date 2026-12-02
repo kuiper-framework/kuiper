@@ -15,7 +15,7 @@ Kuiper Swoole 模块提供了高效的连接池实现，支持连接复用、健
 
 ### 连接池架构
 
-```
+```text
 DefaultConnectionPool
     ├── PoolConfig (配置)
     │   ├── min_connections - 最小连接数
@@ -723,7 +723,7 @@ class DatabaseWarmup implements ConnectionWarmupInterface
 
 ### 无连接池 vs 有连接池
 
-```
+```text
 测试场景: 执行 1000 次数据库查询
 
 无连接池:

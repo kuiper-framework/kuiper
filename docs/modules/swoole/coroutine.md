@@ -685,7 +685,7 @@ class ConcurrentHttpClient
 
 ### 协程 vs 传统多进程
 
-```
+```text
 测试场景: 10000 个 HTTP 请求
 
 传统多进程模式:

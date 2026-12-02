@@ -16,7 +16,7 @@ Kuiper 反射模块提供了强大的 PHP 类型解析和 PHPDoc 处理功能，
 
 反射模块的核心组件：
 
-```
+```text
 ReflectionType
     ├── PhpstanTypeParser (类型解析器)
     ├── ReflectionDocBlockFactory (PHPDoc 工厂)
