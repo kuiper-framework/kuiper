@@ -19,17 +19,49 @@ use kuiper\cache\support\RecordingLogger;
 use PHPUnit\Framework\TestCase;
 
 /**
+ * 通配白名单 fixture：宿主类（含私有属性）与嵌套子对象.
+ */
+class WildcardDtoProfile
+{
+    public object $avatar;
+
+    private string $token = 'tkn';
+}
+
+class WildcardDtoAvatar
+{
+    public string $url = 'https://example.test/a.png';
+}
+
+/**
+ * 对抗性 payload 探针：藏在字符串值里的伪对象头不应被实例化，
+ * 用 __wakeup 计数证明.
+ */
+class WildcardPayloadProbe
+{
+    public static int $wakeupCount = 0;
+
+    public function __wakeup(): void
+    {
+        ++self::$wakeupCount;
+    }
+}
+
+/**
  * RedisDriver 的键映射 / TTL / group 索引语义.
  *
  * 全部用例基于内存版 \Redis 替身，不需要真实 Redis 服务。
  */
 class RedisDriverTest extends TestCase
 {
+    private const FIXTURE_NS = 'kuiper\cache\tests\stash\driver\\';
+
     private FakeRedis $redis;
 
     protected function setUp(): void
     {
         $this->redis = new FakeRedis();
+        WildcardPayloadProbe::$wakeupCount = 0;
     }
 
     public function testRedisOptionIsRequired(): void
@@ -490,6 +522,98 @@ class RedisDriverTest extends TestCase
         $driver->storeData('plain', ['a' => 1, 'b' => 'x'], time() + 60);
 
         $this->assertSame(['a' => 1, 'b' => 'x'], $driver->getData('plain')['data'] ?? null);
+    }
+
+    /**
+     * 通配命名空间前缀命中（含嵌套子对象与宿主类私有属性）→ 正常反序列化.
+     */
+    public function testWildcardAllowedClassesRestoreNestedObjects(): void
+    {
+        $driver = $this->createDriver(['allowed_classes' => [self::FIXTURE_NS.'WildcardDto*']]);
+        $profile = new WildcardDtoProfile();
+        $profile->avatar = new WildcardDtoAvatar();
+
+        $driver->storeData('profile', ['p' => $profile], time() + 60);
+        $data = $driver->getData('profile');
+
+        $restored = $data['data']['p'] ?? null;
+        $this->assertInstanceOf(WildcardDtoProfile::class, $restored);
+        $this->assertInstanceOf(WildcardDtoAvatar::class, $restored->avatar);
+        $token = new \ReflectionProperty(WildcardDtoProfile::class, 'token');
+        $this->assertSame('tkn', $token->getValue($restored));
+    }
+
+    /**
+     * 通配不命中 → __PHP_Incomplete_Class → miss + warning（兜底行为不回归）.
+     */
+    public function testUnmatchedWildcardTreatsObjectEntryAsMissWithWarning(): void
+    {
+        $logger = new RecordingLogger();
+        $driver = $this->createDriver(['allowed_classes' => ['Other\Namespace\*']]);
+        $driver->setLogger($logger);
+
+        $driver->storeData('obj', ['o' => new WildcardDtoProfile()], time() + 60);
+
+        $this->assertSame([], $driver->getData('obj'));
+        $this->assertTrue($logger->hasRecord('warning', '__PHP_Incomplete_Class'));
+    }
+
+    /**
+     * 精确 + 通配混用：精确条目放行自身，通配条目放行命名空间内的类.
+     */
+    public function testWildcardAndExactAllowedClassesCanBeMixed(): void
+    {
+        $driver = $this->createDriver(['allowed_classes' => [\DateTimeImmutable::class, self::FIXTURE_NS.'WildcardDto*']]);
+        $now = new \DateTimeImmutable('2026-06-01 12:00:00');
+        $profile = new WildcardDtoProfile();
+        $profile->avatar = new WildcardDtoAvatar();
+
+        $driver->storeData('mixed', ['when' => $now, 'p' => $profile], time() + 60);
+        $data = $driver->getData('mixed');
+
+        $this->assertInstanceOf(\DateTimeImmutable::class, $data['data']['when'] ?? null);
+        $this->assertInstanceOf(WildcardDtoProfile::class, $data['data']['p'] ?? null);
+        $this->assertInstanceOf(WildcardDtoAvatar::class, $data['data']['p']->avatar ?? null);
+    }
+
+    /**
+     * map 写法的通配条目（['Foo\*' => true]）与 list 写法等效.
+     */
+    public function testMapStyleWildcardOptionIsAccepted(): void
+    {
+        $driver = $this->createDriver(['allowed_classes' => [self::FIXTURE_NS.'WildcardDto*' => true]]);
+
+        $driver->storeData('map', ['a' => new WildcardDtoAvatar()], time() + 60);
+
+        $this->assertInstanceOf(WildcardDtoAvatar::class, $driver->getData('map')['data']['a'] ?? null);
+    }
+
+    /**
+     * 裸 "*" 等于放行一切类：配置必须在构造时失败（fail-fast），
+     * 而不是每次读取时被异常兜底吞成 miss（用户无从发现配置写错）.
+     */
+    public function testBareWildcardOptionIsRejectedAtConstruction(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('allowed_classes=true');
+
+        new RedisDriver(['redis' => $this->redis, 'allowed_classes' => ['*']]);
+    }
+
+    /**
+     * 对抗性 payload：长度正确的伪对象头藏在字符串值里——即使通配模式
+     * 把它多列入白名单（无害），读取后它仍是字符串、从未被实例化.
+     */
+    public function testObjectHeaderInsideStringValueIsNotInstantiated(): void
+    {
+        $driver = $this->createDriver(['allowed_classes' => [self::FIXTURE_NS.'WildcardPayload*']]);
+        $fakeHeader = sprintf('O:%d:"%s":1:{s:1:"a";i:1;}', strlen(WildcardPayloadProbe::class), WildcardPayloadProbe::class);
+
+        $driver->storeData('adversarial', ['x' => $fakeHeader], time() + 60);
+        $data = $driver->getData('adversarial');
+
+        $this->assertSame($fakeHeader, $data['data']['x'] ?? null);
+        $this->assertSame(0, WildcardPayloadProbe::$wakeupCount);
     }
 
     /**

@@ -82,4 +82,41 @@ class EphemeralAllowedClassesTest extends TestCase
         $this->assertIsArray($data);
         $this->assertInstanceOf(EphemeralAllowedClassesFixture::class, $data['data']['obj'] ?? null);
     }
+
+    /**
+     * L1 serialize 路径（默认 serialize=true）同样支持通配白名单：命中还原.
+     */
+    public function testWildcardAllowedClassesRestoreWhitelistedClass(): void
+    {
+        $driver = new Ephemeral(['allowedClasses' => ['kuiper\cache\stash\driver\EphemeralAllowedClasses*']]);
+        $driver->storeData('key', ['obj' => new EphemeralAllowedClassesFixture()], time() + 60);
+
+        $data = $driver->getData('key');
+
+        $this->assertInstanceOf(EphemeralAllowedClassesFixture::class, $data['data']['obj'] ?? null);
+    }
+
+    /**
+     * L1 通配不命中 → __PHP_Incomplete_Class（与精确白名单行为一致）.
+     */
+    public function testUnmatchedWildcardLeavesIncompleteClass(): void
+    {
+        $driver = new Ephemeral(['allowedClasses' => ['Other\Namespace\*']]);
+        $driver->storeData('key', ['obj' => new EphemeralAllowedClassesFixture()], time() + 60);
+
+        $data = $driver->getData('key');
+
+        $this->assertInstanceOf(\__PHP_Incomplete_Class::class, $data['data']['obj'] ?? null);
+    }
+
+    /**
+     * 裸 "*" 在构造时失败（fail-fast），而不是读取时被异常兜底吞成 miss.
+     */
+    public function testBareWildcardOptionIsRejectedAtConstruction(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('allowed_classes=true');
+
+        new Ephemeral(['allowedClasses' => ['*']]);
+    }
 }

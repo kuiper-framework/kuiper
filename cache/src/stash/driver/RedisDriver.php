@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\cache\stash\driver;
 
 use kuiper\cache\ArrayCache;
+use kuiper\cache\stash\AllowedClassesResolver;
 use kuiper\cache\stash\KeyValidator;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
@@ -47,9 +48,11 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
     private int $indexCacheTtl = 1;
 
     /**
-     * @var bool|string[] 允许反序列化的类。
-     *                    Redis 是信任边界（可能承载其它业务的写入方），默认 false 防止
-     *                    任意类实例化（PHP 对象注入 / POP 链）；需要存对象时显式配置白名单
+     * @var bool|list<string> 允许反序列化的类。
+     *                        Redis 是信任边界（可能承载其它业务的写入方），默认 false 防止
+     *                        任意类实例化（PHP 对象注入 / POP 链）；需要存对象时显式配置白名单。
+     *                        列表元素可为精确类名，或以 "*" 结尾的通配命名空间前缀
+     *                        （如 "App\Dto\*"，见 {@see AllowedClassesResolver}）
      */
     private bool|array $allowedClasses = false;
 
@@ -74,6 +77,9 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
             $this->allowedClasses = array_is_list($allowedClasses)
                 ? array_values(array_filter($allowedClasses, 'is_string'))
                 : array_keys($allowedClasses);
+            // 配置错误（裸 "*"、空条目）在装配期失败，而不是每次读取时
+            // 被 getData 的异常兜底吞成 miss（用户无从发现配置写错）
+            AllowedClassesResolver::assertValidEntries($this->allowedClasses);
         } else {
             $this->allowedClasses = true === $allowedClasses;
         }
@@ -129,8 +135,11 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
         }
 
         try {
-            // 反序列化失败（损坏数据或 __wakeup 抛异常）按 miss 处理并记录日志
-            $unserialized = @unserialize($data, ['allowed_classes' => $this->allowedClasses]);
+            // 反序列化失败（损坏数据或 __wakeup 抛异常）按 miss 处理并记录日志。
+            // 白名单含通配条目时由 resolver 扫描 payload 展开成精确类名
+            // （PHP 原生 unserialize 不支持通配）；false/true/纯精确列表原样透传，
+            // 行为与此前完全一致
+            $unserialized = @unserialize($data, ['allowed_classes' => AllowedClassesResolver::resolve($data, $this->allowedClasses)]);
         } catch (\Throwable $e) {
             if ($this->logger) {
                 $this->logger->warning('Redis cache unserialize failed', [

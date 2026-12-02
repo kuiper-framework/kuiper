@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\cache\stash\driver;
 
+use kuiper\cache\stash\AllowedClassesResolver;
+
 class Ephemeral extends AbstractDriver
 {
     /**
@@ -30,7 +32,9 @@ class Ephemeral extends AbstractDriver
     private bool $serialized = true;
 
     /**
-     * @var bool|string[] 允许反序列化的类，默认 true 与 symfony/cache 策略一致
+     * @var bool|list<string> 允许反序列化的类，默认 true 与 symfony/cache 策略一致。
+     *                        列表元素可为精确类名，或以 "*" 结尾的通配命名空间前缀
+     *                        （如 "App\Dto\*"，见 {@see AllowedClassesResolver}）
      */
     private bool|array $allowedClasses = true;
 
@@ -85,7 +89,7 @@ class Ephemeral extends AbstractDriver
      *
      * @param array<mixed> $options
      *
-     * @return bool|string[]
+     * @return bool|list<string>
      */
     private function resolveAllowedClasses(array $options): bool|array
     {
@@ -105,9 +109,14 @@ class Ephemeral extends AbstractDriver
             // list 写法取值（类名列表）；map 写法 ['Foo' => true] 取键名。
             // 原实现对 map 写法做 array_values + array_filter('is_string')，
             // 得到的是空数组（值是 bool 不是 string），unserialize 随之禁止一切类
-            return array_is_list($allowedClasses)
+            $resolved = array_is_list($allowedClasses)
                 ? array_values(array_filter($allowedClasses, 'is_string'))
                 : array_keys($allowedClasses);
+            // 配置错误（裸 "*"、空条目）在装配期失败，而不是每次读取时
+            // 被 getData 的异常兜底吞成 miss
+            AllowedClassesResolver::assertValidEntries($resolved);
+
+            return $resolved;
         }
 
         return true === $allowedClasses;
@@ -122,9 +131,11 @@ class Ephemeral extends AbstractDriver
         $data = $this->store[$key];
         if ($this->serialized && isset($data['data']) && is_string($data['data'])) {
             // unserialize 对损坏数据返回 false 并抛 warning（不抛异常），
-            // 对象 __wakeup 抛出的异常则是 \Throwable：两者都要按 miss 处理
+            // 对象 __wakeup 抛出的异常则是 \Throwable：两者都要按 miss 处理。
+            // 白名单含通配条目时由 resolver 扫描 payload 展开成精确类名；
+            // false/true/纯精确列表原样透传，行为与此前完全一致
             try {
-                $unserialized = @unserialize($data['data'], ['allowed_classes' => $this->allowedClasses]);
+                $unserialized = @unserialize($data['data'], ['allowed_classes' => AllowedClassesResolver::resolve($data['data'], $this->allowedClasses)]);
             } catch (\Throwable $e) {
                 unset($this->store[$key]);
 
