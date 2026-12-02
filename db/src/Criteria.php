@@ -383,6 +383,26 @@ class Criteria
     }
 
     /**
+     * 按列名 / 参数名键控的绑定值。
+     *
+     * 与 getBindValues() 的区别：后者只收录等值条件（键为列名），本方法覆盖条件树里
+     * 全部具名条件——where() / like() / in() 等的值都按列名收录，IN / NOT IN 的值以
+     * 数组整体作为该键的值。expression() 的原生表达式按位置占位符绑定，没有列名，
+     * 不收录；同一列名出现多次时保留首次。
+     *
+     * @return array<string, mixed>
+     */
+    public function getNamedBindValues(): array
+    {
+        $bindValues = [];
+        if (null !== $this->clause) {
+            self::collectNamedBindValues($this->clause, $bindValues);
+        }
+
+        return $bindValues;
+    }
+
+    /**
      * @return array<mixed>
      */
     public function getQuery(): array
@@ -487,6 +507,34 @@ class Criteria
         }
 
         return $stmt;
+    }
+
+    /**
+     * 递归收集条件树里的具名绑定值（列名 => 值）.
+     *
+     * @param array<string, mixed> $bindValues
+     */
+    private static function collectNamedBindValues(CriteriaClauseInterface $clause, array &$bindValues): void
+    {
+        if ($clause instanceof LogicClause) {
+            self::collectNamedBindValues($clause->getLeft(), $bindValues);
+            self::collectNamedBindValues($clause->getRight(), $bindValues);
+
+            return;
+        }
+        if ($clause instanceof ExpressionClause) {
+            $column = $clause->getColumn();
+            // 同名列保留首次出现的值
+            if (!array_key_exists($column, $bindValues)) {
+                $bindValues[$column] = $clause->getValue();
+            }
+
+            return;
+        }
+        if ($clause instanceof NotClause) {
+            self::collectNamedBindValues($clause->getClause(), $bindValues);
+        }
+        // RawClause 的绑定值按位置占位符绑定，没有列名，不收录
     }
 
     /**

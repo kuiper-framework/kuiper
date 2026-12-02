@@ -37,7 +37,9 @@ interface StatementInterface
     public function getStatement(): string;
 
     /**
-     * 获取 SQL 绑定参数.
+     * 获取 SQL 绑定参数：键形态取决于占位符——位置占位符（"?"）为整数下标，
+     * 命名占位符（":name"）为参数名字符串。按列名 / 参数名检查 Criteria 的
+     * 条件绑定值时用 Criteria::getNamedBindValues().
      *
      * @return array<mixed>
      */

@@ -112,4 +112,62 @@ class CriteriaSqliteTest extends TestCase
 
         $this->query($criteria);
     }
+
+    public function testNamedBindValuesCoverAllNamedConditions(): void
+    {
+        $criteria = Criteria::create()
+            ->where('status', 'ACTIVE')
+            ->in('dept_id', [1, 2]);
+
+        $this->assertSame(['status' => 'ACTIVE', 'dept_id' => [1, 2]], $criteria->getNamedBindValues());
+        // 既有 getBindValues() 语义不变：只收录等值条件
+        $this->assertSame(['status' => 'ACTIVE'], $criteria->getBindValues());
+    }
+
+    public function testNamedBindValuesCoverNestedConditions(): void
+    {
+        $criteria = Criteria::create()
+            ->like('name', 'fo%')
+            ->and(Criteria::create()->where('dept_id', 1)->orWhere('dept_id', 2))
+            ->not(Criteria::create()->where('deleted', 1));
+
+        $this->assertSame(
+            ['name' => 'fo%', 'dept_id' => 1, 'deleted' => 1],
+            $criteria->getNamedBindValues()
+        );
+    }
+
+    public function testNamedBindValuesSkipRawExpressionValues(): void
+    {
+        $criteria = Criteria::create()
+            ->where('status', 'ACTIVE')
+            ->expression('created_at > ?', '2026-01-01');
+
+        // 原生表达式的绑定值按位置占位符绑定，没有列名
+        $this->assertSame(['status' => 'ACTIVE'], $criteria->getNamedBindValues());
+    }
+
+    public function testNamedBindValuesKeepFirstValueOfDuplicatedColumn(): void
+    {
+        $criteria = Criteria::create()
+            ->where('dept_id', 1)
+            ->orWhere('dept_id', 2);
+
+        $this->assertSame(['dept_id' => 1], $criteria->getNamedBindValues());
+    }
+
+    public function testNamedBindValuesMatchQueryExecution(): void
+    {
+        $criteria = Criteria::create()
+            ->where('dept_id', 1)
+            ->in('name', ['foo', 'baz']);
+
+        $rows = $this->query($criteria)->fetchAll(\PDO::FETCH_ASSOC);
+
+        $this->assertSame(['dept_id' => 1, 'name' => ['foo', 'baz']], $criteria->getNamedBindValues());
+        $this->assertSame(
+            [['id' => 1, 'name' => 'foo'], ['id' => 3, 'name' => 'baz']],
+            $rows
+        );
+    }
 }

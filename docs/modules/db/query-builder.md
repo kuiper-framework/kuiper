@@ -75,6 +75,13 @@ $criteria = Criteria::create()
 - `alias(array $columnAlias)`: 列别名映射，`filterCriteria()` 解析条件里的列名时同时认识别名
 - `filter(CriteriaFilterInterface|callable $filter)`: 自定义条件过滤钩子（如自动附加软删除条件）
 
+### 绑定值
+
+- `getBindValues()`: 只收录**等值条件**（`where()` 缺省运算符），键为列名——分片路由用它提取分片键
+- `getNamedBindValues()`: 按列名 / 参数名键控的**全部具名条件**绑定值——`where()` / `like()` / `in()` / `not()` 的值都收录，`in()` 的值以数组整体作为该键的值；`expression()` 的原生表达式按位置占位符绑定，没有列名，不收录
+
+测试里要按列名检查绑定值时用 `getNamedBindValues()`（见[数据库测试](testing)）。
+
 ### matches（自然键批量查询）
 
 `matches(array $naturalIds, array $columns)` 构造「多组自然键取 OR」的条件，是 `findAllByNaturalId()` 的底层实现——每组键值 AND、组间 OR。

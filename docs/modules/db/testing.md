@@ -105,8 +105,9 @@ class UserQueryTest extends TestCase
             ->orderBy(['id' => Sort::DESC])
             ->limit(10);
 
+        // getBindValues() 只收录等值条件；getNamedBindValues() 收录全部具名条件
         $this->assertSame('ACTIVE', $criteria->getBindValues()['status']);
-        $this->assertSame([1, 2], $criteria->getBindValues()['dept_id']);
+        $this->assertSame([1, 2], $criteria->getNamedBindValues()['dept_id']);
         $this->assertSame(10, $criteria->getLimit());
     }
 }
