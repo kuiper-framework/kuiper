@@ -27,6 +27,12 @@ export default withMermaid({
         { text: 'Swoole', link: '/modules/swoole/' },
         { text: '可观测性 (OTel)', link: '/modules/otel/' },
         { text: '弹性组件 (Resilience)', link: '/modules/resilience/' },
+        { text: '数据库', link: '/modules/db/' },
+        { text: '命令行', link: '/modules/console/' },
+        { text: '事件', link: '/modules/event/' },
+        { text: '工具', link: '/modules/helper/' },
+        { text: 'HTTP 客户端', link: '/modules/http-client/' },
+        { text: '运行时', link: '/modules/runtime/' },
       ]},
       { text: '指南', items: [
         { text: '最佳实践', link: '/guide/best-practices' },
@@ -129,6 +135,49 @@ export default withMermaid({
         { text: '重试器', link: '/modules/resilience/retry' },
         { text: '中间件', link: '/modules/resilience/middleware' },
         { text: '配置与装配', link: '/modules/resilience/configuration' },
+      ],
+      '/modules/db/': [
+        { text: '概述', link: '/modules/db/' },
+        { text: '配置指南', link: '/modules/db/configuration' },
+        { text: '开发', items: [
+          { text: 'CRUD 仓储', link: '/modules/db/crud-repository' },
+          { text: '查询构建', link: '/modules/db/query-builder' },
+          { text: '类型转换', link: '/modules/db/converters' },
+        ]},
+        { text: '进阶', items: [
+          { text: '事务', link: '/modules/db/transactions' },
+          { text: '分片', link: '/modules/db/sharding' },
+          { text: '事件与可观测', link: '/modules/db/events-and-observability' },
+        ]},
+        { text: '测试', link: '/modules/db/testing' },
+      ],
+      '/modules/console/': [
+        { text: '概述', link: '/modules/console/' },
+        { text: '配置指南', link: '/modules/console/configuration' },
+        { text: '测试', link: '/modules/console/testing' },
+      ],
+      '/modules/event/': [
+        { text: '概述', link: '/modules/event/' },
+        { text: '配置指南', link: '/modules/event/configuration' },
+        { text: '测试', link: '/modules/event/testing' },
+      ],
+      '/modules/helper/': [
+        { text: '概述', link: '/modules/helper/' },
+        { text: '配置指南', link: '/modules/helper/configuration' },
+        { text: '测试', link: '/modules/helper/testing' },
+      ],
+      '/modules/http-client/': [
+        { text: '概述', link: '/modules/http-client/' },
+        { text: '配置指南', link: '/modules/http-client/configuration' },
+        { text: '请求映射', link: '/modules/http-client/request-mapping' },
+        { text: '错误处理', link: '/modules/http-client/error-handling' },
+        { text: '测试', link: '/modules/http-client/testing' },
+      ],
+      '/modules/runtime/': [
+        { text: '概述', link: '/modules/runtime/' },
+        { text: '配置指南', link: '/modules/runtime/configuration' },
+        { text: '应用生命周期', link: '/modules/runtime/lifecycle' },
+        { text: '测试', link: '/modules/runtime/testing' },
       ],
       '/api/': [
         { text: 'API 参考', items: [
