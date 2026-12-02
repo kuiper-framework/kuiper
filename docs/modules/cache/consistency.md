@@ -117,7 +117,9 @@ $value = $sf->getOrCreate(
 - 占位锁自带 TTL（防死锁：持锁进程崩溃后锁自动过期），TTL 取
   `max(1, ceil(maxWaitSeconds)) + 1` 秒——必须覆盖最长等待窗口；
 - 释放锁用 Lua 比对 token（只删自己的锁，不误删超时后被接管的新锁）；
-- 等待超时后自己回源兜底（保证调用方拿到值，代价是多回源一次）。
+- 等待超时后自己回源兜底（保证调用方拿到值，代价是多回源一次）；
+- Redis 抖动导致抢锁失败时按「没抢到锁」处理：记录 warning，不抛异常，
+  先等待持锁者最多 `maxWaitSeconds`，超时后自己回源。
 
 `SingleFlightCache` 与 `AtomicCache` 都是 **PSR-16 之外的扩展组件**：没有配置键、
 没有 Bean，需要时手动构建（`new SingleFlightCache($psr16Cache, $redis)`、

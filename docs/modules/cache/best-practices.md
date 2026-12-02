@@ -262,7 +262,8 @@ $value = $sf->getOrCreate("hot/$id", fn () => $this->db->load($id), ttl: 60);
 
 占位锁自带 TTL（持锁进程崩溃后自动过期，不会死锁）；等待超过
 `maxWaitSeconds`（默认 5 秒）时自己回源兜底；未装 ext-redis 时退化为
-普通 get→produce→set。
+普通 get→produce→set。Redis 抖动导致抢锁失败时按「没抢到锁」处理
+（记录 warning 后等待持锁者，超时再自己回源），不会抛异常。
 
 **原子计数 / 无锁读改写**——PSR-16 没有 CAS 原语，多进程 get→改→set
 实测丢更新 76-79%（`CacheConcurrencyIntegrationTest` 反例），一律用
