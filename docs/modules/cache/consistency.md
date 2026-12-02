@@ -21,6 +21,12 @@
 - `RedisDriver` 的分组索引版本号缓存在进程本地：进程 B `clear('group.x')` 递增
   Redis 索引后，进程 A 在本地缓存过期前仍用旧版本号拼键，读到已失效数据。
 
+::: tip 删除是精确删除
+`delete($key)`（PSR-16 `delete()`、PSR-6 `deleteItem()`）只删当前键，不会
+连带删除同前缀的兄弟键；只有 `group.` 开头的分组键在 `clear()` 时通过递增
+索引实现级联失效。广播的粒度因此是「精确键」或「分组」。
+:::
+
 ### 机制
 
 发布侧（`InvalidationBroadcaster`）：本进程删除/清组后广播失效消息；
@@ -108,9 +114,14 @@ $value = $sf->getOrCreate(
 );
 ```
 
-- 占位锁自带 TTL（防死锁：持锁进程崩溃后锁自动过期）；
+- 占位锁自带 TTL（防死锁：持锁进程崩溃后锁自动过期），TTL 取
+  `max(1, ceil(maxWaitSeconds)) + 1` 秒——必须覆盖最长等待窗口；
 - 释放锁用 Lua 比对 token（只删自己的锁，不误删超时后被接管的新锁）；
 - 等待超时后自己回源兜底（保证调用方拿到值，代价是多回源一次）。
+
+`SingleFlightCache` 与 `AtomicCache` 都是 **PSR-16 之外的扩展组件**：没有配置键、
+没有 Bean，需要时手动构建（`new SingleFlightCache($psr16Cache, $redis)`、
+`new AtomicCache($redis, 'my-app:atomic:')`）。
 
 ## 原子操作（compare-and-set / 原子计数）
 

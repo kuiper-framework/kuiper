@@ -40,7 +40,7 @@
 ```
 
 ::: warning 图中 TTL 仅为示意
-`Composite` 写入时会把**同一个过期时间**写给所有驱动，因此 L2/L3 没有独立的 TTL 配置；只有 `Ephemeral` 的 `maxLifetime` 能为 L1 设置存活时间上限（FileDriver 的 `ttl` 选项当前不生效）。实际条目 TTL 由 `application.cache.lifetime` 或 `$item->expiresAfter()` 决定。详见[缓存配置](./configuration.md#ttl-配置)。
+`Composite` 写入时会把**同一个过期时间**写给所有驱动，因此 L2/L3 没有独立的 TTL 配置；只有 `Ephemeral` 的 `maxLifetime` 能为 L1 设置存活时间上限（`maxLifetime > 0` 才生效，截断规则是 `min(条目过期时间, now + maxLifetime)`，没有任何倍数换算；FileDriver 不消费 `ttl` 选项，该选项会被静默忽略）。实际条目 TTL 由 `application.cache.lifetime` 或 `$item->expiresAfter()` 决定。详见[缓存配置](./configuration.md#ttl-配置)。
 :::
 
 ### 读取流程
@@ -110,6 +110,20 @@ $chainedCache->set('user:123', $userData, 7200);
 $user = $chainedCache->get('user:123');
 ```
 
+### 语义要点
+
+- **写穿所有层**：`set()` / `setMultiple()` 对每一层都执行写入；任一层写
+  失败整体返回 `false`（失败会暴露，不静默吞掉）。
+- **读回退**：按层顺序逐层读取，命中即返回；全部 miss 返回 `$default`
+  （用哨兵对象区分「命中且值等于 default」与 miss，不会多查一次底层）。
+- **删除与清空**：`delete()` / `deleteMultiple()` 对每一层精确删除，
+  `clear()` 清空每一层；任一层失败整体返回 `false`。
+- **键校验**：所有方法都要求键至少包含一个非空分段（`'/'` 分隔），
+  非法键（`''`、`'/'`、`'//'`）抛 `InvalidArgumentException`。
+- **本地失效**：实现 `LocalInvalidationInterface` 的层（`ArrayCache`、
+  内嵌的 `ChainedCache`）会响应 `invalidateLocal()` / `clearLocal()`，
+  用于跨进程失效广播（见[跨进程一致性](./consistency)）。
+
 ### 使用 Composite 驱动
 
 ```php
@@ -157,8 +171,15 @@ if (!$item->isHit()) {
     $pool->save($item);  // 自动写入所有级别
 }
 
-$user = $item->get();  // 从 L1 读取
+$user = $item->get();  // 返回刚写入的值（条目内存值；未写入时才会读驱动）
 ```
+
+::: tip `set()` 不会把条目变成「命中」
+`CacheItem::set()` 只更新内存值，不改写 `isHit()`（与 symfony/cache 一致）：
+命中状态只反映驱动里的内容。因此 `set()` 之后 `isHit()` 仍为 `false`，
+但 `get()` 会返回刚设置的值。要判断「驱动里有没有」必须重新 `getItem()`
+或用 `hasItem()`。
+:::
 
 ## 缓存穿透
 
@@ -285,7 +306,7 @@ class UserServiceWithLock
         if (!$item->isHit()) {
             // 获取互斥锁
             $lockKey = "lock:user:{$id}";
-            $lock = $this->redis->set($lockKey, 1, ['NX', 'EX' => 10]);
+            $lock = $this->redis->set($lockKey, 1, ['nx', 'ex' => 10]);
 
             if ($lock) {
                 // 获取锁成功，从数据库加载
@@ -310,7 +331,25 @@ class UserServiceWithLock
 }
 ```
 
-#### 2. 热点数据永不过期
+#### 2. 单飞（框架内置）
+
+框架内置 `SingleFlightCache`（SETNX 占位 + 双检 + 等待重读），热点 key
+过期瞬间的并发回源只发生一次；占位锁自带 TTL，持锁进程崩溃后自动过期：
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use kuiper\cache\singleflight\SingleFlightCache;
+
+$sf = new SingleFlightCache($this->cache, $this->redis);
+$value = $sf->getOrCreate("user:{$id}", fn () => $this->fetchFromDatabase($id), ttl: 3600);
+```
+
+细节见[跨进程一致性](./consistency#单飞防击穿)。
+
+#### 3. 热点数据永不过期
 
 ```php
 <?php
@@ -717,7 +756,8 @@ class CacheMonitor
 
 ## 最佳实践
 
-1. **合理设置各级 TTL**：L1 < L2 < L3
+1. **合理设置 TTL**：L1 用 `Ephemeral::maxLifetime` 设存活上限，L2/L3 共享
+   条目 TTL（`Composite` 把同一个过期时间写给所有层，无法按层分别设置）
 2. **使用随机 TTL**：避免同时失效
 3. **缓存空值**：防止缓存穿透
 4. **使用互斥锁**：防止缓存击穿
