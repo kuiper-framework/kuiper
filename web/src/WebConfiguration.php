@@ -217,6 +217,11 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
                     // 可信反向代理列表：IP 或 CIDR 网段，逗号分隔。
                     // 反向代理部署必须配置，否则所有请求共享 REMOTE_ADDR 一个限流桶
                     'trusted_proxies' => self::splitTrustedProxies(env('WEB_TRUSTED_PROXIES', '')),
+                    // 可信代理跳数（含 REMOTE_ADDR 本身）：默认 1 表示只信任直连代理，
+                    // 客户端 IP 取 X-Forwarded-For 最右一条（直连代理追加的对端地址）；
+                    // 链路上多一层可信代理时设为 2。可信网段较宽时（如 10.0.0.0/8）
+                    // 必须保持默认，否则真实客户端地址会被当作代理剥离，采信伪造值
+                    'trusted_proxy_hops' => (int) env('WEB_TRUSTED_PROXY_HOPS', (string) RemoteAddress::DEFAULT_TRUSTED_PROXY_HOPS),
                 ],
                 'logging' => [
                     'loggers' => [
@@ -238,6 +243,22 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
             $trustedProxies = self::splitTrustedProxies($trustedProxies);
         }
         RemoteAddress::setTrustedProxies(is_array($trustedProxies) ? array_values($trustedProxies) : []);
+
+        $trustedProxyHops = $this->config->get('application.web.trusted_proxy_hops', RemoteAddress::DEFAULT_TRUSTED_PROXY_HOPS);
+        RemoteAddress::setTrustedProxyHops(
+            is_numeric($trustedProxyHops) ? max(1, (int) $trustedProxyHops) : RemoteAddress::DEFAULT_TRUSTED_PROXY_HOPS
+        );
+
+        // 启动告警：可信网段覆盖大段私网（/8、/16）时，真实客户端地址也会
+        // 命中可信列表，限流键可被伪造。经 error_log 输出（装配期还没有
+        // 可用的 logger，trigger_error 在无 set_error_handler 时会被静默吞掉）
+        foreach (RemoteAddress::getBroadTrustedProxies() as $broadProxy) {
+            error_log(\sprintf(
+                '[kuiper\web] 可信代理网段 %s 覆盖大段私网，真实客户端地址也会命中可信列表，'
+                .'IP 限流键可被 X-Forwarded-For 伪造；请收窄网段，并保持 trusted_proxy_hops 为 1（或按实际代理层数设置）',
+                $broadProxy
+            ));
+        }
 
         // 安全组件实现可通过 application.web.security.components 在装配期声明替换
         $securityComponents = $this->config->get('application.web.security.components', []);
