@@ -1,0 +1,291 @@
+# Changelog
+
+本文件记录 Kuiper 框架所有值得注意的变更。
+
+格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
+版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+本项目是 monorepo，按组件独立发包（`kuiper/web`、`kuiper/db`、`kuiper/rpc` 等）。
+版本号对**所有子包统一**；各子包的 changelog 以本文件为准。
+
+## [Unreleased]
+
+暂无。
+
+## [v0.10.0-RC1] - 2026-12-02（未发布）
+
+> **RC（预发布）版本**：本次包含多处破坏性变更，不适合补丁号发布；先发 RC 让下游显式验证。
+> `0.10.0-RC1` **不满足 `^0.9`**，下游必须显式写版本号安装。
+> 完整条目见 [v0.9.3 → v0.10.0-RC1 迁移说明](docs/guide/migration-v0.10.md)、
+> [破坏性变更索引](docs/guide/breaking-changes.md) 与
+> [版本兼容矩阵](docs/guide/compatibility.md)。
+
+### Added
+
+- **cache**：新增 `#[Cacheable]` 属性，被 `component_scan` 扫到的类名自动并入 Redis
+  `allowed_classes` 白名单（`0cacdb67`）
+- **cache**：`RedisDriver` 的 `allowed_classes` 白名单支持通配命名空间前缀
+  （`App\Dto\*`），精确类名与通配可混用（`a91fff42`）
+- **cache**：`FileDriver` 支持 `allowed_classes` 反序列化白名单（`ea67e709`）
+- **cache**：新增 `SingleFlightCache` 单飞组件（防缓存击穿，`edc3337e`）、`AtomicCache`
+  原子操作与 `TtlJitter`（`88da1236`）、跨进程失效广播与分组索引本地缓存可配置
+  （`6b259615`）
+- **di**：新增 `PureMetadataComponentInterface`，纯元数据组件跳过 bean 定义（`86d86724`）
+- **db**：`Criteria` 新增 `getNamedBindValues()`，返回按列名键控的绑定值（`29e1e251`）
+- **db**：`Criteria::orderBy()` 支持键值对形态（`985dc235`）
+- **db**：支持 `aura/sqlquery 7.x`，解除 PHP 8.6 列的安装限制（`f7b4f47f`）
+- **web**：新增 `application.web.trusted_proxies` 配置入口，支持 IP 与 CIDR 网段
+  （`0fc43d3d`）
+- **swoole**：新增 `PoolExecutor::withConnection()`，明确「借出—使用—归还」的作用域语义
+  （`02801086`）
+- **web**：新增 `FixedWindowRateLimiter`（`a6926049`）
+- **http-client**：`HttpClientException` 增加状态码与响应访问器（`6572a166`）
+- **web**：新增 `application.web.security.components`，安全组件可在装配期声明替换
+
+### Changed
+
+- **依赖**：symfony 组件约束收紧为 `^6.4 || ^7.4`（`b90e802b`、`4a7bd750`）——
+  安全动机：`symfony/runtime` 受 `CVE-2024-50340`（及其补丁绕过 `CVE-2026-46626` /
+  `CVE-2026-47767`）影响，`symfony/serializer` 受 5 个公告
+  （`CVE-2026-133761`、`CVE-2026-133752`、`CVE-2026-121623`、`CVE-2026-122053`、
+  `CVE-2026-118515`）影响；7.1 / 7.2 / 7.3 已 EOL 无补丁
+- **依赖**：`aura/sqlquery` 放宽为 `^3.0 || ^7.0`（`f7b4f47f`），7.x 要求 PHP `^8.4`
+- **依赖**：`kuiper/cache` 的 `predis/predis` 从硬依赖降为 `suggest`（`e053219c`）；
+  `kuiper/serializer` 的 `cuyz/valinor` 降为 `suggest`（`17f8c4b7`）
+- **依赖**：移除 `phpspec/prophecy-phpunit`，web 包测试迁移到 Mockery（`2d765b19`、
+  `bbf320bf`）
+- **web**：会话 Cookie 安全属性改为显式配置，缺省 `HttpOnly` + `SameSite=Lax`，
+  `Secure` 按请求是否 https 自动决定，不再依赖 PHP 原生 session ini（`94da13bb`、
+  `413c45e1`）
+- **rpc**：服务端中间件配置键统一为复数 `middlewares`，迁移期兼容旧的单数 `middleware`
+  （`cca97c7c`、`2767a9ca`）
+- **db**：`Statement::set()` 适配 aura 7 的值参数类型收窄（`1b3990d4`）
+- **cache**：驱动选项键名统一为 snake_case（对外）/ camelCase（对内）（`914dac44`）
+- **reflection**：`iterable&lt;T&gt;` 映射为 `ArrayType(T)`、`iterable&lt;K,V&gt;` 映射为 `MapType`
+  （`243aa26f`）
+- **logger**：日志级别别名大小写不敏感（`eeb91502`）
+- **runtime**：`project_dir_var` 的语义回填只在旧版 `symfony/runtime` 启用（`488f179a`）
+- **resilience**：`RATE_NA` 魔法值暴露为接口常量 `RATE_NOT_AVAILABLE`（`c22640cd`）
+- **db**：`MetaModel` 契约补类型、写入 NULL 列值与命名异常统一（`81854d8d`）
+
+### Deprecated
+
+- **swoole**：`PoolHelper::call()` 弃用，改用 `PoolExecutor::withConnection()`
+  （`02801086`）
+- **web**：`SlidingWindowRateLimiter` 弃用，改用 `FixedWindowRateLimiter`（`a6926049`）
+- **di**：`ComponentScanner::register()` 弃用（无等价公开扩展点，`1efc8846`）
+- **helper**：`Arrays::toMap()` 弃用，改用 `Arrays::assoc()`（`3a401678`）
+- **db**：`Connection::isRetryableError()` 弃用，改用 `ErrorCode::isRetryable()`
+  （`dea46f02`）
+- **rpc**：零引用 SPI 类标记 `@deprecated`（`0fc95a08`）
+- **otel**：`Telemetry` 的 5 个投机性公共方法标记 `@deprecated`（`7da6ef47`）
+- **di**：`ComponentTrait` 标记废弃（`30f470e7`）
+- **cache**：`SwooleTableCache` 未用访问器标记 `@deprecated`（`f8c0cc81`）
+- **resilience**：`maxWaitDurationInHalfOpenState` 配置项标记废弃（`db5f59fe`）
+
+### Removed
+
+- **db**：删除 `kuiper\db\converter\ObjectConverter`（与 `JsonObjectConverter` 重复，
+  owner 批准，`7dd00942`）
+- **db**：删除 `kuiper\db\event\BeforePersistEvent`、`AfterPersistEvent`、
+  `AbstractPersistEvent`（从未被派发，owner 批准，`3d201b5f`）
+- **db**：删除 `kuiper\db\sharding\ConnectionFactoryInterface`（零接线点，owner 批准，
+  `b403ab09`）
+- **serializer**：删除 0 字节空文件 `ObjectTransformer.php`（`fe4dc185`）
+
+### Fixed
+
+- **db**：`AbstractCrudRepository` 的三处跨数据库兼容问题（`de4e1092`）；`PrimitiveConverter`
+  注册类名键使 `#[Convert]` 标注可用（`3dc22920`）；`RawClause` 占位符计数跳过引号内
+  字面量（`22806dab`）；`Column::setValue` 按 `allowsNull` 收窄（`1e83f638`）；
+  `Sort::of` 对 `direction` 做白名单校验（`138227c7`）；`batchInsert` 拒绝显式 id 与自增
+  id 混合的实体（`d91c0b59`）；`batchUpdate` 改走 `doExecute`，执行失败不再静默成功
+  （`2325a855`）；`MetaModel` 未知列名抛可定位的 `InvalidArgumentException`
+  （`dc858057`）；补 SQLSTATE → 领域异常翻译（`b4af0208`）；`Criteria` 的 `IN` 条件为
+  非数组 / 空数组时显式拒绝（`d233b040`）；分片键数组条件不再静默取首元素路由
+  （`5e746435`）；`MonthlyRule` 分片路由使用固定时区（`f64832ee`）
+- **cache**：`RedisDriver` 读取路径检测 `__PHP_Incomplete_Class` 按 miss 处理
+  （`88d9444a`）；`delete()` 不存在的键返回 `true` 对齐 PSR-16 契约（`a8e34a0d`）；
+  永久条目改用不带 `EX` 的 `SET` 写入并记录写失败日志（`b32e1436`）；`Ephemeral` 容量
+  触顶不再多存 1 条（`986510ea`）；`Ephemeral` 对未知选项显式抛
+  `InvalidArgumentException`（`e311e2d8`）；`FileDriver` payload 改用 `serialize`，
+  修复类型丢失与二进制写入失败（`90f34d83`）；`ChainedCache` 向调用方传播底层写失败
+  （`a5361ea2`）；`CacheItem::expiresAfter` 改抛包内 `InvalidArgumentException`
+  （`3937cede`）；`deleteItem` 改为精确删除，修复 Ephemeral 前缀误删（`58b22ef9`）；
+  `AbstractDriver` 提供 `delete()` 默认实现，避免接口扩展破坏存量驱动（`7fbd48b6`）
+- **web**：可信代理下客户端 IP 从右向左解析并放开限流键私网过滤（`94bdcb23`）；
+  限流计数器递增加互斥锁消除并发丢计数（`7ec2dff6`）；限流键不再信任客户端可控的
+  `X-Forwarded-For`（`a5deeb48`）；会话数据哈希改为键序无关的稳定序列化（`456b7823`）；
+  错误页内容协商对 `Accept` 每段做 `trim`（`29413ed3`）；`AccessLog` 捕获 `Throwable`
+  记录访问日志（`47f0ea32`）；控制器 `json()` 使用 `JSON_THROW_ON_ERROR`（`5c6a10a8`）
+- **rpc**：`HttpJsonRpcCodec` 删除死代码并拒绝缺失 endpoint，不再回退本机 8080
+  （`b25b3da1`）；`Endpoint::fromAddress` 用 `strrpos` 解析地址，兼容 IPv6（`18d6baab`）；
+  DNS 服务发现默认协议改为 `http`（`fb5150a8`、`6bb18d63`）；`CircuitBreaker` 仅传输层
+  异常计熔断（`6de4ef34`）；限流标识缺失时 fail-open 并告警，不再共享 global 令牌桶
+  （`11055324`）；代理类名掺入接口全限定名摘要避免同名冲突（`cd198602`）；代理生成保留
+  参数默认值 / variadic / 联合返回类型（`51a6eed7`）
+- **swoole**：代理生成器把 `self` / `parent` 参数与返回类型解析为声明类名
+  （`8818774b`、`5cfbe2ce`）；代理生成器正确处理 `final` 类 / 方法、`readonly` 类与
+  `never` 返回类型（`7bf947eb`）；连接池装配判据统一为 `Coroutine::isEnabled()`
+  （`d40e2ab2`）；归还连接时显式传 push 超时并处理失败，消除死锁与静默丢失
+  （`238be89c`）；`discard` 时关闭底层连接，修复长驻 worker 资源泄漏（`0481ad24`）
+- **serializer**：类型校验改为闭包组合，修复联合类型白名单误杀与未鉴权代码执行
+  （`5bb196ba`）；`isValidFallback` composite 成员递归豁免（`c700711f`）；类型验证器补
+  `NullType` 分支，含 `null` 的联合类型不再恒真（`b1bada10`）；暖缓存元数据重建用
+  `newInstanceWithoutConstructor`，`readonly` 不再抛 `\Error`（`07d47bd9`）；JSON 错误统一
+  抛 `MalformedJsonException`（`75147a7b`）；枚举反序列化非法输入抛
+  `UnexpectedValueException`（`06bfcffc`）
+- **reflection**：`ReflectionException` 基类继承 `RuntimeException`（`eadab2e8`）；
+  `UseStatementCache` 构造时透传 logger，解析失败告警不再被吞（`bfb7cb3d`）；
+  `MapType` 注册过滤器（`71313d42`）；`ClassMetadata` 缓存键改 `sha256`，修复类名碰撞
+  （`42f05dbf`）；泛型类型 `list` / `iterable` / `non-empty-array` 不再静默降级为 `mixed`
+  （`f654e6a6`）
+- **di**：用户 `addDefinitions` 定义的优先级高于框架内部定义（`12d85c15`）；两个组件实现
+  同一接口时显式报错而非静默覆盖（`0c0c07d7`）；`hasDefinition` 同时遍历
+  `internalSources`（`44ecde01`）；组件扫描排除命名空间改用带边界的前缀匹配（`288b7fbb`）
+- **http-client**：响应解析与传输错误契约收紧（`67a127e3`）；`void` / `never` 返回类型
+  不再因空响应体抛异常（`6c284936`）；代理类名碰撞时快速失败（`66f8119e`）
+- **resilience**：Redis 读写路径补齐 fail-fast 检查（`cf6624c4`）；半开配额改为原子消费
+  （`f2a7901e`）；内置指数退避不再忽略配置的 `max_interval`（`3bc93111`）；工厂配置的
+  未知键与非法值不再静默忽略（`4a494d0b`）
+- **runtime**：自动装配缓存目录不可写时回退 uid 隔离的临时目录（`2b52bd17`）；
+  `project_dir` 缺失时抛出可读错误（`799ccc7f`）；`COMPONENT_SCAN_CACHE` 环境变量改用
+  `env_bool` 并校验缓存类型（`2e5d3b9c`）
+- **event**：统一空事件名与命名分发的校验语义（`dc1b38a7`）
+- **logger**：`LoggerConfiguration` 路径校验与处理器 / 格式化器修复（`f2b73d0f`）；
+  `LoggerFactory` 配置校验与级别解析统一走 Monolog `Level`（`29df128f`）
+- **helper**：`Config` 占位符自引用 / 循环引用时抛异常而非挂死（`99757a93`）；
+  `Text::stringify` 统一字符串化（`38d46728`）
+
+### Security
+
+- **cache**：Redis 驱动的 `allowed_classes` 缺省值由 `true` 收紧为 `false`（`d633bdf4`），
+  白名单外的对象按 miss 处理并记录 warning
+- **web**：会话 `unserialize` 禁止对象实例化（`991b89dc`），含对象的键被丢弃并告警而非抛
+  `UnauthorizedException`（`098e8995`）
+- **web**：生产环境强制禁用错误堆栈显示（`c529a356`）
+- **web**：`PhpView` 校验模板路径，阻止目录穿越（`e9ed992f`）
+- **web**：访问日志的 `cookies` extra 读取真实 Cookie 并对值脱敏（`b3d913dd`）；
+  `remote_user` 日志字段不再泄漏 URI 密码（`0d6a7ea6`）
+- **web**：限流键不再信任客户端可控的 `X-Forwarded-For`（`a5deeb48`）
+- **db**：SQL 日志默认不再记录绑定参数明文（`ede59523`）
+- **db**：`Sort::of` 对 `direction` 做白名单校验，堵住 `ORDER BY` 注入（`138227c7`）
+- **cache**：`FileDriver` 缓存目录按 uid 隔离并收紧权限（`b1638e9c`）、校验属主并拒绝软链
+  （`34b369a8`）
+- **swoole**：代理缓存目录按用户隔离并校验归属，防止 `/tmp` 劫持 RCE（`e3fb98a8`）
+- **rpc**：`SocketTcpTransporter` 校验响应帧长度上限（16MB，`48ea763c`）
+- **runtime**：自动装配缓存移出 `/tmp` 并改用 JSON 存储（`9796ebb9`）
+- **http-client**：组件环境变量不再从 `$_SERVER` 读取（`2ec69b47`）
+- **reflection**：目录白名单按目录边界匹配，封堵共享前缀兄弟目录绕过（`9b958927`）
+- **serializer**：异常 payload 封堵 `Serializable` 分支的 `file` / `line` 泄露
+  （`ff0e88f6`）
+- **rpc**：JWT 校验 `exp` 默认必需，修正 `leeway` 方向（`d9363228`）
+
+### 文档
+
+- 新增 db、runtime、http-client、helper、event、console 六个模块的文档页（`5e6bd8c5`、
+  `8ddae9ab`、`5327966a`、`10e4e54d`、`598980ac`、`531a5bad`）
+- 新增 cache 模块「使用最佳实践」与跨进程一致性文档（`15808dc6`、`f294fb0c`）
+- 新增「示例工程」指南（v0.9.1）
+
+## [v0.9.3] - 2026-12-01
+
+### Changed
+
+- **依赖**：`ext-redis` 从硬依赖降为 `suggest`（关闭 TODO #8，`750634c4`）——
+  Redis 缓存驱动改用 `predis/predis` 或按需安装扩展
+
+### Fixed
+
+- 修复 4 条高优先源码缺陷：db Criteria 丢失绑定值、web 路由中间件 priority 方向、
+  RedisDriver 多段键碰撞、Swoole 6 TCP send 必崩（`aa466f22`）
+- 修复 db 占位符 / 绑定的 3 条高优先缺陷：绑定值被强加 `:` 前缀、`where()` 多标量被丢弃、
+  `batchUpdate` 混用两类占位符（`b95cc986`）
+- 清理剩余 29 处中低优先缺陷，36 条缺陷全部清零（`51f8e818`）
+- 修复最后 5 处遗留待决缺陷（`b3bf41c0`）
+
+### Added
+
+- 补齐各模块能力级测试缺口（+527 用例，`884a7aad`）
+- 补 rpc 与 swoole 的能力级测试（+79 用例，`43c89653`）
+- 用 SQLite 内存库覆盖 db 真实 SQL 路径（7 文件 / 119 用例，`cddd8b1c`）
+
+## [v0.9.2] - 2026-12-01
+
+### Changed
+
+- otel 变成纯 OpenTelemetry 封装，埋点归位到被观测包（`ea503994`）：
+  db 包新增 `kuiper\db\otel\TraceDbQuery` 埋点，由
+  `OTEL_ENABLED` + `OTEL_INSTRUMENTATION_DB_ENABLED` 两个开关控制
+  （**取值必须严格等于小写 `true`** 才启用）
+
+## [v0.9.1] - 2026-11-30
+
+### Added
+
+- 新增 API 文档生成脚本（`95afdda5`）
+- 新增「示例工程」指南，把文档代码块的可运行版本沉淀进文档站（`041ef2f8`）
+- 补齐 resilience / cache / logger / db 测试并重写 web 集成测试（`30818928`）
+
+### Changed
+
+- 依赖去环——拆散包间的循环依赖（`aa160fea`）
+- 文档站内容改写至 v0.9 monorepo 现状（`28ecd786`）
+- README 安装说明改为按包安装（`a47e9124`）
+
+### Fixed
+
+- `release.sh` 支持在未变更的提交上补打新版本 tag（`9ed11489`）
+- 修正示例工程跑出的 8 处文档与代码不符（`1dafb20b`）
+- 仓库链接统一到 `kuiper-framework/kuiper`（`36958c14`）
+
+### Removed
+
+- 移除根 `TODO.md`（`8dd76a92`）
+
+## [v0.9.0] - 2026-11-30
+
+> 本次是 monorepo 布局的首次发布：单包布局迁入 monorepo，按组件独立发包。
+> 同时并入 v9 主线的代码，v0.8 → v0.9 的 API 变更详见
+> [v0.8 → v0.9 迁移说明](docs/guide/migration-v0.9.md)。
+
+### Added
+
+- **monorepo**：将 v0.9 单包布局迁入 monorepo，以 `kuiper-v9` 为主线（`e2b1aedf`）
+- **CI**：新增 split-release workflow，自动拆包发布（`1d16838f`）；修正 CI 拆包推送的
+  git 远端改写规则（`d8bc2a7d`）与 paths 过滤（`9f7a90c7`）
+- **工具**：新增 `Justfile` 统一开发任务入口（`5fded020`）；新增版本化 git hooks，
+  提交前自动补 docreader 版权头（`c63969be`）；新增 `bin/sync-from-v9.sh`
+- **依赖**：为各组件包补齐第三方依赖声明（`d4aef273`）
+
+### Changed
+
+- `composer.json` 按 schema 规范化并重写 json-fixer（`b02592c3`）
+- `webmozart/assert` 约束放宽为 `^1.12 || ^2.0`（`83685206`）
+- 文档站迁至 `kuiper-framework.github.io`（`0d62c2a5`、`2e379bf7`）
+
+### Removed
+
+- 移除 2023 年的旧 docsify 文档与 `mkdocs.yml` 及 v9 同步脚本（`0d62c2a5`、`dd052cab`）
+- 移除已被 v0.9 取代的 v0.8 遗留包（`57c4f1ba`）
+
+### 文档
+
+- 重建 README（monorepo 布局与组件包说明，`38699877`）；重写 `CLAUDE.md`
+  （`b00ba910`）；补充自动装配的实现位置与排查指引（`51108a56`）
+
+## v0.9.0 之前
+
+**未追溯。** 仓库中存在 `0.1.5`、`0.4.0` ~ `0.4.3`、`0.6.0` ~ `0.6.9`、`0.7.0`、
+`0.7.1` 等历史 tag，但这些版本发布时**没有维护 changelog**，仓库中也没有对应的
+发布说明文档，因此无法逐条核实其内容。本文件从 **v0.9.0** 起开始记录。
+
+> 如需补齐 v0.9.0 之前的历史，可从各历史 tag 的 `git log` 重建，但那是一次独立的
+> 考古工作，不在本次发布的范围内。
+
+[Unreleased]: https://github.com/kuiper-framework/kuiper/compare/v0.10.0-RC1...HEAD
+[v0.10.0-RC1]: https://github.com/kuiper-framework/kuiper/compare/v0.9.3...v0.10.0-RC1
+[v0.9.3]: https://github.com/kuiper-framework/kuiper/compare/v0.9.2...v0.9.3
+[v0.9.2]: https://github.com/kuiper-framework/kuiper/compare/v0.9.1...v0.9.2
+[v0.9.1]: https://github.com/kuiper-framework/kuiper/compare/v0.9.0...v0.9.1
+[v0.9.0]: https://github.com/kuiper-framework/kuiper/releases/tag/v0.9.0
