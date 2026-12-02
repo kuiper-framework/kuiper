@@ -12,12 +12,15 @@
 
 暂无。
 
-## [v0.10.0-RC1] - 2026-12-02（未发布）
+## [v0.9.4-RC1] - 2026-12-02（预览版，未正式发布）
 
-> **RC（预发布）版本**：本次包含多处破坏性变更，不适合补丁号发布；先发 RC 让下游显式验证。
-> `0.10.0-RC1` **不满足 `^0.9`**，下游必须显式写版本号安装。
-> 完整条目见 [v0.9.3 → v0.10.0-RC1 迁移说明](docs/guide/migration-v0.10.md)、
-> [破坏性变更索引](docs/guide/breaking-changes.md) 与
+> **RC（预览）版本**：0.9 系列尚未正式发布——v0.9.0 ~ v0.9.3 都是 dev 快照，
+> packagist 上 16 个子包只有 9 个提供了 v0.9.3，根包 `kuiper/kuiper` 从未发布过。
+> 本次包含多处接口收紧，不适合以正式版号直接发布；先发 RC 让下游显式验证。
+> `0.9.4-RC1` **满足 `^0.9`**（0.9 系列尚未正式发布，RC 与正式版同属 `^0.9`），
+> 但 RC 本身是 non-stable，试用时仍需显式写版本号安装。
+> 完整条目见 [v0.9.4-RC1 预览版说明](docs/guide/migration-v0.9.4.md)、
+> [变更索引](docs/guide/breaking-changes.md) 与
 > [版本兼容矩阵](docs/guide/compatibility.md)。
 
 ### Added
@@ -188,7 +191,7 @@
 - 新增 cache 模块「使用最佳实践」与跨进程一致性文档（`15808dc6`、`f294fb0c`）
 - 新增「示例工程」指南（v0.9.1）
 
-## [v0.9.3] - 2026-12-01
+## [v0.9.3] - 2026-12-01（dev 快照，未正式发布）
 
 ### Changed
 
@@ -210,7 +213,7 @@
 - 补 rpc 与 swoole 的能力级测试（+79 用例，`43c89653`）
 - 用 SQLite 内存库覆盖 db 真实 SQL 路径（7 文件 / 119 用例，`cddd8b1c`）
 
-## [v0.9.2] - 2026-12-01
+## [v0.9.2] - 2026-12-01（dev 快照，未正式发布）
 
 ### Changed
 
@@ -219,7 +222,7 @@
   `OTEL_ENABLED` + `OTEL_INSTRUMENTATION_DB_ENABLED` 两个开关控制
   （**取值必须严格等于小写 `true`** 才启用）
 
-## [v0.9.1] - 2026-11-30
+## [v0.9.1] - 2026-11-30（dev 快照，未正式发布）
 
 ### Added
 
@@ -243,7 +246,7 @@
 
 - 移除根 `TODO.md`（`8dd76a92`）
 
-## [v0.9.0] - 2026-11-30
+## [v0.9.0] - 2026-11-30（dev 快照，未正式发布）
 
 > 本次是 monorepo 布局的首次发布：单包布局迁入 monorepo，按组件独立发包。
 > 同时并入 v9 主线的代码，v0.8 → v0.9 的 API 变更详见
@@ -283,8 +286,8 @@
 > 如需补齐 v0.9.0 之前的历史，可从各历史 tag 的 `git log` 重建，但那是一次独立的
 > 考古工作，不在本次发布的范围内。
 
-[Unreleased]: https://github.com/kuiper-framework/kuiper/compare/v0.10.0-RC1...HEAD
-[v0.10.0-RC1]: https://github.com/kuiper-framework/kuiper/compare/v0.9.3...v0.10.0-RC1
+[Unreleased]: https://github.com/kuiper-framework/kuiper/compare/v0.9.4-RC1...HEAD
+[v0.9.4-RC1]: https://github.com/kuiper-framework/kuiper/compare/v0.9.3...v0.9.4-RC1
 [v0.9.3]: https://github.com/kuiper-framework/kuiper/compare/v0.9.2...v0.9.3
 [v0.9.2]: https://github.com/kuiper-framework/kuiper/compare/v0.9.1...v0.9.2
 [v0.9.1]: https://github.com/kuiper-framework/kuiper/compare/v0.9.0...v0.9.1
