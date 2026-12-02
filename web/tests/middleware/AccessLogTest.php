@@ -163,9 +163,9 @@ class AccessLogTest extends TestCase
         ];
 
         foreach ($testCases as [$sampleRate, $shouldLog]) {
-            // 每轮使用独立的 logger mock：Prophecy 中同一个 prophecy 的多次
-            // should()/shouldNotBeCalled() 会相互覆盖，只有最后一次断言生效；
-            // 这里拆成独立 mock，才能对每一轮独立断言"该轮是否记录日志"
+            // 每轮使用独立的 logger mock：同一个 mock 上跨轮注册的期望会叠加，
+            // once()/never() 校验混在一起，无法对每一轮独立断言"该轮是否记录日志"；
+            // 拆成独立 mock 后每轮互不干扰
             $logger = \Mockery::mock(LoggerInterface::class);
             if ($shouldLog) {
                 $logger->shouldReceive('info')->with('test')->atLeast()->once();
