@@ -20,7 +20,7 @@ namespace kuiper\db;
  *
  * @method $this leftJoin(string $table, string $cond)
  * @method $this bindValues(array<mixed> $bindValues)
- * @method $this set(string $column, string $expression)
+ * @method $this set(string $column, mixed $value)
  * @method $this union()
  * @method $this unionAll()
  */

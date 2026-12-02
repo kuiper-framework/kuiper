@@ -33,7 +33,6 @@ use Psr\EventDispatcher\EventDispatcherInterface;
  *
  * @method $this leftJoin(string $table, string $cond)
  * @method $this bindValues(array<mixed> $bindValues)
- * @method $this set(string $column, string $expression)
  * @method $this union()
  * @method $this unionAll()
  */
@@ -46,6 +45,14 @@ class Statement implements StatementInterface
      * 位置占位符改写为命名占位符时使用的前缀.
      */
     private const POSITIONAL_PLACEHOLDER_PREFIX = 'kuiper_kw';
+
+    /**
+     * set() 的标量值改走绑定层时生成的占位符前缀.
+     *
+     * 与 POSITIONAL_PLACEHOLDER_PREFIX 保持不同形态，避免与位置占位符改写
+     * 生成的名字（kuiper_kw0、kuiper_kw1 …）互相覆盖.
+     */
+    private const SET_PLACEHOLDER_PREFIX = 'kuiper_kw_set_';
 
     private float $startTime;
 
@@ -65,6 +72,11 @@ class Statement implements StatementInterface
      * 跨调用递增的全局序号，保证绑定值与 "?" 在最终 SQL 中的出现顺序一一对应。
      */
     private int $positionalBindIndex = 0;
+
+    /**
+     * set() 的标量值转成绑定值时使用的占位符序号.
+     */
+    private int $setBindIndex = 0;
 
     public function __construct(
         private readonly ConnectionPoolInterface $pool,
@@ -235,6 +247,41 @@ class Statement implements StatementInterface
     public function bindValue(string $name, mixed $value): static
     {
         $this->query->bindValue($name, $value);
+
+        return $this;
+    }
+
+    /**
+     * 设置 UPDATE/INSERT 的列值.
+     *
+     * aura/sqlquery 的 set() 与 cols() 语义不同：cols() 的值走 aura 的绑定层
+     * （占位符 + bindValues，执行期由 PDO 绑定），而 set() 的值会直接内联进
+     * SQL（不转义、不绑定）。aura 7.x 又把 set() 的值参数收窄为 ?string
+     * （3.x 接受 mixed），标量值在 7.x 下直接抛 TypeError。
+     *
+     * 因此标量值在这里改走 kuiper 自己的绑定层：生成唯一命名占位符交给
+     * aura，原值在执行期绑定，语义不依赖 aura 承载，两版 aura 行为一致，
+     * 且值不再内联进 SQL。字符串保持表达式语义原样传递（命名占位符、SQL
+     * 表达式、NULL 字面量）。
+     */
+    public function set(string $column, mixed $value): static
+    {
+        $query = $this->query;
+        if (!$query instanceof Update && !$query instanceof Insert) {
+            throw new \InvalidArgumentException('set is not supported for '.get_class($query));
+        }
+        if (is_string($value)) {
+            $query->set($column, $value);
+
+            return $this;
+        }
+        if (null !== $value && !is_scalar($value) && !$value instanceof \DateTimeInterface) {
+            throw new \InvalidArgumentException(sprintf('Value must be a scalar, null or DateTimeInterface, got %s', get_debug_type($value)));
+        }
+        // 占位符名与位置占位符改写（kuiper_kwN）形态不同，不会互相覆盖
+        $placeholder = self::SET_PLACEHOLDER_PREFIX.($this->setBindIndex++);
+        $query->set($column, ':'.$placeholder);
+        $query->bindValue($placeholder, $value);
 
         return $this;
     }
@@ -644,6 +691,10 @@ class Statement implements StatementInterface
         foreach ($bindValues as $key => $value) {
             if ($value instanceof \DateTimeInterface) {
                 $value = $value->format('Y-m-d H:i:s');
+            } elseif (is_bool($value)) {
+                // PDO 以 PARAM_STR 绑定布尔值会把 false 写成空字符串，
+                // 按 0/1 绑定才能保持布尔语义（null 由 PDO 绑定为 SQL NULL）
+                $value = $value ? 1 : 0;
             }
             if (is_int($key)) {
                 // "?" 占位符按位置绑定，PDO 位置参数从 1 开始

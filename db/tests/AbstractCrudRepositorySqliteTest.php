@@ -402,6 +402,62 @@ class AbstractCrudRepositorySqliteTest extends TestCase
         );
     }
 
+    public function testUpdateByAcceptsCallableUpdateSettingScalarValues(): void
+    {
+        $repository = $this->createUserRepository();
+        $repository->insert(self::makeUser('a', 1));
+        $repository->insert(self::makeUser('b', 1));
+        $repository->insert(self::makeUser('c', 2));
+
+        // updateBy 的 callable 分支调 set()：aura/sqlquery 7.x 把 set() 的值参数收窄为
+        // ?string，标量值必须走绑定层而不是内联进 SQL
+        $repository->updateBy(
+            fn (StatementInterface $stmt) => $stmt->where('name = :name', ['name' => 'a']),
+            static fn (StatementInterface $stmt) => $stmt->set('status', 7)
+        );
+        $repository->updateBy(
+            fn (StatementInterface $stmt) => $stmt->where('name = :name', ['name' => 'b']),
+            static fn (StatementInterface $stmt) => $stmt->set('status', true)
+        );
+        $repository->updateBy(
+            fn (StatementInterface $stmt) => $stmt->where('name = :name', ['name' => 'c']),
+            static fn (StatementInterface $stmt) => $stmt->set('status', null)
+        );
+
+        $rows = $repository->query(
+            fn (StatementInterface $stmt) => $stmt->where('name in (:a, :b, :c)', ['a' => 'a', 'b' => 'b', 'c' => 'c'])
+        );
+        $this->assertSame(
+            ['a' => 7, 'b' => 1, 'c' => null],
+            array_column($rows, 'status', 'name')
+        );
+    }
+
+    public function testUpdateByWithArrayUpdateBindsBoolAndNullValues(): void
+    {
+        $repository = $this->createUserRepository();
+        $repository->insert(self::makeUser('a', 1));
+        $repository->insert(self::makeUser('b', 1));
+
+        // array 分支的值同样走绑定层：布尔值按 0/1 存，null 存 SQL NULL
+        $repository->updateBy(
+            fn (StatementInterface $stmt) => $stmt->where('name = :name', ['name' => 'a']),
+            ['status' => true]
+        );
+        $repository->updateBy(
+            fn (StatementInterface $stmt) => $stmt->where('name = :name', ['name' => 'b']),
+            ['status' => null]
+        );
+
+        $rows = $repository->query(
+            fn (StatementInterface $stmt) => $stmt->where('name in (:a, :b)', ['a' => 'a', 'b' => 'b'])
+        );
+        $this->assertSame(
+            ['a' => 1, 'b' => null],
+            array_column($rows, 'status', 'name')
+        );
+    }
+
     public function testUpdateByRejectsInvalidUpdateType(): void
     {
         $repository = $this->createUserRepository();

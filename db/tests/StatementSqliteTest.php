@@ -613,6 +613,70 @@ class StatementSqliteTest extends TestCase
         );
     }
 
+    public function testUpdateSetBindsScalarValuesInsteadOfInliningThem(): void
+    {
+        $this->seed();
+
+        // aura/sqlquery 7.x 把 set() 的值参数收窄为 ?string，且两版 aura 都把值内联进
+        // SQL；标量值必须改走绑定层（占位符 + bindValues），原值不进 SQL 文本
+        $statement = $this->builder->update('users')
+            ->set('status', 42)
+            ->where('name = ?', 'foo');
+
+        $this->assertStringNotContainsString('42', $this->sql($statement));
+        $this->assertTrue($statement->execute());
+        $this->assertSame(1, $statement->rowCount());
+        $this->assertSame(
+            42,
+            $this->pool->take()->getPdo()->query('SELECT status FROM users WHERE name = \'foo\'')->fetchColumn()
+        );
+    }
+
+    public function testUpdateSetBindsBooleanValuesAsZeroAndOne(): void
+    {
+        $this->seed();
+
+        // PDO 以 PARAM_STR 绑定布尔值会把 false 写成空字符串，必须按 0/1 绑定
+        $this->builder->update('users')->set('status', true)->where('name = ?', 'foo')->execute();
+        $this->builder->update('users')->set('status', false)->where('name = ?', 'bar')->execute();
+
+        $pdo = $this->pool->take()->getPdo();
+        $this->assertSame([['foo', '1'], ['bar', '0']], $pdo->query(
+            'SELECT name, CAST(status AS TEXT) FROM users WHERE status IN (0, 1) ORDER BY id'
+        )->fetchAll(\PDO::FETCH_NUM));
+    }
+
+    public function testUpdateSetBindsNullAsSqlNull(): void
+    {
+        $this->seed();
+
+        $statement = $this->builder->update('users')
+            ->set('status', null)
+            ->where('name = ?', 'foo');
+
+        $this->assertTrue($statement->execute());
+        $this->assertNull(
+            $this->pool->take()->getPdo()->query('SELECT status FROM users WHERE name = \'foo\'')->fetchColumn()
+        );
+    }
+
+    public function testUpdateSetKeepsExpressionSemanticsForStrings(): void
+    {
+        $this->seed();
+
+        // 字符串保持表达式语义：SQL 片段与命名占位符原样交给 aura，不经绑定层
+        $statement = $this->builder->update('users')
+            ->set('status', 'status + :delta')
+            ->where('name = ?', 'baz')
+            ->bindValue('delta', 10);
+
+        $this->assertTrue($statement->execute());
+        $this->assertSame(
+            13,
+            $this->pool->take()->getPdo()->query('SELECT status FROM users WHERE name = \'baz\'')->fetchColumn()
+        );
+    }
+
     public function testIntegrityConstraintViolationIsTranslated(): void
     {
         // 翻译前唯一键/主键冲突原样抛 PDOException，
