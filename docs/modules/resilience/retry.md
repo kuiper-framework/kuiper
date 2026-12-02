@@ -91,7 +91,7 @@ $config = RetryConfig::builder()
 
 内置 `exponential_backoff`（配置文件可用）：
 
-```
+```text
 等待 = min(max_interval, wait_duration × 2^attempts)
 ```
 

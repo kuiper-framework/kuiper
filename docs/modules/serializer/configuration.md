@@ -501,3 +501,7 @@ rm -rf /var/cache/kuiper/valinor/*
 ### Q: Valinor 和 Kuiper 序列化器可以共存吗？
 
 可以，通过配置可以切换，但同一时刻只能使用一种实现。
+
+## 测试
+
+测试写法见 [测试](/modules/serializer/testing)。

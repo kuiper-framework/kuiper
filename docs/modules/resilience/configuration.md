@@ -104,16 +104,6 @@ $container->get(\kuiper\resilience\circuitbreaker\StateStore::class);
   worker。协程场景注入协程版 `Clock`（`sleep` 实现为 `\Swoole\Coroutine::sleep`
   或通道超时）即可让重试等待不阻塞其它协程。
 
-## 测试支持
+## 测试
 
-core 模块提供两类测试替身：
-
-- `MockClock`：手动推进的假时钟（`tick()` / `sleep()` 推进内部时间）。把它同时
-  注入熔断器与 `InMemoryStateStore`，OPEN → HALF_OPEN 的等待转换即可在测试中
-  用 `tick()` 驱动（无需真实 sleep），参考
-  `tests/resilience/circuitbreaker/CircuitBreakerImplTest.php`。
-- `TracedSimpleCounterFactory`：记录每次计数器操作的调用轨迹（`getActions()`），
-  用于断言统计行为。
-
-`InMemoryStateStore` 为 final 类，可直接实例化做单元测试
-（见 `tests/resilience/circuitbreaker/InMemoryStateStoreTest.php`）。
+测试写法见 [测试](/modules/resilience/testing)。

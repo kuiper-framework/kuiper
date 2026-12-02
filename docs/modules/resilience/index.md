@@ -23,7 +23,7 @@ composer.json 的 `extra.kuiper.configuration` 注册，无需手动配置），
 
 ## 模块结构
 
-```
+```text
 src/resilience/
 ├── ResilienceConfiguration.php   # 容器装配（自动注册，6 个 Bean）
 ├── middleware/                    # RPC 客户端中间件（见「中间件」页）

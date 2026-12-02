@@ -4,7 +4,7 @@
 （查询 IP 归属地）与它的客户端 `ip-server-client`（命令行 + 网页）。
 端到端链路：
 
-```
+```text
 console query / 网页（ip-server-client）
     │  TraceRpcClient：CLIENT span，注入 traceparent
     ▼  jsonrpc over HTTP（POST /rpc）
