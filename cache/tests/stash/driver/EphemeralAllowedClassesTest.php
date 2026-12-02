@@ -12,6 +12,28 @@ class EphemeralAllowedClassesFixture
 }
 
 /**
+ * 嵌套 fixture：白名单内的宿主类里嵌着白名单外的对象.
+ */
+class EphemeralNestedHost
+{
+    /** @var object|null public 属性里的白名单外对象 */
+    public $inner;
+
+    /** @var object|null private 属性里的白名单外对象 */
+    private $secretInner;
+
+    /**
+     * @param object|null $inner       public 属性里的嵌套对象
+     * @param object|null $secretInner private 属性里的嵌套对象
+     */
+    public function __construct(?object $inner = null, ?object $secretInner = null)
+    {
+        $this->inner = $inner;
+        $this->secretInner = $secretInner;
+    }
+}
+
+/**
  * allowed_classes 白名单必须真正生效（此前配置键被 mapKeys 改名后静默失效）。
  */
 class EphemeralAllowedClassesTest extends TestCase
@@ -27,15 +49,18 @@ class EphemeralAllowedClassesTest extends TestCase
         $this->assertInstanceOf(EphemeralAllowedClassesFixture::class, $data['data']['obj'] ?? null);
     }
 
-    public function testClassOutsideWhitelistBecomesIncomplete(): void
+    public function testClassOutsideWhitelistIsTreatedAsMiss(): void
     {
         $driver = new Ephemeral(['allowed_classes' => []]);
         $driver->storeData('key', ['obj' => new EphemeralAllowedClassesFixture()], time() + 60);
 
         $data = $driver->getData('key');
 
-        $this->assertIsArray($data);
-        $this->assertInstanceOf(\__PHP_Incomplete_Class::class, $data['data']['obj'] ?? null);
+        // 白名单外的对象反序列化成 __PHP_Incomplete_Class：哑对象属性访问
+        // 只有 PHP warning + null，对业务不可用 → 按 miss 处理（与
+        // RedisDriver / FileDriver 语义一致），并清除损坏条目
+        $this->assertSame([], $data);
+        $this->assertSame([], $driver->getData('key'), '损坏条目已被清除');
     }
 
     /**
@@ -53,8 +78,8 @@ class EphemeralAllowedClassesTest extends TestCase
 
         $data = $driver->getData('key');
 
-        // camelCase 别名仍然生效：白名单为空 → 对象退化为 __PHP_Incomplete_Class
-        $this->assertInstanceOf(\__PHP_Incomplete_Class::class, $data['data']['obj'] ?? null);
+        // camelCase 别名仍然生效：白名单为空 → 对象退化为 __PHP_Incomplete_Class → miss
+        $this->assertSame([], $data);
     }
 
     /**
@@ -70,7 +95,7 @@ class EphemeralAllowedClassesTest extends TestCase
 
         $data = $driver->getData('key');
 
-        $this->assertInstanceOf(\__PHP_Incomplete_Class::class, $data['data']['obj'] ?? null);
+        $this->assertSame([], $data, 'snake_case 白名单为空 → 对象退化为不完整类 → miss');
     }
 
     /**
@@ -94,10 +119,7 @@ class EphemeralAllowedClassesTest extends TestCase
         }
 
         self::assertSame([], $deprecations, 'canonical 键名不应触发 E_USER_DEPRECATED');
-        self::assertInstanceOf(
-            \__PHP_Incomplete_Class::class,
-            $driver->getData('key')['data']['obj'] ?? null
-        );
+        self::assertSame([], $driver->getData('key'), '白名单为空 → 对象退化为不完整类 → miss');
     }
 
     public function testDefaultAllowsEverything(): void
@@ -125,16 +147,35 @@ class EphemeralAllowedClassesTest extends TestCase
     }
 
     /**
-     * L1 通配不命中 → __PHP_Incomplete_Class（与精确白名单行为一致）.
+     * L1 通配不命中 → __PHP_Incomplete_Class → miss（与精确白名单行为一致）.
      */
-    public function testUnmatchedWildcardLeavesIncompleteClass(): void
+    public function testUnmatchedWildcardTreatsObjectEntryAsMiss(): void
     {
         $driver = new Ephemeral(['allowed_classes' => ['Other\Namespace\*']]);
         $driver->storeData('key', ['obj' => new EphemeralAllowedClassesFixture()], time() + 60);
 
         $data = $driver->getData('key');
 
-        $this->assertInstanceOf(\__PHP_Incomplete_Class::class, $data['data']['obj'] ?? null);
+        $this->assertSame([], $data);
+    }
+
+    /**
+     * 白名单内的对象嵌套白名单外的对象：整条按 miss 处理并清除
+     * （与 RedisDriver / FileDriver 语义一致，检测覆盖任意对象的属性）.
+     */
+    public function testNestedIncompleteClassIsTreatedAsMissAndCleared(): void
+    {
+        $driver = new Ephemeral(['allowed_classes' => [EphemeralNestedHost::class]]);
+        $host = new EphemeralNestedHost(
+            new EphemeralAllowedClassesFixture(),
+            new EphemeralAllowedClassesFixture()
+        );
+        $driver->storeData('key', ['host' => $host], time() + 60);
+
+        $data = $driver->getData('key');
+
+        $this->assertSame([], $data, '嵌套在宿主对象（含 private 属性）里的白名单外对象 → miss');
+        $this->assertSame([], $driver->getData('key'), '损坏条目已被清除');
     }
 
     /**

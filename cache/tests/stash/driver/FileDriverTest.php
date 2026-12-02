@@ -21,6 +21,28 @@ class FileDriverAllowedClassesFixture
 }
 
 /**
+ * 嵌套 fixture：白名单内的宿主类里嵌着白名单外的对象.
+ */
+class FileDriverNestedHost
+{
+    /** @var object|null public 属性里的嵌套对象 */
+    public $inner;
+
+    /** @var object|null private 属性里的嵌套对象 */
+    private $secretInner;
+
+    /**
+     * @param object|null $inner       public 属性里的嵌套对象
+     * @param object|null $secretInner private 属性里的嵌套对象
+     */
+    public function __construct(?object $inner = null, ?object $secretInner = null)
+    {
+        $this->inner = $inner;
+        $this->secretInner = $secretInner;
+    }
+}
+
+/**
  * __wakeup 抛异常的 fixture：模拟条目在反序列化阶段损坏.
  */
 class FileDriverWakingFixture
@@ -256,10 +278,10 @@ class FileDriverTest extends TestCase
     }
 
     /**
-     * 白名单外的类不实例化：退化为 __PHP_Incomplete_Class（与 RedisDriver
-     * 的 allowed_classes 语义一致）。
+     * 白名单外的类不实例化：退化为 __PHP_Incomplete_Class → 按 miss 处理
+     * （与 RedisDriver 的 allowed_classes 语义一致）。
      */
-    public function testClassOutsideWhitelistIsNotInstantiated(): void
+    public function testClassOutsideWhitelistIsTreatedAsMiss(): void
     {
         $driver = new FileDriver([
             'dir' => $this->cacheDir,
@@ -269,8 +291,8 @@ class FileDriverTest extends TestCase
         $driver->storeData('key', ['obj' => new FileDriverAllowedClassesFixture()], time() + 60);
 
         $data = $driver->getData('key');
-        $this->assertIsArray($data);
-        $this->assertInstanceOf(\__PHP_Incomplete_Class::class, $data['data']['obj'] ?? null);
+        $this->assertSame([], $data, '白名单外的对象退化为不完整类 → miss');
+        $this->assertSame([], glob($this->cacheDir.'/*.cache') ?: [], '损坏的缓存文件应被删除');
     }
 
     /**
@@ -330,6 +352,29 @@ class FileDriverTest extends TestCase
         $data = $driver->getData('key');
         $this->assertIsArray($data);
         $this->assertInstanceOf(FileDriverAllowedClassesFixture::class, $data['data']['obj'] ?? null);
+    }
+
+    /**
+     * 白名单内的宿主对象嵌套白名单外的对象：整条按 miss 处理并删除文件
+     * （检测覆盖任意对象的属性，含 private 属性）。
+     */
+    public function testNestedIncompleteClassIsTreatedAsMissAndFileRemoved(): void
+    {
+        $driver = new FileDriver([
+            'dir' => $this->cacheDir,
+            'allowed_classes' => [FileDriverNestedHost::class],
+        ]);
+
+        $host = new FileDriverNestedHost(
+            new FileDriverAllowedClassesFixture(),
+            new FileDriverAllowedClassesFixture()
+        );
+        $driver->storeData('key', ['host' => $host], time() + 60);
+
+        $data = $driver->getData('key');
+
+        $this->assertSame([], $data, '嵌套的白名单外对象 → miss');
+        $this->assertSame([], glob($this->cacheDir.'/*.cache') ?: [], '损坏的缓存文件应被删除');
     }
 
     /**

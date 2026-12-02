@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\cache\stash\driver;
 
 use kuiper\cache\stash\AllowedClassesResolver;
+use kuiper\cache\stash\IncompleteClassDetector;
 
 /**
  * 文件缓存驱动.
@@ -203,6 +204,16 @@ class FileDriver extends AbstractDriver
         // 合法反序列化但缺少必需键（边界文件内容/写一半的文件）：
         // 按损坏处理，不能直接访问未定义下标
         if (!array_key_exists('expiration', $data) || !array_key_exists('data', $data)) {
+            @unlink($filePath);
+
+            return [];
+        }
+
+        // 白名单外的类反序列化成 __PHP_Incomplete_Class（含嵌套在数组或对象
+        // 属性里的实例）：与 RedisDriver / Ephemeral 的语义一致，按 miss 处理
+        // 并删除损坏条目——哑对象属性访问只有 PHP warning + null，不能当
+        // 「命中」返回给业务代码
+        if (IncompleteClassDetector::contains($data['data'])) {
             @unlink($filePath);
 
             return [];
