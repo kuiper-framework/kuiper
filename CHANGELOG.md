@@ -39,6 +39,9 @@
 - **db**：支持 `aura/sqlquery 7.x`，解除 PHP 8.6 列的安装限制（`f7b4f47f`）
 - **web**：新增 `application.web.trusted_proxies` 配置入口，支持 IP 与 CIDR 网段
   （`0fc43d3d`）
+- **web**：新增 `application.web.trusted_proxy_hops` 配置（环境变量
+  `WEB_TRUSTED_PROXY_HOPS`，默认 `1`），限制 `X-Forwarded-For` 可信链剥离层数
+  （`541adc87`）
 - **swoole**：新增 `PoolExecutor::withConnection()`，明确「借出—使用—归还」的作用域语义
   （`02801086`）
 - **web**：新增 `FixedWindowRateLimiter`（`a6926049`）
@@ -122,12 +125,18 @@
   修复类型丢失与二进制写入失败（`90f34d83`）；`ChainedCache` 向调用方传播底层写失败
   （`a5361ea2`）；`CacheItem::expiresAfter` 改抛包内 `InvalidArgumentException`
   （`3937cede`）；`deleteItem` 改为精确删除，修复 Ephemeral 前缀误删（`58b22ef9`）；
-  `AbstractDriver` 提供 `delete()` 默认实现，避免接口扩展破坏存量驱动（`7fbd48b6`）
+  `AbstractDriver` 提供 `delete()` 默认实现，避免接口扩展破坏存量驱动（`7fbd48b6`）；
+  `__PHP_Incomplete_Class` 检测覆盖嵌套在数组与对象属性里的实例，三个驱动语义一致，
+  命中即按 miss 处理并清除损坏条目（`e5b724cc`）；`FileDriver` 读路径的反序列化异常
+  （含 `__wakeup()` 抛出的 `\Throwable`）按 miss 处理，不再打挂请求（`80222905`）；
+  对 `kuiper/di` 的依赖约束抬到 `^0.9.4@RC`，避免跨包接口缺失导致 Fatal（`c9d8d81e`）
 - **web**：可信代理下客户端 IP 从右向左解析并放开限流键私网过滤（`94bdcb23`）；
   限流计数器递增加互斥锁消除并发丢计数（`7ec2dff6`）；限流键不再信任客户端可控的
   `X-Forwarded-For`（`a5deeb48`）；会话数据哈希改为键序无关的稳定序列化（`456b7823`）；
   错误页内容协商对 `Accept` 每段做 `trim`（`29413ed3`）；`AccessLog` 捕获 `Throwable`
-  记录访问日志（`47f0ea32`）；控制器 `json()` 使用 `JSON_THROW_ON_ERROR`（`5c6a10a8`）
+  记录访问日志（`47f0ea32`）；控制器 `json()` 使用 `JSON_THROW_ON_ERROR`（`5c6a10a8`）；
+  `SecurityContext` 组件缓存改存 `WeakReference`，切断 value→session 强引用链，
+  修复 Swoole 常驻进程每请求泄漏会话与组件实例（`ff463999`）
 - **rpc**：`HttpJsonRpcCodec` 删除死代码并拒绝缺失 endpoint，不再回退本机 8080
   （`b25b3da1`）；`Endpoint::fromAddress` 用 `strrpos` 解析地址，兼容 IPv6（`18d6baab`）；
   DNS 服务发现默认协议改为 `http`（`fb5150a8`、`6bb18d63`）；`CircuitBreaker` 仅传输层
@@ -136,7 +145,11 @@
   参数默认值 / variadic / 联合返回类型（`51a6eed7`）
 - **swoole**：代理生成器把 `self` / `parent` 参数与返回类型解析为声明类名
   （`8818774b`、`5cfbe2ce`）；代理生成器正确处理 `final` 类 / 方法、`readonly` 类与
-  `never` 返回类型（`7bf947eb`）；连接池装配判据统一为 `Coroutine::isEnabled()`
+  `never` 返回类型（`7bf947eb`）；代理生成器保留 `static` 返回类型的可空性，
+  `?static` 不再退化为 `static`（源方法返回 `null` 时不再 `TypeError`，
+  `365f3437`）；代理生成器生成期校验抽象类与 `final` 构造 / 析构并抛
+  `InvalidArgumentException`，校验前移到读取代理缓存之前（缓存命中路径不再绕过，
+  `0bdb3b0c`）；连接池装配判据统一为 `Coroutine::isEnabled()`
   （`d40e2ab2`）；归还连接时显式传 push 超时并处理失败，消除死锁与静默丢失
   （`238be89c`）；`discard` 时关闭底层连接，修复长驻 worker 资源泄漏（`0481ad24`）；
   `PoolConfig` 未知选项与类型不匹配显式抛异常、选项解析与校验统一为单一规格表
@@ -163,6 +176,8 @@
   `StateStore` 新增 `getAttempts()` / `setAttempts()`（`527ca314`）、`Counter` 新增
   `tryConsume()`（`f2a7901e`）——自定义实现类需补齐
 - **runtime**：自动装配缓存目录不可写时回退 uid 隔离的临时目录（`2b52bd17`）；
+  回退缓存按项目隔离（文件名带项目目录哈希，避免同一 uid 下多个应用互相读到
+  对方的配置类清单），目录权限只在新建时收紧、不动既有共享目录（`05f30398`）；
   `project_dir` 缺失时抛出可读错误（`799ccc7f`）；`COMPONENT_SCAN_CACHE` 环境变量改用
   `env_bool` 并校验缓存类型（`2e5d3b9c`）
 - **event**：统一空事件名与命名分发的校验语义（`dc1b38a7`）
@@ -182,6 +197,9 @@
 - **web**：访问日志的 `cookies` extra 读取真实 Cookie 并对值脱敏（`b3d913dd`）；
   `remote_user` 日志字段不再泄漏 URI 密码（`0d6a7ea6`）
 - **web**：限流键不再信任客户端可控的 `X-Forwarded-For`（`a5deeb48`）
+- **web**：可信代理链剥离限制跳数（新增 `trusted_proxy_hops` 配置，缺省 `1`），
+  可信网段覆盖大段私网时启动期告警——IP 限流键不再能借伪造的
+  `X-Forwarded-For` 条目被完全伪造（`541adc87`）
 - **db**：SQL 日志默认不再记录绑定参数明文（`ede59523`）
 - **db**：`Sort::of` 对 `direction` 做白名单校验，堵住 `ORDER BY` 注入（`138227c7`）
 - **cache**：`FileDriver` 缓存目录按 uid 隔离并收紧权限（`b1638e9c`）、校验属主并拒绝软链
