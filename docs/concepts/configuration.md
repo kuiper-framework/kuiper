@@ -184,17 +184,21 @@ return [
             'lifetime' => (int) env('CACHE_LIFETIME', '0'),
             'memory' => [
                 'enabled' => true,
-                'lifetime' => (int) env('CACHE_MEMORY_LIFETIME', '1'),
+                // L1 内存层条目的最大生存期（秒），0 表示不截断（默认）；
+                // 过期时间仍由池的默认 TTL（CACHE_LIFETIME）控制
+                'lifetime' => (int) env('CACHE_MEMORY_LIFETIME', '0'),
                 'max_items' => (int) env('CACHE_MEMORY_MAX_ITEMS', '1000'),
+                'serialize' => (bool) env('CACHE_MEMORY_SERIALIZE', 'false'),
             ],
             'file' => [
                 'enabled' => true,
-                'dir' => env('CACHE_FILE_DIR', __DIR__.'/../runtime/cache'),
-                'ttl' => (int) env('CACHE_FILE_TTL', '3600'),
+                // 缺省目录按 uid 隔离（FileDriver::defaultDir()）：
+                // sys_get_temp_dir().'/kuiper-cache-'.getmyuid()
+                'dir' => env('CACHE_FILE_DIR', sys_get_temp_dir().'/kuiper-cache-'.(getmyuid() ?: 'anon')),
             ],
             'metadata' => [
                 'enabled' => true,
-                'ttl' => (int) env('CACHE_METADATA_FILE_TTL', '3600'),
+                'dir' => env('CACHE_METADATA_FILE_DIR', sys_get_temp_dir().'/kuiper-metadata-cache-'.(getmyuid() ?: 'anon')),
             ],
             // 挂载 Redis 驱动；连接信息见 application.redis
             'redis' => [],
@@ -202,6 +206,18 @@ return [
     ],
 ];
 ```
+
+::: warning 注意
+- 文件驱动**没有 `ttl` 选项**：条目的过期时间由 `CacheItem` 的 expiration 决定
+  （池的默认 TTL 在 `getItem()` 时注入），`FileDriver` 不消费任何 ttl 配置键
+  （`CACHE_FILE_TTL` / `CACHE_METADATA_FILE_TTL` 均不存在）；
+- `file.enabled` / `metadata.enabled` 走对应环境变量（`CACHE_FILE_ENABLED` 缺省
+  `false`、`CACHE_METADATA_ENABLED` 缺省 `true`），`memory.serialize` 对应
+  `CACHE_MEMORY_SERIALIZE`；
+- 文件驱动与元数据缓存的目录会做**属主与软链校验**：目录必须归当前用户所有、
+  不能是符号链接，否则构造期抛 `RuntimeException`（见
+  [v0.9.4 迁移说明 M36](../guide/migration-v0.9.4.md#m36)）。
+:::
 
 #### Redis 连接
 
@@ -590,7 +606,9 @@ return [
             'lifetime' => (int) env('CACHE_LIFETIME', '0'),
             'file' => [
                 'enabled' => true,
-                'dir' => __DIR__.'/../runtime/cache',
+                // 缺省目录按 uid 隔离（sys_get_temp_dir().'/kuiper-cache-'.getmyuid()）；
+                // 目录会做属主与软链校验，指向共享存储请用 Redis 驱动
+                'dir' => sys_get_temp_dir().'/kuiper-cache-'.(getmyuid() ?: 'anon'),
             ],
             // 挂载 Redis 驱动（连接信息见 application.redis）
             'redis' => [],
@@ -869,15 +887,15 @@ return [
          *
          * - lifetime: 缓存项默认生命周期（秒），0 表示不过期
          * - memory: 内存层（enabled/lifetime/max_items/serialize）
-         * - file: 文件层（enabled/dir/ttl）
-         * - metadata: 元数据层（enabled/dir/ttl）
+         * - file: 文件层（enabled/dir；无 ttl 选项，过期由池的默认 TTL 控制）
+         * - metadata: 元数据层（enabled/dir）
          * - redis: Redis 层，[] 表示启用，null 表示不挂载；连接信息见 application.redis
          */
         'cache' => [
             'lifetime' => (int) env('CACHE_LIFETIME', '0'),
             'file' => [
                 'enabled' => true,
-                'dir' => __DIR__.'/../runtime/cache',
+                'dir' => sys_get_temp_dir().'/kuiper-cache-'.(getmyuid() ?: 'anon'),
             ],
         ],
     ],
@@ -958,7 +976,9 @@ return [
         'cache' => [
             'lifetime' => (int) env('CACHE_LIFETIME', '0'),
             'memory' => [
-                'enabled' => 'true' === env('CACHE_MEMORY_ENABLED', 'true'),
+                // 框架缺省为「不启用」（CACHE_MEMORY_ENABLED 未设置即 false），
+                // 这里显式跟随环境变量，是否开启由 .env 决定
+                'enabled' => 'true' === env('CACHE_MEMORY_ENABLED'),
             ],
             // 挂载 Redis 驱动需要 CACHE_REDIS_ENABLED=true（或下面显式写 []）
             'redis' => null,

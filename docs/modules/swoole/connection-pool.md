@@ -122,14 +122,23 @@ try {
 |------|--------|--------|--------|
 | min_connections | 0 | 1000 | 1 |
 | max_connections | 1 | 10000 | 10 |
-| connect_timeout | 0 | 300 | 10.0 |
-| wait_timeout | 0 | 300 | 3.0 |
-| heartbeat | -1 | 86400 | -1 |
-| max_idle_time | -1 | 86400 | -1 |
-| aged_timeout | -1 | 86400 | 300 |
+| connect_timeout | > 0 | 300 | 10.0 |
+| wait_timeout | > 0 | 300 | 3.0 |
+| heartbeat | -1 或 > 0 | 86400 | -1 |
+| max_idle_time | -1 或 > 0 | 86400 | -1 |
+| aged_timeout | -1 或 > 0 | 86400 | 300 |
 
+> `connect_timeout` 与 `wait_timeout` 的下界是**严格大于 0**——校验器为
+> `$v > 0.0 && $v <= 300.0`，传 `0` 会抛
+> `InvalidArgumentException: Invalid value for connectTimeout: 0. ...`。
+> `heartbeat` / `max_idle_time` / `aged_timeout` 允许 `-1`（表示不限），否则同样要求 `> 0`。
+>
 > `aged_timeout` 默认 **300** 秒（连接最长存活时间，超时后归还时销毁重建），`-1` 表示永不过期。
 > 注意 `heartbeat` 与 `max_idle_time` 目前仅作为 PoolConfig 的合法键存在，框架内部尚未消费（预留配置）。
+>
+> 越界取值、未知键、以及 `min_connections > max_connections` 都会在 **`PoolConfig`
+> 构造期**抛 `\InvalidArgumentException`（见
+> [v0.9.4 迁移说明 M32](../../guide/migration-v0.9.4.md#m32)）。
 
 ## DefaultConnectionPool (默认连接池)
 
