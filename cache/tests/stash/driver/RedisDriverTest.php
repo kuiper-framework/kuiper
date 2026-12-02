@@ -48,6 +48,36 @@ class WildcardPayloadProbe
 }
 
 /**
+ * 嵌套 fixture：白名单内的宿主类里嵌着白名单外的对象.
+ */
+class NestedIncompleteHost
+{
+    /** @var object|null public 属性里的嵌套对象 */
+    public $inner;
+
+    /** @var object|null private 属性里的嵌套对象 */
+    private $secretInner;
+
+    /**
+     * @param object|null $inner       public 属性里的嵌套对象
+     * @param object|null $secretInner private 属性里的嵌套对象
+     */
+    public function __construct(?object $inner = null, ?object $secretInner = null)
+    {
+        $this->inner = $inner;
+        $this->secretInner = $secretInner;
+    }
+}
+
+/**
+ * 白名单外的被嵌套对象.
+ */
+class NestedIncompleteInner
+{
+    public string $name = 'inner';
+}
+
+/**
  * RedisDriver 的键映射 / TTL / group 索引语义.
  *
  * 全部用例基于内存版 \Redis 替身，不需要真实 Redis 服务。
@@ -531,6 +561,27 @@ class RedisDriverTest extends TestCase
         $data = $driver->getData('obj');
 
         $this->assertSame([], $data);
+    }
+
+    /**
+     * 白名单内的宿主对象里嵌套白名单外的对象：检测必须深入任意对象的
+     * 属性（含 private 属性），整条按 miss 处理、记录告警并删除损坏条目.
+     */
+    public function testNestedIncompleteClassInsideWhitelistedObjectIsMissAndEntryDeleted(): void
+    {
+        $logger = new RecordingLogger();
+        $driver = $this->createDriver(['allowed_classes' => [NestedIncompleteHost::class]]);
+        $driver->setLogger($logger);
+        $host = new NestedIncompleteHost(new NestedIncompleteInner(), new NestedIncompleteInner());
+
+        $driver->storeData('nested', ['host' => $host], time() + 60);
+        $this->assertCount(1, $this->redis->store);
+
+        $data = $driver->getData('nested');
+
+        $this->assertSame([], $data, '嵌套在宿主对象里的白名单外对象 → miss');
+        $this->assertTrue($logger->hasRecord('warning', '__PHP_Incomplete_Class'));
+        $this->assertSame([], $this->redis->store, '损坏条目应被删除');
     }
 
     /**

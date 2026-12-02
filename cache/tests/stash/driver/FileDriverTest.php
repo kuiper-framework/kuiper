@@ -20,6 +20,39 @@ class FileDriverAllowedClassesFixture
     public string $name = 'foo';
 }
 
+/**
+ * 嵌套 fixture：白名单内的宿主类里嵌着白名单外的对象.
+ */
+class FileDriverNestedHost
+{
+    /** @var object|null public 属性里的嵌套对象 */
+    public $inner;
+
+    /** @var object|null private 属性里的嵌套对象 */
+    private $secretInner;
+
+    /**
+     * @param object|null $inner       public 属性里的嵌套对象
+     * @param object|null $secretInner private 属性里的嵌套对象
+     */
+    public function __construct(?object $inner = null, ?object $secretInner = null)
+    {
+        $this->inner = $inner;
+        $this->secretInner = $secretInner;
+    }
+}
+
+/**
+ * __wakeup 抛异常的 fixture：模拟条目在反序列化阶段损坏.
+ */
+class FileDriverWakingFixture
+{
+    public function __wakeup(): void
+    {
+        throw new \RuntimeException('corrupted entry');
+    }
+}
+
 class FileDriverTest extends TestCase
 {
     private string $cacheDir;
@@ -245,10 +278,10 @@ class FileDriverTest extends TestCase
     }
 
     /**
-     * 白名单外的类不实例化：退化为 __PHP_Incomplete_Class（与 RedisDriver
-     * 的 allowed_classes 语义一致）。
+     * 白名单外的类不实例化：退化为 __PHP_Incomplete_Class → 按 miss 处理
+     * （与 RedisDriver 的 allowed_classes 语义一致）。
      */
-    public function testClassOutsideWhitelistIsNotInstantiated(): void
+    public function testClassOutsideWhitelistIsTreatedAsMiss(): void
     {
         $driver = new FileDriver([
             'dir' => $this->cacheDir,
@@ -258,8 +291,8 @@ class FileDriverTest extends TestCase
         $driver->storeData('key', ['obj' => new FileDriverAllowedClassesFixture()], time() + 60);
 
         $data = $driver->getData('key');
-        $this->assertIsArray($data);
-        $this->assertInstanceOf(\__PHP_Incomplete_Class::class, $data['data']['obj'] ?? null);
+        $this->assertSame([], $data, '白名单外的对象退化为不完整类 → miss');
+        $this->assertSame([], glob($this->cacheDir.'/*.cache') ?: [], '损坏的缓存文件应被删除');
     }
 
     /**
@@ -319,5 +352,63 @@ class FileDriverTest extends TestCase
         $data = $driver->getData('key');
         $this->assertIsArray($data);
         $this->assertInstanceOf(FileDriverAllowedClassesFixture::class, $data['data']['obj'] ?? null);
+    }
+
+    /**
+     * 白名单内的宿主对象嵌套白名单外的对象：整条按 miss 处理并删除文件
+     * （检测覆盖任意对象的属性，含 private 属性）。
+     */
+    public function testNestedIncompleteClassIsTreatedAsMissAndFileRemoved(): void
+    {
+        $driver = new FileDriver([
+            'dir' => $this->cacheDir,
+            'allowed_classes' => [FileDriverNestedHost::class],
+        ]);
+
+        $host = new FileDriverNestedHost(
+            new FileDriverAllowedClassesFixture(),
+            new FileDriverAllowedClassesFixture()
+        );
+        $driver->storeData('key', ['host' => $host], time() + 60);
+
+        $data = $driver->getData('key');
+
+        $this->assertSame([], $data, '嵌套的白名单外对象 → miss');
+        $this->assertSame([], glob($this->cacheDir.'/*.cache') ?: [], '损坏的缓存文件应被删除');
+    }
+
+    /**
+     * 反序列化时 __wakeup 抛异常：条目已损坏，按 miss 处理，不能让异常
+     * 穿透到业务代码（与 RedisDriver / Ephemeral 的语义一致）。
+     */
+    public function testWakeupThrowingEntryIsTreatedAsMiss(): void
+    {
+        $driver = $this->createDriver();
+
+        $driver->storeData('key', ['obj' => new FileDriverWakingFixture()], time() + 60);
+        $this->assertCount(1, glob($this->cacheDir.'/*.cache') ?: []);
+
+        $data = $driver->getData('key');
+
+        $this->assertSame([], $data);
+        $this->assertSame([], glob($this->cacheDir.'/*.cache') ?: [], '损坏的缓存文件应被删除');
+    }
+
+    /**
+     * purge 遇到损坏文件（__wakeup 抛异常）时跳过该文件，不能让单个损坏
+     * 文件打断整个过期清理。
+     */
+    public function testPurgeSkipsCorruptFiles(): void
+    {
+        $driver = $this->createDriver();
+
+        $driver->storeData('expired', ['v' => 1], time() - 10);
+        $driver->storeData('corrupt', ['obj' => new FileDriverWakingFixture()], time() + 60);
+        $this->assertCount(2, glob($this->cacheDir.'/*.cache') ?: []);
+
+        $this->assertTrue($driver->purge());
+
+        // 过期文件被清理，损坏文件被跳过（不抛异常）
+        $this->assertCount(1, glob($this->cacheDir.'/*.cache') ?: []);
     }
 }

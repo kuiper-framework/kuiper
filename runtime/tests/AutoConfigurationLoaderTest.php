@@ -280,9 +280,7 @@ class AutoConfigurationLoaderTest extends TestCase
         // 用同名文件占位：mkdir 必然失败，模拟项目目录不可写
         file_put_contents($projectDir.'/cache', 'not a directory');
 
-        $fallbackDir = sys_get_temp_dir().'/kuiper-autoconfig-'.(getmyuid() ?: 'anon');
-        $fallbackFile = $fallbackDir.'/kuiper-auto-configuration.json';
-        $existedBefore = file_exists($fallbackFile);
+        $fallbackFile = $this->fallbackCacheFile($projectDir);
 
         try {
             $aggregate = (new AutoConfigurationLoader())->load($projectDir);
@@ -304,6 +302,121 @@ class AutoConfigurationLoaderTest extends TestCase
         }
     }
 
+    /**
+     * 回退目录按 uid 共享：同一 uid 下的第二个应用不能读到第一个应用的
+     * 配置类清单与组件扫描命名空间（否则加载错配置或启动报 Class not found）.
+     */
+    public function testFallbackCacheIsIsolatedPerProject(): void
+    {
+        $dirA = $this->makeProjectDir([], [
+            ['name' => 'acme/a', 'extra' => ['kuiper' => ['configuration' => ['Acme\\ConfigA'], 'component-scan' => ['Acme\\A']]]],
+        ]);
+        $dirB = $this->makeProjectDir([], [
+            ['name' => 'acme/b', 'extra' => ['kuiper' => ['configuration' => ['Acme\\ConfigB'], 'component-scan' => ['Acme\\B']]]],
+        ]);
+        // 两个项目目录都不可写 → 都走回退目录
+        file_put_contents($dirA.'/cache', 'not a directory');
+        file_put_contents($dirB.'/cache', 'not a directory');
+
+        $loader = new AutoConfigurationLoader();
+
+        try {
+            $first = $loader->load($dirA);
+            // B 的 composer.json 比 A 写入的缓存更旧：只比 mtime 的失效判断
+            // 会让 B 直接命中 A 的缓存
+            $second = $loader->load($dirB);
+
+            $this->assertSame(['Acme\\ConfigA'], $first['configuration']);
+            $this->assertSame(['Acme\\A\\'], $first['component_scan']);
+            $this->assertSame(['Acme\\ConfigB'], $second['configuration']);
+            $this->assertSame(['Acme\\B\\'], $second['component_scan']);
+            // 两个项目的回退缓存文件必须不同
+            $this->assertNotSame($this->fallbackCacheFile($dirA), $this->fallbackCacheFile($dirB));
+        } finally {
+            @unlink($dirA.'/cache');
+            @unlink($dirB.'/cache');
+            @unlink($this->fallbackCacheFile($dirA));
+            @unlink($this->fallbackCacheFile($dirB));
+            $this->removeProjectDir($dirA);
+            $this->removeProjectDir($dirB);
+        }
+    }
+
+    /**
+     * 回退缓存的内容里带项目哈希：读到不匹配的缓存一律按未命中处理.
+     */
+    public function testFallbackCacheWithForeignProjectHashIsTreatedAsMiss(): void
+    {
+        $projectDir = $this->makeProjectDir([], [
+            ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting']]]],
+        ]);
+        file_put_contents($projectDir.'/cache', 'not a directory');
+
+        $fallbackFile = $this->fallbackCacheFile($projectDir);
+        @mkdir(dirname($fallbackFile), 0700, true);
+        // 别的项目的缓存内容（项目哈希不匹配）
+        file_put_contents($fallbackFile, json_encode([
+            'project' => md5('/some/other/project'),
+            'configuration' => ['Other\\Config'],
+            'component_scan' => ['Other\\'],
+        ]));
+
+        try {
+            $aggregate = (new AutoConfigurationLoader())->load($projectDir);
+
+            $this->assertSame(['Acme\\Greeting'], $aggregate['configuration']);
+        } finally {
+            @unlink($projectDir.'/cache');
+            @unlink($fallbackFile);
+            $this->removeProjectDir($projectDir);
+        }
+    }
+
+    /**
+     * 已存在的项目 cache 目录可能是有意共享的（0755/0775）：加载时不得
+     * 把权限收紧到 0700，否则 fpm/cli 双用户部署立即不可访问.
+     */
+    public function testExistingSharedCacheDirPermissionsAreNotTightened(): void
+    {
+        $projectDir = $this->makeProjectDir([], [
+            ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting']]]],
+        ]);
+        @mkdir($projectDir.'/cache', 0755, true);
+        @chmod($projectDir.'/cache', 0755);
+
+        try {
+            (new AutoConfigurationLoader())->load($projectDir);
+
+            clearstatcache(true, $projectDir.'/cache');
+            $this->assertSame(0755, fileperms($projectDir.'/cache') & 0777);
+        } finally {
+            @unlink($this->cacheFile($projectDir));
+            @rmdir($projectDir.'/cache');
+            $this->removeProjectDir($projectDir);
+        }
+    }
+
+    /**
+     * 新建的缓存目录仍然收紧到 0700（仅属主可访问）.
+     */
+    public function testNewCacheDirIsCreatedWithRestrictivePermissions(): void
+    {
+        $projectDir = $this->makeProjectDir([], [
+            ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting']]]],
+        ]);
+
+        try {
+            (new AutoConfigurationLoader())->load($projectDir);
+
+            clearstatcache(true, $projectDir.'/cache');
+            $this->assertSame(0700, fileperms($projectDir.'/cache') & 0777);
+        } finally {
+            @unlink($this->cacheFile($projectDir));
+            @rmdir($projectDir.'/cache');
+            $this->removeProjectDir($projectDir);
+        }
+    }
+
     private function makeProjectDir(array $composerExtra, array $packages): string
     {
         $dir = sys_get_temp_dir().'/kuiper-auto-config-test-'.getmypid().'-'.mt_rand();
@@ -321,5 +434,25 @@ class AutoConfigurationLoaderTest extends TestCase
     private function cacheFile(string $projectDir): string
     {
         return $projectDir.'/cache/kuiper-auto-configuration.json';
+    }
+
+    /**
+     * 回退缓存文件路径：uid 隔离的临时目录 + 项目哈希隔离的文件名.
+     */
+    private function fallbackCacheFile(string $projectDir): string
+    {
+        $uid = \function_exists('posix_geteuid') ? posix_geteuid() : getmyuid();
+        $uid = \is_int($uid) && $uid > 0 ? (string) $uid : 'anon';
+
+        return sys_get_temp_dir().'/kuiper-autoconfig-'.$uid.'/kuiper-auto-configuration.json.'.md5($projectDir);
+    }
+
+    private function removeProjectDir(string $projectDir): void
+    {
+        @unlink($projectDir.'/composer.json');
+        @unlink($projectDir.'/vendor/composer/installed.json');
+        @rmdir($projectDir.'/vendor/composer');
+        @rmdir($projectDir.'/vendor');
+        @rmdir($projectDir);
     }
 }

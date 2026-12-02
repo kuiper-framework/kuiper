@@ -15,6 +15,7 @@ namespace kuiper\cache\stash\driver;
 
 use kuiper\cache\ArrayCache;
 use kuiper\cache\stash\AllowedClassesResolver;
+use kuiper\cache\stash\IncompleteClassDetector;
 use kuiper\cache\stash\KeyValidator;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
@@ -156,15 +157,17 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
         }
 
         // allowed_classes=false（或白名单外）时，对象会反序列化成
-        // __PHP_Incomplete_Class（含嵌套在数组里的实例）。这类条目对外毫无
-        // 用处：值是不可读的哑对象，还可能被误当数组使用。按 miss 处理并
-        // 记录日志，提示调用方配置 allowed_classes 白名单。
-        if (self::containsIncompleteClass($unserialized)) {
+        // __PHP_Incomplete_Class（含嵌套在数组或对象属性里的实例）。这类条目
+        // 对外毫无用处：值是不可读的哑对象，还可能被误当数组使用。按 miss 处理
+        // 并记录日志，提示调用方配置 allowed_classes 白名单。
+        if (IncompleteClassDetector::contains($unserialized)) {
             if ($this->logger) {
                 $this->logger->warning('Redis cache entry contains __PHP_Incomplete_Class (object was written without an allowed_classes whitelist); treating as a cache miss', [
                     'key' => $key,
                 ]);
             }
+            // 删除损坏条目：留着只会每次读取都重复解析并重复告警
+            $this->delete($key);
 
             return [];
         }
@@ -431,41 +434,6 @@ class RedisDriver extends AbstractDriver implements LoggerAwareInterface
     private function isGroupKey(string $key): bool
     {
         return str_starts_with($key, self::GROUP_KEY_PREFIX);
-    }
-
-    /**
-     * 载荷里是否含有 __PHP_Incomplete_Class（含嵌套在数组/对象属性里的）.
-     *
-     * allowed_classes=false 或白名单外的类在反序列化后变成
-     * __PHP_Incomplete_Class：这种值对业务毫无意义，必须按未命中处理。
-     */
-    private static function containsIncompleteClass(mixed $value, int $depth = 0): bool
-    {
-        if ($value instanceof \__PHP_Incomplete_Class) {
-            return true;
-        }
-        // 防御性上限：避免异常结构导致的无限递归
-        if ($depth > 8) {
-            return false;
-        }
-        if (is_array($value)) {
-            foreach ($value as $item) {
-                if (self::containsIncompleteClass($item, $depth + 1)) {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-        if ($value instanceof \stdClass) {
-            foreach (get_object_vars($value) as $item) {
-                if (self::containsIncompleteClass($item, $depth + 1)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
     }
 
     /**

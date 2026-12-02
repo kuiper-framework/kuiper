@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\cache\stash\driver;
 
 use kuiper\cache\stash\AllowedClassesResolver;
+use kuiper\cache\stash\IncompleteClassDetector;
 use kuiper\helper\Text;
 
 class Ephemeral extends AbstractDriver
@@ -184,6 +185,14 @@ class Ephemeral extends AbstractDriver
                 return [];
             }
             $data['data'] = $unserialized;
+            // 白名单外的类反序列化成 __PHP_Incomplete_Class（含嵌套在数组或
+            // 对象属性里的实例）：与 RedisDriver / FileDriver 的语义一致，
+            // 按 miss 处理并清除损坏条目
+            if (IncompleteClassDetector::contains($data['data'])) {
+                unset($this->store[$key]);
+
+                return [];
+            }
         }
         $now = $this->currentTime();
         if (isset($data['expiration']) && $data['expiration'] > $now) {

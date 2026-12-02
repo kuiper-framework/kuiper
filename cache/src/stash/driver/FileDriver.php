@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\cache\stash\driver;
 
 use kuiper\cache\stash\AllowedClassesResolver;
+use kuiper\cache\stash\IncompleteClassDetector;
 
 /**
  * 文件缓存驱动.
@@ -171,8 +172,20 @@ class FileDriver extends AbstractDriver
         // 反序列化白名单：白名单含通配条目时由 resolver 扫描 payload 展开成
         // 精确类名（PHP 原生 unserialize 不支持通配）；false/true/纯精确列表
         // 原样透传，默认 true 时行为与此前完全一致
-        /** @var array<string, mixed>|false $data */
-        $data = @unserialize($content, ['allowed_classes' => AllowedClassesResolver::resolve($content, $this->allowedClasses)]);
+        //
+        // unserialize 返回 false 时数据损坏；对象 __wakeup 抛出的异常是
+        // \Throwable（同样意味着条目已损坏）：两者都按 miss 处理，与
+        // RedisDriver / Ephemeral 的语义一致——异常必须吞掉，不能穿透到
+        // 业务代码打挂请求
+        try {
+            /** @var array<string, mixed>|false $data */
+            $data = @unserialize($content, ['allowed_classes' => AllowedClassesResolver::resolve($content, $this->allowedClasses)]);
+        } catch (\Throwable $e) {
+            // 反序列化抛异常，删除损坏的缓存文件
+            @unlink($filePath);
+
+            return [];
+        }
         if (!is_array($data)) {
             // 反序列化失败，删除损坏的缓存文件
             @unlink($filePath);
@@ -191,6 +204,16 @@ class FileDriver extends AbstractDriver
         // 合法反序列化但缺少必需键（边界文件内容/写一半的文件）：
         // 按损坏处理，不能直接访问未定义下标
         if (!array_key_exists('expiration', $data) || !array_key_exists('data', $data)) {
+            @unlink($filePath);
+
+            return [];
+        }
+
+        // 白名单外的类反序列化成 __PHP_Incomplete_Class（含嵌套在数组或对象
+        // 属性里的实例）：与 RedisDriver / Ephemeral 的语义一致，按 miss 处理
+        // 并删除损坏条目——哑对象属性访问只有 PHP warning + null，不能当
+        // 「命中」返回给业务代码
+        if (IncompleteClassDetector::contains($data['data'])) {
             @unlink($filePath);
 
             return [];
@@ -335,8 +358,15 @@ class FileDriver extends AbstractDriver
                 continue;
             }
 
-            /** @var array<string, mixed>|false $data */
-            $data = @unserialize($content, ['allowed_classes' => AllowedClassesResolver::resolve($content, $this->allowedClasses)]);
+            // 与 getData 一致：反序列化失败（返回 false）或 __wakeup 抛异常
+            // 都按损坏处理。purge 只做过期清理，损坏文件跳过即可——不能让
+            // 单个损坏文件打断整个过期清理
+            try {
+                /** @var array<string, mixed>|false $data */
+                $data = @unserialize($content, ['allowed_classes' => AllowedClassesResolver::resolve($content, $this->allowedClasses)]);
+            } catch (\Throwable $e) {
+                continue;
+            }
             if (is_array($data) && isset($data['expiration']) && $now > $data['expiration']) {
                 if (unlink($file)) {
                     ++$cleaned;

@@ -15,7 +15,7 @@
     ],
     "require": {
         "php": "^8.2",
-        "kuiper/di": "^0.9",
+        "kuiper/di": "^0.9.4@RC",
         "kuiper/helper": "^0.9",
         "kuiper/swoole": "^0.9",
         "php-di/php-di": "^7.1",
