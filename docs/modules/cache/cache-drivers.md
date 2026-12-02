@@ -183,8 +183,23 @@ $driver = new Ephemeral([
 迁移；同名的两种写法同时出现时以 snake_case 为准。
 
 未知选项在装配期显式抛 `InvalidArgumentException`（与 swoole 包的
-`PoolConfig` 一致）——拼错的键名不会被静默忽略。`serialized`、`lifetime`、
-`capacity`、`ttl` 从来不是合法选项，现在会直接失败：
+`PoolConfig` 一致）——拼错的键名不会被静默忽略。
+
+::: warning `serialized` 曾经是合法选项，v0.9.4 起被移除
+`serialized` 在 **v0.9.3 是 `Ephemeral` 的合法首选键**（`serialize` 只是它的
+兼容别名）。v0.9.4 起选项键统一为 snake_case 白名单
+（`max_items` / `serialize` / `fill_rate` / `max_lifetime` / `time_factory` /
+`allowed_classes`），`serialized` 不在其中，会直接失败：
+
+```text
+InvalidArgumentException: Unknown Ephemeral option: "serialized"
+```
+
+**存量配置请把 `serialized` 改成 `serialize`**（语义一致）。
+`lifetime`、`capacity`、`ttl` 则从来不是合法选项。
+:::
+
+合法选项的用法：
 
 - 要限制 L1 条目的最大存活时间，用 `max_lifetime`（`max_lifetime > 0` 才生效，
   截断规则是 `expiration = min(expiration, now + max_lifetime)`，没有任何倍数换算）；
