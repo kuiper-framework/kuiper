@@ -417,6 +417,38 @@ class RedisDriverTest extends TestCase
         $this->assertSame(md5('cache:::'.md5('group.foo').'_:::'), $call['key']);
     }
 
+    /**
+     * 分组索引版本号的本地缓存：默认 TTL 1 秒，读路径第二次不再直读索引键；
+     * index_cache_ttl = 0 时禁用本地缓存，每次读都直读索引键.
+     */
+    public function testIndexCacheTtlZeroDisablesTheLocalIndexCache(): void
+    {
+        // 默认（index_cache_ttl = 1）：索引版本号走本地缓存
+        $redis = new FakeRedis();
+        $driver = new RedisDriver(['redis' => $redis]);
+        $driver->storeData('group.foo/1', ['v' => 1], time() + 60);
+
+        $driver->getData('group.foo/1');
+        $afterFirstRead = count($redis->callsOf('get'));
+        $driver->getData('group.foo/1');
+        $afterSecondRead = count($redis->callsOf('get'));
+
+        // 第二次读只访问数据键（索引版本号命中本地缓存）
+        $this->assertSame($afterFirstRead + 1, $afterSecondRead);
+
+        // index_cache_ttl = 0：禁用本地缓存，每次读都直读两层索引键 + 数据键
+        $redis = new FakeRedis();
+        $driver = new RedisDriver(['redis' => $redis, 'index_cache_ttl' => 0]);
+        $driver->storeData('group.foo/1', ['v' => 1], time() + 60);
+
+        $driver->getData('group.foo/1');
+        $afterFirstRead = count($redis->callsOf('get'));
+        $driver->getData('group.foo/1');
+        $afterSecondRead = count($redis->callsOf('get'));
+
+        $this->assertSame($afterFirstRead + 3, $afterSecondRead, '每次读都要重新访问两层索引键与数据键');
+    }
+
     public function testGroupPrefixIsRequiredToBuildHierarchicalKey(): void
     {
         $driver = $this->createDriver();
