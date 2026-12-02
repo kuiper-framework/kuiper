@@ -20,8 +20,8 @@ class CsrfTokenTest extends TestCase
         $session = \Mockery::mock(SessionInterface::class);
         $sessionData = [];
 
-        // Mockery 按注册顺序匹配期望：先注册具体 key 的期望，使其优先于后面的通配闭包
-        // （Prophecy 按匹配精度择优，与注册顺序无关；迁移到 Mockery 必须调整注册顺序）
+        // Mockery 按注册顺序匹配期望：具体 key 的期望必须注册在通配闭包之前，
+        // 否则任意 get() 调用都会被通配闭包截胡，具体 key 的期望永远不会被命中
         foreach ($data as $key => $value) {
             $sessionData[$key] = $value;
             $session->shouldReceive('get')->with($key)->andReturn($value);
