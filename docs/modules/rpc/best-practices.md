@@ -60,7 +60,7 @@ application:
 RPC 客户端默认**不设超时**（沿用 Guzzle 默认的"不超时"）。下游无响应时，
 调用方会被一直挂住；如果还挂了重试中间件，挂起时间会被成倍放大：
 
-```
+```text
 最坏耗时 ≈ max_attempts × timeout
 ```
 
@@ -137,7 +137,7 @@ codec 编码执行，才能替换请求地址。
 
 推荐的客户端链路顺序：
 
-```
+```text
 ServiceDiscovery（自动置顶）
   └─ AccessLog            记录调用耗时与结果
        └─ CircuitBreaker  熔断：失败率/慢调用率超阈值就短路

@@ -102,6 +102,8 @@ $client = ConnectionProxyGenerator::create(
 `kuiper\http\client\HttpClientConfiguration` 和 `kuiper\cache\CacheConfiguration`
 内部会使用它创建带连接池的 HTTP/Redis 客户端。
 
+代理方法签名中的 `self` / `parent` 参数与返回类型会统一解析为**声明该方法的类的 FQCN**（`parent` 解析为其父类 FQCN）：代理类是源类的子类，若照抄 `self`，参数类型相对父类被收窄会直接 fatal，返回类型则会声明成代理类而实际返回被代理实例、运行期 `TypeError`。`static` 保持原样（PHP 禁止子类把父类的 `static` 返回类型收窄）。PHP 8.6 起编译器会把反射到的 `self` 解包成具体类名（8.2/8.4 反射仍返回字符串 `"self"`），生成器统一按声明类解析，保证各 PHP 版本生成的代理签名一致。
+
 ## 5. 手动组装 RPC 客户端
 
 ```php

@@ -193,13 +193,19 @@ new NormalizeArguments($normalizer);
 'application' => [
     'rpc' => [
         'server' => [
-            'middleware' => [
+            'middlewares' => [
                 \App\rpc\middleware\LoggingMiddleware::class,
             ],
         ],
     ],
 ],
 ```
+
+::: tip 配置键用复数 `middlewares`
+服务端中间件列表的配置键是 `application.rpc.server.middlewares`（与客户端一致）。
+旧的单数键 `application.rpc.server.middleware` 仍可工作（仅在复数键未配置时回退读取），
+但已不推荐使用，新配置请统一写 `middlewares`。
+:::
 
 `RpcServerConfiguration` 会把类名从容器中取出并添加到
 `RpcServerRpcRequestHandler`。
@@ -237,7 +243,7 @@ $handler->addMiddleware(new LoggingMiddleware());
 'application' => [
     'rpc' => [
         'server' => [
-            'middleware' => [
+            'middlewares' => [
                 \kuiper\rpc\server\middleware\AccessLog::class,
                 \kuiper\rpc\server\middleware\Error::class,
             ],
@@ -258,7 +264,7 @@ return [
     'application' => [
         'rpc' => [
             'server' => [
-                'middleware' => [
+                'middlewares' => [
                     \kuiper\rpc\server\middleware\AccessLog::class,
                     new AuthenticationMiddleware(secret: (string) env('JWT_SECRET')),
                 ],
@@ -360,7 +366,8 @@ class MyMiddlewareFactory extends AbstractMiddlewareFactory
 
 - 客户端中间件通过 `middlewares` 配置挂载（数组第一个最外层）；启用 `service_discovery.enabled`
   时服务发现中间件自动置于最前。
-- 服务端中间件通过 `application.rpc.server.middleware` 配置，按数组顺序执行。
+- 服务端中间件通过 `application.rpc.server.middlewares` 配置，按数组顺序执行
+  （旧的单数键 `middleware` 仅作兼容回退，已不推荐使用）。
 - 服务端中间件的构造参数不从 `application.rpc.server.*` 配置读取：
   类名走容器（默认参数生效），带参数的中间件需自行注册 Bean（见第 4 节）。
 - `AuthenticationMiddleware` 自实现的 JWT 校验只支持 HMAC 系列（HS256/HS384/HS512），

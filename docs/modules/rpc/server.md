@@ -182,7 +182,7 @@ $app->post('/rpc', [$container->get(JsonRpcHttpRequestHandler::class), 'handle']
 
 ### FrankenPHP
 
-```caddyfile
+```text
 {
     admin off
     frankenphp {
@@ -282,7 +282,7 @@ $registry->deregister('demo.DemoService');
 'application' => [
     'rpc' => [
         'server' => [
-            'middleware' => [
+            'middlewares' => [
                 \App\rpc\middleware\LoggingMiddleware::class,
             ],
         ],

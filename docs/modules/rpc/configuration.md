@@ -144,7 +144,7 @@ return [
                         'version' => '1.0',
                     ],
                 ],
-                'middleware' => [
+                'middlewares' => [
                     \App\rpc\middleware\LoggingMiddleware::class,
                 ],
             ],
@@ -160,7 +160,20 @@ return [
 | `codec` | `tars` | `tars`（TARS 报文，与 kuiper v0.8 服务协议一致）、`default`（严格 JSON-RPC 2.0） |
 | `paths` | `null` | 允许 POST 的路径；`null` 表示任意 POST 路径 |
 | `services` | `[]` | 配置方式注册的服务 |
-| `middleware` | `[]` | 服务端中间件类名列表 |
+| `middlewares` | `[]` | 服务端中间件类名列表 |
+
+::: tip 中间件配置键：`middlewares` 与旧的 `middleware`
+服务端中间件列表的配置键统一为复数 `middlewares`（与客户端 `middlewares` 保持一致）。
+代码优先读取 `application.rpc.server.middlewares`；只有在该键未配置（取值为 `null`）时，
+才回退读取旧的单数键 `application.rpc.server.middleware`。
+
+单数键仍可正常工作，属于兼容回退路径，但已不推荐使用，且计划在下个大版本移除。
+新配置请统一写 `middlewares`。当两个键同时存在时，以 `middlewares` 为准
+（显式写成 `'middlewares' => []` 也会覆盖单数键）。
+
+开启 OTel 埋点时，框架自动挂载的跟踪中间件同样写入 `middlewares` 键；
+此时若旧的单数键仍有内容，框架会先把它迁移到复数键再挂载，不会被覆盖丢失。
+:::
 
 `services` 每项支持：
 
@@ -211,7 +224,7 @@ return [
             'server' => [
                 'codec' => env('RPC_SERVER_CODEC', 'tars'),
                 'paths' => ['/', '/rpc'],
-                'middleware' => [],
+                'middlewares' => [],
                 'services' => [
                     'demo.DemoService' => [
                         'class' => \App\rpc\DemoServiceImpl::class,
