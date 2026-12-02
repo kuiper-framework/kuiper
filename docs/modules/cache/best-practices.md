@@ -164,7 +164,8 @@ worker），删除后调用广播器；两者都直接用容器里的 `\Redis` B
 Redis 是信任边界（可能承载其它业务的写入方）。`RedisDriver` 默认
 `allowed_classes=false`：白名单外的对象反序列化为 `__PHP_Incomplete_Class`，
 读取按 miss 处理并记录日志——**防止 PHP 对象注入**。需要缓存对象时显式
-配白名单；DTO 类多时不必逐个列举，可以按命名空间前缀通配（v0.9 新增）：
+配白名单；DTO 类多时不必逐个列举，可以按命名空间前缀通配（v0.9 新增），
+也可以给类标 `#[Cacheable]` 自动收录（见下文「#[Cacheable] 属性自动收集」）：
 
 ```php
 'cache' => [
@@ -191,6 +192,48 @@ Redis 是信任边界（可能承载其它业务的写入方）。`RedisDriver` 
   里实际存在的类放行，不会引入新的实例化路径。
 - v0.8 → v0.9 默认值从「放行一切」收紧为 `false` 的迁移背景，见
   [v0.9 迁移说明](../../guide/migration-v0.9)。
+
+### #[Cacheable] 属性自动收集（v0.9 新增）
+
+DTO 类多、又不想配白名单或通配时，给类标一个 `#[Cacheable]` 即可，
+效果等价于把该类加进 `application.cache.redis.allowed_classes`：
+
+```php
+use kuiper\cache\attribute\Cacheable;
+
+#[Cacheable]
+class UserDto implements \JsonSerializable
+{
+    // ...
+}
+```
+
+组件扫描发现标注类后，`CacheConfiguration` 装配 Redis 驱动时自动并入
+白名单（与手动配置的合并语义见下）；标注类不会被注册为容器 Bean。
+
+合并语义（手动配置 ∪ 扫描结果）：
+
+| 手动 `allowed_classes` | 扫描到标注类 | 实际白名单 |
+|---|---|---|
+| 未配置 / `false` | 无 | `false`（默认不变） |
+| 未配置 / `false` | 有 | 扫描类名（标个属性就不用配了） |
+| 精确类名 / 通配数组 | 有 | 手动条目 ∪ 扫描类名 |
+| `true` | 任意 | `true`（显式放行一切仍优先） |
+
+使用限制（务必知晓）：
+
+- **只覆盖 component_scan 注册的命名空间**：类必须位于
+  `component_scan` 扫描路径内才会被发现。第三方包里未注册进扫描的
+  类、以及 `DateTimeImmutable` 等无法标注 PHP 内置类，仍需手动配置。
+- 未标注类的行为不变：默认 `allowed_classes=false` 时缓存对象按
+  miss 处理并记录 warning。
+- 嵌套对象须**逐层标注**：标注类里引用未标注类时，内层不在白名单，
+  整条缓存读取降级为 miss + warning（弱类型属性走
+  `__PHP_Incomplete_Class` 检测；typed property 下 PHP 直接抛错，
+  两条路径都不会静默放行）。
+- 标注类的元数据随 component_scan 缓存
+  （`COMPONENT_SCAN_CACHE_*`）缓存；缓存基于文件 mtime 签名失效，
+  新增/修改标注文件后下一次扫描即生效。
 
 行为有集成测试固化
 （`RedisDriverIntegrationTest::testObjectSerializationRespectsAllowedClasses`）。
@@ -244,7 +287,7 @@ do {
 | 计数用 PSR-16 get→+1→set | 用 `AtomicCache::increment()`（PSR-16 路径多进程实测丢更新 66-79%） |
 | 用普通键名指望「按前缀删除」 | 只有 `group.` 开头的分组键支持级联失效（`clear('group.users')`）；普通键精确删除 |
 | 写入键名 `''`、`'/'` 或空分段拼接结果 | `KeyValidator` 会抛 `InvalidArgumentException`；动态拼键注意后半段可能为空 |
-| 缓存对象到 Redis 不配白名单 | `allowed_classes` 白名单（类多用 `'App\Dto\*'` 通配）；默认 false 时对象按 miss 处理（拿不到值） |
+| 缓存对象到 Redis 不配白名单 | `allowed_classes` 白名单（类多用 `'App\Dto\*'` 通配，或给类标 `#[Cacheable]`）；默认 false 时对象按 miss 处理（拿不到值） |
 | 不存在的 key 每次都查库 | null 结果也写短 TTL 缓存（防穿透） |
 | 批量写入同 TTL | `TtlJitter::apply()` 加抖动，防同批键同时过期的雪崩 |
 
