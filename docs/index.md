@@ -46,8 +46,8 @@ features:
 Kuiper 按组件独立发包，按需引入（子包会自动带上各自的第三方依赖）：
 
 ```bash
-# 最小 Web 应用：运行时入口 + Web 框架
-composer require kuiper/runtime:^0.9 kuiper/web:^0.9 nyholm/psr7
+# 最小 Web 应用：运行时入口 + Web 框架（自带 PSR-17 实现 nyholm/psr7）
+composer require kuiper/runtime:^0.9 kuiper/web:^0.9
 
 # 启动内置服务器（最后一个参数是 Symfony Runtime 入口）
 php -S localhost:8000 -t public vendor/autoload_runtime.php

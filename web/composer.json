@@ -25,6 +25,7 @@
         "kuiper/serializer": "^0.9.4@RC",
         "kuiper/swoole": "^0.9.4@RC",
         "laminas/laminas-code": "^4.16",
+        "nyholm/psr7": "^1.0",
         "php-di/php-di": "^7.1",
         "psr/cache": "^3.0",
         "psr/container": "^2.0",
@@ -36,9 +37,9 @@
         "slim/slim": "^4.0"
     },
     "suggest": {
-        "laminas/laminas-diactoros": "web 组件的 PSR-7 工厂可选实现之一",
-        "nyholm/psr7": "web 组件的 PSR-7 工厂可选实现之一",
-        "slim/psr7": "web 组件的 PSR-7 工厂可选实现之一",
+        "kuiper/runtime": "完整应用需要（生成 vendor/autoload_runtime.php 运行时入口）；仅复用 web 组件（路由/中间件）时可不装",
+        "laminas/laminas-diactoros": "web 组件的 PSR-7 工厂可选实现之一（默认已自带 nyholm/psr7）",
+        "slim/psr7": "web 组件的 PSR-7 工厂可选实现之一（默认已自带 nyholm/psr7）",
         "twig/twig": "使用 Twig 视图引擎时需要（默认用 PHP 模板不需要）"
     },
     "autoload": {

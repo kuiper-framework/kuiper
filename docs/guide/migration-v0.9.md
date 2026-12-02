@@ -409,7 +409,7 @@ v0.9 起 Kuiper 按 monorepo 组件独立发包，应用按需引入子包；
 
 | 能力 | 安装子包 | 自动带入的硬依赖 | 仍需自选的可选依赖 |
 |---|---|---|---|
-| Web（路由/控制器/中间件/视图） | `kuiper/web` | `slim/slim` | PSR-7 实现（`nyholm/psr7` 等）；Twig 视图需 `twig/twig` |
+| Web（路由/控制器/中间件/视图） | `kuiper/web` | `slim/slim`、PSR-17 实现 `nyholm/psr7`（默认） | 换 PSR-7 实现可装 `slim/psr7` 等（配 `WEB_HTTP_FACTORY`）；Twig 视图需 `twig/twig`；完整应用还需 `kuiper/runtime`（运行时入口） |
 | http-client / RPC 客户端 | `kuiper/http-client` / `kuiper/rpc` | — | HTTP 传输需 `guzzlehttp/guzzle` |
 | 命令行（`#[AsCommand]`） | `kuiper/console` | `symfony/console` | — |
 | 日志 | `kuiper/logger` | `monolog/monolog` | — |

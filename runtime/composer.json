@@ -22,6 +22,7 @@
         "kuiper/event": "^0.9.4@RC",
         "kuiper/helper": "^0.9.4@RC",
         "kuiper/logger": "^0.9.4@RC",
+        "nyholm/psr7": "^1.0",
         "nyholm/psr7-server": "^1.1",
         "psr/cache": "^3.0",
         "psr/container": "^2.0",

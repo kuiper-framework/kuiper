@@ -42,8 +42,7 @@ cat > composer.json <<'EOF'
     "require": {
         "php": "^8.2",
         "kuiper/runtime": "^0.9",
-        "kuiper/web": "^0.9",
-        "nyholm/psr7": "^1"
+        "kuiper/web": "^0.9"
     },
     "autoload": {
         "psr-4": {
@@ -68,6 +67,13 @@ mkdir -p public src/controller src/service src/attributes logs
 ::: details 关于 extra.runtime
 `extra.runtime.class` 声明 Kuiper 的运行时入口类（`kuiper\runtime\Runtime`），
 Composer 安装后会据此生成 `vendor/autoload_runtime.php`——它是所有启动方式的统一入口。
+:::
+
+::: tip 为什么不需要单独装 PSR-7 实现
+`kuiper/web` 已自带 PSR-17 实现 `nyholm/psr7`（默认）；想换实现可装
+`slim/psr7` 或 `laminas/laminas-diactoros` 并设 `WEB_HTTP_FACTORY=slim|laminas-diactoros`。
+完整应用必须包含 `kuiper/runtime`——它负责生成 `vendor/autoload_runtime.php`，
+只装 `kuiper/web` 会缺该入口、无法启动。
 :::
 
 ### 步骤 2: 查看项目结构
