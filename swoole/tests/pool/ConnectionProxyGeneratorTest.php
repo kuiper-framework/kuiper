@@ -191,6 +191,47 @@ class ConnectionProxyGeneratorTest extends TestCase
     }
 
     /**
+     * 可空 static 返回类型必须保留可空性.
+     *
+     * 审核 B2：可空性判断把 static 排除在 "?" 前缀之外，代理签名落盘为
+     * "function maybe(): static"，源方法返回 null 时运行期 TypeError
+     * （Return value must be of type Proxy, null returned）。
+     */
+    public function testNullableStaticReturnTypeKeepsNullability(): void
+    {
+        $code = $this->generateMethod('maybeNullStatic', SelfTypeConnection::class);
+
+        $this->assertStringContainsString(': ?static', $code);
+        $this->assertSame(0, $this->lint($code));
+    }
+
+    /**
+     * 落盘的代理源码里同样保留 ?static（生成 → 落盘 → 加载全流程）.
+     */
+    public function testGeneratedProxySourceKeepsNullableStaticReturnType(): void
+    {
+        $source = $this->generateProxySource(SelfTypeConnection::class);
+
+        $this->assertStringContainsString('function maybeNullStatic(): ?static', $source);
+        $this->assertSame(0, $this->lintSource($source));
+    }
+
+    /**
+     * 可空 static 返回类型实际调用返回 null 时不得抛 TypeError.
+     */
+    public function testProxyWithNullableStaticReturnTypeReturnsNullWithoutTypeError(): void
+    {
+        $probe = <<<'PHP'
+            echo '|maybeNullStatic:'.var_export($proxy->maybeNullStatic(), true);
+            PHP;
+
+        [$output, $exitCode] = $this->loadProxyInSubprocess(SelfTypeConnection::class, $probe);
+
+        $this->assertSame(0, $exitCode, $output);
+        $this->assertStringContainsString('|maybeNullStatic:NULL', $output);
+    }
+
+    /**
      * 跨 PHP 版本一致性：self/parent 的返回类型生成结果不含随版本变化的字面量.
      *
      * PHP 8.2/8.4 反射返回 "self"/"parent"，8.6 起编译器把它们解包成
@@ -475,6 +516,52 @@ class ConnectionProxyGeneratorTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('is final');
         $generator->generateProxyClass(ProxyFinalMethodFixture::class);
+    }
+
+    /**
+     * 抽象目标类必须提前报错.
+     *
+     * 审核 B3：代理无条件继承目标类且声明 __construct/__destruct，抽象类
+     * 含非 public 抽象方法时代理补不齐实现，require_once 即 E_COMPILE_ERROR
+     * （"contains abstract method"），不可 try/catch，直接击穿 worker。
+     */
+    public function testAbstractClassIsRejectedWithClearException(): void
+    {
+        $generator = new ConnectionProxyGenerator(sys_get_temp_dir().'/kuiper-proxy-generator-test');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('abstract class '.ProxyAbstractClassFixture::class);
+        $generator->generateProxyClass(ProxyAbstractClassFixture::class);
+    }
+
+    /**
+     * final 构造函数必须提前报错.
+     *
+     * 代理无条件声明 __construct(PoolInterface $pool)，目标类 final 构造
+     * 无法被覆盖，require_once 即 E_COMPILE_ERROR（"Cannot override final
+     * method ...::__construct()"）。
+     */
+    public function testFinalConstructorIsRejectedWithClearException(): void
+    {
+        $generator = new ConnectionProxyGenerator(sys_get_temp_dir().'/kuiper-proxy-generator-test');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('__construct() is final');
+        $this->expectExceptionMessage(ProxyFinalConstructorFixture::class);
+        $generator->generateProxyClass(ProxyFinalConstructorFixture::class);
+    }
+
+    /**
+     * final 析构函数必须提前报错.
+     */
+    public function testFinalDestructorIsRejectedWithClearException(): void
+    {
+        $generator = new ConnectionProxyGenerator(sys_get_temp_dir().'/kuiper-proxy-generator-test');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('__destruct() is final');
+        $this->expectExceptionMessage(ProxyFinalDestructorFixture::class);
+        $generator->generateProxyClass(ProxyFinalDestructorFixture::class);
     }
 
     /**
@@ -795,6 +882,42 @@ final class ProxyFinalClassFixture
 class ProxyFinalMethodFixture
 {
     final public function ping(): void
+    {
+    }
+}
+
+abstract class ProxyAbstractClassFixture
+{
+    /**
+     * 抽象方法：代理继承后必须实现它.
+     */
+    abstract public function ping(): void;
+
+    /**
+     * 非 public 抽象方法：代理只重写 public 方法，补不齐实现，
+     * require_once 即 "contains abstract method" 编译期致命错误.
+     */
+    abstract protected function hidden(): void;
+}
+
+class ProxyFinalConstructorFixture
+{
+    final public function __construct()
+    {
+    }
+
+    public function ping(): void
+    {
+    }
+}
+
+class ProxyFinalDestructorFixture
+{
+    final public function __destruct()
+    {
+    }
+
+    public function ping(): void
     {
     }
 }

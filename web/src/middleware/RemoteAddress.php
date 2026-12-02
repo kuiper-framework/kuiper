@@ -23,6 +23,22 @@ class RemoteAddress implements MiddlewareInterface
     private const REMOTE_ADDR = '__ip__';
 
     /**
+     * 默认可信代理跳数.
+     *
+     * 跳数含 REMOTE_ADDR 本身：1 表示只信任直连代理这一层，客户端 IP
+     * 取 X-Forwarded-For 最右一条（直连代理追加的对端地址）。
+     */
+    public const DEFAULT_TRUSTED_PROXY_HOPS = 1;
+
+    /**
+     * 大段私网网段：可信代理配置成这个量级时，真实客户端地址也会命中
+     * 可信列表，采信 XFF 极易被伪造.
+     *
+     * @var array<int, string>
+     */
+    private const BROAD_PRIVATE_NETWORKS = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'];
+
+    /**
      * 可信代理列表.
      *
      * 只有当 REMOTE_ADDR 在此列表中时,才信任 X-Forwarded-For header
@@ -35,6 +51,11 @@ class RemoteAddress implements MiddlewareInterface
     private static array $trustedProxies = [];
 
     /**
+     * 可信代理跳数（含 REMOTE_ADDR 本身）.
+     */
+    private static int $trustedProxyHops = self::DEFAULT_TRUSTED_PROXY_HOPS;
+
+    /**
      * 设置可信代理列表.
      *
      * @param array<mixed> $proxies 可信代理 IP 地址或 CIDR 网段列表
@@ -42,6 +63,29 @@ class RemoteAddress implements MiddlewareInterface
     public static function setTrustedProxies(array $proxies): void
     {
         self::$trustedProxies = $proxies;
+    }
+
+    /**
+     * 设置可信代理跳数.
+     *
+     * 跳数含 REMOTE_ADDR 本身：1 表示只信任直连代理，客户端 IP 取
+     * X-Forwarded-For 最右一条（该条即直连代理追加的对端地址）；2 表示
+     * 链路上还有一层可信代理，允许再剥离一条可信代理条目，以此类推.
+     *
+     * @throws \InvalidArgumentException 跳数小于 1 时
+     */
+    public static function setTrustedProxyHops(int $hops): void
+    {
+        if ($hops < 1) {
+            throw new \InvalidArgumentException(sprintf('Trusted proxy hops must be at least 1, got %d', $hops));
+        }
+
+        self::$trustedProxyHops = $hops;
+    }
+
+    public static function getTrustedProxyHops(): int
+    {
+        return self::$trustedProxyHops;
     }
 
     /**
@@ -67,8 +111,8 @@ class RemoteAddress implements MiddlewareInterface
      * 客户端本身就是私网地址，过滤后所有 Pod 会聚合成同一个限流桶。
      *
      * 解析规则：只有当 REMOTE_ADDR 本身是可信代理时才采信 X-Forwarded-For；
-     * 采信时从右向左遍历（nginx 的 proxy_add_x_forwarded_for 是追加语义，
-     * 客户端可伪造最左侧的值），跳过可信代理链，取首个非可信地址作为客户端 IP。
+     * 采信时按可信代理跳数从右向左剥离代理链（见
+     * {@see resolveClientIpFromForwarded()}），取剥离后的首个地址作为客户端 IP。
      */
     public static function getClientIp(ServerRequestInterface $request): ?string
     {
@@ -79,17 +123,9 @@ class RemoteAddress implements MiddlewareInterface
         if (null !== $remoteAddr && self::isTrustedProxy($remoteAddr)) {
             $header = $request->getHeaderLine('X-Forwarded-For');
             if ('' !== $header) {
-                $ips = array_reverse(array_map('trim', explode(',', $header)));
-                foreach ($ips as $ip) {
-                    if ('' === $ip || !filter_var($ip, FILTER_VALIDATE_IP)) {
-                        continue;
-                    }
-                    if (self::isTrustedProxy($ip)) {
-                        // 可信代理链上的地址：继续往左找真正的客户端
-                        continue;
-                    }
-
-                    return $ip;
+                $clientIp = self::resolveClientIpFromForwarded(array_map('trim', explode(',', $header)));
+                if (null !== $clientIp) {
+                    return $clientIp;
                 }
             }
         }
@@ -146,17 +182,28 @@ class RemoteAddress implements MiddlewareInterface
     /**
      * 从 X-Forwarded-For 列表（原始顺序）解析真实客户端 IP.
      *
-     * 从右向左遍历，跳过可信代理链，取首个非可信地址。
+     * 从右向左遍历，只剥离至多「可信代理跳数 - 1」条可信代理条目
+     * （跳数含 REMOTE_ADDR 本身，故 XFF 里可剥离的条目少一层）：
+     * 跳数用尽或遇到非可信地址即停在该地址。
+     *
+     * 限制跳数的原因：XFF 左侧的条目由更早的链路提供，客户端可以伪造。
+     * 旧实现「跳过所有命中可信列表的地址」没有跳数上限——可信网段较宽时
+     * （k8s 常见配置 10.0.0.0/8 同时覆盖 ingress 与 Pod 网段）真实 Pod IP
+     * 会被当成代理跳过，转而采信攻击者注入的伪造值，限流键可被完全伪造。
      *
      * @param array<int, string> $forwarded
      */
     private static function resolveClientIpFromForwarded(array $forwarded): ?string
     {
+        $hopsLeft = max(0, self::$trustedProxyHops - 1);
         foreach (array_reverse($forwarded) as $ip) {
             if ('' === $ip || !filter_var($ip, FILTER_VALIDATE_IP)) {
                 continue;
             }
-            if (self::isTrustedProxy($ip)) {
+            if ($hopsLeft > 0 && self::isTrustedProxy($ip)) {
+                // 可信代理链上的地址：继续往左找真正的客户端
+                --$hopsLeft;
+
                 continue;
             }
 
@@ -164,6 +211,41 @@ class RemoteAddress implements MiddlewareInterface
         }
 
         return null;
+    }
+
+    /**
+     * 找出覆盖范围过大的可信代理网段.
+     *
+     * /8、/16 级别的私网网段通常同时覆盖 ingress 与 Pod 网段，真实客户端
+     * 地址也会命中可信列表；配合代理链剥离就会被当成代理跳过，采信 XFF
+     * 时限流键可被伪造。装配期据此给出启动告警。
+     *
+     * @return array<int, string>
+     */
+    public static function getBroadTrustedProxies(): array
+    {
+        $broad = [];
+        foreach (self::$trustedProxies as $proxy) {
+            if (!is_string($proxy) || !str_contains($proxy, '/')) {
+                continue;
+            }
+            $parts = explode('/', $proxy, 2);
+            $network = (string) $parts[0];
+            $prefix = (string) ($parts[1] ?? '');
+            if (!ctype_digit($prefix) || (int) $prefix > 16) {
+                continue;
+            }
+            foreach (self::BROAD_PRIVATE_NETWORKS as $privateNetwork) {
+                if (self::ipInCidr((string) explode('/', $privateNetwork, 2)[0], $proxy)
+                    || self::ipInCidr($network, $privateNetwork)) {
+                    $broad[] = $proxy;
+
+                    continue 2;
+                }
+            }
+        }
+
+        return $broad;
     }
 
     /**
