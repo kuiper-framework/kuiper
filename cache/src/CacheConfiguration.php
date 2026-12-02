@@ -14,12 +14,14 @@ declare(strict_types=1);
 namespace kuiper\cache;
 
 use DI\Attribute\Inject;
+use kuiper\cache\attribute\Cacheable;
 use kuiper\cache\stash\CacheItemPool;
 use kuiper\cache\stash\driver\Composite;
 use kuiper\cache\stash\driver\Ephemeral;
 use kuiper\cache\stash\driver\FileDriver;
 use kuiper\cache\stash\driver\RedisDriver;
 use kuiper\di\attribute\Bean;
+use kuiper\di\ComponentCollection;
 use kuiper\di\ContainerBuilderAwareTrait;
 use kuiper\di\DefinitionConfiguration;
 use kuiper\helper\Arrays;
@@ -257,8 +259,9 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
         if (isset($options['redis'])) {
             $redis = $container->get(\Redis::class);
             $redisOptions = $options['redis'];
-            // Redis 是信任边界，默认禁止反序列化出任意类（白名单需显式配置）
-            $allowedClasses = is_array($redisOptions) ? ($redisOptions['allowed_classes'] ?? false) : false;
+            // Redis 是信任边界，默认禁止反序列化出任意类（白名单需显式
+            // 配置，或业务类标注 #[Cacheable] 自动收录）
+            $allowedClasses = $this->resolveAllowedClasses($redisOptions, $this->collectCacheableClasses($container));
             $prefix = $options['namespace'] ?? '';
             if ($redis instanceof \Redis) {
                 $redisDriver = new RedisDriver([
@@ -295,6 +298,73 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
         }
 
         return $cacheItemPool;
+    }
+
+    /**
+     * 收集 component_scan 命名空间里带 #[Cacheable] 标注的类名.
+     *
+     * 扫描结果在 ComponentCollection 里（ContainerBuilder::build() 装配的
+     * value 绑定）；手工构建的容器（单元测试、未走标准装配路径）没有该
+     * 绑定，视为空列表——行为与未开启自动收集完全一致.
+     *
+     * @return list<string> 类名列表
+     */
+    private function collectCacheableClasses(ContainerInterface $container): array
+    {
+        if (!$container->has(ComponentCollection::class)) {
+            return [];
+        }
+        $collection = $container->get(ComponentCollection::class);
+        if (!$collection instanceof ComponentCollection) {
+            return [];
+        }
+
+        $classes = [];
+        foreach ($collection->get(Cacheable::class, \ReflectionAttribute::IS_INSTANCEOF) as $component) {
+            $classes[] = $component->getComponentClass()->getName();
+        }
+
+        return $classes;
+    }
+
+    /**
+     * allowed_classes 三源合并：手动配置（false / true / 数组，数组条目
+     * 可为精确类名或 "*" 结尾的通配前缀，精确与通配可混用）∪ 扫描到的
+     * #[Cacheable] 类名.
+     *
+     * 合并语义：
+     * - 显式 true 仍优先：允许一切，扫描结果无意义；
+     * - 显式 false（含缺省）且无扫描结果：保持默认 false（信任边界不放开）；
+     * - 其余情况白名单 = 手动条目 + 扫描类名（AllowedClassesResolver 支持
+     *   精确与通配混用）；手动 false + 有扫描结果时白名单即扫描类名
+     *   （标注类自动放行，不必再配白名单）。
+     *
+     * 手动数组的归一化与 RedisDriver::setOptions 一致：list 取字符串元素，
+     * map（类名 => bool）取键名；条目的合法性（空串 / 裸 "*"）仍由驱动
+     * 装配期校验.
+     *
+     * @param mixed        $redisOptions     application.cache.redis 配置
+     * @param list<string> $cacheableClasses 扫描到的 #[Cacheable] 类名
+     *
+     * @return bool|list<string>
+     */
+    private function resolveAllowedClasses(mixed $redisOptions, array $cacheableClasses): bool|array
+    {
+        $manual = is_array($redisOptions) ? ($redisOptions['allowed_classes'] ?? false) : false;
+        if (true === $manual) {
+            return true;
+        }
+        if (false === $manual && [] === $cacheableClasses) {
+            return false;
+        }
+        $manualEntries = [];
+        if (is_array($manual)) {
+            $manualEntries = array_is_list($manual)
+                ? array_values(array_filter($manual, 'is_string'))
+                : array_keys($manual);
+        }
+
+        return array_values(array_unique([...$manualEntries, ...$cacheableClasses]));
     }
 
     #[Bean]
