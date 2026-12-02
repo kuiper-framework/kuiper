@@ -165,6 +165,37 @@ try {
 迁移动作：调用缓存前确保键非空；动态拼键（如 `sprintf('%s/%s', $ns, $id)`）
 时留意后半段可能为空的情况。
 
+### 缓存：Redis 对象反序列化默认收紧为白名单（allowed_classes）
+
+v0.8 的 `RedisDriver` 把 `unserialize()` 的 `allowed_classes` 硬编码为 `true`：
+从 Redis 读出的 payload 会实例化其中出现的**任意类**，且配置面没有暴露这个
+选项。Redis 是信任边界（可能承载其它业务的写入方），这条路径存在 PHP 对象
+注入（POP 链）风险。
+
+v0.9 起默认值改为 `false`：白名单外的对象反序列化为 `__PHP_Incomplete_Class`，
+读取按 miss 处理并记录 logger warning。**v0.8 期间往 Redis 缓存过对象的业务，
+升级后这些条目会按未命中处理（拿不到值）**；纯标量 / 数组缓存完全不受影响。
+
+需要继续缓存对象时，通过 `application.cache.redis.allowed_classes` 显式配置
+白名单。v0.9 支持精确类名与通配命名空间前缀混用，不必逐类列举：
+
+```php
+'cache' => [
+    'redis' => [
+        'allowed_classes' => [\DateTimeImmutable::class, 'App\Dto\*'],
+    ],
+],
+```
+
+通配按命名空间边界匹配：`App\Dto\*` 放行 `App\Dto\User` 与其子命名空间
+（`App\Dto\Order\Item`），不会误伤仅共享前缀字符的类名（`App\DtoHelper`）；
+裸 `"*"` 是非法配置，配置装载时即抛 `InvalidArgumentException`——想放行
+所有类请显式写 `true`。语义细节与配置示例见
+[v0.9 缓存最佳实践](../modules/cache/best-practices)。
+
+迁移动作：升级前盘点 v0.8 期间写入 Redis 的对象条目，把涉及的类（或其
+命名空间前缀）列入 `allowed_classes` 白名单。
+
 ### Swoole 运行环境变量
 
 | v0.8 | v0.9 |
@@ -428,20 +459,24 @@ symfony/dotenv 默认不覆盖已存在的变量）与 **`tests/.env`**；
 9. 调用 PSR-6 缓存池 / PSR-16 `SimpleCache` 前确保键非空且至少含一个非空分段
    （`''`、`'/'`、`'//'` 会抛 `InvalidArgumentException`）；
    `getItems()` / `deleteItems()` 在任一键非法时不再部分生效，见第二节。
+10. v0.8 期间往 Redis 缓存过**对象**的业务：升级后这些条目按 miss 处理
+   （`allowed_classes` 默认从 `true` 收紧为 `false`），把涉及的类或命名空间
+   前缀列入 `application.cache.redis.allowed_classes` 白名单；纯标量 / 数组
+   缓存不受影响，见第二节。
 
 **可选**（有兼容实现，不改也能跑）
 
-10. 客户端契约不必用 tars-generator 0.9 重新生成：v0.9 的客户端扫描支持 `RpcClient` 的子类，
+11. 客户端契约不必用 tars-generator 0.9 重新生成：v0.9 的客户端扫描支持 `RpcClient` 的子类，
    项目里加一个 3 行的 `JsonRpcClient` 兼容 attribute 即可继续用 0.7 生成的代码
    （见第四节）。
-11. `container.php` 里的 `JsonRpcClientConfiguration` / `JsonRpcServerConfiguration`
+12. `container.php` 里的 `JsonRpcClientConfiguration` / `JsonRpcServerConfiguration`
    可以保留——写成继承 `RpcClientConfiguration` / `RpcServerConfiguration` 的同名 shim 即可。
-12. 客户端地址环境变量 `JSONRPC_CLIENT_*__*` 仍然生效，不必改成 `RPC_{NS}_{SERVICE}__*`。
-13. 命令类可以保留 v0.8 的 `kuiper\di\attribute\Command` + `configure()`/`execute()` 写法。
-14. 自定义 RPC 中间件、`#[RpcClient]` 的 attribute 读取（含位置传参，顺序与 v0.8 一致；
+13. 客户端地址环境变量 `JSONRPC_CLIENT_*__*` 仍然生效，不必改成 `RPC_{NS}_{SERVICE}__*`。
+14. 命令类可以保留 v0.8 的 `kuiper\di\attribute\Command` + `configure()`/`execute()` 写法。
+15. 自定义 RPC 中间件、`#[RpcClient]` 的 attribute 读取（含位置传参，顺序与 v0.8 一致；
     `getEndpoint()` / `getProtocol()` / `getNamespace()`）、`serve()` 的子类覆写都不需要改。
 
 **升级后建议**
 
-15. 执行 `composer update`，并用 `COMPONENT_SCAN_CACHE_TYPE=file` 跑一次冷/热两次启动，
+16. 执行 `composer update`，并用 `COMPONENT_SCAN_CACHE_TYPE=file` 跑一次冷/热两次启动，
     确认组件扫描缓存路径正常。

@@ -83,7 +83,7 @@ return [
                 'dir' => '/var/cache/my-app-metadata',
             ],
             'redis' => [                          // 数组即挂载 Redis 层；null 为不挂载
-                'allowed_classes' => false,       // 反序列化白名单，默认 false（见下文安全）
+                'allowed_classes' => false,       // 反序列化白名单，默认 false；支持 'App\Dto\*' 通配（见下文安全）
             ],
         ],
         'redis' => [                              // Redis 连接参数（cache 与其它 Redis 用途共用）
@@ -99,7 +99,7 @@ return [
 两个专用键不在环境变量清单里：
 
 - `application.cache.redis.allowed_classes`（默认 `false`）：Redis 反序列化
-  白名单，见[安全](#安全)；
+  白名单，支持精确类名与命名空间通配（`'App\Dto\*'`）混用，见下文安全一节；
 - `application.redis.class` / `application.redis.tracer`：由 otel 包的
   配置写入（启用 Redis 埋点时自动装配 `TracingRedis`），业务方不手动配置。
 
@@ -164,20 +164,39 @@ worker），删除后调用广播器；两者都直接用容器里的 `\Redis` B
 Redis 是信任边界（可能承载其它业务的写入方）。`RedisDriver` 默认
 `allowed_classes=false`：白名单外的对象反序列化为 `__PHP_Incomplete_Class`，
 读取按 miss 处理并记录日志——**防止 PHP 对象注入**。需要缓存对象时显式
-配白名单：
+配白名单；DTO 类多时不必逐个列举，可以按命名空间前缀通配（v0.9 新增）：
 
 ```php
 'cache' => [
     'redis' => [
-        'allowed_classes' => [\DateTimeImmutable::class, AppUserDto::class],
+        // 精确类名与通配前缀可以混用；通配条目以 * 结尾
+        'allowed_classes' => [
+            \DateTimeImmutable::class,
+            'App\Dto\*',   // 命中 App\Dto\User、App\Dto\Order\Item 等，不必逐类列举
+        ],
     ],
 ],
 ```
 
+使用通配前缀时需要知道的语义：
+
+- `App\Dto\*` 按**命名空间边界**匹配：放行 `App\Dto` 及其子命名空间，
+  不会误伤仅共享前缀字符的类名（如 `App\DtoHelper`）。前缀带上命名空间
+  分隔符 `\` 即可，也接受完全限定写法 `\App\Dto\*`，大小写不敏感。
+- 裸 `"*"` 是非法配置（等于放行一切类）：配置装载时即抛
+  `InvalidArgumentException`。想放行所有类请显式写 `allowed_classes => true`。
+- 不含通配条目的配置（false / true / 纯精确类名列表）行为与配置写法
+  完全一致，读取时零额外开销；只有含通配条目时，读取侧才会从缓存
+  payload 里提取真实出现的对象类名再按前缀展开——展开只会把 payload
+  里实际存在的类放行，不会引入新的实例化路径。
+- v0.8 → v0.9 默认值从「放行一切」收紧为 `false` 的迁移背景，见
+  [v0.9 迁移说明](../../guide/migration-v0.9)。
+
 行为有集成测试固化
 （`RedisDriverIntegrationTest::testObjectSerializationRespectsAllowedClasses`）。
-注意 L1 内存层（`CACHE_MEMORY_SERIALIZE=false` 时存原值）与 Swoole 共享
-内存表不受此限制，风险边界只在 Redis。
+L1 内存层（`CACHE_MEMORY_SERIALIZE=false` 时存原值不经反序列化）与
+Swoole 共享内存表不经过这条白名单；给 L1（`Ephemeral`）显式配了
+`allowedClasses` 列表时，通配语法同样生效。
 
 ## 进阶组件的业务接入
 
@@ -225,7 +244,7 @@ do {
 | 计数用 PSR-16 get→+1→set | 用 `AtomicCache::increment()`（PSR-16 路径多进程实测丢更新 66-79%） |
 | 用普通键名指望「按前缀删除」 | 只有 `group.` 开头的分组键支持级联失效（`clear('group.users')`）；普通键精确删除 |
 | 写入键名 `''`、`'/'` 或空分段拼接结果 | `KeyValidator` 会抛 `InvalidArgumentException`；动态拼键注意后半段可能为空 |
-| 缓存对象到 Redis 不配白名单 | `allowed_classes` 白名单；默认 false 时对象按 miss 处理（拿不到值） |
+| 缓存对象到 Redis 不配白名单 | `allowed_classes` 白名单（类多用 `'App\Dto\*'` 通配）；默认 false 时对象按 miss 处理（拿不到值） |
 | 不存在的 key 每次都查库 | null 结果也写短 TTL 缓存（防穿透） |
 | 批量写入同 TTL | `TtlJitter::apply()` 加抖动，防同批键同时过期的雪崩 |
 
