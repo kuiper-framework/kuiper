@@ -49,6 +49,17 @@ class SelfTypeConnectionBase extends SelfTypeConnectionRoot
     }
 
     /**
+     * 可空 static 返回类型.
+     *
+     * ?static 是合法返回类型（PHP 8.0 起）：代理签名必须保留可空性，
+     * 剥离成 static 后返回 null 会触发 TypeError。
+     */
+    public function maybeNullStatic(): ?static
+    {
+        return null;
+    }
+
+    /**
      * 可空 self 参数：反射给出 allowsNull 的 named type.
      */
     public function maybeNullSelf(?self $other): void

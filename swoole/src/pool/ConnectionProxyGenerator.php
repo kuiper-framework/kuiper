@@ -22,7 +22,7 @@ class ConnectionProxyGenerator
 {
     private const PROXY_NAMESPACE = 'KuiperGeneratedProxies';
     private const CACHE_SUBDIR = 'kuiper-proxies';
-    private const GENERATOR_VERSION = '6';
+    private const GENERATOR_VERSION = '7';
 
     /**
      * @var array<class-string, string>
@@ -478,7 +478,11 @@ class ConnectionProxyGenerator
                 $name = '\\'.ltrim($name, '\\');
             }
 
-            return ($type->allowsNull() && !in_array($name, ['mixed', 'null', 'self', 'static', 'parent'], true) ? '?' : '').$name;
+            // 可空性对所有类型保留：?static 是合法返回类型（PHP 8.0 起），
+            // 剥离可空性会让返回 null 触发 TypeError；self/parent 在
+            // $declaringClass 缺失时无法解析（代理生成流程不会出现，
+            // 这里仅防御性排除），mixed/null 本身已含 null 语义
+            return ($type->allowsNull() && !in_array($name, ['mixed', 'null', 'self', 'parent'], true) ? '?' : '').$name;
         }
 
         if ($type instanceof \ReflectionUnionType) {

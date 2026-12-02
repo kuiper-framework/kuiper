@@ -191,6 +191,47 @@ class ConnectionProxyGeneratorTest extends TestCase
     }
 
     /**
+     * 可空 static 返回类型必须保留可空性.
+     *
+     * 审核 B2：可空性判断把 static 排除在 "?" 前缀之外，代理签名落盘为
+     * "function maybe(): static"，源方法返回 null 时运行期 TypeError
+     * （Return value must be of type Proxy, null returned）。
+     */
+    public function testNullableStaticReturnTypeKeepsNullability(): void
+    {
+        $code = $this->generateMethod('maybeNullStatic', SelfTypeConnection::class);
+
+        $this->assertStringContainsString(': ?static', $code);
+        $this->assertSame(0, $this->lint($code));
+    }
+
+    /**
+     * 落盘的代理源码里同样保留 ?static（生成 → 落盘 → 加载全流程）.
+     */
+    public function testGeneratedProxySourceKeepsNullableStaticReturnType(): void
+    {
+        $source = $this->generateProxySource(SelfTypeConnection::class);
+
+        $this->assertStringContainsString('function maybeNullStatic(): ?static', $source);
+        $this->assertSame(0, $this->lintSource($source));
+    }
+
+    /**
+     * 可空 static 返回类型实际调用返回 null 时不得抛 TypeError.
+     */
+    public function testProxyWithNullableStaticReturnTypeReturnsNullWithoutTypeError(): void
+    {
+        $probe = <<<'PHP'
+            echo '|maybeNullStatic:'.var_export($proxy->maybeNullStatic(), true);
+            PHP;
+
+        [$output, $exitCode] = $this->loadProxyInSubprocess(SelfTypeConnection::class, $probe);
+
+        $this->assertSame(0, $exitCode, $output);
+        $this->assertStringContainsString('|maybeNullStatic:NULL', $output);
+    }
+
+    /**
      * 跨 PHP 版本一致性：self/parent 的返回类型生成结果不含随版本变化的字面量.
      *
      * PHP 8.2/8.4 反射返回 "self"/"parent"，8.6 起编译器把它们解包成
