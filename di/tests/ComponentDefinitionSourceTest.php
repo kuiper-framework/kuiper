@@ -14,6 +14,7 @@ use kuiper\di\ComponentCollection;
 use kuiper\di\ComponentDefinitionSource;
 use kuiper\di\ContainerBuilder;
 use kuiper\di\MetadataComponentInterface;
+use kuiper\di\PureMetadataComponentInterface;
 use kuiper\reflection\analysis\ClassMetadata;
 use PHPUnit\Framework\TestCase;
 
@@ -345,6 +346,27 @@ class ComponentDefinitionSourceTest extends TestCase
         $this->assertArrayNotHasKey('kuiper\di\tests\TestMetadataInterface10', $definitions);
     }
 
+    /**
+     * 纯元数据属性（PureMetadataComponentInterface）标注在可实例化具体类上
+     * 也不创建 bean 定义：标注类（如 #[Cacheable] DTO）只是标记用途，
+     * 进容器会产生错误副作用（变成可注入 bean，多个标注类实现同一接口时
+     * 还会触发歧义别名报错）.
+     */
+    public function testPureMetadataAttributeOnConcreteClassSkipsDefinition(): void
+    {
+        eval('namespace kuiper\di\tests; class TestPureMetadataConcrete11 { public function __construct() {} }');
+
+        $collection = new ComponentCollection();
+        $collection->addComponent(new ComponentEntity(
+            new TestPureMetadataComponentAttribute(),
+            $this->createClassMetadata('kuiper\di\tests\TestPureMetadataConcrete11')
+        ));
+
+        $definitions = (new ComponentDefinitionSource($collection))->getDefinitions();
+
+        $this->assertArrayNotHasKey('kuiper\di\tests\TestPureMetadataConcrete11', $definitions);
+    }
+
     private function createClassMetadata(string $className): ClassMetadata
     {
         $reflection = new \ReflectionClass($className);
@@ -374,5 +396,10 @@ class ComponentDefinitionSourceTest extends TestCase
 
 #[\Attribute(\Attribute::TARGET_CLASS)]
 class TestMetadataComponentAttribute extends \kuiper\di\attribute\Component implements MetadataComponentInterface
+{
+}
+
+#[\Attribute(\Attribute::TARGET_CLASS)]
+class TestPureMetadataComponentAttribute extends \kuiper\di\attribute\Component implements PureMetadataComponentInterface
 {
 }

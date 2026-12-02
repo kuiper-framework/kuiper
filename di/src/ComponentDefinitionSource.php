@@ -42,16 +42,22 @@ class ComponentDefinitionSource implements DefinitionSource
 
                 // 元数据组件由对应模块处理，不创建对象定义。跳过必须限定在
                 // 「元数据语义」场景：
+                // - 纯元数据属性（PureMetadataComponentInterface，如 #[Cacheable]
+                //   DTO）即使标注类可实例化也不创建 bean 定义：标注类进容器会产生
+                //   错误副作用（变成可注入 bean，多个标注类实现同一接口时还会触发
+                //   歧义别名报错）；
                 // - 接口/抽象类无法实例化（#[RpcClient]/#[RpcService] 标注在
                 //   接口上，由 RpcClientConfiguration 生成代理）；
                 // - #[Configuration] 配置类由 ConfigurationDefinitionLoader
                 //   生成 Bean 定义，不应再作为普通组件登记（否则配置类会多出
                 //   一份独立实例，且多个配置类实现同一标记接口时接口别名互相覆盖）。
-                // 标注在具体类上的元数据属性（如实现类上的 #[RpcService]）不跳过：
-                // 无条件 continue 会让该类失去容器定义，container->get 只能靠
-                // autowiring 现场解析（#[Inject]/BeanAware 注入全部失效）
+                // 其余标注在具体类上的元数据属性（如实现类上的 #[RpcService]）
+                // 不跳过：无条件 continue 会让该类失去容器定义，container->get
+                // 只能靠 autowiring 现场解析（#[Inject]/BeanAware 注入全部失效）
                 if ($attribute instanceof MetadataComponentInterface
-                    && (!$componentClass->isInstantiable() || $attribute instanceof Configuration)) {
+                    && ($attribute instanceof PureMetadataComponentInterface
+                        || !$componentClass->isInstantiable()
+                        || $attribute instanceof Configuration)) {
                     continue;
                 }
 
