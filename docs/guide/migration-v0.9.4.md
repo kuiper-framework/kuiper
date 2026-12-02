@@ -276,6 +276,115 @@ RC 版没有稳定性承诺，`composer update` 在 `prefer-stable: true` 下也
 > 附带影响：`ConfigAwareTrait` 使用方若在构造期读取 `$this->config`，需要改为在
 > `setConfig()` 之后读取。
 
+#### M25 `db` 的 `StatementInterface` 新增 `getStatement()` / `getBindValues()` / `getStartTime()` {#m25}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `3dd22886`；接口见 `db/src/StatementInterface.php:37`、`:46`、`:51` |
+| 变更 | v0.9.3 中 `getStatement()` / `getBindValues()` 只以 `@method` 注解存在（不是真实接口方法），`getStartTime()` 完全不在接口上；RC1 起三者都是**真实的接口方法**。同批新增的 `Criteria::getNamedBindValues()`（新增能力，见 `29e1e251`）依赖这些契约成员 |
+
+**影响用户**：自行实现 `kuiper\db\StatementInterface` 的项目（含 mock、代理实现）——
+框架内置的 `Statement` / sharding `Statement` 不受影响。
+
+**失败形态**：**致命错误**——
+`Class ... contains 3 abstract methods and must therefore be declared abstract or implement the remaining methods`。
+
+**用户要做什么**：在自定义实现里补齐三个方法：`getStatement(): string`（返回生成的
+SQL 文本）、`getBindValues(): array`（键形态取决于占位符——`?` 为整数下标，
+`:name` 为参数名）、`getStartTime(): float`（语句创建的微秒时间戳，用于慢查询统计）。
+
+#### M26 `db` 分片的 `StrategyInterface` 新增 `getFields(): array` {#m26}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `5e746435`（分片键数组条件校验随该提交引入）；接口见 `db/src/sharding/StrategyInterface.php:42` |
+| 变更 | 接口新增方法 `getFields(): string[]`，语义为「分片规则用到的字段名」，供分片条件校验与路由提示使用 |
+
+**影响用户**：自行实现 `kuiper\db\sharding\StrategyInterface` 的项目。
+
+**失败形态**：**致命错误**（1 个抽象方法未实现）。
+
+**用户要做什么**：在自定义策略里返回分片键字段名列表（内置 `Strategy`
+按分片规则 `db/src/sharding/rule/*` 的字段返回，可对照 `db/src/sharding/Strategy.php:71`）。
+
+#### M27 `db` 分片的 `ClusterInterface` 新增 `getConnectionPool(int): ConnectionPoolInterface` {#m27}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `03d12780`（sharding 包健壮性收紧）；接口见 `db/src/sharding/ClusterInterface.php:29` |
+| 变更 | 接口新增方法 `getConnectionPool(int $connectionId): ConnectionPoolInterface`——按 `getDb()` 返回的分片库编号取对应连接池 |
+
+**影响用户**：自行实现 `kuiper\db\sharding\ClusterInterface`（或绕开内置 `Cluster`
+自建分片集群）的项目。
+
+**失败形态**：**致命错误**（1 个抽象方法未实现）。
+
+**用户要做什么**：实现该方法，把库编号映射到 `ConnectionPoolInterface`
+（内置 `Cluster` 用 `ClusterConnectionPool`，可对照 `db/src/sharding/Cluster.php`）。
+
+#### M28 `db` 的 `DateTimeFactoryInterface` 新增 `dateToString(\DateTimeInterface): string` {#m28}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `90fbd99a`（日期格式知识收口到时间工厂）；接口见 `db/src/DateTimeFactoryInterface.php:38`，默认实现见 `db/src/DateTimeFactory.php:49` |
+| 变更 | 接口新增方法 `dateToString(\DateTimeInterface $time): string`（仅日期部分），内置实现返回 `Y-m-d` 格式（`DateTimeFactory::DATE_FORMAT`）。`DateConverter`（`db/src/converter/DateConverter.php:21`）已改为依赖该方法，**不再自带格式化逻辑** |
+
+**影响用户**：自行实现 `kuiper\db\DateTimeFactoryInterface` 的项目；以及依赖
+`#[Convert(DateConverter::class)]` 落库日期的项目（落库格式跟随工厂）。
+
+**失败形态**：自定义时间工厂 → **致命错误**（1 个抽象方法未实现）；
+`DateConverter` 落库日期 → 格式**从各处内联的写法变为工厂统一输出**，
+自定义工厂如果输出格式与 `Y-m-d` 不同，落库的日期值会随之变化。
+
+**用户要做什么**：自定义时间工厂补上 `dateToString(): string`；落库日期对格式
+敏感（如按 `DATE` 列宽校验、或下游有字符串比较逻辑）的项目，核对工厂输出与列
+定义一致。
+
+#### M29 `resilience` 的 `StateStore` 新增 `getAttempts()` / `setAttempts()`，`Counter` 新增 `tryConsume()` {#m29}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `527ca314`（attempts 跨状态恢复保留）与 `f2a7901e`（半开配额原子消费）；接口见 `resilience/src/circuitbreaker/StateStore.php:44`、`:49` 与 `resilience/src/core/Counter.php:63` |
+| 变更 | `StateStore` 接口新增 `getAttempts(string $name): int` 与 `setAttempts(string $name, int $attempts): void`（OPEN 等待时长递增退避所需的尝试计数，必须与状态一起持久化）；`Counter` 接口新增 `tryConsume(int $n = 1): bool`（原子消费配额：当前值 >= n 时减去 n 并返回 true，否则不变并返回 false） |
+
+**影响用户**：自行实现熔断器状态存储（`StateStore`）或计数器（`Counter`）的项目
+——例如把状态接到自建 Redis / 数据表的存储实现。
+
+**失败形态**：**致命错误**（抽象方法未实现）。注意 `tryConsume()` 不只是签名要求：
+在共享后端上「先 get 再 decrement」之间存在并发窗口，会把配额多扣成负数、
+半开状态卡死——自定义实现必须**原子**完成判断与递减
+（Redis 上用 `DECR` + 返回值判断或 Lua 脚本，参考 `resilience/src/core/Counter.php` 注释）。
+
+**用户要做什么**：补齐接口方法；`tryConsume()` 用后端原子原语实现，不要用
+get + decrement 的两步写法。
+
+#### M30 `serializer` 的 JSON 异常族统一为 `MalformedJsonException`（漏捕即 fatal） {#m30}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `75147a7b`；实现见 `serializer/src/Serializer.php:112`、`:116`（空输入 / 超长输入）与 `serializer/src/Serializer.php:438`（`json_decode` 失败）；异常类见 `serializer/src/exception/MalformedJsonException.php` |
+| 变更 | v0.9.3 的 `Serializer::fromJson()` 在输入为空 / 超长时抛 `\InvalidArgumentException`，JSON 解析失败时抛 `\JsonException`；RC1 起统一抛 `kuiper\serializer\exception\MalformedJsonException`。异常层级：`MalformedJsonException extends SerializeException extends \Exception`（**与 `\InvalidArgumentException` / `\JsonException` 均无继承关系**） |
+
+异常层级变化：
+
+```
+v0.9.3                              v0.9.4-RC1
+\InvalidArgumentException           \Exception
+  └─（fromJson 空输入/超长）          └─ SerializeException
+\JsonException                          └─ MalformedJsonException
+  └─（json_decode 失败）                  └─（空输入 / 超长 / JSON 解析失败）
+```
+
+**影响用户**：`fromJson()` 的调用方中，用 `catch (\InvalidArgumentException)` 或
+`catch (\JsonException)` 处理坏 JSON 的项目。
+
+**失败形态**：**漏捕 → 未捕获异常导致 fatal**。签名不变、不报「接口断裂」，
+只有在真实坏 JSON 路径上才会暴露——错误处理测试没有覆盖坏输入的项目最容易踩中。
+
+**用户要做什么**：把 catch 目标改成 `kuiper\serializer\exception\SerializeException`
+（覆盖包内全部序列化错误）或更精确的 `MalformedJsonException`；
+`catch (\Exception)` 兜底的代码不受影响（`SerializeException` 仍在其下）。
+
 ### 1.3 默认值变更 {#defaults}
 
 #### M8 `web` 会话 Cookie 的 `HttpOnly` 缺省值由 `false` 改为 `true` {#m8}
@@ -359,6 +468,26 @@ RC1 仍然生效，只是已标记为迁移期兼容项，计划在下个大版�
 > `SwooleTableCache` / `Ephemeral` 维持缺省 `true`（进程内存储不构成跨信任边界）。
 > 另外，[v0.9 迁移说明](./migration-v0.9.md)已把这条写进「v0.9 的变更」，
 > 但 **v0.9.0 ~ v0.9.3 实际发布的代码缺省值是 `true`**——以本页为准。
+
+#### M31 `rpc` 的 `AuthenticationMiddleware` 新增 `requireExp` 参数且缺省为 `true` {#m31}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `d9363228`；实现见 `rpc/src/server/middleware/AuthenticationMiddleware.php:70`（构造参数）与 `:195`（校验分支） |
+| 变更 | 构造函数新增第六个参数 `bool $requireExp = true`。RC1 起，token **不带 `exp` 声明**时直接抛 `AuthenticationException('Token missing exp claim')`；带 `exp` 的 token 校验逻辑不变（`exp < now - leeway` 判过期） |
+
+**影响用户**：签发**不带 `exp`**（即「永不过期」）token 的存量系统。
+
+**失败形态**：**存量无 `exp` 的 token 全部 401**——请求在中间件阶段即被拒，
+且失败信息是「Token missing exp claim」，不报错、不降级，表现为「登录后立刻掉线」。
+
+**用户要做什么**（二选一）：
+
+- **推荐**：让签发方补上 `exp` 声明（JWT 的标准做法，也是这条加固的初衷——
+  不带 `exp` 的 token 永不过期，本身是安全缺陷）；
+- 过渡期兜底：显式构造中间件时传 `requireExp: false`
+  （`new AuthenticationMiddleware($secret, 'HS256', 0, $attrs, false)`），
+  保留旧的「无 exp 即不过期」语义。**注意这是显式降级**，请尽快改到签发方补 `exp`。
 
 ### 1.4 依赖与环境变量约束变更 {#constraints}
 
@@ -521,6 +650,180 @@ composer require cuyz/valinor
   请改用 `APP_ENV=dev` 或在 CI / 预发环境复现。
 
 **用户要做什么**：按上表逐项核对配置。
+
+#### 额外安全提示：`db` 的 `Statement::set()` 字符串分支是 SQL 注入面 {#set-security}
+
+::: danger 用户输入不得经 `set()` 的字符串分支
+`Statement::set(string $column, mixed $value)` 的**字符串** `$value` 会被
+**原样拼进 SQL**——既不转义，也不绑定（实现见 `db/src/Statement.php:273-277`，
+aura 侧的 `setCol()` 见 `vendor/aura/sqlquery/src/AbstractDmlQuery.php`）。
+
+因此 `set('name', $userInput)` 生成的 SQL 形如：
+
+```sql
+UPDATE "users" SET "name" = <用户输入原样>
+```
+
+- 用户输入是 `abc` 时，`abc` 被数据库当作**列名**解析（不是字符串字面量），
+  执行结果不是「写入字符串 abc」，而是「把 abc 列的值复制到 name 列」或
+  `no such column: abc`；
+- 用户输入含引号或 SQL 片段时，得到的就是**可被利用的 SQL 注入**。
+
+**这条行为在 v0.8 → v0.9 之间没有变化**：字符串分支从来只提供「表达式语义」，
+从未提供「绑定语义」。v0.9 改变的只有**非字符串**标量（int / float / bool /
+null / `DateTimeInterface`）——它们改走 kuiper 自己的绑定层（占位符 + PDO 绑定）。
+
+安全写法：
+
+```php
+// ① 需要写入一个「值」：用标量类型（走绑定层，值不出现在 SQL 文本里）
+$statement->set('status', 42);
+$statement->set('created_at', $now);      // DateTimeInterface 走绑定层
+
+// ② 需要写入任意字符串（含用户输入）：用 cols()，它始终走 aura 的绑定层
+$statement->cols(['name' => $userInput]); // 生成 :name 占位符，值由 PDO 绑定
+```
+
+**影响用户**：把用户输入（表单字段、查询参数、上传内容等）直接传给 `set()`
+的项目。
+
+**用户要做什么**：把用户输入一律改走 `cols()`，或改用标量类型；
+`set()` 的字符串参数只用于**字面量受控的 SQL 表达式**（如 `'NOW()'`、
+`':name'`、`'status + 1'`）。
+:::
+
+#### M32 `swoole` 的 `PoolConfig` 在构造期拒绝未知选项、非法值与 `min > max` {#m32}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `281010cb`（未知选项与类型不匹配显式抛异常）与 `fec170a0`（选项解析与校验统一为单一规格表）；实现见 `swoole/src/pool/PoolConfig.php:172-181`、`:205`、`:211` |
+| 变更 | v0.9.3 的 `PoolConfig` **静默忽略**未知选项，校验也不完整；RC1 起全部选项统一走规格表 `optionSpecs()`，构造期即校验：
+
+| 情形 | RC1 起的失败信息 |
+|---|---|
+| 未知选项键 | `InvalidArgumentException: Unknown pool option: "xxx"` |
+| 类型不匹配（如 `health_check` 传了非 `ConnectionHealthCheckInterface`） | `InvalidArgumentException: xxx must implement ...` |
+| 取值越界（如 `connect_timeout = 0`、`max_connections = 0`） | `InvalidArgumentException: Invalid value for xxx: ...` |
+| `min_connections > max_connections` | `InvalidArgumentException: minConnections (n) cannot be greater than maxConnections (m)` |
+
+**影响用户**：存量 pool 配置里存在**多余键**、**越界取值**或 **`min > max`** 的项目。
+注意键名做了归一化（`connect_timeout` / `connectTimeout` 都能识别），但**拼错的键名**
+（如 `connectTimeout` 写成 `conect_timeout`）会被判为未知选项。
+
+**失败形态**：**构造期抛 `InvalidArgumentException`**——连接池装配失败，
+应用启动即中断（不等到第一次取连接）。
+
+**用户要做什么**：清理配置里多余 / 拼错的键；把取值调整到规格表允许的区间
+（`connect_timeout`、`wait_timeout` 必须 **> 0 且 <= 300**；`max_connections` 必须
+**>= 1 且 <= 10000**；`min_connections` **>= 0 且 <= 1000**；
+`heartbeat` / `max_idle_time` / `aged_timeout` 为 `-1` 或 **> 0 且 <= 86400**）；
+并保证 `min_connections <= max_connections`。逐项范围见
+[连接池文档](../modules/swoole/connection-pool.md#配置范围)。
+
+#### M33 `di` 的同接口双组件不再静默覆盖，改抛 `InvalidAttribute` {#m33}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `0c0c07d7`；实现见 `di/src/ComponentDefinitionSource.php:76-84` |
+| 变更 | v0.9.3 中，多个 `#[Component]` 类实现同一接口且未指定 `value:` 别名时，**后扫到的组件静默覆盖先扫到的**（解析结果取决于扫描顺序）；RC1 起改为显式抛 `InvalidAttribute`（消息形如 `Ambiguous components for interface X: both A and B declare it. Use #[Component(value: ...)] on one of them to disambiguate.`） |
+
+**影响用户**：多个 `#[Component]` 类实现同一接口的项目（典型：同一接口的多个实现
+靠扫描顺序决定注入哪个）。
+
+**失败形态**：抛 `InvalidAttribute`——**但暴露时机从装配期推迟到首次 `get()`**。
+`ComponentDefinitionSource` 实现的是 `DI\Definition\Source\DefinitionSource`
+（按名惰性求值），因此容器**构建阶段不报错**，直到**第一次从容器取任意 bean**
+时才扫描并抛出。对 Web 应用来说，这通常表现为「启动正常、第一个请求 500」。
+
+**用户要做什么**：给其中一个组件显式指定别名消歧，例如
+`#[Component(value: 'app.primary_user_repository')]`；
+或让两个实现不再共享同一接口。
+
+#### M34 `cache` 的 `deleteItem()` 不再级联失效整个分组 {#m34}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `58b22ef9`（deleteItem 改为精确删除，修复 Ephemeral 前缀误删）；实现见 `cache/src/stash/CacheItemPool.php:176-178`（`clear($key)` → `delete($key)`）与 `cache/src/stash/driver/RedisDriver.php:231-256` |
+| 变更 | v0.9.3 的 `CacheItemPool::deleteItem()` 走 `$this->driver->clear($key)`——**键树语义**；RC1 起改走 `$this->driver->delete($key)`——**精确删除单个键**。各驱动的差异如下 |
+
+| 驱动 | v0.9.3 `deleteItem('group.users')` | v0.9.4-RC1 `deleteItem('group.users')` |
+|---|---|---|
+| `RedisDriver` | `clear()` 删直接键并**递增分组索引** → **整组子键连带失效** | `delete()` 只删该键，**不递增索引**，同组兄弟键继续命中 |
+| `Ephemeral` | `clear()` 按**裸前缀匹配**误删（`deleteItem('a')` 连 `ab` / `ac` 都删） | `delete()` 精确删除（修复误删 bug） |
+| `FileDriver` | 只 unlink 单个文件（本就无级联） | 不变 |
+
+**影响用户**：把 `RedisDriver` 作为后端、且用 `deleteItem('group.users')` 之类的
+分组键来「清掉一整组缓存」的存量应用。
+
+**失败形态**：**静默读到脏数据**——不报错、不抛异常，只是同组其它键不再被失效，
+继续命中旧值。这是本批变更里最隐蔽的一条：行为差异只在缓存过期策略与
+「删组即清全组」的假设同时存在时才会暴露。
+
+**用户要做什么**：
+
+- 「整组失效」改为直接调用驱动的 `clear($key)`
+  （`DriverInterface::clear(?string $key = null)` 保留键树 / 级联语义；
+  注意 PSR-6 池的 `clear()` **无参数**，是整池清空，不要混淆）；
+- `deleteItem()` / `deleteItems()` 只用于精确删除单个键。
+
+#### M35 `db` 把 SQLSTATE 翻译成领域异常，`catch (\PDOException)` 失效 {#m35}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `b4af0208`；翻译器见 `db/src/exception/PdoExceptionTranslator.php:25-38`，挂载点见 `db/src/Statement.php:659` 与 `db/src/Connection.php:260`、`:263`、`:303`、`:306` |
+| 变更 | 执行 / 提交路径上捕获到 `\PDOException` 后先经 `PdoExceptionTranslator::translate()` 翻译：SQLSTATE 为 `23000`（完整性约束冲突）→ `DataIntegrityViolationException`；死锁或锁等待超时（SQLSTATE `40001` 或 MySQL 错误码 `ER_LOCK_WAIT_TIMEOUT` / `ER_LOCK_DEADLOCK`）→ `DeadlockException`；**无法识别时原样返回 `\PDOException`** |
+
+**影响用户**：`catch (\PDOException)` 处理唯一键冲突、死锁重试等场景的项目。
+
+**失败形态**：**漏捕 → 未捕获异常导致 fatal**（签名不变，只有真实触发约束冲突 /
+死锁时才暴露）。原本靠 `catch (\PDOException)` 兜住冲突并返回业务错误的代码，
+升级后异常会穿透到上层。
+
+**用户要做什么**：改成 catch 领域异常
+（`kuiper\db\exception\DataIntegrityViolationException` /
+`kuiper\db\exception\DeadlockException`）；
+需要兜住全部数据库错误的代码可 catch `kuiper\db\exception\Exception`
+（db 包异常的统一标记接口）。
+
+#### M36 `cache` 的 `FileDriver` 校验缓存目录属主并拒绝符号链接 {#m36}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `34b369a8`；实现见 `cache/src/stash/driver/FileDriver.php:92-107`；目录默认值见 `cache/src/CacheConfiguration.php:63`、`:67` |
+| 变更 | 缓存目录的可用性检查从「存在即可用」收紧为「存在 **且** 属当前用户 **且** 不是符号链接」：软链目录 → `RuntimeException: 缓存目录不能是符号链接: <dir>`；非当前用户所有 → `RuntimeException: 缓存目录 "<dir>" 不属于当前用户，拒绝使用`；目录权限统一收紧为 `0700` |
+
+> 该检查同时覆盖 **metadata 缓存目录**——`application.cache.metadata` 默认启用
+> （`CACHE_METADATA_ENABLED` 缺省 `true`），其默认目录同样按 uid 隔离
+> （`sys_get_temp_dir().'/kuiper-metadata-cache-<uid>'`）。
+
+**影响用户**：以下部署形态会在**构造期**失败：
+
+- 容器 / 主机上**用软链**把缓存目录指向共享存储（如 `/data/cache` → NFS 卷）；
+- 目录由**另一个 uid** 创建（如以 root 起进程后切用户、或多用户共享 `/tmp` 下的
+  历史目录）；
+- 部署脚本预先建好目录但属主是部署账号、运行账号是另一个账号。
+
+**失败形态**：**构造期抛 `RuntimeException`，应用启动失败**（不是运行期报错）。
+
+**用户要做什么**：让缓存目录归**运行账号**所有（`chown`）并去掉软链；
+需要跨用户 / 跨主机共享缓存时，改用 **Redis 驱动**（`application.cache.redis`）
+而不是共享文件目录。
+
+#### M37 `cache` 的 `Ephemeral` 驱动不再接受 `serialized` 选项 {#m37}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `e311e2d8`（未知选项显式抛异常）与 `914dac44`（选项键名统一为 snake_case）；实现见 `cache/src/stash/driver/Ephemeral.php:114-115`，合法键白名单见 `cache/src/stash/driver/Ephemeral.php:25` |
+| 变更 | v0.9.3 的 `Ephemeral::setOptions()` 以 **`serialized`** 为首选键（`serialize` 只是兼容别名）；RC1 起选项键统一为 snake_case 白名单 `max_items` / `serialize` / `fill_rate` / `max_lifetime` / `time_factory` / `allowed_classes`，`serialized` 不在其中 → 抛 `InvalidArgumentException: Unknown Ephemeral option: "serialized"` |
+
+**影响用户**：在 `application.cache.memory`（或直接 `new Ephemeral([...])`）里用过
+`serialized` 键的存量配置。
+
+**失败形态**：**装配期硬失败**（`InvalidArgumentException`），缓存装配不成功、
+应用启动中断。
+
+**用户要做什么**：把 `serialized` 改成 `serialize`（语义一致）；
+camelCase 的旧写法（`maxItems` 等）仍作为兼容别名保留，只触发 `E_USER_DEPRECATED`。
 
 ### 1.6 其它已核实的 API 收紧 {#others}
 
@@ -727,6 +1030,50 @@ vendor/bin/phpstan analyse
 - [ ] **M24** 服务端中间件配置键改为 `middlewares`。
   *验证*：`grep -rn "application.rpc.server" config/` 确认键名；
   开启 OTel 埋点后确认中间件链完整（不只剩 `TraceRpcServer`）。
+- [ ] **M25** 自定义 `StatementInterface` 实现补齐 `getStatement()` / `getBindValues()` / `getStartTime()`。
+  *验证*：`grep -rn "implements StatementInterface" src/` 逐个确认三个方法齐全；
+  跑 `vendor/bin/phpunit --testsuite unit --filter Db`。
+- [ ] **M26** 自定义分片 `StrategyInterface` 实现补 `getFields(): array`。
+  *验证*：`grep -rn "implements StrategyInterface" src/` 逐个确认；跑分片相关单元测试。
+- [ ] **M27** 自定义 `ClusterInterface` 实现补 `getConnectionPool(int): ConnectionPoolInterface`。
+  *验证*：`grep -rn "implements ClusterInterface" src/` 逐个确认；跑分片相关单元测试。
+- [ ] **M28** 自定义 `DateTimeFactoryInterface` 实现补 `dateToString(\DateTimeInterface): string`；
+  并核对落库日期格式与列定义一致（内置实现输出 `Y-m-d`）。
+  *验证*：`grep -rn "implements DateTimeFactoryInterface" src/` 逐个确认；
+  对一张含 DATE 列的表执行一次插入，检查落库值格式。
+- [ ] **M29** 自定义熔断 `StateStore` 补 `getAttempts()` / `setAttempts()`，自定义 `Counter`
+  补 `tryConsume()`（必须用后端原子原语实现）。
+  *验证*：`grep -rn "implements StateStore\|implements Counter" src/` 逐个确认；
+  跑 `vendor/bin/phpunit --testsuite unit --filter Resilience`。
+- [ ] **M30** `fromJson()` 的 `catch (\InvalidArgumentException)` / `catch (\JsonException)`
+  改为 `catch (SerializeException)`（或 `MalformedJsonException`）。
+  *验证*：`grep -rn "catch (\\\\InvalidArgumentException)\|catch (\\\\JsonException)" src/`
+  结合上下文逐处复核；补一条「坏 JSON 输入」的错误处理测试确认能捕获。
+- [ ] **M31** 为所有存量 JWT 签发方补 `exp` 声明（或过渡期显式 `requireExp: false`）。
+  *验证*：签发一枚 token 用 `jwt.io` 等工具确认含 `exp`；
+  用无 `exp` 的存量 token 调一次受保护的 RPC，预期 401（未改造前）。
+- [ ] **M32** 清理 `PoolConfig` 配置里的未知 / 拼错键，核对取值区间与 `min <= max`。
+  *验证*：`grep -rn "min_connections\|max_connections\|connect_timeout\|wait_timeout" config/ .env* deploy/`
+  逐项对照[配置范围表](../modules/swoole/connection-pool.md#配置范围)；
+  启动应用确认不再抛 `Unknown pool option` / `Invalid value for`。
+- [ ] **M33** 排查多实现同接口的 `#[Component]`，用 `#[Component(value: ...)]` 消歧。
+  *验证*：`grep -rln "#\[Component" src/ | xargs grep -l "implements "` 粗筛后逐个确认；
+  启动后调用一次每个接口的注入点，确认不再抛 `Ambiguous components for interface`。
+- [ ] **M34** 「删分组键 = 清整组」的用法改为 `$driver->clear($key)`（PSR-16 / 池层
+  `deleteItem()` 已是精确删除）。
+  *验证*：`grep -rn "deleteItem('group\.\|deleteItem(\"group\." src/` 逐处复核；
+  升级后验证一次「删组」场景：组内其它键预期**仍然命中**。
+- [ ] **M35** `catch (\PDOException)` 处理约束冲突 / 死锁的代码改为 catch
+  `DataIntegrityViolationException` / `DeadlockException`。
+  *验证*：`grep -rn "catch (\\\\PDOException" src/` 逐处复核；
+  补一条「唯一键冲突」集成测试确认能捕获 `DataIntegrityViolationException`。
+- [ ] **M36** 确认文件缓存目录（含 metadata 目录）归运行账号所有且不是软链；
+  需要共享缓存的场景改用 Redis 驱动。
+  *验证*：`ls -ld` 缓存目录确认属主与无 `l` 权限位；用运行账号启动应用，
+  确认不再抛 `缓存目录不能是符号链接` / `不属于当前用户`。
+- [ ] **M37** 缓存配置里的 `serialized` 键改为 `serialize`。
+  *验证*：`grep -rn "'serialized'\|\"serialized\"\|serialized =>" config/ src/` 应无输出；
+  启动应用确认不再抛 `Unknown Ephemeral option: "serialized"`。
 - [ ] **额外（Redis `allowed_classes`）** 把缓存对象的类列入
   `application.cache.redis.allowed_classes` 白名单。
   *验证*：升级后读一次对象缓存，确认不再出现

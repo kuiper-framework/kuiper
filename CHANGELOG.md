@@ -63,6 +63,13 @@
 - **rpc**：服务端中间件配置键统一为复数 `middlewares`，迁移期兼容旧的单数 `middleware`
   （`cca97c7c`、`2767a9ca`）
 - **db**：`Statement::set()` 适配 aura 7 的值参数类型收窄（`1b3990d4`）
+- **db**：`StatementInterface` 的 `getStatement()` / `getBindValues()` 由 `@method` 注解
+  升为真实接口方法，并新增 `getStartTime()`（`3dd22886`）——自定义实现类需补齐
+- **db**：分片 `StrategyInterface` 新增 `getFields(): array`（`5e746435`）、
+  `ClusterInterface` 新增 `getConnectionPool(int): ConnectionPoolInterface`
+  （`03d12780`）——自定义实现类需补齐
+- **db**：`DateTimeFactoryInterface` 新增 `dateToString(\DateTimeInterface): string`，
+  日期格式知识收口到时间工厂（`90fbd99a`）；`DateConverter` 随之改用该方法
 - **cache**：驱动选项键名统一为 snake_case（对外）/ camelCase（对内）（`914dac44`）
 - **reflection**：`iterable&lt;T&gt;` 映射为 `ArrayType(T)`、`iterable&lt;K,V&gt;` 映射为 `MapType`
   （`243aa26f`）
@@ -131,7 +138,9 @@
   （`8818774b`、`5cfbe2ce`）；代理生成器正确处理 `final` 类 / 方法、`readonly` 类与
   `never` 返回类型（`7bf947eb`）；连接池装配判据统一为 `Coroutine::isEnabled()`
   （`d40e2ab2`）；归还连接时显式传 push 超时并处理失败，消除死锁与静默丢失
-  （`238be89c`）；`discard` 时关闭底层连接，修复长驻 worker 资源泄漏（`0481ad24`）
+  （`238be89c`）；`discard` 时关闭底层连接，修复长驻 worker 资源泄漏（`0481ad24`）；
+  `PoolConfig` 未知选项与类型不匹配显式抛异常、选项解析与校验统一为单一规格表
+  （`281010cb`、`fec170a0`）
 - **serializer**：类型校验改为闭包组合，修复联合类型白名单误杀与未鉴权代码执行
   （`5bb196ba`）；`isValidFallback` composite 成员递归豁免（`c700711f`）；类型验证器补
   `NullType` 分支，含 `null` 的联合类型不再恒真（`b1bada10`）；暖缓存元数据重建用
@@ -150,7 +159,9 @@
   不再因空响应体抛异常（`6c284936`）；代理类名碰撞时快速失败（`66f8119e`）
 - **resilience**：Redis 读写路径补齐 fail-fast 检查（`cf6624c4`）；半开配额改为原子消费
   （`f2a7901e`）；内置指数退避不再忽略配置的 `max_interval`（`3bc93111`）；工厂配置的
-  未知键与非法值不再静默忽略（`4a494d0b`）
+  未知键与非法值不再静默忽略（`4a494d0b`）；OPEN 等待时长跨状态恢复时保留 attempts，
+  `StateStore` 新增 `getAttempts()` / `setAttempts()`（`527ca314`）、`Counter` 新增
+  `tryConsume()`（`f2a7901e`）——自定义实现类需补齐
 - **runtime**：自动装配缓存目录不可写时回退 uid 隔离的临时目录（`2b52bd17`）；
   `project_dir` 缺失时抛出可读错误（`799ccc7f`）；`COMPONENT_SCAN_CACHE` 环境变量改用
   `env_bool` 并校验缓存类型（`2e5d3b9c`）

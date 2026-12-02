@@ -28,13 +28,20 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 
 | 维度 | 结论 |
 |---|---|
-| 是否需要改代码 | **是**。24 条变更中，7 条会导致**致命错误 / 编译错误**（未实现接口方法、继承 final 类、访问私有属性、被删类），必须修改代码 |
-| 改动量最大的模块 | `db`（删 3 组类 + 属性可见性变更 + 异常层级变更 + 依赖约束变更）、`web`（会话 Cookie 默认值 + 安全加固 + 限流类更名）、`cache`（接口扩展 + 依赖可选化 + 白名单默认值） |
-| 是否需要改配置 | **是**。会话 Cookie 安全属性、可信代理、Redis 白名单、RPC 服务端中间件键、`OTEL_INSTRUMENTATION_DB_ENABLED` 取值均需复核 |
+| 是否需要改代码 | **是**。37 条变更中，12 条会导致**致命错误 / 编译错误**（M1 ~ M3 被删类、M5 继承 final 类、M6 访问私有属性、M12 / M13 / M25 ~ M29 接口新增方法），必须修改代码；M30 / M35 两条**漏捕异常**路径会以未捕获异常形式 fatal |
+| 改动量最大的模块 | `db`（删 3 组类 + 接口扩展 + 属性可见性变更 + 异常层级与 SQLSTATE 翻译变更 + 依赖约束变更）、`cache`（接口扩展 + 驱动选项收紧 + `deleteItem` 语义变化 + 文件驱动目录校验）、`web`（会话 Cookie 默认值 + 安全加固 + 限流类更名） |
+| 是否需要改配置 | **是**。会话 Cookie 安全属性、可信代理、Redis 白名单、RPC 服务端中间件键、`OTEL_INSTRUMENTATION_DB_ENABLED` 取值、连接池 `PoolConfig` 键名与取值区间、`Ephemeral` 的 `serialized` 键均需复核 |
 | 是否需要改依赖 | **是**。`symfony/*` 必须升到 `>= 6.4.51` 或 `>= 7.4.24`；`predis/predis` 与 `cuyz/valinor` 需显式安装；PHP 需升到 8.2+ |
-| 是否需要重新生成代码 | 视使用情况：自定义 `ChannelInterface` 实现、自定义 `DriverInterface` 实现、`#[Repository]` 子类、`ObjectConverter` 子类 |
-| 运行时是否可能静默行为变化 | **是**。M9（RPC 重试）、M18（DB 埋点开关）、Redis `allowed_classes` 三条**不报错**，需主动验证 |
-| 调整工作量估计 | 仅使用 `runtime` + `web` 的典型应用：约 0.5 ~ 1 人日；深度使用 `db` / `rpc` / `cache` 扩展点的应用：2 ~ 5 人日 |
+| 是否需要重新生成代码 | 视使用情况：自定义 `ChannelInterface` / `StatementInterface` / `DriverInterface` / `StrategyInterface` / `ClusterInterface` / `DateTimeFactoryInterface` 实现、熔断 `StateStore` / `Counter` 实现、`#[Repository]` 子类、`ObjectConverter` 子类 |
+| 运行时是否可能静默行为变化 | **是**。M9（RPC 重试）、M18（DB 埋点开关）、Redis `allowed_classes`、M34（`deleteItem` 不再级联清组）这几类**不报错**，需主动验证 |
+| 调整工作量估计 | 仅使用 `runtime` + `web` 的典型应用：约 0.5 ~ 1 人日；深度使用 `db` / `rpc` / `cache` / `resilience` 扩展点的应用：2 ~ 5 人日 |
+
+::: danger 安全提示：`Statement::set()` 的字符串分支是 SQL 注入面
+`set($column, $value)` 的**字符串** `$value` 会被**原样拼进 SQL**（不转义、不绑定，
+行为与 v0.8 一致）——把用户输入传给 `set()` 即构成 SQL 注入。需要写入字符串
+请用 `cols()`（始终走绑定层）；需要写值请用标量类型（v0.9 起走 kuiper 绑定层）。
+详见 [v0.9.4-RC1 预览版说明的安全提示](./migration-v0.9.4.md#set-security)。
+:::
 
 ## 一、删类（类 / 接口被物理删除）
 
@@ -64,6 +71,12 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 | M15 | `di\ComponentScanner::register()` 标 `@deprecated`（无等价公开扩展点） | `1efc8846` | 行为一致，仅弃用 | [M15](./migration-v0.9.4.md#m15) |
 | M16 | `helper\Arrays::toMap()` 标 `@deprecated`（改用 `assoc()`） | `3a401678` | 行为一致，仅弃用 | [M16](./migration-v0.9.4.md#m16) |
 | M17 | `helper\ConfigAwareTrait::$config` 为不可空（**v0.9.0 起即已生效**，RC1 无新增） | `e2b1aedf` | 访问未初始化属性抛 `Error` | [M17](./migration-v0.9.4.md#m17) |
+| M25 | `db\StatementInterface` 新增 `getStatement()` / `getBindValues()` / `getStartTime()`（v0.9.3 只在 `@method` 注解上） | `3dd22886` | **致命错误**：未实现接口方法 | [M25](./migration-v0.9.4.md#m25) |
+| M26 | `db\sharding\StrategyInterface` 新增 `getFields(): array` | `5e746435` | **致命错误**：未实现接口方法 | [M26](./migration-v0.9.4.md#m26) |
+| M27 | `db\sharding\ClusterInterface` 新增 `getConnectionPool(int): ConnectionPoolInterface` | `03d12780` | **致命错误**：未实现接口方法 | [M27](./migration-v0.9.4.md#m27) |
+| M28 | `db\DateTimeFactoryInterface` 新增 `dateToString(\DateTimeInterface): string`（`DateConverter` 已依赖它） | `90fbd99a` | **致命错误**：自定义时间工厂未实现方法；`DateConverter` 落库日期格式随之变化 | [M28](./migration-v0.9.4.md#m28) |
+| M29 | `resilience` 的 `StateStore` 新增 `getAttempts()` / `setAttempts()`，`Counter` 新增 `tryConsume()` | `527ca314`、`f2a7901e` | **致命错误**：未实现接口方法 | [M29](./migration-v0.9.4.md#m29) |
+| M30 | `serializer` 的 JSON 异常统一为 `MalformedJsonException extends SerializeException extends \Exception`（原为 `\InvalidArgumentException` / `\JsonException`） | `75147a7b` | **漏捕 → fatal**：`catch (\InvalidArgumentException)` / `catch (\JsonException)` 失效 | [M30](./migration-v0.9.4.md#m30) |
 
 另有以下 API 收紧，一并影响下游（详见[预览版说明 1.6 节](./migration-v0.9.4.md#others)）：
 
@@ -90,6 +103,7 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 | M9 | `rpc\client\middleware\Retry::$idempotentPatterns` | `['*']`（重试所有方法） | `[]`（**不重试任何方法**） | `72fa956d` | [M9](./migration-v0.9.4.md#m9) |
 | 额外 | `cache\stash\driver\RedisDriver::$allowedClasses` | `true` | `false` | `d633bdf4` | [额外项](./migration-v0.9.4.md#x1) |
 | M24 | `application.rpc.server.middleware` → `middlewares` | 单数键 | 复数键优先（单数键仍兼容） | `cca97c7c`、`2767a9ca` | [M24](./migration-v0.9.4.md#m24) |
+| M31 | `rpc\server\middleware\AuthenticationMiddleware` 新增 `requireExp` 参数 | 无该参数（不校验 exp） | 缺省 `true`：token 不带 `exp` 一律 401 | `d9363228` | [M31](./migration-v0.9.4.md#m31) |
 
 ## 四、约束变更（依赖 / 运行环境）
 
@@ -117,19 +131,26 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 | M23 | 新增 `application.web.trusted_proxies` 配置入口（支持 CIDR），可信代理下客户端 IP 从右向左解析 | `0fc43d3d`、`94bdcb23`、`a5deeb48` | [M23](./migration-v0.9.4.md#m23) |
 | M23 | 会话反序列化禁止对象实例化：含对象的键被丢弃并告警 | `991b89dc`、`098e8995` | [M23](./migration-v0.9.4.md#m23) |
 | M23 | 生产环境**强制**禁用错误堆栈显示（`include_stacktrace` 恒为 `never`） | `c529a356` | [M23](./migration-v0.9.4.md#m23) |
+| M32 | `swoole` 的 `PoolConfig` 构造期拒绝未知选项、非法值与 `min > max`（原静默忽略） | `281010cb`、`fec170a0` | **启动失败**：装配期抛 `InvalidArgumentException` | [M32](./migration-v0.9.4.md#m32) |
+| M33 | `di` 的同接口双组件（无 `value:` 别名）由静默覆盖改抛 `InvalidAttribute` | `0c0c07d7` | 错误暴露时机从装配期推迟到**首次 `get()`**（请求期） | [M33](./migration-v0.9.4.md#m33) |
+| M34 | `cache` 的 `deleteItem()` 改为精确删除：Redis 分组键不再级联失效整组 | `58b22ef9` | **静默读到脏数据**（不报错）；Ephemeral 的前缀误删被顺带修复 | [M34](./migration-v0.9.4.md#m34) |
+| M35 | `db` 的 SQLSTATE → 领域异常翻译（约束冲突 → `DataIntegrityViolationException`，死锁 → `DeadlockException`） | `b4af0208` | **漏捕 → fatal**：`catch (\PDOException)` 失效 | [M35](./migration-v0.9.4.md#m35) |
+| M36 | `cache` 的 `FileDriver` 校验缓存目录属主并拒绝符号链接（含 metadata 目录） | `34b369a8` | **启动失败**：混合 uid 或软链目录部署在构造期抛 `RuntimeException` | [M36](./migration-v0.9.4.md#m36) |
+| M37 | `cache` 的 `Ephemeral` 不再接受 `serialized` 选项（v0.9.3 的合法首选键） | `e311e2d8`、`914dac44` | **装配期硬失败**：`Unknown Ephemeral option: "serialized"` | [M37](./migration-v0.9.4.md#m37) |
 
 ## 六、按模块速查
 
 | 模块 | 涉及的变更 |
 |---|---|
-| `db` | M1、M2、M3、M4、M5、M6、M7、M18、M19（aura）、`ErrorCode`/`SqlState` final、`Connection::isRetryableError()` 弃用 |
+| `db` | M1、M2、M3、M4、M5、M6、M7、M25、M26、M27、M28、M35、M18、M19（aura）、`ErrorCode`/`SqlState` final、`Connection::isRetryableError()` 弃用、`set()` 字符串分支注入面（[安全提示](./migration-v0.9.4.md#set-security)） |
 | `web` | M8、M14、M23（trusted_proxies / 会话禁对象 / 禁堆栈） |
-| `cache` | M13、M20、M22、`allowed_classes` 缺省收紧、`SwooleTableCache` 访问器弃用 |
-| `rpc` | M9、M24、`RpcClient` 零引用 SPI 弃用 |
-| `swoole` | M11、M12 |
-| `di` | M10、M15、`ComponentTrait` 弃用 |
+| `cache` | M13、M20、M22、M34、M36、M37、`allowed_classes` 缺省收紧、`SwooleTableCache` 访问器弃用 |
+| `rpc` | M9、M24、M31、`RpcClient` 零引用 SPI 弃用 |
+| `swoole` | M11、M12、M32 |
+| `di` | M10、M15、M33、`ComponentTrait` 弃用 |
 | `helper` | M16、M17 |
 | `otel` | `Telemetry` 的 5 个公共方法弃用 |
 | `reflection` | `ReflectionException` 基类变更 |
-| `resilience` | `maxWaitDurationInHalfOpenState` 配置项弃用 |
+| `resilience` | M29、`maxWaitDurationInHalfOpenState` 配置项弃用 |
+| `serializer` | M30 |
 | `console` / `event` / `http-client` | 无接口变更（仅 `symfony/console` 约束收紧） |
