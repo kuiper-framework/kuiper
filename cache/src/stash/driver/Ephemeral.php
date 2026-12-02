@@ -196,8 +196,9 @@ class Ephemeral extends AbstractDriver
     public function storeData(string $key, mixed $data, int $expiration): bool
     {
         $this->assertValidKey($key);
-        if ($this->maxItems > 0 && count($this->store) >= $this->maxItems) {
-            $this->purge();
+        if ($this->maxItems > 0 && \count($this->store) >= $this->maxItems) {
+            // 容量触顶：先清理过期条目腾位，减少活跃条目被误淘汰
+            $this->removeExpiredEntries();
         }
         if ($this->serialized) {
             $data = serialize($data);
@@ -207,6 +208,13 @@ class Ephemeral extends AbstractDriver
         }
 
         $this->store[$key] = ['data' => $data, 'expiration' => $expiration];
+
+        // 写入后超过容量上限：按 fillRate 保留最新的条目（批量收缩摊销淘汰
+        // 成本）。裁剪必须发生在写入后——此前「写入前 purge、恰好触顶时不
+        // 裁剪」会把 capacity+1 条的状态留在池里，直到下一次写入才回落
+        if ($this->maxItems > 0 && \count($this->store) > $this->maxItems) {
+            $this->store = array_slice($this->store, -$this->evictionKeepCount(), null, true);
+        }
 
         return true;
     }
@@ -244,21 +252,39 @@ class Ephemeral extends AbstractDriver
 
     public function purge(): bool
     {
-        $count = count($this->store);
+        $this->removeExpiredEntries();
+
+        if ($this->maxItems > 0 && \count($this->store) > $this->maxItems) {
+            // 仍超过容量上限时按 fillRate 收缩（maxItems=0 表示不限制容量，
+            // 不做淘汰）
+            $this->store = array_slice($this->store, -$this->evictionKeepCount(), null, true);
+        }
+
+        return true;
+    }
+
+    /**
+     * 移除全部过期条目.
+     */
+    private function removeExpiredEntries(): void
+    {
         $now = $this->currentTime();
         foreach ($this->store as $itemKey => $item) {
             if ($item['expiration'] <= $now) {
                 unset($this->store[$itemKey]);
-                --$count;
             }
         }
+    }
 
-        if ($count > $this->maxItems) {
-            // preserve_keys 必须为 true：数字字符串键（如 "123"）在 PHP 数组中是 int 键，
-            // array_slice 默认会重排为 0..N，导致原有条目按原键读取时丢失
-            $this->store = array_slice($this->store, -1 * (int) ($this->maxItems * $this->fillRate), null, true);
-        }
-
-        return true;
+    /**
+     * 触顶收缩时保留的条目数：maxItems * fillRate，夹在 [1, maxItems].
+     *
+     * 下限 1：fillRate=0（或过小）时乘积为 0，array_slice(x, -0) 会保留
+     * 全部条目——等于永不淘汰（容量上限随之失效）；上限 maxItems：
+     * fillRate >= 1 时也不能顶掉容量上限本身.
+     */
+    private function evictionKeepCount(): int
+    {
+        return max(1, min($this->maxItems, (int) ($this->maxItems * $this->fillRate)));
     }
 }
