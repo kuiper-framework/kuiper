@@ -62,7 +62,7 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
                     ],
                     'file' => [
                         'enabled' => 'true' === env('CACHE_FILE_ENABLED', 'false'),
-                        'dir' => env('CACHE_FILE_DIR', sys_get_temp_dir().'/kuiper-cache-'.(getmyuid() ?: 'anon')),
+                        'dir' => env('CACHE_FILE_DIR', FileDriver::defaultDir()),
                     ],
                     'metadata' => [
                         'enabled' => 'true' === env('CACHE_METADATA_ENABLED', 'true'),
@@ -223,7 +223,7 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
         $config = $config ?? [];
         // 兜底目录必须按 uid 隔离：共享 /tmp 上的 kuiper-cache 目录其他本地
         // 用户可读缓存内容（与 FileDriver 自身的默认值保持一致）
-        $config['dir'] = $config['dir'] ?? sys_get_temp_dir().'/kuiper-cache-'.(getmyuid() ?: 'anon');
+        $config['dir'] = $config['dir'] ?? FileDriver::defaultDir();
 
         // 注意：条目的过期时间由 CacheItem 的 expiration 决定（池的默认 TTL 在
         // getItem() 时注入），FileDriver 不再消费 'ttl' 选项——该选项此前从未生效

@@ -33,11 +33,39 @@ class FileDriver extends AbstractDriver
     protected function setOptions(array $options = []): void
     {
         $dir = $options['dir'] ?? null;
-        // 默认目录按 uid 隔离：共享 /tmp 上的 kuiper-cache 目录
-        // 其他本地用户可读缓存内容
-        $this->cacheDir = is_string($dir)
-            ? $dir
-            : sys_get_temp_dir().'/kuiper-cache-'.(getmyuid() ?: 'anon');
+        $this->cacheDir = is_string($dir) ? $dir : self::defaultDir();
+
+        $this->ensureCacheDirectory();
+    }
+
+    /**
+     * 默认缓存目录：按 uid 隔离。
+     *
+     * 共享临时目录上的同名目录其他本地用户可读（甚至可被抢先创建），因此
+     * 默认路径带上当前用户的 uid。
+     */
+    public static function defaultDir(): string
+    {
+        return sys_get_temp_dir().'/kuiper-cache-'.(getmyuid() ?: 'anon');
+    }
+
+    /**
+     * 确保缓存目录可用：存在、属主是当前用户、不是符号链接.
+     *
+     * 共享临时目录（/tmp）上的同名目录可被他人抢先创建（sticky 位只保护
+     * 删除，不保护创建），缓存文件被替换后读取侧会 unserialize 他人写入的
+     * 载荷——PHP 对象注入。目录属主不符或为软链时直接抛异常，不继续使用。
+     *
+     * 校验口径与 swoole 包的 ConnectionProxyGenerator 一致（fileowner 比对
+     * 进程有效 uid + chmod 0700），已存在目录同样校验属主。
+     */
+    private function ensureCacheDirectory(): void
+    {
+        // 软链目录会把缓存读写重定向到链目标：他人可在共享临时目录预创建
+        // 软链劫持缓存路径，拒绝使用（先于 mkdir 判断：断链软链也不是目录）
+        if (is_link($this->cacheDir)) {
+            throw new \RuntimeException(sprintf('缓存目录不能是符号链接: %s', $this->cacheDir));
+        }
 
         // 创建缓存目录
         // 多线程 worker 可能并发创建目录：抑制 warning 并以最终目录是否存在为准
@@ -45,6 +73,47 @@ class FileDriver extends AbstractDriver
         if (!is_dir($this->cacheDir) && !@mkdir($this->cacheDir, 0700, true) && !is_dir($this->cacheDir)) {
             throw new \RuntimeException(sprintf('无法创建缓存目录: %s', $this->cacheDir));
         }
+
+        // 非当前用户拥有的目录：内容可被他人替换，读取时等于执行他人写入的
+        // unserialize 载荷，拒绝使用
+        if (!static::isOwnedByCurrentUser($this->cacheDir)) {
+            throw new \RuntimeException(sprintf('缓存目录 "%s" 不属于当前用户，拒绝使用', $this->cacheDir));
+        }
+
+        // 0700：仅本用户可访问缓存内容（已存在目录也收紧权限）
+        @chmod($this->cacheDir, 0700);
+        // chmod 不会自动失效 stat 缓存：否则后续 fileperms() 读到的是旧权限
+        clearstatcache(true, $this->cacheDir);
+    }
+
+    /**
+     * 当前进程的有效用户 ID.
+     *
+     * getmyuid() 返回「脚本文件属主」而非进程属主，fpm/常驻进程下二者可能不同，
+     * 因此优先使用 posix_geteuid()；Windows 无 posix 扩展时退回 getmyuid()
+     * （两个函数在 Windows 下均返回 0，归属校验恒成立）。
+     */
+    protected static function currentUserId(): int
+    {
+        $uid = \function_exists('posix_geteuid') ? posix_geteuid() : getmyuid();
+        \assert(\is_int($uid));
+
+        return $uid;
+    }
+
+    /**
+     * 校验文件或目录归属当前用户.
+     *
+     * 用 static::（而非 self::）调用 currentUserId()：属主口径需要可被
+     * 子类覆写，测试才能在无 root 环境下覆盖「属主不符」的拒绝分支
+     * （swoole 包的同名实现是 private + self::，此处放宽为 protected）。
+     */
+    protected static function isOwnedByCurrentUser(string $path): bool
+    {
+        clearstatcache(true, $path);
+        $owner = fileowner($path);
+
+        return false !== $owner && static::currentUserId() === $owner;
     }
 
     /**

@@ -79,20 +79,29 @@ class CacheConfigurationTest extends TestCase
     /**
      * FileDriver 兜底目录必须按 uid 隔离（与 FileDriver 自身默认值一致），
      * 不能回落到无隔离的 /tmp/kuiper-cache.
+     *
+     * 默认目录被他人预创建（软链或异属目录）时，FileDriver 会拒绝使用并抛
+     * 异常——此时从异常消息校验兜底路径本身仍是按 uid 隔离的。
      */
     public function testStashFileDriverFallbackDirIsUidIsolated(): void
     {
+        $expected = sys_get_temp_dir().'/kuiper-cache-'.(getmyuid() ?: 'anon');
+        self::assertSame($expected, FileDriver::defaultDir());
+
         $configuration = new CacheConfiguration();
-        $driver = $configuration->stashFileDriver(null);
+        try {
+            $driver = $configuration->stashFileDriver(null);
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString($expected, $e->getMessage());
+
+            return;
+        }
 
         $reflection = new \ReflectionProperty(FileDriver::class, 'cacheDir');
         $reflection->setAccessible(true);
         $dir = $reflection->getValue($driver);
         self::assertIsString($dir);
-        self::assertSame(
-            sys_get_temp_dir().'/kuiper-cache-'.(getmyuid() ?: 'anon'),
-            $dir
-        );
+        self::assertSame($expected, $dir);
     }
 
     /**

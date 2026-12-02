@@ -151,4 +151,74 @@ class FileDriverTest extends TestCase
         $this->assertDirectoryExists($this->cacheDir);
         $this->assertSame([], $driver->getData('any'));
     }
+
+    /**
+     * 已存在的目录同样要校验属主：共享 /tmp 上他人抢先创建的同名目录
+     * （sticky 位只保护删除，不保护创建）会让缓存文件被替换，读取时等于
+     * 执行他人写入的 unserialize 载荷。
+     */
+    public function testRejectsDirectoryOwnedByAnotherUser(): void
+    {
+        mkdir($this->cacheDir, 0700, true);
+
+        try {
+            // 模拟「目录属主不是当前进程用户」：非 root 环境无法 chown 到他人，
+            // 这里通过覆写属主口径的 currentUserId() 走同一条拒绝分支
+            new class(['dir' => $this->cacheDir]) extends FileDriver {
+                protected static function currentUserId(): int
+                {
+                    return parent::currentUserId() + 1;
+                }
+            };
+            $this->fail('属主不符的缓存目录必须被拒绝');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('不属于当前用户', $e->getMessage());
+        }
+    }
+
+    /**
+     * 软链目录：读写会被重定向到链目标（他人可预创建软链劫持缓存路径），
+     * 必须拒绝而不是继续用。
+     */
+    public function testRejectsSymlinkedDirectory(): void
+    {
+        $target = $this->cacheDir.'-target';
+        mkdir($target, 0700, true);
+        symlink($target, $this->cacheDir);
+
+        try {
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('符号链接');
+
+            $this->createDriver();
+        } finally {
+            @unlink($this->cacheDir);
+            @rmdir($target);
+        }
+    }
+
+    /**
+     * 已存在目录也要收紧权限：0700，仅本用户可访问缓存内容。
+     */
+    public function testExistingDirectoryPermissionsAreTightened(): void
+    {
+        mkdir($this->cacheDir, 0777, true);
+
+        $this->createDriver();
+
+        $this->assertSame('0700', substr(sprintf('%o', fileperms($this->cacheDir)), -4));
+    }
+
+    /**
+     * 正常目录：属主匹配、不是软链时驱动正常工作。
+     */
+    public function testOwnedDirectoryWorksNormally(): void
+    {
+        mkdir($this->cacheDir, 0700, true);
+
+        $driver = $this->createDriver();
+
+        $this->assertTrue($driver->storeData('demo', ['foo' => 'bar'], time() + 60));
+        $this->assertSame(['foo' => 'bar'], $driver->getData('demo')['data'] ?? null);
+    }
 }
