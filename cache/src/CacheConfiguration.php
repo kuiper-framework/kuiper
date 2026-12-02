@@ -90,6 +90,12 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
     /**
      * CACHE_IMPLEMENTATION 简写：逗号分隔的驱动列表（memory,file,redis），
      * 等价于开启对应驱动的 CACHE_*_ENABLED；未列出的驱动保持各自环境变量/配置不变。
+     *
+     * 简写里的 redis 只负责「确保挂载」，不负责「覆盖配置」：
+     * 已经显式配置过 application.cache.redis（allowed_classes 白名单等子键）
+     * 时原样保留——否则用户手工配的白名单会被整块清空，与通配白名单、
+     * #[Cacheable] 自动收集的语义直接冲突（配了白名单又用简写，白名单凭空消失）。
+     * 未配置过 redis 节点时才挂载空数组（沿用 application.redis 的连接参数）。
      */
     private function applyImplementation(?string $implementation): void
     {
@@ -99,7 +105,9 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
         foreach (explode(',', $implementation) as $driver) {
             $driver = trim($driver);
             if ('redis' === $driver) {
-                $this->config->set('application.cache.redis', []);
+                if (!$this->config->has('application.cache.redis')) {
+                    $this->config->set('application.cache.redis', []);
+                }
             } elseif ('file' === $driver || 'memory' === $driver) {
                 $this->config->set('application.cache.'.$driver.'.enabled', true);
             }
