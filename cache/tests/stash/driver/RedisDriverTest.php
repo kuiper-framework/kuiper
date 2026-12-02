@@ -665,6 +665,21 @@ class RedisDriverTest extends TestCase
     }
 
     /**
+     * 读失败必须按 miss 处理并记录告警（不把 RedisException 抛给业务调用方）.
+     */
+    public function testReadFailureIsLoggedAndTreatedAsMiss(): void
+    {
+        $logger = new RecordingLogger();
+        $redis = new FakeRedis();
+        $redis->failGet = true;
+        $driver = new RedisDriver(['redis' => $redis]);
+        $driver->setLogger($logger);
+
+        $this->assertSame([], $driver->getData('unreachable'));
+        $this->assertTrue($logger->hasRecord('warning', 'Redis cache read failed'));
+    }
+
+    /**
      * PSR-16 契约：delete 不存在的键必须返回 true（此前 del 返回 0 被误报为失败）.
      */
     public function testDeleteMissingKeyReturnsTrue(): void

@@ -77,17 +77,49 @@ class FileDriverTest extends TestCase
         $this->assertSame([], $driver->getData('broken'));
     }
 
+    /**
+     * 版本不匹配（v1 的 JSON 文件或人为改写的版本号）一律删除并按 miss 处理.
+     */
     public function testVersionMismatchIsRemoved(): void
     {
         $driver = $this->createDriver();
         $driver->storeData('stale', ['foo' => 'bar'], time() + 60);
         foreach (glob($this->cacheDir.'/*') ?: [] as $file) {
-            $payload = json_decode((string) file_get_contents($file), true);
+            $payload = unserialize((string) file_get_contents($file));
             $payload['version'] = 'v0';
-            file_put_contents($file, json_encode($payload));
+            file_put_contents($file, serialize($payload));
         }
 
         $this->assertSame([], $driver->getData('stale'));
+    }
+
+    /**
+     * payload 用 serialize 编码：对象值能原样往返（JSON 编码做不到）.
+     */
+    public function testObjectValuesSurviveRoundTrip(): void
+    {
+        $driver = $this->createDriver();
+        $value = new \ArrayObject(['a' => 1]);
+
+        $this->assertTrue($driver->storeData('object', $value, time() + 60));
+
+        $data = $driver->getData('object');
+        $this->assertInstanceOf(\ArrayObject::class, $data['data'] ?? null);
+        $this->assertSame(['a' => 1], (array) ($data['data'] ?? null));
+    }
+
+    /**
+     * 缓存目录 0700、缓存文件 0600：仅本用户可读写.
+     */
+    public function testCacheDirectoryAndFilesAreOwnerOnly(): void
+    {
+        $driver = $this->createDriver();
+        $driver->storeData('secret', ['token' => 'x'], time() + 60);
+
+        $this->assertSame('0700', substr(sprintf('%o', fileperms($this->cacheDir)), -4));
+        $files = glob($this->cacheDir.'/*.cache') ?: [];
+        $this->assertCount(1, $files);
+        $this->assertSame('0600', substr(sprintf('%o', fileperms($files[0])), -4));
     }
 
     /**
