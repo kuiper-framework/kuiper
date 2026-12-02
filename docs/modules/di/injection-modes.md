@@ -575,7 +575,7 @@ class UserService
 ### 4. 使用 readonly 属性
 
 ```php
-// 推荐：PHP 8.1+
+// 推荐：PHP 8.2+
 public function __construct(
     private readonly UserRepositoryInterface $repository
 ) {}

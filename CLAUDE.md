@@ -25,7 +25,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Kuiper 是一个现代化的 PHP 微服务框架，类似 Spring Boot 的开发体验。框架基于 PSR 标准实现，大量使用 PHP 8 Attribute 进行配置。
 
-**要求**: PHP 8.1+（`composer.json` 约束 `php: >=8.1`）
+**要求**: PHP 8.2+（`composer.json` 约束 `php: ^8.2`）
 **文档**: https://kuiper-framework.github.io/
 **v0.8 → v0.9 迁移说明**: `docs/guide/migration-v0.9.md`（破坏性变更、已删除类、无需改动的部分）
 
@@ -365,7 +365,7 @@ return [
 ## 代码风格
 
 ### PHP 版本
-- 使用 PHP 8.1+ 特性
+- 使用 PHP 8.2+ 特性
 - 所有文件必须包含 `declare(strict_types=1);`
 
 ### 编码标准

@@ -6,10 +6,10 @@
 
 ### PHP 版本
 
-- **最低版本**: PHP 8.1
+- **最低版本**: PHP 8.2
 - **推荐版本**: PHP 8.2 或更高
 
-::: tip 为什么需要 PHP 8.1+？
+::: tip 为什么需要 PHP 8.2+？
 Kuiper 框架大量使用 PHP 8 的特性，包括：
 - **属性（Attributes）**: 用于声明式配置，替代传统的注解
 - **联合类型**: 提供更好的类型安全
@@ -24,9 +24,11 @@ Kuiper 框架大量使用 PHP 8 的特性，包括：
 | 扩展名 | 用途 | 检查命令 |
 |--------|------|----------|
 | `json` | 配置文件解析 | `php -m \| grep json` |
-| `pcntl` | 进程控制（Swoole 多进程模式） | `php -m \| grep pcntl` |
 | `pdo` | 数据库抽象层 | `php -m \| grep pdo` |
-| `posix` | 进程管理 | `php -m \| grep posix` |
+
+`pcntl` 与 `posix` 已下沉为可选：`pcntl` 主要用于 Swoole 多进程模式与信号处理，
+`posix` 仅在文件缓存属主校验时使用（缺失时退回 `getmyuid()`），二者都不再是
+`composer install` 的硬性前置条件。
 
 ### 可选扩展
 
@@ -50,7 +52,7 @@ mkdir my-app && cd my-app
 cat > composer.json <<'EOF'
 {
     "require": {
-        "php": ">=8.1",
+        "php": "^8.2",
         "kuiper/runtime": "^0.9",
         "kuiper/web": "^0.9",
         "nyholm/psr7": "^1"
@@ -146,10 +148,10 @@ autoload 失效。请始终使用 `composer require` 引入所需的子包。
 
 ```bash
 # 检查 PHP 版本
-php -v  # 应显示 PHP 8.1 或更高版本
+php -v  # 应显示 PHP 8.2 或更高版本
 
 # 检查必需扩展
-php -m | grep -E 'json|pcntl|pdo|posix'
+php -m | grep -E 'json|pdo'
 
 # 检查 Composer
 composer --version
@@ -197,7 +199,7 @@ php test.php
 
 | 工具 | 用途 | 推荐配置 |
 |------|------|----------|
-| **PHPStorm** | 全功能 PHP IDE | 启用 PHP 8.1+ 支持，安装 Symfony 插件 |
+| **PHPStorm** | 全功能 PHP IDE | 启用 PHP 8.2+ 支持，安装 Symfony 插件 |
 | **VS Code** | 轻量级编辑器 | 安装 PHP Intelephense、PHP DocBlocker 扩展 |
 | **Xdebug** | 调试工具 | 配置远程调试或步进调试 |
 

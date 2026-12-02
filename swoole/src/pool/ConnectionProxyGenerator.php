@@ -211,8 +211,8 @@ class ConnectionProxyGenerator
 
         $this->assertProxyable($reflection);
 
-        // readonly 类（PHP 8.2+）只能被 readonly 类继承
-        $isReadonly = \PHP_VERSION_ID >= 80200 && $reflection->isReadOnly();
+        // readonly 类（8.2 起引入，也是本包最低版本）只能被 readonly 类继承
+        $isReadonly = $reflection->isReadOnly();
 
         $code = "namespace {$namespace};\n\n";
         $code .= 'use '.PoolExecutor::class.";\n";

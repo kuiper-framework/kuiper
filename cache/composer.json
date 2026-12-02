@@ -14,10 +14,11 @@
         }
     ],
     "require": {
-        "php": "^8.1",
+        "php": "^8.2",
         "kuiper/di": "^0.9",
         "kuiper/helper": "^0.9",
         "kuiper/swoole": "^0.9",
+        "php-di/php-di": "^7.1",
         "psr/cache": "^3.0",
         "psr/container": "^2.0",
         "psr/log": "^3.0",
@@ -25,6 +26,7 @@
     },
     "suggest": {
         "ext-redis": "启用 Redis 缓存驱动（L3）时需要；未装扩展时可安装 predis/predis 使用 RedisFactory 的 Predis 连接（redis bean 不支持 predis）",
+        "ext-swoole": "SwooleTableCache（本地内存表缓存）需要 ext-swoole",
         "predis/predis": "Redis Sentinel / Predis 连接（仅 RedisFactory::createConnection 支持；cache 的 redis bean 需要 ext-redis）"
     },
     "autoload": {

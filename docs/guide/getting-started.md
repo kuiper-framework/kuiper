@@ -14,14 +14,14 @@
 
 在开始之前，请确保您已经：
 
-- [x] 安装了 PHP 8.1 或更高版本
+- [x] 安装了 PHP 8.2 或更高版本
 - [x] 安装了 Composer 2.x
 - （可选）已完成 [安装指南](/guide/installation.md)
 
 ::: tip 检查环境
 运行以下命令检查您的环境：
 ```bash
-php -v      # 应显示 PHP 8.1+
+php -v      # 应显示 PHP 8.2+
 composer -V # 应显示 Composer 2.x
 ```
 :::
@@ -40,7 +40,7 @@ mkdir my-app && cd my-app
 cat > composer.json <<'EOF'
 {
     "require": {
-        "php": ">=8.1",
+        "php": "^8.2",
         "kuiper/runtime": "^0.9",
         "kuiper/web": "^0.9",
         "nyholm/psr7": "^1"

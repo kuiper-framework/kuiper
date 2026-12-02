@@ -52,12 +52,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 在用的两个 PHP 版本
-        # 8.6：aura/sqlquery 7.0.0 起要求 php ^8.4，依赖可正常解析安装，
-        # 不再需要 continue-on-error 兜底。
-        # aura/sqlquery 的版本随 PHP 约束隐式选择：8.2 → 3.x，8.4+ → 7.x，
-        # 两列各自覆盖一条 aura 兼容线。
-        php: ['8.2', '8.6']
+        # 覆盖框架支持范围内的各 PHP 版本（composer.json 下限 ^8.2）
+        # 8.2/8.3 → aura/sqlquery 3.x，8.4/8.6 → aura/sqlquery 7.x，
+        # 两段区间各自被矩阵覆盖，任一 aura 兼容线出问题都能被发现。
+        php: ['8.2', '8.3', '8.4', '8.6']
         # Symfony 7.1/7.2/7.3 已 EOL 且无安全补丁，Packagist 公告阻断策略会拒绝安装；
         # 6.4（LTS）与 7.4（7.x 维护线）都有含修复的版本可装。
         # require-dev 里所有 symfony/* 组件（console/runtime/event-dispatcher/
@@ -70,7 +68,8 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          # composer.json require 的扩展：json/pcntl/pdo/posix/redis；
+          # composer.json require 的扩展：json/pdo；
+          # pcntl、redis 在 require-dev，posix 在 suggest（测试需要，一并安装）。
           # sqlite 由 pdo_sqlite 提供（本机是 swoole.so 附带，CI 用 setup-php 的）。
           # pdo_mysql 随 setup-php 默认安装；pdo_pgsql 供 db 模块的 PostgreSQL 集成测试。
           # Swoole 相关测试无扩展时自动跳过（SwooleHelper 守卫），不在此安装。
@@ -112,7 +111,7 @@ jobs:
   #   runs-on: ubuntu-latest
   #   strategy:
   #     matrix:
-  #       php: ['8.2', '8.6']
+  #       php: ['8.2', '8.3', '8.4', '8.6']
   #   steps:
   #     - uses: actions/checkout@v4
   #     - uses: shivammathur/setup-php@v2
