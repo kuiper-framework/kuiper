@@ -16,7 +16,7 @@
 | `#[PatchMapping(path)]` | 方法 | `PATCH` 快捷方式 |
 | `#[DeleteMapping(path)]` | 方法 | `DELETE` 快捷方式 |
 | `#[OptionsMapping(path)]` | 方法 | `OPTIONS` 快捷方式 |
-| `#[QueryParam(name)]` | 参数 | 参数作为查询字符串；`name` 缺省时用参数名 |
+| `#[QueryParam(name)]` | 参数 | 参数作为查询字符串；**`name` 必须显式指定**——缺省时不回退到参数名，会生成空参数名（请求变成 `...?=2`） |
 | `#[HttpHeader(name, value)]` | 类 / 方法 / 参数（可重复） | 添加请求头；类级与方法级的 `value` 支持占位符 |
 
 方法上没有映射属性时，第一次调用抛 `InvalidArgumentException`（指名类与方法），而不是等到 HTTP 层报错。
@@ -78,6 +78,8 @@ interface OrderApi
 | 3 | 参数标了 `#[QueryParam]` | 查询字符串；对象值先经 `NormalizerInterface` 转数组 |
 | 4 | 值是对象 | 经 Normalizer 转数组后**逐键合并**进请求体字段 |
 | 5 | 标量值 | 以参数名为键进入请求体字段 |
+
+⚠️ **`#[HttpHeader]` 不改变参数的归属**：参数级 `#[HttpHeader('x-request-id')]` 只把值收进请求头，参数本身仍按上表继续判定——标量参数会以参数名为键进入请求体（如 `{"title":"...","amount":3,"requestId":"req-9f2"}`）。不想让参数进 query/body 时，用路径占位符消费它（被全部占位符消费的参数才会从候选中移除）。
 
 ### 请求体的形态
 

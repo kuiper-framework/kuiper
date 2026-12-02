@@ -39,6 +39,8 @@ return [
 
 配置类用 `mergeWhenAbsent()` 把默认选项写入 `application.http_client.default`——**业务配置里已有的键不会被覆盖**，只在缺失时补默认值。
 
+`base_uri` 只对**相对路径**生效（Guzzle 语义）：`#[HttpClient(url: 'https://api.example.com/users')]` 这类绝对 URL 不会再叠加 `base_uri`。组件的 `HttpClient.url` 已含完整主机时不要再配 `base_uri`；`base_uri` 适合「组件 url 只有路径、按环境切换主机」的场景。
+
 ## 配置键（Guzzle 选项）
 
 `default` / 组件级 / 命名客户端的选项最终都交给 `HttpClientFactory::create()` 处理，除原生 Guzzle 选项（`base_uri`、`headers`、`verify` 等）外，框架识别以下键：
@@ -94,6 +96,7 @@ export HTTP_CLIENT_APP_CLIENT_GITHUBAPI__BASE_URI=https://api.example.com
 1. 只扫描 `getenv()` 与 `$_ENV` 两个来源（同名时 `$_ENV` 优先）——**`$_SERVER` 被有意排除**：php-fpm / CGI 会把请求头以 `HTTP_*` 形式注入 `$_SERVER`，与 `HTTP_CLIENT_` 前缀重叠，客户端可以伪造 `proxy`、`verify` 等 Guzzle 选项
 2. 选项名转小写后作为键
 3. **布尔归一化只作用于 `logging`**：值为 `'true'`（大小写不敏感）才为真——避免 `'false'` 被 `!empty()` 判成真而反向开启日志；其余选项都是原样字符串（数值选项如 `timeout` 交给工厂归一化）
+4. **只能表达标量选项**：环境变量的值永远是字符串，`headers` 这类数组选项经环境变量设置后 Guzzle 会拿到非数组值直接抛 `TypeError`——数组类选项写在配置节（`application.http_client.{组件类名}`）里，不要用环境变量
 
 ### 优先级
 

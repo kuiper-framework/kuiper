@@ -49,6 +49,8 @@ interface AttributeConverterInterface
 
 另有一个可用的 `JsonObjectConverter`（对象 ↔ JSON 字符串），**不在默认全集里**——需要时自行注册到注册表。
 
+⚠️ **按属性类型名精确查找**：注册表以属性类型的字面类名为键（`Registry::get($type->getName())`），不做类型层级匹配。日期时间属性必须声明为 `\DateTimeInterface`（含可空 `?\DateTimeInterface`）——写成 `?\DateTimeImmutable` 等具体子类会命中不到转换器，属性被当成嵌入对象解析，最终抛 `MetaModelException`。枚举同理：属性类型本身就是枚举类时走 `\UnitEnum::class` 键（见下文枚举转换），不受此约束影响。
+
 `DateTimeConverter` / `DateConverter` 由 `DateTimeFactoryInterface` 构造——装了 Carbon 时返回 Carbon 实例（`CarbonDateTimeFactory`），否则原生 `\DateTimeImmutable`（`DateTimeFactory`），见[配置指南](configuration)的条件装配。
 
 非嵌入对象的**对象类型属性**默认没有转换器（按嵌入对象展开）；需要单列存储对象时自定义转换器并 `#[Convert]` 指定。
@@ -102,7 +104,10 @@ class MoneyConverter implements AttributeConverterInterface
     {
         assert($attribute instanceof Money);
 
-        return $attribute->getAmount()->jsonSerialize();  // {"amount":100,"currency":"CNY"}
+        return json_encode(
+            ['amount' => $attribute->getAmount(), 'currency' => $attribute->getCurrency()],
+            JSON_THROW_ON_ERROR
+        );  // {"amount":100,"currency":"CNY"}
     }
 
     public function convertToEntityAttribute(mixed $dbData, ColumnInterface $column): mixed

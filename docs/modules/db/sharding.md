@@ -129,11 +129,12 @@ class OrderRepository extends AbstractShardingCrudRepository
 
 ### 查询必须携带全部分片键
 
-执行前 `checkShardFields()` 校验语句绑定的分片字段：
+查询在路由阶段就要拿到全部分片键，缺键与多值的报错形态如下：
 
-- 缺分片键：抛 `InvalidArgumentException("Shard fields [...] are required for table ...")`——未含全部分片键的条件查询无法安全 fan-out
-- **分片键多值显式抛异常**：`IN (1, 2)` 这类数组条件作用在分片键上时抛 `InvalidArgumentException("Sharding field \"user_id\" has multiple values, query must be fanned out per partition")`——单分区路由无法表达跨分片 fan-out，静默取首元素会让其它分片的行被漏查。非分片键的数组条件不受影响
+- **缺分片键**：路由先于 `checkShardFields()` 兜底校验触发，规则层先抛 `InvalidArgumentException("Sharding field \"user_id\" is missing")`；`Shard fields [...] are required for table ...` 是语句执行期的兜底消息，正常路径看不到它
+- **分片键多值显式抛异常**：分片键上出现数组条件时抛 `InvalidArgumentException("Sharding field \"user_id\" has multiple values, query must be fanned out per partition")`——单分区路由无法表达跨分片 fan-out，静默取首元素会让其它分片的行被漏查。注意该报错只在**数组条件形态**成立（如 `findAllBy(['user_id' => [1, 2]])`）；`Criteria::in()` 形态的 IN 值不进绑定值（`getBindValues()` 只收等值条件），路由拿不到分片键，实际抛出的是 `Sharding fields are empty`
 - 分片键值为 null：抛 `InvalidArgumentException`
+- 非分片键的数组条件不受影响
 
 ### 写入一致性
 

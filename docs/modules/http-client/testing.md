@@ -54,7 +54,7 @@ class GithubApiTest extends TestCase
         $factory = new HttpProxyClientFactory(
             (new HttpClientFactory($poolFactory))->create(['handler' => $handler]),
             $normalizer,
-            new ReflectionDocBlockFactory()
+            ReflectionDocBlockFactory::getInstance()
         );
 
         /** @var GithubApi $api */
@@ -66,6 +66,8 @@ class GithubApiTest extends TestCase
     }
 }
 ```
+
+注意第三个参数：`ReflectionDocBlockFactory` 的构造函数需要 `(int $cacheMaxSize, UseStatementCache $useStatementCache)` 两个必填参数，**不能 `new ReflectionDocBlockFactory()`**（会抛 `ArgumentCountError`）。单测里用 `ReflectionDocBlockFactory::getInstance()`（0.9 起标记废弃，仅供测试装配），生产代码走容器注入 `ReflectionDocBlockFactoryInterface`。
 
 （`NormalizerInterface` 的实现与 `ReflectionDocBlockFactory` 以容器里的实际绑定为准；也可以不手工组装工厂，走容器装配后从容器里取代理实例。）
 

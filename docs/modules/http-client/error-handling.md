@@ -106,6 +106,8 @@ try {
 
 客户端选项是标准 Guzzle 选项，需要业务侧自行处理 4xx 响应时，可以在组件级配置里关闭：`application.http_client.{组件类名}` 加 `'http_errors' => false`（见[配置指南](configuration)）。
 
+关闭 `http_errors` 后 4xx / 5xx **不再抛异常**，代理照常把响应体按方法返回类型反序列化——比如返回类型是 `array` 时，404 的 JSON 响应体解码后直接得到 `['message' => 'Not Found']`，而不是 Response 对象。需要在业务层分辨失败与否时，把方法返回类型声明为 `\Psr\Http\Message\ResponseInterface`（代理原样返回响应），或保持默认的异常语义用 `HttpClientException::getResponse()` 取错误响应。
+
 ## 重试
 
 `retry` 选项在 handler 栈上加 Guzzle `Middleware::retry`。内置的判定器（`HttpClientFactory::createRetryCallback()`）只重试两类失败：

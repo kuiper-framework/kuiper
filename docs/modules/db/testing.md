@@ -115,7 +115,7 @@ class UserQueryTest extends TestCase
 
 ## 测试类型转换
 
-转换器测试直接构造 `ColumnInterface` 或用注册表断言查找结果（参照 `db/tests/converter/AttributeConverterRegistryTest.php`）：
+转换器测试直接构造 `ColumnInterface` 或用注册表断言查找结果（参照 `db/tests/converter/AttributeConverterRegistryTest.php`）。`ColumnInterface` 最简单的构造方式是 stub 类型信息——转换器只读 `getType()`：
 
 ```php
 <?php
@@ -124,6 +124,8 @@ declare(strict_types=1);
 
 use kuiper\db\converter\AttributeConverterRegistry;
 use kuiper\db\DateTimeFactory;
+use kuiper\db\metadata\ColumnInterface;
+use kuiper\reflection\ReflectionType;
 use PHPUnit\Framework\TestCase;
 
 class EnumConverterTest extends TestCase
@@ -132,6 +134,7 @@ class EnumConverterTest extends TestCase
     {
         $registry = AttributeConverterRegistry::createDefault(new DateTimeFactory());
         $converter = $registry->get(\UnitEnum::class);
+        $column = $this->createOrderStatusColumn();
 
         $columnValue = $converter->convertToDatabaseColumn(OrderStatus::Paid, $column);
         $this->assertSame('paid', $columnValue);
@@ -146,10 +149,20 @@ class EnumConverterTest extends TestCase
         $converter = $registry->get(\UnitEnum::class);
 
         $this->expectException(\InvalidArgumentException::class);
-        $converter->convertToEntityAttribute('deleted', $column);
+        $converter->convertToEntityAttribute('deleted', $this->createOrderStatusColumn());
+    }
+
+    private function createOrderStatusColumn(): ColumnInterface
+    {
+        $column = $this->createStub(ColumnInterface::class);
+        $column->method('getType')->willReturn(ReflectionType::parse(OrderStatus::class));
+
+        return $column;
     }
 }
 ```
+
+要覆盖「元数据解析 → 转换器选择」的真实链路时，也可以从实体元数据取真实列：`$metaModel->getProperty('status')->getColumns()[0]`（`MetaModel` 的构建见上文仓储测试一节）。
 
 枚举的读写对称语义（PDO 把 int 列读成字符串时的归一化）是转换器最值得测的行为。
 

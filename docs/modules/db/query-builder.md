@@ -46,6 +46,8 @@ $users = $repository->findAllBy($criteria);
 
 多个 `where()` 调用之间是 AND 连接；`orWhere()` 把下一个条件 OR 进来。嵌套用对象组合表达：`and()` / `or()` 接收**单个** Criteria（其内部条件先各自组合好），`not()` 把嵌套条件包一层 NOT：
 
+> ⚠️ **方言限制**：`not()` 生成的片段是 `!(...)`（逻辑非 `!`）。MySQL 接受这种写法，SQLite / PostgreSQL 不支持（SQLite 执行时报 `unrecognized token: "!"`）。跨方言查询改用取反条件方法表达（`notIn()` / `notLike()`，或 `where()` 搭配 `!=` 运算符）。
+
 ```php
 <?php
 

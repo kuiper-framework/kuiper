@@ -33,7 +33,8 @@ use kuiper\http\client\attribute\QueryParam;
 interface GithubApi
 {
     #[GetMapping('/search/users')]
-    public function searchUsers(#[QueryParam] string $q, #[QueryParam(name: 'per_page')] int $perPage = 20): array;
+    // QueryParam 的 name 必须显式指定（缺省不回退到参数名）
+    public function searchUsers(#[QueryParam(name: 'q')] string $q, #[QueryParam(name: 'per_page')] int $perPage = 20): array;
 
     #[GetMapping('/users/{username}')]
     public function getUser(string $username): User;

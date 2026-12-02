@@ -78,6 +78,8 @@ return [
 3. **键必须与命令自身的名字一致**：命令类带 `#[AsCommand]` 时，装配期校验配置键与 `#[AsCommand]` 的 `name` 一致，不一致抛 `InvalidArgumentException`（例如 `Command App\Command\ImportCommand is registered as "app:import" but its own name is "app:import-users"`）
 4. **同名条目可被组件命令覆盖**：`#[AsCommand]` / v0.8 `#[Command]` 组件与配置条目同名时，组件命令优先生效，被覆盖的配置条目跳过第 3 条校验
 
+配置路径生效的前提是命令类**不在组件扫描路径里**（或类上不带 `#[AsCommand]`）——扫描路径里的 `#[AsCommand]` 组件会以同名注册，覆盖配置条目。
+
 适用场景：命令类不在组件扫描路径里（第三方包的命令），或者想按环境切换命令实现——把不同环境的实现类都注册为容器服务，再在配置里指向当前环境的那个。
 
 ## 条件装配

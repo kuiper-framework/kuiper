@@ -7,6 +7,8 @@ runtime 为每次 HTTP 请求维护统一的生命周期事件，三种 runner�
 - 请求开始分发 `kuiper\runtime\event\RequestStarted`
 - 请求结束（无论成功还是抛异常）分发 `kuiper\runtime\event\RequestFinished`，它实现了 `kuiper\event\TelemetryFlushable` 标记接口，是 telemetry 冲刷的边界
 
+> 兼容说明：`kuiper\runtime\event\TelemetryFlushable` 是旧命名空间下的同义接口（已 `@deprecated`，继承自 `kuiper\event\TelemetryFlushable`）。IDE 里可能同时看到两个类，新代码统一用 `kuiper\event\TelemetryFlushable`。
+
 事件分发失败**不影响业务响应**，只写 error_log（分发辅助逻辑在 `RequestLifecycleTrait`，三种 runner 共用）。
 
 ## 事件定义

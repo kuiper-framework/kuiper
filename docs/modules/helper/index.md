@@ -142,6 +142,8 @@ try {
 | `merge()` | 深合并多个数组 |
 | `snakeCaseKeys()` / `mapKeys()` | 批量转换键名 |
 
+⚠️ **`*Field` 变体只读对象属性**：`assocByField()` / `groupByField()` / `pullField()` 用 `is_object($elem) && isset($elem->$name)` 取值，元素是数组时得到 null 或空键——数组元素用不带 `Field` 的版本（`assoc()` / `groupBy()` / `pull()`，按键名取）。
+
 ```php
 <?php
 
@@ -149,15 +151,22 @@ declare(strict_types=1);
 
 use kuiper\helper\Arrays;
 
+// 数组元素：按键名取，用不带 Field 的版本
 $rows = [
     ['id' => 1, 'name' => 'alice', 'dept' => 'eng'],
     ['id' => 2, 'name' => 'bob', 'dept' => 'eng'],
     ['id' => 3, 'name' => 'carol', 'dept' => 'ops'],
 ];
 
-Arrays::assocByField($rows, 'id');      // [1 => [...], 2 => [...], 3 => [...]]
-Arrays::groupByField($rows, 'dept');    // ['eng' => [...], 'ops' => [...]]
-Arrays::pullField($rows, 'name');       // ['alice', 'bob', 'carol']
+Arrays::assoc($rows, 'id');      // [1 => [...], 2 => [...], 3 => [...]]
+Arrays::groupBy($rows, 'dept');  // ['eng' => [...], 'ops' => [...]]
+Arrays::pull($rows, 'name');     // ['alice', 'bob', 'carol']
+
+// 对象元素：读对象属性，用 *Field 版本
+$users = [new User(id: 1, name: 'alice'), new User(id: 2, name: 'bob')];
+
+Arrays::assocByField($users, 'id');     // [1 => User#1, 2 => User#2]
+Arrays::pullField($users, 'name');      // ['alice', 'bob']
 ```
 
 ### Text
