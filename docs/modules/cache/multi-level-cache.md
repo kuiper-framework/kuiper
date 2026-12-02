@@ -122,7 +122,7 @@ $user = $chainedCache->get('user:123');
   非法键（`''`、`'/'`、`'//'`）抛 `InvalidArgumentException`。
 - **本地失效**：实现 `LocalInvalidationInterface` 的层（`ArrayCache`、
   内嵌的 `ChainedCache`）会响应 `invalidateLocal()` / `clearLocal()`，
-  用于跨进程失效广播（见[跨进程一致性](./consistency)）。
+  用于跨进程失效广播（见[跨进程一致性](./consistency.md)）。
 
 ### 使用 Composite 驱动
 
@@ -347,7 +347,7 @@ $sf = new SingleFlightCache($this->cache, $this->redis);
 $value = $sf->getOrCreate("user:{$id}", fn () => $this->fetchFromDatabase($id), ttl: 3600);
 ```
 
-细节见[跨进程一致性](./consistency#单飞防击穿)。
+细节见[跨进程一致性](./consistency.md#单飞防击穿)。
 
 #### 3. 热点数据永不过期
 
