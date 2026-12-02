@@ -108,6 +108,7 @@ Kuiper 是 monorepo，每个组件都是独立包（当前版本系列为 0.9）
 | 事件 | `kuiper/event` |
 | HTTP 客户端 | `kuiper/http-client` |
 | 控制台命令 | `kuiper/console` |
+| 通用工具（配置、数组、文本、枚举助手） | `kuiper/helper` |
 
 ```bash
 # 最小 Web 应用
@@ -122,13 +123,15 @@ composer require kuiper/runtime:^0.9 kuiper/rpc:^0.9
 
 ::: tip 组件依赖
 子包会自动带上各自的硬依赖（`kuiper/web` → slim/slim，`kuiper/logger` → monolog/monolog，
-`kuiper/cache` → predis/predis，`kuiper/serializer` → cuyz/valinor，`kuiper/console` → symfony/console，
-`kuiper/otel` → open-telemetry/sdk 等）。少数仍为可选、按需安装：
+`kuiper/console` → symfony/console，`kuiper/otel` → open-telemetry/sdk 等）。
+以下依赖**不会**随子包自动安装，需要时按需显式安装：
 
 ```bash
 composer require guzzlehttp/guzzle   # HTTP 传输：kuiper/http-client 与 RPC 客户端
 composer require twig/twig           # Twig 视图：kuiper/web
 composer require nyholm/psr7         # PSR-7 实现：web / OTel 组件
+composer require predis/predis       # Predis 连接：kuiper/cache 的 RedisFactory::createConnection
+composer require cuyz/valinor        # valinor 序列化：kuiper/serializer（SERIALIZER_TYPE=valinor）
 ```
 :::
 
