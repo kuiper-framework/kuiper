@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\otel;
 
 use DI\Attribute\Inject;
+use GuzzleHttp\Promise\PromiseInterface;
 use kuiper\di\attribute\Bean;
 use kuiper\di\attribute\ConditionalOnClass;
 use kuiper\di\attribute\ConditionalOnProperty;
@@ -108,7 +109,11 @@ class OtelConfiguration implements DefinitionConfiguration, ConfigAwareInterface
         if ($options->isHttpServerEnabled()) {
             $this->prependWebMiddleware(TraceWebRequest::class);
         }
-        if ($options->isHttpClientEnabled()) {
+        // guzzlehttp/promises 是可选依赖（suggest）：TraceGuzzleRequest 是 Guzzle handler
+        // 中间件，只应在 Guzzle 存在时挂进 http_client 中间件链，否则配置里会留下一个
+        // 无法执行的类名（虽然链本身也只有装了 guzzle 才会被消费）。
+        // PromiseInterface 是接口，须用 interface_exists() 探测
+        if ($options->isHttpClientEnabled() && interface_exists(PromiseInterface::class)) {
             $this->pushHttpClientMiddleware(TraceGuzzleRequest::class);
         }
         if ($options->isRedisEnabled()) {

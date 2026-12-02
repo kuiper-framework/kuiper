@@ -3,7 +3,7 @@
 [![CI](https://github.com/kuiper-framework/kuiper/actions/workflows/test.yml/badge.svg)](https://github.com/kuiper-framework/kuiper/actions/workflows/test.yml)
 [![Documentation](https://img.shields.io/badge/docs-kuiper--framework.github.io-blue)](https://kuiper-framework.github.io/)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![PHP](https://img.shields.io/badge/php-%3E%3D8.1-8892BF)](composer.json)
+[![PHP](https://img.shields.io/badge/php-%3E%3D8.2-8892BF)](composer.json)
 
 A modern PHP microservices framework with Spring Boot-style developer experience:
 PHP 8 attributes instead of annotations, PSR standards throughout, and
@@ -43,7 +43,7 @@ https://kuiper-framework.github.io/.
 
 ## Requirements
 
-- PHP **8.1** or newer
+- PHP **8.2** or newer
 - A PSR-7 implementation (`nyholm/psr7` or `slim/psr7`) for the web and OTel components
 - Optional extensions and packages per component (see below)
 
@@ -82,7 +82,7 @@ config, and your own code.
 ```json
 {
     "require": {
-        "php": ">=8.1",
+        "php": "^8.2",
         "kuiper/runtime": "^0.9",
         "kuiper/web": "^0.9",
         "nyholm/psr7": "^1"

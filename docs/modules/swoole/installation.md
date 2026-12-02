@@ -178,7 +178,7 @@ extension=swoole.so
 
 ```bash
 # Ubuntu/Debian
-sudo nano /etc/php/8.1/mods-available/swoole.ini
+sudo nano /etc/php/8.2/mods-available/swoole.ini
 
 # 添加内容
 extension=swoole.so
@@ -365,7 +365,7 @@ php -m | grep swoole
 
 ```bash
 php --ini
-cat /etc/php/8.1/mods-available/swoole.ini
+cat /etc/php/8.2/mods-available/swoole.ini
 ```
 
 3. 重启 PHP-FPM:

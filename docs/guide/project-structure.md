@@ -66,7 +66,7 @@ Kuiper 采用 [Symfony Runtime](https://symfony.com/doc/current/runtime.html) �
 ```json
 {
     "require": {
-        "php": ">=8.1",
+        "php": "^8.2",
         "kuiper/runtime": "^0.9",
         "kuiper/web": "^0.9",
         "nyholm/psr7": "^1"
@@ -404,7 +404,7 @@ CACHE_LIFETIME=0
     "description": "My Kuiper Application",
     "type": "project",
     "require": {
-        "php": ">=8.1",
+        "php": "^8.2",
         "kuiper/runtime": "^0.9",
         "kuiper/web": "^0.9",
         "nyholm/psr7": "^1"

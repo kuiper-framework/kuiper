@@ -22,7 +22,7 @@ Your requirements could not be resolved to an installable set of packages.
 ```
 
 **可能原因**：
-1. PHP 版本不符合要求（需要 PHP 8.1+）
+1. PHP 版本不符合要求（需要 PHP 8.2+）
 2. 缺少必要的 PHP 扩展
 3. Composer 版本过旧
 

@@ -14,7 +14,7 @@
         }
     ],
     "require": {
-        "php": "^8.1",
+        "php": "^8.2",
         "ext-pdo": "*",
         "aura/sqlquery": "^3.0 || ^7.0",
         "kuiper/di": "^0.9",
@@ -25,11 +25,13 @@
         "kuiper/serializer": "^0.9",
         "kuiper/swoole": "^0.9",
         "nesbot/carbon": "^3.0",
+        "php-di/php-di": "^7.1",
         "psr/event-dispatcher": "^1.0",
         "psr/log": "^3.0",
         "webmozart/assert": "^1.12 || ^2.0"
     },
     "suggest": {
+        "ext-swoole": "启用 Swoole 协程连接池（SwooleConnectionPool）时需要，缺失时按 #[ConditionalOnClass] 降级为 SingleConnectionPool",
         "kuiper/otel": "启用 OpenTelemetry 的数据库查询埋点（需配合 OTEL_ENABLED=true）",
         "symfony/serializer": "使用 JsonObjectConverter（Symfony Serializer 格式转换）时需要"
     },
