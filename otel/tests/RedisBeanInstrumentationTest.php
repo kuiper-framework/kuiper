@@ -13,6 +13,8 @@ use kuiper\otel\OtelConfiguration;
 use kuiper\otel\Telemetry;
 use kuiper\otel\redis\RedisTracer;
 use kuiper\otel\redis\TracingRedis;
+use kuiper\swoole\PoolConfiguration;
+use kuiper\swoole\coroutine\Coroutine;
 use OpenTelemetry\API\Trace\Propagation\TraceContextPropagator;
 use OpenTelemetry\SDK\Trace\SpanExporter\InMemoryExporter;
 use OpenTelemetry\SDK\Trace\SpanProcessor\SimpleSpanProcessor;
@@ -160,7 +162,14 @@ class RedisBeanInstrumentationTest extends TestCase
         );
 
         $redis = $container->get(\Redis::class);
-        self::assertInstanceOf(TracingRedis::class, $redis);
+        if (Coroutine::isEnabled()) {
+            // 协程形态：bean 是连接池代理（extends \Redis，对 \Redis::class 生成），
+            // TracingRedis 由代理内部的连接工厂创建、被代理包装，不再直接 instanceof；
+            // 埋点是否生效由下方 span 行为断言覆盖（代理转发 set 到 TracingRedis）
+            self::assertNotInstanceOf(TracingRedis::class, $redis);
+        } else {
+            self::assertInstanceOf(TracingRedis::class, $redis);
+        }
 
         $redis->set('kuiper:otel:test', 'value');
 
@@ -197,6 +206,11 @@ class RedisBeanInstrumentationTest extends TestCase
         $builder->addDefinitions(new ConfigDefinitionSource($config));
         $builder->addConfiguration(new CacheConfiguration());
         $builder->addConfiguration(new OtelConfiguration());
+        // 协程形态下 CacheConfiguration 的 redis bean 需要 PoolFactoryInterface
+        // 绑定（由 swoole 包的 PoolConfiguration 注册；生产环境走 extra.kuiper.
+        // configuration 汇总注册，必然在场）。测试容器必须模拟同一装配，否则
+        // 协程形态取 \Redis bean 时抛 InvalidDefinition
+        $builder->addConfiguration(new PoolConfiguration());
 
         $container = $builder->build();
         if (null !== $telemetry) {
