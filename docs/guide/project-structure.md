@@ -68,8 +68,7 @@ Kuiper 采用 [Symfony Runtime](https://symfony.com/doc/current/runtime.html) �
     "require": {
         "php": "^8.2",
         "kuiper/runtime": "^0.9",
-        "kuiper/web": "^0.9",
-        "nyholm/psr7": "^1"
+        "kuiper/web": "^0.9"
     },
     "autoload": {
         "psr-4": {
@@ -406,8 +405,7 @@ CACHE_LIFETIME=0
     "require": {
         "php": "^8.2",
         "kuiper/runtime": "^0.9",
-        "kuiper/web": "^0.9",
-        "nyholm/psr7": "^1"
+        "kuiper/web": "^0.9"
     },
     "require-dev": {
         "phpunit/phpunit": "^10.0",

@@ -54,8 +54,7 @@ cat > composer.json <<'EOF'
     "require": {
         "php": "^8.2",
         "kuiper/runtime": "^0.9",
-        "kuiper/web": "^0.9",
-        "nyholm/psr7": "^1"
+        "kuiper/web": "^0.9"
     },
     "autoload": {
         "psr-4": {
@@ -79,6 +78,14 @@ composer install
 > 只需按需引入子包。上例用 `kuiper/runtime`（运行时入口 + 容器/日志等基础设施）
 > 加 `kuiper/web`（路由/控制器/中间件）组成一个最小 Web 应用。
 > 也可以安装聚合根包 `kuiper/kuiper`（它 replace 了全部 16 个子包，装根包即得到完整框架）。
+>
+> 一个**可运行**的 Web 应用需要两样东西，二者都随上述声明自动到位：
+>
+> 1. `kuiper/runtime`——生成 `vendor/autoload_runtime.php` 运行时入口（应用引导层，
+>    不装它 PHP 进程无法启动，`composer require kuiper/web` 单独装会缺该入口）；
+>    `kuiper/web` 已把它列为 suggest，完整应用请显式 require；
+> 2. PSR-17 实现——`kuiper/web` 已自带 `nyholm/psr7`（默认实现），
+>    也可改用 slim/psr7 或 laminas/laminas-diactoros（设 `WEB_HTTP_FACTORY` 切换）。
 
 完整的目录结构与配置文件说明见 [项目结构](/guide/project-structure.md)，
 第一个应用见 [快速开始](/guide/getting-started.md)。
@@ -114,8 +121,9 @@ Kuiper 是 monorepo，每个组件都是独立包（当前版本系列为 0.9）
 | 通用工具（配置、数组、文本、枚举助手） | `kuiper/helper` |
 
 ```bash
-# 最小 Web 应用
-composer require kuiper/runtime:^0.9 kuiper/web:^0.9 nyholm/psr7
+# 最小 Web 应用（kuiper/web 自带 PSR-17 实现 nyholm/psr7，
+# kuiper/runtime 提供 autoload_runtime.php 运行时入口）
+composer require kuiper/runtime:^0.9 kuiper/web:^0.9
 
 # 只需要容器能力
 composer require kuiper/di:^0.9
@@ -125,14 +133,14 @@ composer require kuiper/runtime:^0.9 kuiper/rpc:^0.9
 ```
 
 ::: tip 组件依赖
-子包会自动带上各自的硬依赖（`kuiper/web` → slim/slim，`kuiper/logger` → monolog/monolog，
+子包会自动带上各自的硬依赖（`kuiper/web` → slim/slim + nyholm/psr7，`kuiper/logger` → monolog/monolog，
 `kuiper/console` → symfony/console，`kuiper/otel` → open-telemetry/sdk 等）。
 以下依赖**不会**随子包自动安装，需要时按需显式安装：
 
 ```bash
 composer require guzzlehttp/guzzle   # HTTP 传输：kuiper/http-client 与 RPC 客户端
 composer require twig/twig           # Twig 视图：kuiper/web
-composer require nyholm/psr7         # PSR-7 实现：web / OTel 组件
+composer require slim/psr7           # 换用 slim/psr7 实现（默认已自带 nyholm/psr7，配 WEB_HTTP_FACTORY=slim）
 composer require predis/predis       # Predis 连接：kuiper/cache 的 RedisFactory::createConnection
 composer require cuyz/valinor        # valinor 序列化：kuiper/serializer（SERIALIZER_TYPE=valinor）
 ```

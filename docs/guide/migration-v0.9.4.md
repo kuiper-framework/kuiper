@@ -528,6 +528,7 @@ RC1 的取值判定（v0.9.2 / v0.9.3 与此一致）：
 | `symfony/console`、`symfony/serializer`、`symfony/cache`（require-dev） | `*` / `^6.0` | `^6.4 \|\| ^7.4` | `b90e802b`、`4a7bd750` |
 | `aura/sqlquery` | `^3.0` | `^3.0 \|\| ^7.0` | `f7b4f47f` |
 | `kuiper/cache` 对 `kuiper/di` 的约束 | `^0.9` | `^0.9.4@RC`（正式版 `0.9.4` 同样满足） | `c9d8d81e` |
+| 全部子包对兄弟包 `kuiper/*` 的约束 | `^0.9` | `^0.9.4@RC`（统一抬高，含 require-dev） | v0.9.4 后续 RC（本次批次） |
 
 **symfony 收紧的动机（安全）**：
 
@@ -945,7 +946,9 @@ composer require predis/predis      # RedisFactory::createConnection 支持的 P
 composer require cuyz/valinor      # SERIALIZER_TYPE=valinor 时必需
 
 # ④ 其它按需的可选依赖
-composer require guzzlehttp/guzzle nyholm/psr7 twig/twig
+composer require guzzlehttp/guzzle twig/twig
+# PSR-7 实现：kuiper/web 已自带 nyholm/psr7，无需再装；
+# 要换实现时 composer require slim/psr7（配 WEB_HTTP_FACTORY=slim）
 
 # ⑤ 统一刷新锁文件（让 symfony / aura 等间接依赖也升到位）
 composer update --with-all-dependencies
@@ -956,17 +959,36 @@ composer update --with-all-dependencies
 `cache` / `db` / `swoole` / `otel` / `resilience` / `http-client` / `console`）。
 每装一组就跑一次 `composer validate` 与单元测试，便于定位是哪个包引入的问题。
 
-::: tip 子包之间的版本约束无需放宽
-各子包的 `composer.json` 把互相依赖声明为 `^0.9`（例如 `kuiper/web` 要求
-`kuiper/di: ^0.9`）。**0.9 系列尚未正式发布，RC 与正式版同属 `^0.9` 区间**，
-`0.9.4-RC1` 天然满足 `^0.9`——子包间依赖**不需要**改成 `^0.9 || ^0.10`。
-
-发版前确认各子包解析到同一版本即可；验证方法：
+::: tip 子包之间的版本约束已统一抬到 `^0.9.4@RC`
+各子包的 `composer.json` 把互相依赖声明为 `^0.9.4@RC`（例如 `kuiper/web` 要求
+`kuiper/di: ^0.9.4@RC`）。安装任一子包时，它依赖的兄弟包都会被锁到
+**≥ 0.9.4-RC1**（正式版 `0.9.4` 同样满足），不会再出现「装出 web RC2 +
+其余 0.9.3」的版本混搭。验证方法：
 
 ```bash
 composer show kuiper/web | grep requires
-# 输出里 kuiper/di 应显示 0.9.4-RC1，而不是 0.9.x
+# 输出里 kuiper/di 应显示 0.9.4-RC1 或更高，而不是 0.9.3
 ```
+
+::: warning `@RC` flag 不会向传递依赖传递
+`^0.9.4@RC` 里的 `@RC` 是**内联稳定性 flag**，composer 只在**根 `composer.json` 的
+require** 中尊重它；子包 require 里的 `@RC` 对下游**不生效**（按普通 `^0.9.4` 处理，
+受根项目 `minimum-stability` 过滤）。因此：
+
+- 只写 `"kuiper/web": "^0.9.4@RC"` 且不设 `minimum-stability`（默认 `stable`）时：
+  `kuiper/web` 本身锁 RC，但它 require 的兄弟包约束 `^0.9.4@RC` 的 flag 不生效，
+  等价于 `^0.9.4`——0.9.4 系列的 stable 尚未发布时，`composer update` 会**直接解析失败**
+  （报 `does not match your minimum-stability` 之类的错误）。这是约束抬高的预期效果：
+  版本混搭从「静默安装」变成「明确报错」，而不是「能装出来」；
+- 想让**全量**子包（含传递依赖）都锁在 RC，必须设置：
+
+```bash
+composer config minimum-stability RC
+composer config prefer-stable true
+# prefer-stable 保证第三方 stable 依赖仍优先 stable，只有 RC 期的 kuiper 包落 RC
+```
+
+正式版发布后 `@RC` 会被收敛掉，届时 `minimum-stability` 可改回 `stable`。
 :::
 
 ### 3.3 安装后自检

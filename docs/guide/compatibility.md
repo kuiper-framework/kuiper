@@ -116,7 +116,7 @@ composer 会**随 PHP 版本隐式选择** aura 版本（`^3.0 || ^7.0`）：
 | `phpstan/phpdoc-parser` | `^2.0` | reflection 的类型解析 |
 | `webmozart/assert` | `^1.12 \|\| ^2.0`（db / otel）；`^1.0`（根包） | 断言 |
 | `nesbot/carbon` | `^3.0`（db） | 日期时间处理 |
-| `nyholm/psr7` / `nyholm/psr7-server` | `^1.1`（`psr7-server`）；`^1`（可选） | PSR-7 实现 / PSR-7 Server |
+| `nyholm/psr7` / `nyholm/psr7-server` | `^1.0`（`psr7`，web / runtime 自带）；`^1.1`（`psr7-server`） | PSR-17 实现 / PSR-7 Server |
 | `slim/slim` | `^4.0`（web） | web 路由与中间件 |
 | `open-telemetry/sdk` | `^1.18`（otel） | OTel 埋点（要求 PHP `^8.2`） |
 | `open-telemetry/exporter-otlp` | `^1.6`（otel） | OTLP 导出 |
@@ -138,7 +138,7 @@ composer 会**随 PHP 版本隐式选择** aura 版本（`^3.0 || ^7.0`）：
 | `ext-redis` | cache 的 `redis` Bean（L3 驱动）需要；纯 PHP 的 predis 走 `RedisFactory::createConnection` |
 | `ext-swoole` | `SERVER_MODE=swoole` 与协程连接池需要 |
 | `guzzlehttp/guzzle` | HTTP 客户端与 RPC 客户端的传输层 |
-| `nyholm/psr7` / `slim/psr7` / `laminas/laminas-diactoros` | PSR-7 实现，三选一 |
+| `slim/psr7` / `laminas/laminas-diactoros` | 换用其它 PSR-17 实现（默认已自带 `nyholm/psr7`，用 `WEB_HTTP_FACTORY` 切换） |
 | `twig/twig` | web 的 Twig 视图（默认用 PHP 模板不需要） |
 | `symfony/serializer` | db 的 `JsonObjectConverter` 需要 |
 | `cuyz/valinor` | `SERIALIZER_TYPE=valinor` 时需要 |
