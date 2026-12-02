@@ -100,7 +100,7 @@ return [
 ```bash
 export CACHE_METADATA_ENABLED=true
 export CACHE_METADATA_FILE_DIR=/var/cache/kuiper/metadata
-export CACHE_METADATA_FILE_TTL=3600  # 当前不会被 FileDriver 消费
+# 注意：CACHE_METADATA_FILE_TTL 不被任何代码读取（配置项与该环境变量均无效）
 ```
 
 ### 配置示例
@@ -142,7 +142,7 @@ export CACHE_METADATA_ENABLED=true
 
 # 文件缓存配置
 export CACHE_METADATA_FILE_DIR=/tmp/kuiper-metadata-cache
-export CACHE_METADATA_FILE_TTL=3600  # 当前不会被 FileDriver 消费
+# 注意：CACHE_METADATA_FILE_TTL 不被任何代码读取（配置项与该环境变量均无效）
 ```
 
 ### 内部实现
@@ -200,7 +200,7 @@ use kuiper\di\DefinitionConfiguration;
 use kuiper\helper\ConfigAwareInterface;
 use kuiper\helper\ConfigAwareTrait;
 
-// 注意：该类没有 #[Configuration] 属性，不会被组件扫描自动发现
+// 注意：该类没有 #[Configuration] 属性，不会被组件扫描发现
 class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterface
 {
     use ConfigAwareTrait;
@@ -209,7 +209,16 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
 }
 ```
 
-由于缺少 `#[Configuration]` 属性，**必须显式注册** `CacheConfiguration`，否则缓存相关 Bean 不会存在，运行时抛 `InvalidDefinition`：
+`CacheConfiguration` 虽然没有 `#[Configuration]` 属性（组件扫描发现不了它），但它已在
+`cache/composer.json` 与根 `composer.json` 的 `extra.kuiper.configuration` 中登记，
+标准 Runtime 会通过 `AutoConfigurationLoader` 聚合这些声明并**自动注册**该配置类
+（见[运行时配置文档](../runtime/configuration.md#自动装配清单-autoconfigurationloader)），
+业务应用无需在 `container.php` 手工列出。
+
+::: warning 手工构建容器时才需要显式注册
+只有在**绕过 Runtime 手工构建** `ContainerBuilder`（例如单元测试里直接
+`new ContainerBuilder(...)`）时，`extra.kuiper.configuration` 的自动装配清单不会生效，
+此时必须显式注册，否则缓存相关 Bean 不会存在，运行时抛 `InvalidDefinition`：
 
 ```php
 <?php
@@ -228,6 +237,7 @@ $builder = new ContainerBuilder(
 $builder->addConfiguration(new CacheConfiguration());
 $container = $builder->build();
 ```
+:::
 
 ### 核心 Bean 方法
 
@@ -417,8 +427,8 @@ export CACHE_FILE_ENABLED="true"
 # 文件缓存目录（默认按 uid 隔离；构造时会校验目录属主并拒绝软链，见缓存驱动文档）
 export CACHE_FILE_DIR="/var/cache/kuiper"
 
-# 文件缓存 TTL（秒）。当前不会被 FileDriver 消费，条目 TTL 由 CACHE_LIFETIME / expiresAfter() 决定
-export CACHE_FILE_TTL="3600"
+# 注意：CACHE_FILE_TTL 不被任何代码读取（配置项与该环境变量均无效）；
+# 条目 TTL 由 CACHE_LIFETIME / expiresAfter() 决定
 ```
 
 ### Redis 配置
@@ -468,7 +478,7 @@ return [
 
 `application.cache.namespace` 会作为 `RedisDriver` 的 `prefix`；普通键（不以 `group.` 开头）的最终 Redis 键为：
 
-```
+```text
 {prefix}{md5(md5('段1')_md5('段2')_...)}
 ```
 
@@ -769,7 +779,8 @@ $builder = new ContainerBuilder(
     require __DIR__.'/vendor/autoload.php',
     Config::create([])
 );
-// 显式注册缓存配置（CacheConfiguration 没有 #[Configuration] 属性）
+// 手工构建容器（绕过 Runtime）时需显式注册缓存配置；
+// 标准 Runtime 下由 extra.kuiper.configuration 自动装配，无需此行
 $builder->addConfiguration(new CacheConfiguration());
 $container = $builder->build();
 
@@ -861,7 +872,7 @@ class CacheMonitor
 
 ### 配置未生效
 
-1. 确认容器构建时是否显式注册了 `CacheConfiguration`（`$builder->addConfiguration(new CacheConfiguration())`）；未注册时获取缓存 Bean 会抛 `InvalidDefinition`
+1. 确认 `CacheConfiguration` 是否已注册：标准 Runtime 会按 `extra.kuiper.configuration` 自动注册；手工构建 `ContainerBuilder`（绕过 Runtime）时需显式 `$builder->addConfiguration(new CacheConfiguration())`，未注册时获取缓存 Bean 会抛 `InvalidDefinition`
 2. 检查配置文件是否正确加载
 3. 验证环境变量是否设置
 4. 清除应用缓存

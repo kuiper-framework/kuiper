@@ -2,7 +2,7 @@
 
 ## 概述
 
-Kuiper 缓存模块实现了 PSR-6（缓存接口）和 PSR-16（简单缓存接口）标准的接口与方法签名。需要注意：池层与各驱动统一校验键合法性（键按 `/` 拆分后必须至少包含一个非空分段），非法键抛出 `kuiper\cache\stash\InvalidArgumentException`——它同时实现 `Psr\Cache\InvalidArgumentException` 与 `Psr\SimpleCache\InvalidArgumentException`，并且继承原生 `\InvalidArgumentException`，三种 catch 写法都能捕获（详见[错误处理](#错误处理)）；其余参数校验（如键类型）仍抛原生 `\InvalidArgumentException`。批量方法（`getItems()` / `deleteItems()`）先校验全部键再执行，任一键非法即抛异常，不会部分生效。
+Kuiper 缓存模块实现了 PSR-6（缓存接口）和 PSR-16（简单缓存接口）标准的接口与方法签名。需要注意：池层与各驱动统一校验键合法性（键按 `/` 拆分后必须至少包含一个非空分段），非法键抛出 `kuiper\cache\stash\InvalidArgumentException`——它同时实现 `Psr\Cache\InvalidArgumentException` 与 `Psr\SimpleCache\InvalidArgumentException`，并且继承原生 `\InvalidArgumentException`，三种 catch 写法都能捕获（详见[错误处理](#错误处理)）。**键类型也由同一个校验器处理**：PSR-16 的键必须是 string，传入 int / float 等非字符串键同样抛 `kuiper\cache\stash\InvalidArgumentException`（`KeyValidator::normalize()`），而不是原生 `\InvalidArgumentException`。批量方法（`getItems()` / `deleteItems()` / `getMultiple()` / `setMultiple()`）先校验全部键再执行，任一键非法即抛异常，不会部分生效。
 
 ## PSR-6 缓存接口
 
@@ -138,7 +138,8 @@ $builder = new ContainerBuilder(
     require __DIR__.'/vendor/autoload.php',
     Config::create([])
 );
-// CacheConfiguration 没有 #[Configuration] 属性，必须显式注册
+// 手工构建容器（绕过 Runtime 的自动装配清单）时需显式注册 CacheConfiguration；
+// 标准 Runtime 下由 extra.kuiper.configuration 自动注册
 $builder->addConfiguration(new CacheConfiguration());
 $container = $builder->build();
 $cache = $container->get(CacheItemPoolInterface::class);
@@ -801,7 +802,7 @@ class CacheMiddleware
 
 ### 异常处理
 
-Kuiper 缓存的键合法性校验由池层与各驱动统一执行（`KeyValidator`）：键按 `/` 拆分后必须至少包含一个非空分段，`''`、`'/'`、`'//'` 这类没有任何非空分段的键会抛出 `kuiper\cache\stash\InvalidArgumentException`。该异常**同时实现** `Psr\Cache\InvalidArgumentException` 与 `Psr\SimpleCache\InvalidArgumentException`，并继承原生 `\InvalidArgumentException`，因此捕获 `Psr\Cache\InvalidArgumentException`、`Psr\SimpleCache\InvalidArgumentException` 或 `\InvalidArgumentException` 均可：
+Kuiper 缓存的键合法性校验由池层与各驱动统一执行（`KeyValidator`）：键按 `/` 拆分后必须至少包含一个非空分段，`''`、`'/'`、`'//'` 这类没有任何非空分段的键会抛出 `kuiper\cache\stash\InvalidArgumentException`；**键类型不是 string**（如 int、float）时抛出的也是同一个异常（`KeyValidator::normalize()`，消息为 `Cache key must be a non-empty string, "int" given.`）。该异常**同时实现** `Psr\Cache\InvalidArgumentException` 与 `Psr\SimpleCache\InvalidArgumentException`，并继承原生 `\InvalidArgumentException`，因此捕获 `Psr\Cache\InvalidArgumentException`、`Psr\SimpleCache\InvalidArgumentException` 或 `\InvalidArgumentException` 均可：
 
 ```php
 <?php
@@ -823,21 +824,34 @@ class SafeCacheService
         try {
             return $this->cache->get($key, $default);
         } catch (InvalidArgumentException $e) {
-            // 缓存键内容非法：空键或不含任何非空分段
-            error_log("Invalid cache key: {$key}");
-            return $default;
-        } catch (\InvalidArgumentException $e) {
-            // 键类型等其他参数校验失败（抛原生 \InvalidArgumentException）
-            error_log("Bad cache argument: {$e->getMessage()}");
+            // 缓存键非法：空键、不含任何非空分段，或键类型不是 string
+            // （键类型错误抛出的也是这个异常，不是原生 \InvalidArgumentException）
+            error_log("Invalid cache key: {$e->getMessage()}");
             return $default;
         } catch (\Throwable $e) {
             error_log("Cache error: {$e->getMessage()}");
             return $default;
         }
     }
+}
 ```
 
-其他参数（如 `setMultiple()` 的值必须是 array/Traversable、键必须为字符串或整数）校验失败时抛出的仍是原生 `\InvalidArgumentException`；PSR-16 的 `ArrayCache` / `SwooleTableCache` / `ChainedCache` 等实现同样如此。缓存操作本身不会抛出 `Psr\Cache\CacheException` / `Psr\SimpleCache\CacheException`。
+::: tip 只需一个 catch 分支
+`kuiper\cache\stash\InvalidArgumentException` 继承原生 `\InvalidArgumentException`，
+所以上面第一个 catch 分支已经覆盖了「键内容非法」与「键类型非法」两类错误；
+再补一个 `catch (\InvalidArgumentException $e)` 分支是多余的——它永远不会被上面的
+catch 抢先命中，且不会有其它原生 `\InvalidArgumentException` 从 PSR-16 的
+`get()` / `set()` / `delete()` / `has()` 路径抛出。
+:::
+
+`setMultiple()` 的值必须是 array/Traversable：`SimpleCache`（PSR-16 适配层）会显式
+校验并抛出 `kuiper\cache\stash\InvalidArgumentException`（消息
+`Cache values must be array or Traversable, "string" given.`）；
+`SwooleTableCache` / `ChainedCache` 直接实现 PSR-16，方法签名上 `$values` 为
+`iterable`，传入非可迭代值时由 PHP 抛 `TypeError`；
+`ArrayCache` 的 `$values` 参数未加类型约束，传入非可迭代值不会抛异常，
+而是触发 PHP warning 后按空集合处理。
+缓存操作本身不会抛出 `Psr\Cache\CacheException` / `Psr\SimpleCache\CacheException`。
 
 ## 性能优化
 

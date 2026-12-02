@@ -339,7 +339,7 @@ $report = $item->get();
 
 FileDriver 使用以下文件结构：
 
-```
+```text
 cache/
 ├── 3f8a9c2b...e1.cache   # 缓存文件（文件名 = sha256(键) 的十六进制）
 ├── 7b41d0aa...9c.cache
@@ -411,7 +411,8 @@ ext-redis**。启用 Redis 缓存（L3）时按需二选一。
 
 - **存储介质**：Redis
 - **高性能**：基于内存的高性能缓存
-- **分布式支持**：支持 Redis 集群
+- **分布式支持**：**不支持** Redis 集群——`RedisDriver` 只接受单个 `\Redis` 连接，
+  传入 `RedisCluster` / `RedisArray` / predis 客户端会在装配期抛异常
 - **键名哈希**：最终 Redis 键为 `prefix + md5(...)`，避免键名过长
 - **级联失效**：仅对以 `group.` 开头的键生效（内部机制，见下文说明）
 - **反序列化白名单**：`allowed_classes` 默认 `false`（Redis 是信任边界，防止
@@ -503,7 +504,7 @@ RedisDriver 的键映射规则以源码 `RedisDriver::makeKeyString()` / `normal
 单段键的键名与历史版本完全一致（分段拼接对单段键就是该段本身），升级不会使已有缓存失效；
 多段路径键把所有分段都算进键名，与同首段的一级键（如 `user` 与 `user/profile`）映射到不同的 Redis 键。
 
-::: note 多段路径键不支持级联删除
+::: tip 多段路径键不支持级联删除
 普通键（含多段路径键）的 `deleteItem()` 只删除精确键，不会级联失效 `user/` 下的子键；
 需要级联失效请使用 `group.` 前缀键。另外分段以 `/` 分隔，`:` 不是分隔符（`user:123` 仍是单段键）。
 
@@ -517,7 +518,7 @@ RedisDriver 的键映射规则以源码 `RedisDriver::makeKeyString()` / `normal
 | 读取速度 | 极快 | 内存访问 |
 | 写入速度 | 极快 | 内存访问 |
 | 持久化 | 可选 | Redis RDB/AOF |
-| 分布式支持 | 是 | 支持 Redis 集群 |
+| 分布式支持 | 否 | 不支持 Redis 集群（`RedisDriver` 只接受单个 `\Redis` 连接） |
 | 容量限制 | 有 | 受 Redis 内存限制 |
 
 ::: warning `clear(null)` 按 SCAN 清理本驱动命名空间
@@ -562,7 +563,7 @@ $composite = new Composite([
 
 ### 读取策略
 
-```
+```text
 读取顺序：L1 → L2 → L3
 
 1. 尝试从 L1（内存）读取
@@ -580,7 +581,7 @@ $composite = new Composite([
 
 ### 写入策略
 
-```
+```text
 写入顺序：L3 → L2 → L1
 
 写入时，数据会同时写入所有驱动，
@@ -648,7 +649,7 @@ $user = $item->get();  // 返回刚写入的值（条目内存值）
 
 ### 性能对比
 
-```
+```text
 读取速度（从快到慢）：
 Ephemeral > ArrayCache > RedisDriver > FileDriver
 
@@ -661,7 +662,7 @@ ArrayCache < Ephemeral < RedisDriver < FileDriver
 
 ### 决策树
 
-```
+```text
 需要分布式缓存？
 ├─ 是 → RedisDriver
 └─ 否 → 需要跨进程共享？

@@ -82,8 +82,9 @@ $builder = new ContainerBuilder(
     require __DIR__.'/vendor/autoload.php',
     Config::create([])
 );
-// CacheConfiguration 没有 #[Configuration] 属性，不会被组件扫描自动发现，
-// 必须显式注册，否则缓存相关的 Bean 不存在，运行时会抛 InvalidDefinition
+// 手工构建容器（绕过 Runtime 的自动装配清单）时需显式注册缓存配置，
+// 否则缓存相关的 Bean 不存在，运行时会抛 InvalidDefinition；
+// 标准 Runtime 下 CacheConfiguration 由 extra.kuiper.configuration 自动注册
 $builder->addConfiguration(new CacheConfiguration());
 $container = $builder->build();
 
@@ -123,7 +124,8 @@ $builder = new ContainerBuilder(
     require __DIR__.'/vendor/autoload.php',
     Config::create([])
 );
-// 必须显式注册 CacheConfiguration（该类没有 #[Configuration] 属性，不会被扫描发现）
+// 手工构建容器（绕过 Runtime 的自动装配清单）时需显式注册 CacheConfiguration；
+// 标准 Runtime 下由 extra.kuiper.configuration 自动注册
 $builder->addConfiguration(new CacheConfiguration());
 $container = $builder->build();
 
@@ -227,7 +229,7 @@ Kuiper 缓存模块的核心组件：
 
 Kuiper 缓存模块遵循以下设计原则：
 
-1. **标准兼容**：实现 PSR-6 和 PSR-16 接口，确保可互操作性（键合法性校验抛出 `kuiper\cache\stash\InvalidArgumentException`，同时实现 PSR-6 / PSR-16 的异常接口并继承原生 `\InvalidArgumentException`；其余参数校验抛原生 `\InvalidArgumentException`）
+1. **标准兼容**：实现 PSR-6 和 PSR-16 接口，确保可互操作性（键合法性与键类型校验统一抛出 `kuiper\cache\stash\InvalidArgumentException`，它同时实现 PSR-6 / PSR-16 的异常接口并继承原生 `\InvalidArgumentException`）
 2. **高性能**：支持多级缓存，最大化缓存命中率
 3. **灵活性**：支持多种缓存驱动，可根据场景选择
 4. **简单易用**：提供简洁的 API，降低使用门槛
@@ -267,11 +269,9 @@ Kuiper 缓存模块遵循以下设计原则：
 | `CACHE_MEMORY_MAX_ITEMS` | 内存缓存最大项数 | 1000 |
 | `CACHE_MEMORY_SERIALIZE` | 是否序列化内存缓存 | false |
 | `CACHE_FILE_ENABLED` | 是否启用文件缓存 | false |
-| `CACHE_FILE_DIR` | 文件缓存目录 | 系统临时目录 |
-| `CACHE_FILE_TTL` | 文件缓存 TTL（秒）。**当前不生效**，条目 TTL 由 `lifetime`/`expiresAfter()` 决定 | 3600 |
+| `CACHE_FILE_DIR` | 文件缓存目录（按 uid 隔离，避免共享临时目录泄露） | `{tmp}/kuiper-cache-{uid}` |
 | `CACHE_METADATA_ENABLED` | 是否启用元数据缓存 | true |
-| `CACHE_METADATA_FILE_DIR` | 元数据缓存目录 | 系统临时目录/kuiper-metadata-cache |
-| `CACHE_METADATA_FILE_TTL` | 元数据缓存 TTL（秒）。**当前不生效** | 3600 |
+| `CACHE_METADATA_FILE_DIR` | 元数据缓存目录（按 uid 隔离） | `{tmp}/kuiper-metadata-cache-{uid}` |
 | `CACHE_REDIS_ENABLED` | 是否启用 Redis 缓存（L3） | false |
 | `REDIS_HOST` | Redis 主机 | localhost |
 | `REDIS_PORT` | Redis 端口 | 6379 |

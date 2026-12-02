@@ -281,8 +281,8 @@ class RedisDriverTest extends TestCase
         ]);
 
         $this->cache = new CacheItemPool($driver);
-        // 注意：RedisDriver::clear() 是无操作，不会删除任何 Redis 键，
-        // 测试隔离需要自行清理测试前缀下的键
+        // 注意：RedisDriver::clear(null) 会按 prefix SCAN 并删除本驱动写出的键
+        // （prefix + 32 位 hex），测试隔离仍建议自行清理测试前缀下的键
         $this->flushTestKeys();
     }
 
@@ -343,10 +343,10 @@ class RedisDriverTest extends TestCase
         $this->assertTrue($this->cache->hasItem('user:2'));
     }
 
-    public function testMultiSegmentKeysShareOneRedisKey(): void
+    public function testMultiSegmentKeysMapToDistinctRedisKeys(): void
     {
-        // RedisDriver 的普通键只取第一段（以 / 分段）生成 Redis 键：
-        // 'user/profile/123' 与 'user/settings/123' 首段同为 user，映射到同一个键
+        // RedisDriver 的普通键（全部分段都参与键名计算）：
+        // 'user/profile/123' 与 'user/settings/123' 映射到不同的 Redis 键
         $item1 = $this->cache->getItem('user/profile/123');
         $item1->set('profile');
         $this->cache->save($item1);
@@ -355,9 +355,11 @@ class RedisDriverTest extends TestCase
         $item2->set('settings');
         $this->cache->save($item2);
 
-        // 'user/profile/123' 的数据已被 'user/settings/123' 覆盖
-        $this->assertFalse($this->cache->hasItem('user/profile/123'));
+        // 两个键互不覆盖，各自命中
+        $this->assertTrue($this->cache->hasItem('user/profile/123'));
         $this->assertTrue($this->cache->hasItem('user/settings/123'));
+        $this->assertEquals('profile', $this->cache->getItem('user/profile/123')->get());
+        $this->assertEquals('settings', $this->cache->getItem('user/settings/123')->get());
     }
 }
 ```
@@ -847,16 +849,19 @@ class CacheDriverTest extends TestCase
 <?php
 
 use kuiper\cache\ArrayCache;
+use kuiper\cache\stash\InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 
 class CacheEdgeCaseTest extends TestCase
 {
     public function testEmptyKey(): void
     {
-        // ArrayCache 对空键不抛异常，get('') 直接返回默认值 null
+        // 空键不含任何非空分段，KeyValidator 校验失败抛 InvalidArgumentException
+        // （kuiper\cache\stash\InvalidArgumentException，同时实现 PSR-6 / PSR-16 标记接口）
         $cache = new ArrayCache();
-        $this->assertNull($cache->get(''));
-        $this->assertEquals('default', $cache->get('', 'default'));
+
+        $this->expectException(InvalidArgumentException::class);
+        $cache->get('');
     }
 
     public function testVeryLongKey(): void
