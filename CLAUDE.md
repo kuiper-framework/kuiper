@@ -159,6 +159,24 @@ composer test:coverage
 ./vendor/bin/phpunit --filter testMethodName <包>/tests/path/to/Test.php
 ```
 
+本地跑真实 DB/Redis 集成测试（MySQL 8 / PostgreSQL / Redis 由 docker compose 提供，
+端口 23306 / 25432 / 26379 避开常用端口，密码默认 `root` / `kuiper_test`，可用
+`KUIPER_TEST_MYSQL_PASS` / `KUIPER_TEST_PGSQL_PASS` 覆盖；端口已有可用 Redis 时自动复用）：
+
+```bash
+just test-integration-local   # 一键：起容器 + 注入 KUIPER_TEST_* + 跑全量 integration
+just integration-up           # 只起容器（依赖见 tests/integration/{db,cache}/docker-compose.yml）
+just integration-down         # 停止并移除容器
+```
+
+协程路径测试另需在 Swoole 协程上下文内跑 PHPUnit（`coroutine_enabled/` 下的用例
+守卫 `Coroutine::isEnabled()`，普通形态一律 skip）：
+
+```bash
+php tests/run-with-coroutine.php --no-coverage tests/integration/swoole/
+```
+
+
 ### 代码质量
 ```bash
 # 静态检查（PHPStan level 9，paths 为各包 src/）

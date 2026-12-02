@@ -14,7 +14,9 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "26379:6379"
+      # 宿主端口可用 KUIPER_TEST_REDIS_PORT 覆盖（默认 26379；
+      # 与 Justfile test-integration-local 注入 phpunit 的是同一变量，改一处即可）
+      - "${KUIPER_TEST_REDIS_PORT:-26379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s

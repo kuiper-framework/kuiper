@@ -19,7 +19,9 @@ services:
   mysql:
     image: mysql:8.0
     environment:
-      MYSQL_ROOT_PASSWORD: root
+      # 密码可用 KUIPER_TEST_MYSQL_PASS 覆盖（本地一键化 just integration-up
+      # 与 Justfile 注入的凭据保持同一环境变量来源）
+      MYSQL_ROOT_PASSWORD: ${KUIPER_TEST_MYSQL_PASS:-root}
       MYSQL_DATABASE: kuiper_test
     ports:
       - "23306:3306"
@@ -35,7 +37,7 @@ services:
     image: postgres:17
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: kuiper_test
+      POSTGRES_PASSWORD: ${KUIPER_TEST_PGSQL_PASS:-kuiper_test}
       POSTGRES_DB: kuiper_test
     ports:
       - "25432:5432"

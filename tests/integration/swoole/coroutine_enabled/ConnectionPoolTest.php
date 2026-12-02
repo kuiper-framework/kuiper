@@ -357,7 +357,9 @@ class ConnectionPoolTest extends TestCase
         $this->assertEquals(3.0, $config->getWaitTimeout());
         $this->assertEquals(-1, $config->getHeartbeat());
         $this->assertEquals(-1, $config->getMaxIdleTime());
-        $this->assertEquals(-1, $config->getAgedTimeout());
+        // v0.9 起 aged_timeout 默认 300s（长驻 worker 下避免复用被对端断开的连接），
+        // 与 swoole/tests/pool/PoolConfigTest.php 的单元期望一致
+        $this->assertEquals(300, $config->getAgedTimeout());
         $this->assertNull($config->getHealthCheck());
         $this->assertNull($config->getWarmup());
     }

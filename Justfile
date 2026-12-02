@@ -22,6 +22,38 @@ test-unit:
 test-integration:
     composer test:integration
 
+# 启动本地集成测试容器（MySQL 23306 / PG 25432 / Redis 26379，凭据见 tests/integration/*/docker-compose.yml）
+integration-up:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    docker compose -f tests/integration/db/docker-compose.yml up -d --wait
+    # 端口已有可用 Redis（如手工起的测试实例）则直接复用，避免端口冲突
+    if redis-cli -p "${KUIPER_TEST_REDIS_PORT:-26379}" ping 2>/dev/null | grep -q PONG; then
+        echo "复用已在 127.0.0.1:${KUIPER_TEST_REDIS_PORT:-26379} 运行的 Redis"
+    else
+        docker compose -f tests/integration/cache/docker-compose.yml up -d --wait
+    fi
+
+# 停止并移除本地集成测试容器
+integration-down:
+    docker compose -f tests/integration/db/docker-compose.yml down
+    docker compose -f tests/integration/cache/docker-compose.yml down
+
+# 本地真实 DB/Redis 集成测试一键化：起容器 → 注入 KUIPER_TEST_* 环境变量 → 跑全量 integration
+test-integration-local:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just integration-up
+    export KUIPER_TEST_MYSQL_DSN='mysql:dbname=kuiper_test;host=127.0.0.1;port=23306;charset=utf8mb4'
+    export KUIPER_TEST_MYSQL_USER=root
+    export KUIPER_TEST_MYSQL_PASS="${KUIPER_TEST_MYSQL_PASS:-root}"
+    export KUIPER_TEST_PGSQL_DSN='pgsql:dbname=kuiper_test;host=127.0.0.1;port=25432'
+    export KUIPER_TEST_PGSQL_USER=postgres
+    export KUIPER_TEST_PGSQL_PASS="${KUIPER_TEST_PGSQL_PASS:-kuiper_test}"
+    export KUIPER_TEST_REDIS_HOST=127.0.0.1
+    export KUIPER_TEST_REDIS_PORT="${KUIPER_TEST_REDIS_PORT:-26379}"
+    vendor/bin/phpunit --testsuite integration --no-coverage
+
 # 不加载 Swoole 扩展跑单元测试
 test-without-swoole:
     composer test:without-swoole
