@@ -60,6 +60,7 @@ $config->set('application.cache.driver', 'redis');
 declare(strict_types=1);
 
 use function kuiper\helper\env;
+use function kuiper\helper\env_bool;
 
 return [
     'application' => [
@@ -208,7 +209,7 @@ EnumHelper::hasName(Status::class, 'Active');      // true
 - `fromName()` 按 case 名取值，不存在时抛 `InvalidArgumentException`
 - 反射结果进程内缓存（枚举定义运行期不变）
 
-### ConfigAwareTrait / ConfigAwareTrait 配套接口
+### ConfigAwareInterface / ConfigAwareTrait
 
 业务类实现 `ConfigAwareInterface` 并 use `ConfigAwareTrait`，即可获得 `setConfig()` 注入入口（框架装配时自动注入）：
 

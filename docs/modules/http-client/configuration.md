@@ -74,7 +74,7 @@ return [
 
 每个 `#[HttpClient]` 接口可以用「双下划线」形式覆盖自己的选项：
 
-```
+```text
 HTTP_CLIENT_{组件ID}__{选项名}
 ```
 

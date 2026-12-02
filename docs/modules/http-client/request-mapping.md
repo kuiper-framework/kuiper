@@ -25,7 +25,7 @@
 
 ### 三段拼接
 
-```
+```text
 {HttpClient.url}{HttpClient.path}{RequestMapping.path}
 ```
 
@@ -56,7 +56,7 @@ interface OrderApi
 {
     // $orderId 同时消费路径占位符；它不再出现在 query 或 body 里
     #[GetMapping('/orders/{orderId}/items')]
-    public function listItems(int $orderId, #[QueryParam] int $page = 1): array;
+    public function listItems(int $orderId, #[QueryParam('page')] int $page = 1): array;
     // GET /orders/1001/items?page=1
 }
 ```

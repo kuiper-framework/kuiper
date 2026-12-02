@@ -183,17 +183,31 @@ class HelperUsageTest extends TestCase
 {
     public function testGroupUsersByDept(): void
     {
-        $rows = [
-            ['dept' => 'eng', 'name' => 'alice'],
-            ['dept' => 'ops', 'name' => 'carol'],
+        // 注意：groupByField 只读对象属性（is_object($elem) && isset($elem->$field)），
+        // 元素是数组时会落成空键 ''，这种情况请改用 Arrays::groupBy()
+        $users = [
+            new User(dept: 'eng', name: 'alice'),
+            new User(dept: 'ops', name: 'carol'),
         ];
 
-        $this->assertSame(['carol'], array_column(Arrays::groupByField($rows, 'dept')['ops'], 'name'));
+        $grouped = Arrays::groupByField($users, 'dept');
+
+        $this->assertSame(['eng', 'ops'], array_keys($grouped));
+        $this->assertSame('carol', $grouped['ops'][0]->name);
     }
 
     public function testEnumFromBackingValue(): void
     {
         $this->assertNull(EnumHelper::tryFrom(MyStatus::class, 'gone'));
+    }
+}
+
+final class User
+{
+    public function __construct(
+        public readonly string $dept,
+        public readonly string $name,
+    ) {
     }
 }
 ```

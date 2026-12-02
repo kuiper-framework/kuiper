@@ -100,7 +100,7 @@ class WebhookNotifier
 
 代理方法的最终 URL 按三段拼接：
 
-```
+```text
 {HttpClient.url}{HttpClient.path}{RequestMapping.path}
             │                │                │
    类级基址（如域名）   类级路径前缀      方法级路径
