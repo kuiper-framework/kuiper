@@ -56,7 +56,7 @@ export default withMermaid({
       ],
       '/modules/di/': [
         { text: '概述', link: '/modules/di/' },
-        { text: '容器配置', link: '/modules/di/container-config' },
+        { text: '配置指南', link: '/modules/di/container-config' },
         { text: '组件扫描', link: '/modules/di/component-scan' },
         { text: 'Bean 定义', link: '/modules/di/bean-definition' },
         { text: '依赖注入模式', link: '/modules/di/injection-modes' },
@@ -83,7 +83,7 @@ export default withMermaid({
         { text: '服务发现', link: '/modules/rpc/service-discovery' },
         { text: '连接池', link: '/modules/rpc/connection-pool' },
         { text: 'Swoole 集成', link: '/modules/rpc/swoole-integration' },
-        { text: '配置参考', link: '/modules/rpc/configuration' },
+        { text: '配置指南', link: '/modules/rpc/configuration' },
         { text: '最佳实践', link: '/modules/rpc/best-practices' },
         { text: '测试', link: '/modules/rpc/testing' },
       ],
@@ -94,7 +94,7 @@ export default withMermaid({
         { text: '缓存驱动', link: '/modules/cache/cache-drivers' },
         { text: '多级缓存', link: '/modules/cache/multi-level-cache' },
         { text: '跨进程一致性', link: '/modules/cache/consistency' },
-        { text: '配置指南（业务方）', link: '/modules/cache/best-practices' },
+        { text: '使用最佳实践', link: '/modules/cache/best-practices' },
         { text: '测试', link: '/modules/cache/testing' },
       ],
       '/modules/serializer/': [
@@ -102,6 +102,7 @@ export default withMermaid({
         { text: '配置指南', link: '/modules/serializer/configuration' },
         { text: '标准化器', link: '/modules/serializer/normalizer' },
         { text: 'Valinor 适配器', link: '/modules/serializer/valinor' },
+        { text: '测试', link: '/modules/serializer/testing' },
       ],
       '/modules/logger/': [
         { text: '概述', link: '/modules/logger/' },
@@ -114,6 +115,7 @@ export default withMermaid({
         { text: '概述', link: '/modules/otel/' },
         { text: '配置指南', link: '/modules/otel/configuration' },
         { text: '接入案例：ip-server', link: '/modules/otel/ip-server-example' },
+        { text: '测试', link: '/modules/otel/testing' },
       ],
       '/modules/reflection/': [
         { text: '概述', link: '/modules/reflection/' },
@@ -134,7 +136,8 @@ export default withMermaid({
         { text: '熔断器', link: '/modules/resilience/circuitbreaker' },
         { text: '重试器', link: '/modules/resilience/retry' },
         { text: '中间件', link: '/modules/resilience/middleware' },
-        { text: '配置与装配', link: '/modules/resilience/configuration' },
+        { text: '配置指南', link: '/modules/resilience/configuration' },
+        { text: '测试', link: '/modules/resilience/testing' },
       ],
       '/modules/db/': [
         { text: '概述', link: '/modules/db/' },
@@ -181,6 +184,7 @@ export default withMermaid({
       ],
       '/api/': [
         { text: 'API 参考', items: [
+          { text: '概览', link: '/api/' },
           { text: '属性参考', link: '/api/attributes' },
           { text: '接口参考', link: '/api/interfaces' },
           { text: '异常类型', link: '/api/exceptions' },
@@ -201,6 +205,15 @@ export default withMermaid({
             { text: '最佳实践', link: '/guide/best-practices' },
             { text: '故障排查', link: '/guide/troubleshooting' },
             { text: '示例工程', link: '/guide/examples' },
+          ]
+        },
+        {
+          text: '版本与迁移',
+          items: [
+            { text: 'v0.9 迁移说明', link: '/guide/migration-v0.9' },
+            { text: 'v0.10 迁移说明', link: '/guide/migration-v0.10' },
+            { text: '破坏性变更索引', link: '/guide/breaking-changes' },
+            { text: '版本兼容矩阵', link: '/guide/compatibility' },
           ]
         },
       ],
