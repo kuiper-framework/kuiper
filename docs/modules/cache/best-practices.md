@@ -41,7 +41,7 @@ final class UserService
 |---|---|---|
 | `CACHE_IMPLEMENTATION` | （未设） | **简写**：逗号分隔的驱动列表（`memory,file,redis`），等价于开启对应驱动的 enabled/挂载；未列出的驱动不受影响 |
 | `CACHE_NAMESPACE` | （空） | Redis 键前缀（`RedisDriver` 的 `prefix`）。**共享 Redis 实例时必须配置**，否则整池清理会误删其它业务的键 |
-| `CACHE_LIFETIME` | `0` | 缓存条目的默认 TTL（秒）；`0` 表示不设默认（未显式设过期的条目永久） |
+| `CACHE_LIFETIME` | `0` | 缓存条目的默认 TTL（秒）；`0` 或未设 → 回落池默认 **300 秒**（`CacheItemPool::DEFAULT_TTL`），非永久 |
 | `CACHE_MEMORY_ENABLED` | `false` | 启用进程内内存层（L1，`Ephemeral`） |
 | `CACHE_MEMORY_LIFETIME` | `0` | L1 条目的最大生存期（秒），`0` 表示不截断；截断只影响本地层，共享层过期仍由条目 expiration 决定 |
 | `CACHE_MEMORY_MAX_ITEMS` | `1000` | L1 容量上限 |
@@ -147,7 +147,9 @@ worker），删除后调用广播器；两者都直接用容器里的 `\Redis` B
 ## TTL 怎么配
 
 - 全局默认：`CACHE_LIFETIME=3600`（写入 `CacheItemPool::setDefaultTtl`，
-  PSR-16 `set()` 不传 TTL 时生效）；
+  PSR-16 `set()` 不传 TTL 时生效）。**未配 `CACHE_LIFETIME`（或配 0）时，
+  条目按池默认 `CacheItemPool::DEFAULT_TTL = 300` 秒过期，而非永久**——
+  `getItem()` 会统一注入该默认过期；
 - L1 截断：`CACHE_MEMORY_LIFETIME`（本地层条目最大生存期，0 不截断）；
 - 条目级覆盖：`$cache->set($key, $value, 60)` 优先于全局默认；
 - **批量写入防雪崩**：同批键叠加随机抖动，
