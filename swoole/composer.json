@@ -1,6 +1,6 @@
 {
     "name": "kuiper/swoole",
-    "description": "Swoole server util",
+    "description": "Swoole coroutine utilities: connection pools and server helpers",
     "license": "MIT",
     "type": "library",
     "keywords": [],
@@ -10,6 +10,12 @@
             "email": "wenbinye@gmail.com"
         }
     ],
+    "homepage": "https://kuiper-framework.github.io/modules/swoole/",
+    "support": {
+        "issues": "https://github.com/kuiper-framework/swoole/issues",
+        "source": "https://github.com/kuiper-framework/swoole",
+        "docs": "https://kuiper-framework.github.io/modules/swoole/"
+    },
     "require": {
         "php": "^8.2",
         "kuiper/di": "^0.9",

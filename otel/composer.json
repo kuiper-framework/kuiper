@@ -9,6 +9,12 @@
             "email": "wenbinye@gmail.com"
         }
     ],
+    "homepage": "https://kuiper-framework.github.io/modules/otel/",
+    "support": {
+        "issues": "https://github.com/kuiper-framework/otel/issues",
+        "source": "https://github.com/kuiper-framework/otel",
+        "docs": "https://kuiper-framework.github.io/modules/otel/"
+    },
     "require": {
         "php": "^8.2",
         "kuiper/di": "^0.9",

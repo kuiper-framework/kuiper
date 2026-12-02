@@ -9,6 +9,12 @@
             "email": "wenbinye@gmail.com"
         }
     ],
+    "homepage": "https://kuiper-framework.github.io/modules/runtime/",
+    "support": {
+        "issues": "https://github.com/kuiper-framework/runtime/issues",
+        "source": "https://github.com/kuiper-framework/runtime",
+        "docs": "https://kuiper-framework.github.io/modules/runtime/"
+    },
     "require": {
         "php": "^8.2",
         "kuiper/cache": "^0.9",

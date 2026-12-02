@@ -1,3 +1,3 @@
 # Kuiper Serializer
 
-[文档](../docs/serializer.md)
+[文档](../docs/modules/serializer/)

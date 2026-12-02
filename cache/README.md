@@ -1,3 +1,4 @@
 # Kuiper Cache
 
-[文档](../docs/cache.md)
+[文档](../docs/modules/cache/)
+

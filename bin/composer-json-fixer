@@ -10,12 +10,15 @@ declare(strict_types=1);
  *                 以各子包 <包>/composer.json 为源
  *   规范化（--normalize）：按 composer schema 规范排顶层键序、排序 require/require-dev、
  *                 keywords 与 psr-4；根文件与各子包一起处理
+ *   依赖并集校验：根 require 必须覆盖全部子包 require 的第三方依赖（非 kuiper/*）
+ *                 并集，防止「子包用了、根没声明」的漂移（如 guzzle 缺声明漏装）
  *
  * 用法：
  *   php bin/composer-json-fixer             同步根 composer.json
  *   php bin/composer-json-fixer --normalize 同步 + 规范化（根与所有子包）
  *   php bin/composer-json-fixer --dry-run   只打印将要发生的变更，不写文件
- *   php bin/composer-json-fixer --check     校验是否已同步且已规范化（不一致退出码 1，供 CI 使用）
+ *   php bin/composer-json-fixer --check     校验是否已同步、已规范化且根 require 覆盖
+ *                 子包第三方依赖并集（不一致退出码 1，供 CI 使用）
  *   php bin/composer-json-fixer --verbose   输出每个包的明细
  */
 
@@ -275,6 +278,7 @@ if (false === $packageFiles) {
 $packageAutoload = [];
 $packageAutoloadDev = [];
 $packageConfigs = [];
+$packageRequires = [];
 $packages = [];
 
 foreach ($packageFiles as $file) {
@@ -297,6 +301,8 @@ foreach ($packageFiles as $file) {
         $packageAutoloadDev[(string) $ns] = $component.'/'.trim((string) $dir, '/').'/';
     }
 
+    $packageRequires[$component] = (array) ($data['require'] ?? []);
+
     $configurations = $data['extra']['kuiper']['configuration'] ?? [];
     if (!is_array($configurations)) {
         fwrite(STDERR, "错误：{$file} 的 extra.kuiper.configuration 必须是数组\n");
@@ -317,6 +323,30 @@ if (!$root instanceof stdClass) {
 $rootAutoload = (array) ($root->autoload->{'psr-4'} ?? new stdClass());
 $rootAutoloadDev = (array) ($root->{'autoload-dev'}->{'psr-4'} ?? new stdClass());
 $rootConfigs = (array) ($root->extra->kuiper->configuration ?? []);
+$rootRequire = (array) ($root->require ?? []);
+
+// ── 第三方依赖并集校验：根 require ⊇ 各子包 require 的非 kuiper/* 依赖并集 ──
+// 子包间的 kuiper/* 依赖由各包自行声明，不进并集；monorepo 内子包以 path 仓库
+// 安装，第三方依赖实际由根的 require 统一解析——漏声明会导致 CI/用户安装环境
+// 与本地不一致（如 guzzle「用了但未声明」曾靠人工发现）。
+$thirdPartyRequires = [];
+foreach ($packageRequires as $component => $requires) {
+    foreach ($requires as $name => $constraint) {
+        if (str_starts_with((string) $name, 'kuiper/')) {
+            continue;
+        }
+        $thirdPartyRequires[(string) $name][$component] = (string) $constraint;
+    }
+}
+$missingRequires = array_diff_key($thirdPartyRequires, $rootRequire);
+$unionChanges = [];
+foreach ($missingRequires as $name => $users) {
+    $unionChanges[] = sprintf(
+        '+ require.%s（子包 %s 需要，根 composer.json 未声明）',
+        $name,
+        implode('、', array_keys($users))
+    );
+}
 
 [$mergedAutoload, $droppedAutoload] = mergePsr4($rootAutoload, $packageAutoload, ROOT_PSR4['autoload'] ?? []);
 [$mergedAutoloadDev, $droppedAutoloadDev] = mergePsr4($rootAutoloadDev, $packageAutoloadDev, ROOT_PSR4['autoload-dev'] ?? []);
@@ -385,10 +415,17 @@ foreach ($pending as $file => $data) {
     $writes[$file] = $newContent;
 }
 
-if ([] === $writes) {
+if ([] === $writes && [] === $missingRequires) {
     echo "根 composer.json 已是最新（".count($packages)." 个包）";
-    echo $applyNormalization ? "，且已规范化\n" : "\n";
+    echo $applyNormalization ? "，且已规范化、第三方依赖并集一致\n" : "\n";
     exit(EXIT_OK);
+}
+
+if ([] !== $unionChanges) {
+    echo "第三方依赖并集不一致：\n";
+    foreach ($unionChanges as $change) {
+        echo "  {$change}\n";
+    }
 }
 
 if ([] !== $changes) {
@@ -403,6 +440,10 @@ foreach ($writes as $file => $content) {
 }
 
 if ($check) {
+    if ([] !== $missingRequires) {
+        fwrite(STDERR, "\n错误：根 composer.json 的 require 未覆盖子包第三方依赖并集（缺失清单见上），请在根 require 补齐声明\n");
+        exit(EXIT_OUT_OF_SYNC);
+    }
     fwrite(STDERR, "\n错误：composer.json 未同步或未规范化，请运行 php bin/composer-json-fixer --normalize\n");
     exit(EXIT_OUT_OF_SYNC);
 }

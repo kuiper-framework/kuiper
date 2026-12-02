@@ -1,11 +1,14 @@
 {
     "name": "kuiper/logger",
-    "description": "Logger Util",
+    "description": "Logging component based on Monolog",
     "license": "MIT",
     "type": "library",
     "keywords": [
-        "mysql",
-        "pdo"
+        "log",
+        "logger",
+        "logging",
+        "monolog",
+        "psr-3"
     ],
     "authors": [
         {
@@ -13,6 +16,12 @@
             "email": "wenbinye@gmail.com"
         }
     ],
+    "homepage": "https://kuiper-framework.github.io/modules/logger/",
+    "support": {
+        "issues": "https://github.com/kuiper-framework/logger/issues",
+        "source": "https://github.com/kuiper-framework/logger",
+        "docs": "https://kuiper-framework.github.io/modules/logger/"
+    },
     "require": {
         "php": "^8.2",
         "kuiper/di": "^0.9",

@@ -76,6 +76,11 @@ jobs:
           extensions: redis, pcntl, posix, sqlite, pdo_pgsql
           coverage: none
 
+      # composer.json 清单一致性：同步/规范化 + 根 require 覆盖子包第三方依赖并集
+      # （脚本仅依赖 PHP 本身，放在装依赖前可最快失败）
+      - name: Composer manifest consistency check
+        run: php bin/composer-json-fixer --check
+
       - name: Install dependencies (Symfony ${{ matrix.symfony }})
         run: |
           composer update \
