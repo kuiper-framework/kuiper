@@ -78,6 +78,7 @@ composer install
 > 子包自带各自的第三方依赖（如 `kuiper/web` 带入 slim/slim、`kuiper/logger` 带入 monolog/monolog），
 > 只需按需引入子包。上例用 `kuiper/runtime`（运行时入口 + 容器/日志等基础设施）
 > 加 `kuiper/web`（路由/控制器/中间件）组成一个最小 Web 应用。
+> 也可以安装聚合根包 `kuiper/kuiper`（它 replace 了全部 16 个子包，装根包即得到完整框架）。
 
 完整的目录结构与配置文件说明见 [项目结构](/guide/project-structure.md)，
 第一个应用见 [快速开始](/guide/getting-started.md)。

@@ -70,6 +70,24 @@
         "twig/twig": "^3.21",
         "winwin/composer-phpcs-plugin": "^0.4"
     },
+    "replace": {
+        "kuiper/cache": "self.version",
+        "kuiper/console": "self.version",
+        "kuiper/db": "self.version",
+        "kuiper/di": "self.version",
+        "kuiper/event": "self.version",
+        "kuiper/helper": "self.version",
+        "kuiper/http-client": "self.version",
+        "kuiper/logger": "self.version",
+        "kuiper/otel": "self.version",
+        "kuiper/reflection": "self.version",
+        "kuiper/resilience": "self.version",
+        "kuiper/rpc": "self.version",
+        "kuiper/runtime": "self.version",
+        "kuiper/serializer": "self.version",
+        "kuiper/swoole": "self.version",
+        "kuiper/web": "self.version"
+    },
     "suggest": {
         "ext-posix": "FileDriver 属主校验优先使用 posix_geteuid()，缺失时退回 getmyuid()",
         "ext-swoole": "Required for SERVER_MODE=swoole and Swoole coroutine connection pools",
