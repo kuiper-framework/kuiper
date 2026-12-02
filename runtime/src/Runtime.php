@@ -461,7 +461,7 @@ class Runtime extends SymfonyRuntime
      */
     private function createEphemeralCache(): CacheItemPoolInterface
     {
-        $driver = new Ephemeral(['maxItems' => 1000]);
+        $driver = new Ephemeral(['max_items' => 1000]);
 
         return new CacheItemPool($driver);
     }

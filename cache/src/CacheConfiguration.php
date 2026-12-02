@@ -24,13 +24,11 @@ use kuiper\di\attribute\Bean;
 use kuiper\di\ComponentCollection;
 use kuiper\di\ContainerBuilderAwareTrait;
 use kuiper\di\DefinitionConfiguration;
-use kuiper\helper\Arrays;
 use kuiper\helper\ConfigAwareInterface;
 use kuiper\helper\ConfigAwareTrait;
 
 use function kuiper\helper\env;
 
-use kuiper\helper\Text;
 use kuiper\swoole\coroutine\Coroutine;
 use kuiper\swoole\pool\ConnectionProxyGenerator;
 use kuiper\swoole\pool\PoolFactoryInterface;
@@ -197,19 +195,20 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
     #[Bean]
     public function stashEphemeralDriver(#[Inject('application.cache.memory')] ?array $config): Ephemeral
     {
-        $config = Arrays::mapKeys($config ?? [], static function ($key) {
-            return lcfirst(Text::camelCase($key));
-        });
+        $config = $config ?? [];
+        // application.cache.memory 配置键（snake_case）与 Ephemeral 选项键名
+        // 同风格，直接透传即可——不再做 camelCase 改名（改名会让驱动把
+        // canonical 键当成 deprecated 别名触发 E_USER_DEPRECATED）
         // L1 条目最大生存期（秒）：显式配置 > 0 时生效，否则不截断，
         // 由池的默认 TTL 控制过期（原实现 *= 2 的魔法使默认 1 秒配置
         // 把 L1 条目截断为 2 秒，缓存形同虚设）
-        $defaultLifetime = $config['lifetime'] ?? 0;
-        if (is_numeric($defaultLifetime) && (int) $defaultLifetime > 0) {
-            $config['maxLifetime'] = (int) $defaultLifetime;
-        } else {
-            unset($config['maxLifetime']);
+        $lifetime = $config['lifetime'] ?? 0;
+        unset($config['lifetime']);
+        if (is_numeric($lifetime) && (int) $lifetime > 0 && !isset($config['max_lifetime'])) {
+            // 'lifetime' 是装配面键名，换算为驱动选项 'max_lifetime'（原样，无倍数）；
+            // 显式配置过 max_lifetime 时以显式配置为准
+            $config['max_lifetime'] = (int) $lifetime;
         }
-        // mapKeys 已把 snake 配置键（allowed_classes）转为驱动读取的 camel 键
 
         return new Ephemeral($config);
     }

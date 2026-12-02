@@ -14,9 +14,16 @@ declare(strict_types=1);
 namespace kuiper\cache\stash\driver;
 
 use kuiper\cache\stash\AllowedClassesResolver;
+use kuiper\helper\Text;
 
 class Ephemeral extends AbstractDriver
 {
+    /**
+     * 合法选项键名（对外统一 snake_case，与 RedisDriver 的 allowed_classes /
+     * index_cache_ttl 同风格；驱动内部属性保持 camelCase）.
+     */
+    private const OPTION_KEYS = ['max_items', 'serialize', 'fill_rate', 'max_lifetime', 'time_factory', 'allowed_classes'];
+
     /**
      * @var array<string, array{data: mixed, expiration: int}>
      */
@@ -50,25 +57,26 @@ class Ephemeral extends AbstractDriver
      */
     protected function setOptions(array $options = []): void
     {
-        if (isset($options['maxItems'])) {
-            $maxItems = $options['maxItems'];
+        $options = $this->normalizeOptions($options);
+        if (isset($options['max_items'])) {
+            $maxItems = $options['max_items'];
             $this->maxItems = is_numeric($maxItems) ? (int) $maxItems : $this->maxItems;
         }
         if (isset($options['serialize'])) {
             $this->serialized = (bool) $options['serialize'];
         }
-        // 白名单解析（含旧 snake_case 别名兼容）统一在 resolveAllowedClasses 内完成
+        // 白名单解析统一在 resolveAllowedClasses 内完成
         $this->allowedClasses = $this->resolveAllowedClasses($options);
-        if (isset($options['fillRate'])) {
-            $fillRate = $options['fillRate'];
+        if (isset($options['fill_rate'])) {
+            $fillRate = $options['fill_rate'];
             $this->fillRate = is_scalar($fillRate) ? (float) $fillRate : $this->fillRate;
         }
-        if (isset($options['maxLifetime'])) {
-            $maxLifetime = $options['maxLifetime'];
+        if (isset($options['max_lifetime'])) {
+            $maxLifetime = $options['max_lifetime'];
             $this->maxLifetimeSeconds = is_scalar($maxLifetime) ? (int) $maxLifetime : $this->maxLifetimeSeconds;
         }
-        if (isset($options['timeFactory'])) {
-            $timeFactory = $options['timeFactory'];
+        if (isset($options['time_factory'])) {
+            $timeFactory = $options['time_factory'];
             if (is_callable($timeFactory)) {
                 $this->timeFactory = $timeFactory;
             } else {
@@ -80,31 +88,55 @@ class Ephemeral extends AbstractDriver
     }
 
     /**
-     * 解析 allowed_classes 选项（兼容旧的 snake_case 键名）.
+     * 选项键名统一为 snake_case.
      *
-     * 选项键名统一为 camelCase 后，旧配置 allowed_classes 会被静默忽略：
-     * 白名单从「最严」（[] 表示禁止一切类）回落成「最松」（默认允许一切类），
-     * 安全保护被无声解除。旧键名保留为 deprecated 别名：仍然生效，但触发
-     * E_USER_DEPRECATED 提示迁移到 allowedClasses。
+     * RedisDriver 的选项一直是 snake_case（allowed_classes、index_cache_ttl），
+     * Ephemeral 此前是 camelCase——同名选项（allowed_classes）两个驱动写法
+     * 不同。统一后配置面/驱动构造参数一律 snake_case，v0.9 早期的 camelCase
+     * 键名保留为兼容别名：仍然生效，但触发 E_USER_DEPRECATED 提示迁移；
+     * 同名的两种写法同时出现时以 snake_case 为准.
      *
      * @param array<mixed> $options
+     *
+     * @return array<mixed> 键名统一为 snake_case 的选项（未知选项原样透传，
+     *                      保持既有的静默忽略行为）
+     */
+    private function normalizeOptions(array $options): array
+    {
+        $normalized = [];
+        foreach ($options as $key => $value) {
+            $snakeKey = Text::snakeCase((string) $key);
+            if (!in_array($snakeKey, self::OPTION_KEYS, true)) {
+                $normalized[$key] = $value;
+
+                continue;
+            }
+            if ((string) $key !== $snakeKey) {
+                @trigger_error(
+                    sprintf('Ephemeral option "%s" is deprecated, use "%s" instead', $key, $snakeKey),
+                    \E_USER_DEPRECATED
+                );
+            }
+            $normalized[$snakeKey] = $value;
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * 解析 allowed_classes 选项.
+     *
+     * @param array<mixed> $options 键名已归一为 snake_case 的选项
      *
      * @return bool|list<string>
      */
     private function resolveAllowedClasses(array $options): bool|array
     {
-        if (array_key_exists('allowedClasses', $options)) {
-            $allowedClasses = $options['allowedClasses'];
-        } elseif (array_key_exists('allowed_classes', $options)) {
-            @trigger_error(
-                'Ephemeral option "allowed_classes" is deprecated, use "allowedClasses" instead',
-                \E_USER_DEPRECATED
-            );
-            $allowedClasses = $options['allowed_classes'];
-        } else {
+        if (!array_key_exists('allowed_classes', $options)) {
             return true;
         }
 
+        $allowedClasses = $options['allowed_classes'];
         if (is_array($allowedClasses)) {
             // list 写法取值（类名列表）；map 写法 ['Foo' => true] 取键名。
             // 原实现对 map 写法做 array_values + array_filter('is_string')，
