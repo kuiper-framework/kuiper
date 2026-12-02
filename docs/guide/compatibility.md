@@ -1,10 +1,10 @@
 # 版本兼容矩阵
 
-本页列出 **v0.10.0-RC1** 支持的 PHP 版本、Symfony 版本线、`aura/sqlquery` 版本线，
+本页列出 **v0.9.4-RC1** 支持的 PHP 版本、Symfony 版本线、`aura/sqlquery` 版本线，
 以及各主要依赖的版本区间与 CI 实测矩阵。
 
-- 破坏性变更见 [破坏性变更索引](./breaking-changes.md)；
-- 升级步骤见 [v0.9.3 → v0.10.0-RC1 迁移说明](./migration-v0.10.md#upgrade)。
+- 变更索引（相对 v0.9.3 dev 快照）见 [变更索引](./breaking-changes.md)；
+- 安装步骤见 [v0.9.4-RC1 预览版说明](./migration-v0.9.4.md#upgrade)。
 
 ::: warning 与当前代码的差异
 本文档按**发布目标**撰写。各子包 `composer.json` 目前的 `php` 约束仍是 `^8.1`
@@ -25,7 +25,7 @@
 
 > PHP 8.4+ 另有一条行为差异：`di` 的 `ContainerBuilder::writeProxiesToFile(true, ...)`
 > 在 PHP 8.4+ 直接抛 `InvalidArgumentException`（见
-> [M10](./migration-v0.10.md#m10)）——代理类改用 PHP-DI 原生惰性加载。
+> [M10](./migration-v0.9.4.md#m10)）——代理类改用 PHP-DI 原生惰性加载。
 
 ## 二、Symfony
 
@@ -102,7 +102,8 @@ composer 会**随 PHP 版本隐式选择** aura 版本（`^3.0 || ^7.0`）：
 ## 四、主要依赖版本区间
 
 下表取自各子包 `composer.json` 的 `require`（`kuiper/*` 为子包间依赖，
-当前声明为 `^0.9`，发 `0.10.0-RC1` 时需放宽为 `^0.9 \|\| ^0.10`）。
+声明为 `^0.9`；0.9 系列尚未正式发布，RC 与正式版同属 `^0.9`，
+`0.9.4-RC1` 天然满足，**无需**放宽为 `^0.9 \|\| ^0.10`）。
 
 | 依赖 | 约束 | 用途 |
 |---|---|---|
