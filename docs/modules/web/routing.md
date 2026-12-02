@@ -84,9 +84,11 @@ class MultiMethodController
 }
 ```
 
-> **注意**：`RequestMapping` 的构造参数名是 `mapping`（路径）、`name`（路由名）、
-> `method`（HTTP 方法，**单数**）——写成 `path:` / `methods:` 会抛
-> `Error: Unknown named parameter $path`。
+::: warning 注意
+`RequestMapping` 的构造参数名是 `mapping`（路径）、`name`（路由名）、
+`method`（HTTP 方法，**单数**）——写成 `path:` / `methods:` 会抛
+`Error: Unknown named parameter $path`。
+:::
 
 ## 路径参数
 

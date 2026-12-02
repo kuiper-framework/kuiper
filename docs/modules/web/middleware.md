@@ -14,7 +14,7 @@
 
 ### 中间件执行顺序
 
-```
+```text
 请求 → 中间件1 → 中间件2 → ... → 控制器
                                     ↓
 响应 ← 中间件1 ← 中间件2 ← ... ← 控制器
@@ -202,34 +202,48 @@ class ApiController
 }
 ```
 
-> **注意**：`#[RateLimit]` 的构造参数只有 `priority`（中间件优先级，默认 512），
-> **没有** `limit` / `window` 参数——写成 `#[RateLimit(limit: 100, window: 60)]`
-> 会抛 `Error: Unknown named parameter $limit`。
->
-> 限流阈值（窗口大小与配额）由 `RateLimiterInterface` 的实现决定，
-> 框架内置实现为 `SlidingWindowRateLimiter`：
->
-> ```php
-> <?php
-> declare(strict_types=1);
->
-> use kuiper\web\ratelimit\SlidingWindowRateLimiter;
->
-> $limiter = new SlidingWindowRateLimiter(
->     $storage,        // RateLimitStorageInterface 实现
->     $keyResolver,    // RequestKeyResolverInterface 实现
->     window: 60,      // 窗口大小（秒）
->     limit: 100,      // 窗口内配额
-> );
-> ```
->
-> ::: warning 反向代理部署必须配置 `trusted_proxies`
-> 默认的 IP 限流键取自 `REMOTE_ADDR`。应用部署在反向代理（nginx / Ingress）
-> 之后时，所有请求的 `REMOTE_ADDR` 都是代理 IP，全站会共享同一个限流桶。
-> 需要配置 `application.web.trusted_proxies`（IP 或 CIDR 网段，环境变量
-> `WEB_TRUSTED_PROXIES`）——框架会从 `X-Forwarded-For` **右侧**向左跳过可信
-> 代理链，取首个非可信地址作为客户端 IP（最左侧的值可被客户端伪造）。
-> :::
+::: warning `#[RateLimit]` 的参数与内置限流器
+`#[RateLimit]` 的构造参数只有 `priority`（中间件优先级，默认 512），
+**没有** `limit` / `window` 参数——写成 `#[RateLimit(limit: 100, window: 60)]`
+会抛 `Error: Unknown named parameter $limit`。
+
+限流阈值（窗口大小与配额）由 `RateLimiterInterface` 的实现决定，
+框架内置实现为 `FixedWindowRateLimiter`（**固定窗口**）：
+
+```php
+<?php
+declare(strict_types=1);
+
+use kuiper\web\ratelimit\FixedWindowRateLimiter;
+
+$limiter = new FixedWindowRateLimiter(
+    $storage,        // RateLimitStorageInterface 实现
+    $keyResolver,    // RequestKeyResolverInterface 实现
+    window: 60,      // 窗口大小（秒）
+    limit: 100,      // 窗口内配额
+);
+```
+
+默认 bean 的窗口与配额取自配置 `application.web.rate_limit.window`（默认 60 秒）
+与 `application.web.rate_limit.limit`（默认 100），对应环境变量
+`WEB_RATE_LIMIT_WINDOW` / `WEB_RATE_LIMIT_LIMIT`。
+
+**固定窗口的边界语义**：窗口按 `floor(now / window) * window` 切分，窗口边界处
+计数重置——相邻窗口交界处的短时间内最多可能放行约 **2 倍 `limit`** 的请求。
+需要平滑限流时，请自行实现基于请求时间戳集合的 `RateLimiterInterface`。
+
+`SlidingWindowRateLimiter` 已标记 `@deprecated`：它实现的是固定窗口而非滑动窗口，
+为修正名实不符才改名为 `FixedWindowRateLimiter`，两者行为完全一致，
+本类仅保留兼容、未来版本移除，请直接使用 `FixedWindowRateLimiter`。
+:::
+
+::: warning 反向代理部署必须配置 `trusted_proxies`
+默认的 IP 限流键取自 `REMOTE_ADDR`。应用部署在反向代理（nginx / Ingress）
+之后时，所有请求的 `REMOTE_ADDR` 都是代理 IP，全站会共享同一个限流桶。
+需要配置 `application.web.trusted_proxies`（IP 或 CIDR 网段，环境变量
+`WEB_TRUSTED_PROXIES`）——框架会从 `X-Forwarded-For` **右侧**向左跳过可信
+代理链，取首个非可信地址作为客户端 IP（最左侧的值可被客户端伪造）。
+:::
 
 ::: details 速率限制响应头
 速率限制中间件会在响应中添加以下头部：
@@ -542,7 +556,9 @@ return [
 
 ### 认证中间件
 
-> 中间件中构造 JSON 错误响应可用注入的 `ResponseFactoryInterface`（框架不存在 `JsonResponse` 类）。
+::: tip 构造 JSON 错误响应
+中间件中构造 JSON 错误响应可用注入的 `ResponseFactoryInterface`（框架不存在 `JsonResponse` 类）。
+:::
 
 ```php
 <?php

@@ -133,7 +133,7 @@ Web 模块的配置键全部位于 `application.web.*` 下，不存在顶层 `we
 
 Web 模块遵循标准的 MVC 模式，但更灵活：
 
-```
+```text
 请求 → 中间件链 → 路由匹配 → 控制器 → 响应
                  ↓
             属性处理器
@@ -200,8 +200,10 @@ class HttpMethodController
 }
 ```
 
-> **注意**：`RequestMapping` 的构造参数是 `mapping`（路径）、`name`（路由名）、
-> `method`（HTTP 方法，**单数**）——没有 `path:` / `methods:` 命名参数。
+::: warning 注意
+`RequestMapping` 的构造参数是 `mapping`（路径）、`name`（路由名）、
+`method`（HTTP 方法，**单数**）——没有 `path:` / `methods:` 命名参数。
+:::
 
 ## 文档导航
 
