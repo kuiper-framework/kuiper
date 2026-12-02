@@ -223,8 +223,10 @@ class UserDto implements \JsonSerializable
 使用限制（务必知晓）：
 
 - **只覆盖 component_scan 注册的命名空间**：类必须位于
-  `component_scan` 扫描路径内才会被发现。第三方包里未注册进扫描的
-  类、以及 `DateTimeImmutable` 等无法标注 PHP 内置类，仍需手动配置。
+  `component_scan` 扫描路径内（`src/container.php` 的 `component_scan`
+  配置，或自动配置声明的扫描命名空间）才会被发现。第三方包里未注册
+  进扫描的类、以及 `DateTimeImmutable` 等无法标注 PHP 内置类，
+  仍需手动配置。
 - 未标注类的行为不变：默认 `allowed_classes=false` 时缓存对象按
   miss 处理并记录 warning。
 - 嵌套对象须**逐层标注**：标注类里引用未标注类时，内层不在白名单，
