@@ -20,6 +20,17 @@ class FileDriverAllowedClassesFixture
     public string $name = 'foo';
 }
 
+/**
+ * __wakeup 抛异常的 fixture：模拟条目在反序列化阶段损坏.
+ */
+class FileDriverWakingFixture
+{
+    public function __wakeup(): void
+    {
+        throw new \RuntimeException('corrupted entry');
+    }
+}
+
 class FileDriverTest extends TestCase
 {
     private string $cacheDir;
@@ -319,5 +330,40 @@ class FileDriverTest extends TestCase
         $data = $driver->getData('key');
         $this->assertIsArray($data);
         $this->assertInstanceOf(FileDriverAllowedClassesFixture::class, $data['data']['obj'] ?? null);
+    }
+
+    /**
+     * 反序列化时 __wakeup 抛异常：条目已损坏，按 miss 处理，不能让异常
+     * 穿透到业务代码（与 RedisDriver / Ephemeral 的语义一致）。
+     */
+    public function testWakeupThrowingEntryIsTreatedAsMiss(): void
+    {
+        $driver = $this->createDriver();
+
+        $driver->storeData('key', ['obj' => new FileDriverWakingFixture()], time() + 60);
+        $this->assertCount(1, glob($this->cacheDir.'/*.cache') ?: []);
+
+        $data = $driver->getData('key');
+
+        $this->assertSame([], $data);
+        $this->assertSame([], glob($this->cacheDir.'/*.cache') ?: [], '损坏的缓存文件应被删除');
+    }
+
+    /**
+     * purge 遇到损坏文件（__wakeup 抛异常）时跳过该文件，不能让单个损坏
+     * 文件打断整个过期清理。
+     */
+    public function testPurgeSkipsCorruptFiles(): void
+    {
+        $driver = $this->createDriver();
+
+        $driver->storeData('expired', ['v' => 1], time() - 10);
+        $driver->storeData('corrupt', ['obj' => new FileDriverWakingFixture()], time() + 60);
+        $this->assertCount(2, glob($this->cacheDir.'/*.cache') ?: []);
+
+        $this->assertTrue($driver->purge());
+
+        // 过期文件被清理，损坏文件被跳过（不抛异常）
+        $this->assertCount(1, glob($this->cacheDir.'/*.cache') ?: []);
     }
 }
