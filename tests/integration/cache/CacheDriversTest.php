@@ -106,11 +106,11 @@ class CacheDriversTest extends TestCase
     public function testEphemeralConfiguration(): void
     {
         $driver = new Ephemeral([
-            'maxItems' => 1000,        // 最大缓存项数
-            'serialized' => true,      // 是否序列化
-            'fillRate' => 0.6,         // 清理后保留比例
-            'maxLifetime' => 7200,     // 最大生命周期（秒）
-            'timeFactory' => 'time',   // 时间函数
+            'max_items' => 1000,        // 最大缓存项数
+            'serialize' => true,      // 是否序列化
+            'fill_rate' => 0.6,         // 清理后保留比例
+            'max_lifetime' => 7200,     // 最大生命周期（秒）
+            'time_factory' => 'time',   // 时间函数
         ]);
 
         $this->assertInstanceOf(Ephemeral::class, $driver);
@@ -122,9 +122,9 @@ class CacheDriversTest extends TestCase
     public function testEphemeralUsage(): void
     {
         $driver = new Ephemeral([
-            'maxItems' => 10000,
-            'serialized' => true,
-            'maxLifetime' => 3600,
+            'max_items' => 10000,
+            'serialize' => true,
+            'max_lifetime' => 3600,
         ]);
 
         $pool = new CacheItemPool($driver);
@@ -149,8 +149,8 @@ class CacheDriversTest extends TestCase
     {
         // 容量管理配置
         $driver = new Ephemeral([
-            'maxItems' => 1000,    // 最大 1000 项
-            'fillRate' => 0.6,     // 清理后保留 60%
+            'max_items' => 1000,    // 最大 1000 项
+            'fill_rate' => 0.6,     // 清理后保留 60%
         ]);
 
         $this->assertInstanceOf(Ephemeral::class, $driver);
@@ -200,7 +200,7 @@ class CacheDriversTest extends TestCase
     public function testCompositeUsage(): void
     {
         // 创建各级驱动
-        $level1 = new Ephemeral(['maxItems' => 1000]);
+        $level1 = new Ephemeral(['max_items' => 1000]);
         $level2 = new FileDriver(['dir' => $this->tempDir]);
 
         // 组合驱动

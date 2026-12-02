@@ -263,6 +263,23 @@ class CacheConfigurationTest extends TestCase
     }
 
     /**
+     * 装配层的键（enabled / lifetime）不是驱动选项：Ephemeral 对未知选项
+     * 显式抛异常，装配层必须先摘掉这两个键，否则 L1 层无法装配。
+     */
+    public function testStashEphemeralDriverIgnoresAssemblyOnlyKeys(): void
+    {
+        $configuration = new CacheConfiguration();
+        $driver = $configuration->stashEphemeralDriver([
+            'enabled' => true,
+            'lifetime' => 60,
+            'max_items' => 100,
+            'serialize' => false,
+        ]);
+
+        self::assertSame(60, self::readEphemeralMaxLifetime($driver));
+    }
+
+    /**
      * 构建一个最小的容器替身并装配 cacheItemPool Bean.
      *
      * @param array<string, mixed> $cacheOptions application.cache 配置

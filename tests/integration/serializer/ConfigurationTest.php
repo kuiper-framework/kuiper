@@ -162,8 +162,8 @@ class ConfigurationTest extends TestCase
     {
         // L1: 内存缓存
         $memoryDriver = new \kuiper\cache\stash\driver\Ephemeral([
-            'capacity' => 256,
-            'ttl' => 60,
+            'max_items' => 256,
+            'max_lifetime' => 60,
         ]);
         $memoryCachePool = new \kuiper\cache\stash\CacheItemPool($memoryDriver);
 

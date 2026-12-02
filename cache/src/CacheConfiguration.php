@@ -199,6 +199,9 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
         // application.cache.memory 配置键（snake_case）与 Ephemeral 选项键名
         // 同风格，直接透传即可——不再做 camelCase 改名（改名会让驱动把
         // canonical 键当成 deprecated 别名触发 E_USER_DEPRECATED）
+        // 'enabled' 是装配开关、'lifetime' 是配置面键名，都不是驱动选项：
+        // Ephemeral 对未知选项显式抛异常，装配层必须先摘掉这两个键
+        unset($config['enabled']);
         // L1 条目最大生存期（秒）：显式配置 > 0 时生效，否则不截断，
         // 由池的默认 TTL 控制过期（原实现 *= 2 的魔法使默认 1 秒配置
         // 把 L1 条目截断为 2 秒，缓存形同虚设）

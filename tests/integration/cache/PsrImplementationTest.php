@@ -50,14 +50,14 @@ class PsrImplementationTest extends TestCase
 
     private function createCachePool(): CacheItemPoolInterface
     {
-        $driver = new Ephemeral(['maxItems' => 1000]);
+        $driver = new Ephemeral(['max_items' => 1000]);
 
         return new CacheItemPool($driver);
     }
 
     private function createSimpleCache(): CacheInterface
     {
-        $driver = new Ephemeral(['maxItems' => 1000]);
+        $driver = new Ephemeral(['max_items' => 1000]);
         $pool = new CacheItemPool($driver);
 
         return new SimpleCache($pool);
@@ -376,8 +376,8 @@ class PsrImplementationTest extends TestCase
 
         // L2 使用 Ephemeral - 较长 TTL
         $l2Driver = new Ephemeral([
-            'maxItems' => 1000,
-            'lifetime' => 3600,  // 1 小时
+            'max_items' => 1000,
+            'max_lifetime' => 3600,  // 1 小时
         ]);
         $l2Cache = new CacheItemPool($l2Driver);
 

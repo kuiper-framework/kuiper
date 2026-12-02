@@ -88,7 +88,7 @@ class Ephemeral extends AbstractDriver
     }
 
     /**
-     * 选项键名统一为 snake_case.
+     * 选项键名统一为 snake_case，并拒绝未知选项.
      *
      * RedisDriver 的选项一直是 snake_case（allowed_classes、index_cache_ttl），
      * Ephemeral 此前是 camelCase——同名选项（allowed_classes）两个驱动写法
@@ -96,10 +96,15 @@ class Ephemeral extends AbstractDriver
      * 键名保留为兼容别名：仍然生效，但触发 E_USER_DEPRECATED 提示迁移；
      * 同名的两种写法同时出现时以 snake_case 为准.
      *
+     * 未知选项在装配期显式抛 InvalidArgumentException（与 swoole 包的
+     * PoolConfig 一致）：静默忽略会让用户误以为配置已生效——拼错的键名
+     * （如 maxItems 写成 max_item）会让容量/白名单等设置形同虚设.
+     *
      * @param array<mixed> $options
      *
-     * @return array<mixed> 键名统一为 snake_case 的选项（未知选项原样透传，
-     *                      保持既有的静默忽略行为）
+     * @return array<mixed> 键名统一为 snake_case 的选项
+     *
+     * @throws \InvalidArgumentException 未知选项
      */
     private function normalizeOptions(array $options): array
     {
@@ -107,9 +112,7 @@ class Ephemeral extends AbstractDriver
         foreach ($options as $key => $value) {
             $snakeKey = Text::snakeCase((string) $key);
             if (!in_array($snakeKey, self::OPTION_KEYS, true)) {
-                $normalized[$key] = $value;
-
-                continue;
+                throw new \InvalidArgumentException(sprintf('Unknown Ephemeral option: "%s"', $key));
             }
             if ((string) $key !== $snakeKey) {
                 @trigger_error(

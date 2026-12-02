@@ -72,8 +72,8 @@ class MultiLevelCacheTest extends TestCase
     public function testCompositeDriverMultiLevelCache(): void
     {
         $l1Driver = new Ephemeral([
-            'maxItems' => 1000,
-            'lifetime' => 60,
+            'max_items' => 1000,
+            'max_lifetime' => 60,
         ]);
 
         $l2Driver = new FileDriver([
@@ -119,7 +119,7 @@ class MultiLevelCacheTest extends TestCase
      */
     public function testCacheBreakdownProtectionWithLongTtl(): void
     {
-        $driver = new Ephemeral(['maxItems' => 100]);
+        $driver = new Ephemeral(['max_items' => 100]);
         $pool = new CacheItemPool($driver);
 
         $service = new UserServiceWithHotData($pool, $this->createMock(\PDO::class));
@@ -133,7 +133,7 @@ class MultiLevelCacheTest extends TestCase
      */
     public function testCacheAvalancheProtectionWithRandomTtl(): void
     {
-        $driver = new Ephemeral(['maxItems' => 100]);
+        $driver = new Ephemeral(['max_items' => 100]);
         $pool = new CacheItemPool($driver);
 
         $service = new UserServiceWithRandomTTL($pool, $this->createMock(\PDO::class));
@@ -147,7 +147,7 @@ class MultiLevelCacheTest extends TestCase
      */
     public function testCacheAsidePattern(): void
     {
-        $driver = new Ephemeral(['maxItems' => 100]);
+        $driver = new Ephemeral(['max_items' => 100]);
         $pool = new CacheItemPool($driver);
 
         $service = new CacheAsideService($pool, $this->createMock(\PDO::class));
@@ -161,7 +161,7 @@ class MultiLevelCacheTest extends TestCase
      */
     public function testWriteThroughPattern(): void
     {
-        $driver = new Ephemeral(['maxItems' => 100]);
+        $driver = new Ephemeral(['max_items' => 100]);
         $pool = new CacheItemPool($driver);
 
         $service = new WriteThroughService($pool, $this->createMock(\PDO::class));
@@ -175,7 +175,7 @@ class MultiLevelCacheTest extends TestCase
      */
     public function testCacheMonitoring(): void
     {
-        $driver = new Ephemeral(['maxItems' => 100]);
+        $driver = new Ephemeral(['max_items' => 100]);
         $pool = new CacheItemPool($driver);
 
         $monitor = new CacheMonitorWithStats($pool);
@@ -195,8 +195,8 @@ class MultiLevelCacheTest extends TestCase
     public function testMultiLevelCacheTtlConfiguration(): void
     {
         $l1Driver = new Ephemeral([
-            'maxItems' => 1000,
-            'lifetime' => 60, // L1: 1分钟
+            'max_items' => 1000,
+            'max_lifetime' => 60, // L1: 1分钟
         ]);
 
         $l2Driver = new FileDriver([

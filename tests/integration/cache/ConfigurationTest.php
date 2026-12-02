@@ -56,9 +56,10 @@ class ConfigurationTest extends TestCase
             'serialize' => false,
         ];
 
+        // memory.lifetime 原样换算为 max_lifetime（无倍数换算）
         $driver = new Ephemeral([
-            'maxItems' => $config['max_items'],
-            'maxLifetime' => $config['lifetime'] * 2,
+            'max_items' => $config['max_items'],
+            'max_lifetime' => $config['lifetime'],
         ]);
 
         $pool = new CacheItemPool($driver);
@@ -95,8 +96,8 @@ class ConfigurationTest extends TestCase
         $namespace1 = 'myapp:v1';
         $namespace2 = 'myapp:v2';
 
-        $driver1 = new Ephemeral(['maxItems' => 100]);
-        $driver2 = new Ephemeral(['maxItems' => 100]);
+        $driver1 = new Ephemeral(['max_items' => 100]);
+        $driver2 = new Ephemeral(['max_items' => 100]);
 
         $pool1 = new CacheItemPool($driver1);
         $pool2 = new CacheItemPool($driver2);
@@ -121,7 +122,7 @@ class ConfigurationTest extends TestCase
      */
     public function testTtlConfiguration(): void
     {
-        $driver = new Ephemeral(['maxItems' => 100]);
+        $driver = new Ephemeral(['max_items' => 100]);
         $pool = new CacheItemPool($driver);
         $pool->setDefaultTtl(3600);
 
@@ -154,7 +155,7 @@ class ConfigurationTest extends TestCase
      */
     public function testPsr6CachePool(): void
     {
-        $driver = new Ephemeral(['maxItems' => 100]);
+        $driver = new Ephemeral(['max_items' => 100]);
         $pool = new CacheItemPool($driver);
 
         $this->assertInstanceOf(CacheItemPoolInterface::class, $pool);
@@ -173,7 +174,7 @@ class ConfigurationTest extends TestCase
      */
     public function testPsr16SimpleCache(): void
     {
-        $driver = new Ephemeral(['maxItems' => 100]);
+        $driver = new Ephemeral(['max_items' => 100]);
         $pool = new CacheItemPool($driver);
         $cache = new SimpleCache($pool);
 

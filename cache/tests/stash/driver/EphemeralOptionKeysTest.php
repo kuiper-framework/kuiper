@@ -92,6 +92,18 @@ class EphemeralOptionKeysTest extends TestCase
     }
 
     /**
+     * 未知选项在装配期显式失败（与 swoole 包的 PoolConfig 一致）：静默忽略
+     * 会让用户误以为配置已生效——拼错的键名让容量/白名单等设置形同虚设。
+     */
+    public function testUnknownOptionIsRejectedAtConstruction(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Unknown Ephemeral option: "max_item"');
+
+        new Ephemeral(['max_item' => 10]);
+    }
+
+    /**
      * 读取驱动内部属性（用于断言「对外键名 → 对内属性」的映射）.
      */
     private static function read(Ephemeral $driver, string $property): mixed
