@@ -211,7 +211,7 @@ export default withMermaid({
           text: '版本与迁移',
           items: [
             { text: 'v0.9 迁移说明', link: '/guide/migration-v0.9' },
-            { text: 'v0.10 迁移说明', link: '/guide/migration-v0.10' },
+            { text: 'v0.9.4 迁移说明（RC）', link: '/guide/migration-v0.9.4' },
             { text: '破坏性变更索引', link: '/guide/breaking-changes' },
             { text: '版本兼容矩阵', link: '/guide/compatibility' },
           ]
