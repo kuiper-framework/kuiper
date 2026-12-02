@@ -1,39 +1,54 @@
-# v0.9.3 → v0.10.0-RC1 迁移说明
+# v0.9.4-RC1 预览版说明（相对 v0.9.3 dev 快照）
 
-本文列出 **v0.9.3 → v0.10.0-RC1** 的增量变更：删除的类、签名与可见性变更、默认值变更、
-依赖与环境变量约束变更、行为变更，以及对应的迁移动作。
+本文列出 **v0.9.4-RC1** 相对 **v0.9.3（dev 快照）** 的增量变更：删除的类、签名与可见性变更、
+默认值变更、依赖与环境变量约束变更、行为变更，以及对应的调整动作。
 
-- **破坏性变更**：类被删除、接口签名或可见性变化、默认值变化，升级后调用方 / 实现方必须同步修改。
+- **接口 / 可见性变更**：类被删除、接口签名或可见性变化、默认值变化，调用方 / 实现方需要同步修改。
 - **行为变更**：签名不变，但运行结果与默认行为不同。
 
+::: tip 这不是一次「升级」，而是一次 RC 预览
+**v0.9 系列尚未正式发布**：v0.9.0 ~ v0.9.3 都是开发期快照（dev snapshot），
+packagist 上 16 个子包只有 9 个提供了 v0.9.3，根包 `kuiper/kuiper` 从未发布过。
+因此本页列出的条目**不是相对某个已发布稳定版的破坏性变更**，
+而是「相对 v0.9.3 dev 快照的变更」——只对已经试用过 v0.9.x 快照的用户有实际影响。
+
+本页同时充当 **0.9 正式发布前的收尾清单**：照着第四节逐项处理完，
+即可进入 v0.9.4 正式版的发布流程。
+:::
+
 > v0.8 → v0.9 的变更见 [v0.8 → v0.9 迁移说明](./migration-v0.9.md)。
-> 本次发布的破坏性变更总索引见 [破坏性变更索引](./breaking-changes.md)，
+> 本次的变更总索引见 [变更索引（相对 v0.9.3 dev 快照）](./breaking-changes.md)，
 > 版本兼容矩阵见 [版本兼容矩阵](./compatibility.md)。
 
 ## 零、版本号与安装形态
 
-### 为什么是 RC 而不是补丁号
+### 为什么是 v0.9.4-RC1 而不是 v0.10.0-RC1
 
-v0.9.3 之后的 427 个提交里包含多处破坏性变更（删除公开类、收紧依赖约束、
-改变默认值语义），**不适合用补丁号发布**；同时本次变更面很大，也不适合直接跳到
-`0.10.0` 正式版——先发 RC 让下游显式验证更稳妥。因此本轮版本号为 **v0.10.0-RC1**。
+**0.9 这套版本还没正式上线**：v0.9.0 ~ v0.9.3 是 dev 快照，根包 `kuiper/kuiper`
+在 packagist 上从未发布过，16 个子包中也只有 9 个能装到 v0.9.3。既然没有
+「已发布稳定版被破坏」的存量用户，就没有必要为这批变更抬高主版本号。
 
-### RC 版本不满足 `^0.9`
+v0.9.3 之后的 427 个提交里包含多处接口收紧（删除公开类、收紧依赖约束、
+改变默认值语义），不适合用正式版号直接发布——先发 RC 让下游显式验证更稳妥。
+因此本轮版本号为 **v0.9.4-RC1**，正式版仍将是 `0.9.4`（落在 `^0.9` 区间内）。
 
-`^0.9` 的语义是 `>=0.9.0 <0.10.0`，**`0.10.0-RC1` 不落在该区间内**。因此：
+### RC 与正式版同属 `^0.9`
 
-- 下游项目里现有的 `"kuiper/web": "^0.9"` **不会**自动升级到 RC1；
-- 想试用 RC1 必须**显式写完整版本号**（见[第三节 升级步骤](#upgrade)）；
-- RC1 是 non-stable 版本，需要项目允许 `RC` / `dev` 稳定性。
+`^0.9` 的语义是 `>=0.9.0 <0.10.0`，**`0.9.4-RC1` 落在该区间内**。因此：
+
+- 下游项目里现有的 `"kuiper/web": "^0.9"` 可以直接解析到 RC1；
+- 各子包之间互相依赖声明的 `^0.9` 同样满足 RC1，**无需放宽成 `^0.9 || ^0.10`**；
+- 但 RC1 是 non-stable 版本，`composer update` 在 `prefer-stable: true` 下不会自动选中它，
+  试用时仍需**显式写完整版本号**并允许 `RC` / `dev` 稳定性（见[第三节 安装步骤](#upgrade)）。
 
 ::: warning RC1 不适合直接上生产
 RC 版没有稳定性承诺，`composer update` 在 `prefer-stable: true` 下也不会自动选择它。
-请在预发环境完成[第四节 迁移动作清单](#checklist)的全部验证项后再决定是否上生产。
+请在预发环境完成[第四节 收尾清单](#checklist)的全部验证项后再决定是否上生产。
 :::
 
 ---
 
-## 一、破坏性变更 {#breaking}
+## 一、相对 v0.9.3 dev 快照的变更 {#breaking}
 
 ### 1.1 删除的类与接口 {#removed}
 
@@ -296,7 +311,7 @@ CSRF token、埋点、或 SPA 的会话续期逻辑）——这类前端会**全
 | 依据 | 提交 `72fa956d`；实现见 `rpc/src/client/middleware/Retry.php:43` |
 | 变更 | 构造函数第三参 `$idempotentPatterns` 缺省值由 `['*']` 改为 `[]`；同时新增第四参 `?\Closure $sleep`（等待函数，单位秒），未注入时在 Swoole 协程内自动用 `\Swoole\Coroutine::sleep()`，否则沿用 `usleep()` |
 
-| 场景 | v0.9.3 | v0.10.0-RC1 |
+| 场景 | v0.9.3 | v0.9.4-RC1 |
 |---|---|---|
 | `new Retry(3, 100)` | 重试**所有**方法 | **不重试任何方法** |
 | `new Retry(3, 100, ['get*'])` | 只重试 `get*` | 只重试 `get*`（不变） |
@@ -377,7 +392,7 @@ RC1 的取值判定（v0.9.2 / v0.9.3 与此一致）：
 
 #### M19 依赖约束变化 {#m19}
 
-| 依赖 | v0.9.3 | v0.10.0-RC1 | 依据 |
+| 依赖 | v0.9.3 | v0.9.4-RC1 | 依据 |
 |---|---|---|---|
 | `symfony/dotenv`、`symfony/event-dispatcher`、`symfony/runtime` | `^7.3` | `^6.4 \|\| ^7.4` | `b90e802b` |
 | `symfony/console`、`symfony/serializer`、`symfony/cache`（require-dev） | `*` / `^6.0` | `^6.4 \|\| ^7.4` | `b90e802b`、`4a7bd750` |
@@ -525,7 +540,7 @@ composer require cuyz/valinor
 
 ---
 
-## 二、新增能力（与升级相关） {#added}
+## 二、新增能力（与本次预览相关） {#added}
 
 | 能力 | 说明 | 依据 |
 |---|---|---|
@@ -541,7 +556,7 @@ composer require cuyz/valinor
 
 ---
 
-## 三、升级步骤 {#upgrade}
+## 三、RC 预览版安装步骤 {#upgrade}
 
 ### 3.1 前置条件
 
@@ -561,29 +576,30 @@ Kuiper 是 monorepo，**按组件独立发包**，需要逐包显式安装。包
 通常无需显式安装）。
 
 ```bash
-# ① 允许 RC 这类 non-stable 版本（RC 不满足 ^0.9，必须显式写版本号）
+# ① 允许 RC 这类 non-stable 版本（0.9.4-RC1 落在 ^0.9 区间内，但 RC 是
+#    non-stable，必须显式写版本号并放开稳定性约束）
 composer config minimum-stability dev
 composer config prefer-stable true
 
 # ② 显式安装 RC1 版本：逐包写完整版本号
 #    （把下面用不到的包删掉，只装你真正用到的）
 composer require \
-  "kuiper/runtime:0.10.0-RC1" \
-  "kuiper/di:0.10.0-RC1" \
-  "kuiper/helper:0.10.0-RC1" \
-  "kuiper/event:0.10.0-RC1" \
-  "kuiper/logger:0.10.0-RC1" \
-  "kuiper/serializer:0.10.0-RC1" \
-  "kuiper/reflection:0.10.0-RC1" \
-  "kuiper/web:0.10.0-RC1" \
-  "kuiper/rpc:0.10.0-RC1" \
-  "kuiper/cache:0.10.0-RC1" \
-  "kuiper/db:0.10.0-RC1" \
-  "kuiper/swoole:0.10.0-RC1" \
-  "kuiper/otel:0.10.0-RC1" \
-  "kuiper/resilience:0.10.0-RC1" \
-  "kuiper/http-client:0.10.0-RC1" \
-  "kuiper/console:0.10.0-RC1"
+  "kuiper/runtime:0.9.4-RC1" \
+  "kuiper/di:0.9.4-RC1" \
+  "kuiper/helper:0.9.4-RC1" \
+  "kuiper/event:0.9.4-RC1" \
+  "kuiper/logger:0.9.4-RC1" \
+  "kuiper/serializer:0.9.4-RC1" \
+  "kuiper/reflection:0.9.4-RC1" \
+  "kuiper/web:0.9.4-RC1" \
+  "kuiper/rpc:0.9.4-RC1" \
+  "kuiper/cache:0.9.4-RC1" \
+  "kuiper/db:0.9.4-RC1" \
+  "kuiper/swoole:0.9.4-RC1" \
+  "kuiper/otel:0.9.4-RC1" \
+  "kuiper/resilience:0.9.4-RC1" \
+  "kuiper/http-client:0.9.4-RC1" \
+  "kuiper/console:0.9.4-RC1"
 
 # ③ 按需补装被降为可选的依赖（见 M22）
 composer require predis/predis      # RedisFactory::createConnection 支持的 Predis 连接
@@ -601,21 +617,20 @@ composer update --with-all-dependencies
 `cache` / `db` / `swoole` / `otel` / `resilience` / `http-client` / `console`）。
 每装一组就跑一次 `composer validate` 与单元测试，便于定位是哪个包引入的问题。
 
-::: warning 子包之间的版本约束
-各子包的 `composer.json` 目前把互相依赖声明为 `^0.9`（例如 `kuiper/web` 要求
-`kuiper/di: ^0.9`）。`0.10.0-RC1` **不满足 `^0.9`**，因此在依赖约束改成
-`^0.9 || ^0.10` 之前，`composer require kuiper/web:0.10.0-RC1` 会解析到
-`kuiper/di 0.9.x`，出现「版本混搭」。
+::: tip 子包之间的版本约束无需放宽
+各子包的 `composer.json` 把互相依赖声明为 `^0.9`（例如 `kuiper/web` 要求
+`kuiper/di: ^0.9`）。**0.9 系列尚未正式发布，RC 与正式版同属 `^0.9` 区间**，
+`0.9.4-RC1` 天然满足 `^0.9`——子包间依赖**不需要**改成 `^0.9 || ^0.10`。
 
-发版前请确认子包间约束已同步放宽；验证方法：
+发版前确认各子包解析到同一版本即可；验证方法：
 
 ```bash
 composer show kuiper/web | grep requires
-# 输出里 kuiper/di 应显示 0.10.0-RC1（或允许 ^0.10 的约束），而不是 0.9.x
+# 输出里 kuiper/di 应显示 0.9.4-RC1，而不是 0.9.x
 ```
 :::
 
-### 3.3 升级后自检
+### 3.3 安装后自检
 
 ```bash
 # 版本核对：确认各 kuiper 包都落在 RC1
@@ -635,7 +650,13 @@ vendor/bin/phpstan analyse
 
 ---
 
-## 四、迁移动作清单 {#checklist}
+## 四、0.9 正式发布前的收尾清单 {#checklist}
+
+::: tip 这份清单的用途
+0.9 系列尚未正式发布，本清单不是「从稳定版升级」的迁移指南，而是
+**0.9 正式发布前必须收尾的项**：每一项都对应一次接口 / 默认值收紧，
+在 v0.9.4 正式版发布前确认处理完，避免下游在正式版上再遇到断裂。
+:::
 
 ### 4.1 必做项（不做会直接报错或行为不正确）
 
@@ -720,7 +741,7 @@ vendor/bin/phpstan analyse
 - [ ] 复核 `kuiper\otel\Telemetry` 上已废弃的 5 个方法、`ComponentTrait`、
   `Connection::isRetryableError()` 的调用点。
 
-### 4.3 升级后建议
+### 4.3 正式发布前的验证建议
 
 - [ ] 用 `COMPONENT_SCAN_CACHE_TYPE=file` 跑一次冷 / 热两次启动，确认组件扫描缓存路径正常。
 - [ ] 跑完 `vendor/bin/phpunit --testsuite unit` 与 `--testsuite integration`。
