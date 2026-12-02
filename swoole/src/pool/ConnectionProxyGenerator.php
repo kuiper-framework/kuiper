@@ -89,6 +89,12 @@ class ConnectionProxyGenerator
             return $this->generatedClassCache[$className] = $proxyClassName;
         }
 
+        // 可代理性校验必须在读缓存之前：缓存命中时不会重新生成代码，
+        // 不可代理的目标类（如抽象类、final 构造/析构）会直接 require
+        // 一份必然编译失败的旧代理文件，E_COMPILE_ERROR 不可捕获，
+        // 直接击穿 worker
+        $this->assertProxyable(new \ReflectionClass($className));
+
         $proxyFile = $this->getProxyFilePath($proxyClassName);
 
         if ($this->isCacheValid($className, $proxyFile) && self::isCacheFileTrusted($proxyFile)) {
@@ -296,9 +302,17 @@ class ConnectionProxyGenerator
     /**
      * 校验源类可被代理.
      *
-     * final 类无法被继承、final public 方法无法被覆盖，保留这些方法又会
-     * 绕过连接池直接调用源实现，因此提前给出明确异常，而不是生成一个
-     * 触发 PHP 编译期致命错误的代理类。
+     * 代理类无条件继承源类、并声明 __construct(PoolInterface $pool) 与
+     * __destruct()，因此以下情形在 require_once 时就是 PHP 编译期致命错误
+     * （E_COMPILE_ERROR，不可 try/catch，直接击穿 worker）：
+     *
+     * - final 类无法被继承（Cannot extend final class）；
+     * - final public 方法无法被覆盖（Cannot override final method）；
+     * - 抽象类无法被实例化，含非 public 抽象方法时代理补不齐实现
+     *   （contains abstract method）；
+     * - final 构造/析构函数无法被覆盖（Cannot override final method）。
+     *
+     * 这些情形都提前给出明确异常，而不是生成一个必然编译失败的代理类。
      *
      * @param \ReflectionClass<object> $reflection
      *
@@ -310,6 +324,10 @@ class ConnectionProxyGenerator
             throw new \InvalidArgumentException(sprintf('Cannot generate connection proxy for final class %s', $reflection->getName()));
         }
 
+        if (!$reflection->isInterface() && $reflection->isAbstract()) {
+            throw new \InvalidArgumentException(sprintf('Cannot generate connection proxy for abstract class %s', $reflection->getName()));
+        }
+
         foreach ($reflection->getMethods(\ReflectionMethod::IS_PUBLIC) as $method) {
             if ($method->isStatic() || $method->isConstructor() || $method->isDestructor()) {
                 continue;
@@ -317,6 +335,35 @@ class ConnectionProxyGenerator
             if ($method->isFinal()) {
                 throw new \InvalidArgumentException(sprintf('Cannot generate connection proxy for %s: public method %s() is final and cannot be overridden by the proxy', $reflection->getName(), $method->getName()));
             }
+        }
+
+        // 代理无条件声明构造/析构函数：final 的构造/析构无法被覆盖。
+        // private 构造/析构不被继承，代理声明自己的不受影响，故不检查
+        $constructor = $reflection->getConstructor();
+        if ($constructor instanceof \ReflectionMethod && !$constructor->isPrivate() && $constructor->isFinal()) {
+            throw new \InvalidArgumentException(sprintf('Cannot generate connection proxy for %s: constructor __construct() is final and cannot be overridden by the proxy', $reflection->getName()));
+        }
+
+        $destructor = self::findDestructor($reflection);
+        if ($destructor instanceof \ReflectionMethod && !$destructor->isPrivate() && $destructor->isFinal()) {
+            throw new \InvalidArgumentException(sprintf('Cannot generate connection proxy for %s: destructor __destruct() is final and cannot be overridden by the proxy', $reflection->getName()));
+        }
+    }
+
+    /**
+     * 取目标类的析构函数（没有则返回 null）.
+     *
+     * ReflectionClass::getDestructor() 自 PHP 8.4 起才有，本包最低支持
+     * 8.2，只能按方法名查找（没有析构函数时抛 ReflectionException）。
+     *
+     * @param \ReflectionClass<object> $reflection
+     */
+    private static function findDestructor(\ReflectionClass $reflection): ?\ReflectionMethod
+    {
+        try {
+            return $reflection->getMethod('__destruct');
+        } catch (\ReflectionException) {
+            return null;
         }
     }
 

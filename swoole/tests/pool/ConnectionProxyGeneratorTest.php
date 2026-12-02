@@ -519,6 +519,52 @@ class ConnectionProxyGeneratorTest extends TestCase
     }
 
     /**
+     * 抽象目标类必须提前报错.
+     *
+     * 审核 B3：代理无条件继承目标类且声明 __construct/__destruct，抽象类
+     * 含非 public 抽象方法时代理补不齐实现，require_once 即 E_COMPILE_ERROR
+     * （"contains abstract method"），不可 try/catch，直接击穿 worker。
+     */
+    public function testAbstractClassIsRejectedWithClearException(): void
+    {
+        $generator = new ConnectionProxyGenerator(sys_get_temp_dir().'/kuiper-proxy-generator-test');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('abstract class '.ProxyAbstractClassFixture::class);
+        $generator->generateProxyClass(ProxyAbstractClassFixture::class);
+    }
+
+    /**
+     * final 构造函数必须提前报错.
+     *
+     * 代理无条件声明 __construct(PoolInterface $pool)，目标类 final 构造
+     * 无法被覆盖，require_once 即 E_COMPILE_ERROR（"Cannot override final
+     * method ...::__construct()"）。
+     */
+    public function testFinalConstructorIsRejectedWithClearException(): void
+    {
+        $generator = new ConnectionProxyGenerator(sys_get_temp_dir().'/kuiper-proxy-generator-test');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('__construct() is final');
+        $this->expectExceptionMessage(ProxyFinalConstructorFixture::class);
+        $generator->generateProxyClass(ProxyFinalConstructorFixture::class);
+    }
+
+    /**
+     * final 析构函数必须提前报错.
+     */
+    public function testFinalDestructorIsRejectedWithClearException(): void
+    {
+        $generator = new ConnectionProxyGenerator(sys_get_temp_dir().'/kuiper-proxy-generator-test');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('__destruct() is final');
+        $this->expectExceptionMessage(ProxyFinalDestructorFixture::class);
+        $generator->generateProxyClass(ProxyFinalDestructorFixture::class);
+    }
+
+    /**
      * GENERATOR_VERSION 必须参与代理类名的哈希计算.
      *
      * 代理类名 = KuiperGeneratedProxies\{短类名}_{sha256(版本号|类名)}：版本号
@@ -836,6 +882,42 @@ final class ProxyFinalClassFixture
 class ProxyFinalMethodFixture
 {
     final public function ping(): void
+    {
+    }
+}
+
+abstract class ProxyAbstractClassFixture
+{
+    /**
+     * 抽象方法：代理继承后必须实现它.
+     */
+    abstract public function ping(): void;
+
+    /**
+     * 非 public 抽象方法：代理只重写 public 方法，补不齐实现，
+     * require_once 即 "contains abstract method" 编译期致命错误.
+     */
+    abstract protected function hidden(): void;
+}
+
+class ProxyFinalConstructorFixture
+{
+    final public function __construct()
+    {
+    }
+
+    public function ping(): void
+    {
+    }
+}
+
+class ProxyFinalDestructorFixture
+{
+    final public function __destruct()
+    {
+    }
+
+    public function ping(): void
     {
     }
 }
