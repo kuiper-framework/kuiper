@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\cache\stash\driver;
 
+use kuiper\cache\stash\AllowedClassesResolver;
+
 /**
  * 文件缓存驱动.
  *
@@ -20,12 +22,22 @@ namespace kuiper\cache\stash\driver;
  * - 跨进程缓存共享
  * - 基于文件的持久化存储
  * - 自动过期清理
+ * - 反序列化白名单（allowed_classes）
  */
 class FileDriver extends AbstractDriver
 {
     private const CACHE_FILE_VERSION = 'v2';
 
     private string $cacheDir;
+
+    /**
+     * @var bool|list<string> 允许反序列化的类，默认 true（文件缓存用于缓存
+     *                        对象是既有行为，不因加白名单选项而改变）。
+     *                        多租户/共享目录场景可显式收紧为 false 或类名
+     *                        列表（列表元素可为精确类名，或以 "*" 结尾的
+     *                        通配命名空间前缀，见 {@see AllowedClassesResolver}）
+     */
+    private bool|array $allowedClasses = true;
 
     /**
      * @param array<mixed> $options
@@ -36,6 +48,20 @@ class FileDriver extends AbstractDriver
         $this->cacheDir = is_string($dir) ? $dir : self::defaultDir();
 
         $this->ensureCacheDirectory();
+
+        $allowedClasses = $options['allowed_classes'] ?? true;
+        if (is_array($allowedClasses)) {
+            // list 写法取值（类名列表）；map 写法 ['Foo' => true] 取键名
+            // （与 RedisDriver::setOptions 的归一化规则一致）
+            $this->allowedClasses = array_is_list($allowedClasses)
+                ? array_values(array_filter($allowedClasses, 'is_string'))
+                : array_keys($allowedClasses);
+            // 配置错误（裸 "*"、空条目）在装配期失败，而不是每次读取时
+            // 被兜底逻辑吞成 miss（用户无从发现配置写错）
+            AllowedClassesResolver::assertValidEntries($this->allowedClasses);
+        } else {
+            $this->allowedClasses = true === $allowedClasses;
+        }
     }
 
     /**
@@ -142,8 +168,11 @@ class FileDriver extends AbstractDriver
 
         // payload 用 serialize 编码（v1 用 json_encode：对象值往返后变 array、
         // 非 UTF-8 二进制直接写入失败），损坏数据按 miss 处理并删除文件
+        // 反序列化白名单：白名单含通配条目时由 resolver 扫描 payload 展开成
+        // 精确类名（PHP 原生 unserialize 不支持通配）；false/true/纯精确列表
+        // 原样透传，默认 true 时行为与此前完全一致
         /** @var array<string, mixed>|false $data */
-        $data = @unserialize($content);
+        $data = @unserialize($content, ['allowed_classes' => AllowedClassesResolver::resolve($content, $this->allowedClasses)]);
         if (!is_array($data)) {
             // 反序列化失败，删除损坏的缓存文件
             @unlink($filePath);
@@ -307,7 +336,7 @@ class FileDriver extends AbstractDriver
             }
 
             /** @var array<string, mixed>|false $data */
-            $data = @unserialize($content);
+            $data = @unserialize($content, ['allowed_classes' => AllowedClassesResolver::resolve($content, $this->allowedClasses)]);
             if (is_array($data) && isset($data['expiration']) && $now > $data['expiration']) {
                 if (unlink($file)) {
                     ++$cleaned;

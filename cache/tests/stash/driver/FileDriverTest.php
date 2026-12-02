@@ -15,6 +15,11 @@ namespace kuiper\cache\stash\driver;
 
 use PHPUnit\Framework\TestCase;
 
+class FileDriverAllowedClassesFixture
+{
+    public string $name = 'foo';
+}
+
 class FileDriverTest extends TestCase
 {
     private string $cacheDir;
@@ -220,5 +225,99 @@ class FileDriverTest extends TestCase
 
         $this->assertTrue($driver->storeData('demo', ['foo' => 'bar'], time() + 60));
         $this->assertSame(['foo' => 'bar'], $driver->getData('demo')['data'] ?? null);
+    }
+
+    /**
+     * allowed_classes 白名单内的类能原样还原。
+     */
+    public function testWhitelistedClassIsRestored(): void
+    {
+        $driver = new FileDriver([
+            'dir' => $this->cacheDir,
+            'allowed_classes' => [FileDriverAllowedClassesFixture::class],
+        ]);
+
+        $driver->storeData('key', ['obj' => new FileDriverAllowedClassesFixture()], time() + 60);
+
+        $data = $driver->getData('key');
+        $this->assertIsArray($data);
+        $this->assertInstanceOf(FileDriverAllowedClassesFixture::class, $data['data']['obj'] ?? null);
+    }
+
+    /**
+     * 白名单外的类不实例化：退化为 __PHP_Incomplete_Class（与 RedisDriver
+     * 的 allowed_classes 语义一致）。
+     */
+    public function testClassOutsideWhitelistIsNotInstantiated(): void
+    {
+        $driver = new FileDriver([
+            'dir' => $this->cacheDir,
+            'allowed_classes' => [],
+        ]);
+
+        $driver->storeData('key', ['obj' => new FileDriverAllowedClassesFixture()], time() + 60);
+
+        $data = $driver->getData('key');
+        $this->assertIsArray($data);
+        $this->assertInstanceOf(\__PHP_Incomplete_Class::class, $data['data']['obj'] ?? null);
+    }
+
+    /**
+     * 通配命名空间前缀：命中即还原（与 AllowedClassesResolver 的语义一致）。
+     */
+    public function testWildcardAllowedClassesRestoreWhitelistedClass(): void
+    {
+        $driver = new FileDriver([
+            'dir' => $this->cacheDir,
+            'allowed_classes' => ['kuiper\cache\stash\driver\FileDriverAllowedClasses*'],
+        ]);
+
+        $driver->storeData('key', ['obj' => new FileDriverAllowedClassesFixture()], time() + 60);
+
+        $data = $driver->getData('key');
+        $this->assertIsArray($data);
+        $this->assertInstanceOf(FileDriverAllowedClassesFixture::class, $data['data']['obj'] ?? null);
+    }
+
+    /**
+     * map 写法（['Foo' => true]）取键名，与 RedisDriver 的归一化规则一致。
+     */
+    public function testMapStyleWhitelistUsesKeys(): void
+    {
+        $driver = new FileDriver([
+            'dir' => $this->cacheDir,
+            'allowed_classes' => [FileDriverAllowedClassesFixture::class => true],
+        ]);
+
+        $driver->storeData('key', ['obj' => new FileDriverAllowedClassesFixture()], time() + 60);
+
+        $data = $driver->getData('key');
+        $this->assertIsArray($data);
+        $this->assertInstanceOf(FileDriverAllowedClassesFixture::class, $data['data']['obj'] ?? null);
+    }
+
+    /**
+     * 裸 "*" 是非法配置（等于放行一切类）：装配期即失败。
+     */
+    public function testBareWildcardOptionIsRejectedAtConstruction(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('allowed_classes=true');
+
+        new FileDriver(['dir' => $this->cacheDir, 'allowed_classes' => ['*']]);
+    }
+
+    /**
+     * 默认保持 true：文件缓存用于缓存对象的既有行为不变。
+     */
+    public function testDefaultAllowsEveryClass(): void
+    {
+        $driver = $this->createDriver();
+
+        $driver->storeData('key', ['obj' => new FileDriverAllowedClassesFixture()], time() + 60);
+
+        $data = $driver->getData('key');
+        $this->assertIsArray($data);
+        $this->assertInstanceOf(FileDriverAllowedClassesFixture::class, $data['data']['obj'] ?? null);
     }
 }
