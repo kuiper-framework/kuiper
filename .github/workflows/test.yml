@@ -169,8 +169,13 @@ jobs:
 
       # 协程形态：PHPUnit 跑在 Swoole\Coroutine\run() 里，
       # coroutine_enabled 的用例（守卫 Coroutine::isEnabled()）此时才真实执行。
-      # 只跑 tests/integration/swoole/ 子集：全量 integration 的多进程并发专项
-      # （CacheConcurrencyIntegrationTest fork 子进程）与协程上下文不兼容，
-      # 已在普通形态步覆盖；rpc 协程传输器单测在协程上下文的修复另列议题。
+      # 只跑 tests/integration/swoole/ 子集，其余子集的取舍：
+      # - 多进程并发专项（CacheConcurrencyIntegrationTest）与协程上下文不兼容：
+      #   pcntl_fork/pcntl_waitpid 在协程内被 Swoole 主动禁用（扩展行为——fork 出的
+      #   子进程继承悬空的事件循环，swoole 视之为不安全；调用只发 E_WARNING 并返回
+      #   false），该类已加协程守卫自动 skip。多进程语义与协程正交，普通形态步已
+      #   全量覆盖。
+      # - rpc 传输器回环用例已修复为兼容协程形态（嵌套 Coroutine\run 是 Swoole 禁区，
+      #   改用 runInCoroutine helper：已在协程内则直接执行），随协程步扩大覆盖时纳入。
       - name: Coroutine tests (PHPUnit inside Swoole coroutine)
         run: php tests/run-with-coroutine.php --no-coverage tests/integration/swoole/

@@ -13,6 +13,7 @@ use kuiper\cache\SimpleCache;
 use kuiper\cache\singleflight\SingleFlightCache;
 use kuiper\cache\stash\CacheItemPool;
 use kuiper\cache\stash\driver\RedisDriver;
+use kuiper\swoole\coroutine\Coroutine;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -23,7 +24,7 @@ use PHPUnit\Framework\TestCase;
  * 标注「现状」的用例需要同步更新。
  *
  * 连接走 KUIPER_TEST_REDIS_HOST/_PORT/_AUTH/_DATABASE；连不上自动 skip；
- * 无 pcntl 扩展（Windows）自动 skip。
+ * 无 pcntl 扩展（Windows）自动 skip；协程形态自动 skip（理由见 setUpBeforeClass）。
  */
 final class CacheConcurrencyIntegrationTest extends TestCase
 {
@@ -33,6 +34,17 @@ final class CacheConcurrencyIntegrationTest extends TestCase
 
     public static function setUpBeforeClass(): void
     {
+        // 协程形态（tests/run-with-coroutine.php 把整个 PHPUnit 放进协程）下整体
+        // skip：Swoole 协程上下文主动禁用 pcntl_fork/pcntl_waitpid（扩展行为——fork
+        // 出的子进程继承悬空的事件循环与信号状态，swoole 视之为不安全），
+        // 调用只发 E_WARNING 并返回 false。此前 forkWorkers 未区分 false 与 -1，
+        // 导致"8 个 worker 全部成功退出"的静默假象：没有任何子进程被创建，
+        // Redis 无数据，父进程 8 个断言全部落空（协程形态实测 8 failures）。
+        // 多进程并发专项与协程正交（被测的缓存代码不感知协程），普通形态
+        // （主矩阵）已全量覆盖，协程形态不再重跑。
+        if (Coroutine::isEnabled()) {
+            self::markTestSkipped('Swoole 协程上下文禁用 pcntl_fork（扩展行为），多进程并发专项由普通形态覆盖');
+        }
         if (!\function_exists('pcntl_fork')) {
             self::markTestSkipped('需要 pcntl 扩展（多进程并发测试）');
         }
@@ -70,7 +82,10 @@ final class CacheConcurrencyIntegrationTest extends TestCase
         $pids = [];
         for ($i = 0; $i < $n; ++$i) {
             $pid = pcntl_fork();
-            if (-1 === $pid) {
+            // 严格校验：pcntl_fork 失败返回 -1；被禁用（如 swoole 协程上下文）时
+            // 只发 E_WARNING 并返回 false。不区分两者会出现"全部 worker 成功退出"
+            // 的静默假象——没有任何子进程运行，后续断言全部落空
+            if (false === $pid || -1 === $pid) {
                 $this->fail("pcntl_fork 失败（worker $i）");
             }
             if (0 === $pid) {
@@ -90,7 +105,9 @@ final class CacheConcurrencyIntegrationTest extends TestCase
 
         foreach ($pids as $i => $pid) {
             $status = 0;
-            pcntl_waitpid($pid, $status);
+            $waited = pcntl_waitpid($pid, $status);
+            // status 保持 0 时 pcntl_wexitstatus(0) === 0，会让"未等待"伪装成成功退出
+            $this->assertSame($pid, $waited, "pcntl_waitpid 失败（worker {$i}），无法确认 worker 退出码");
             $code = pcntl_wexitstatus($status);
             $this->assertSame(0, $code, "worker {$i} 非零退出（exit={$code}），子进程失败会破坏后续断言的前提");
         }
