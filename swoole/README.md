@@ -1,3 +1,3 @@
 # Kuiper Swoole
 
-[文档](../docs/swoole.md)
+[文档](../docs/modules/swoole/)

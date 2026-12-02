@@ -1,3 +1,3 @@
 # Kuiper Web
 
-[文档](../docs/web.md)
+[文档](../docs/modules/web/)

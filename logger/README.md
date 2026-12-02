@@ -1,3 +1,3 @@
 # Kuiper Logger
 
-[文档](../docs/logger.md)
+[文档](../docs/modules/logger/)
