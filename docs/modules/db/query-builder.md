@@ -26,7 +26,7 @@ $criteria = Criteria::create()
     ->where('status', 'ACTIVE')               // 等值
     ->like('user_name', '%alice%')            // LIKE
     ->in('dept_id', [1, 2, 3])                // IN
-    ->orderBy(['id' => Sort::DESC])           // 排序
+    ->orderBy(['id' => Sort::DESC])           // 排序（键值对形态，也可写 [Sort::descend('id')]）
     ->limit(20)
     ->offset(40);                             // 第 3 页，每页 20 条
 
@@ -64,7 +64,9 @@ $criteria = Criteria::create()
 
 ### 排序、分页与分组
 
-- `orderBy(array $columns)`: 列名 => 方向（`kuiper\db\criteria\Sort::ASC` / `Sort::DESC`）
+- `orderBy(array $columns)`: 排序，两种形态可混用
+  - **键值对形态**：`['id' => Sort::DESC]`——键为列名，值为方向（`'ASC'` / `'DESC'` 字符串或 `Sort` 实例，小写 `'desc'` 会归一化为大写）；方向非法（如 `'sideways'`）在调用时立即抛 `InvalidArgumentException`
+  - **列表形态**：`[Sort::descend('id')]`——元素为 `kuiper\db\criteria\Sort` 实例；混入非 `Sort` 元素在 `buildStatement()` 时抛 `InvalidArgumentException`
 - `limit(int $limit, ?int $offset = null)` 与 `offset(int $offset)`: 分页（`LIMIT ... OFFSET ...`）
 - `groupBy(array $columns)`: 分组列
 

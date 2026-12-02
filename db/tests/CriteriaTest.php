@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\db;
 
+use kuiper\db\criteria\Sort;
 use PHPUnit\Framework\TestCase;
 
 class CriteriaTest extends TestCase
@@ -109,7 +110,11 @@ class CriteriaTest extends TestCase
             ->orderBy(['created_at' => 'DESC'])
             ->groupBy(['status']);
 
-        $this->assertSame(['created_at' => 'DESC'], $criteria->getOrderBy());
+        // 键值对形态在 orderBy() 调用时归一化为 Sort 实例，与列表形态存储一致
+        $orderBy = $criteria->getOrderBy();
+        $this->assertCount(1, $orderBy);
+        $this->assertInstanceOf(Sort::class, $orderBy[0]);
+        $this->assertSame('created_at DESC', (string) $orderBy[0]);
         $this->assertSame(['status'], $criteria->getGroupBy());
     }
 

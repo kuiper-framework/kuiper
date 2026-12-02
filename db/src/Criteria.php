@@ -281,13 +281,48 @@ class Criteria
     }
 
     /**
-     * @param Sort[] $columns
+     * 排序，支持两种形态并存：.
+     *
+     * - 列表形态：元素为 Sort 实例，如 `[Sort::descend('id')]`
+     * - 键值对形态：键为列名，值为方向，如 `['id' => Sort::DESC]`
+     *   （方向可以是 `'ASC'` / `'DESC'` 字符串或 Sort 实例；非法方向立即抛异常）
+     *
+     * 键值对形态在调用时归一化为 Sort 实例，与列表形态的存储形态保持一致。
+     *
+     * @param array<mixed> $columns
      */
     public function orderBy(array $columns): self
     {
-        $this->orderBy = $columns;
+        $orderBy = [];
+        foreach ($columns as $column => $direction) {
+            if (is_int($column)) {
+                // 列表形态：元素必须是 Sort 实例，非法元素留给 buildStatement() 统一报错
+                $orderBy[] = $direction;
+                continue;
+            }
+            $orderBy[] = self::createSort($column, $direction);
+        }
+        $this->orderBy = $orderBy;
 
         return $this;
+    }
+
+    /**
+     * 键值对形态的排序项：列名 + 方向.
+     *
+     * 方向必须落在 Sort 的白名单内（ASC / DESC），不能因为新形态绕过校验。
+     */
+    private static function createSort(string $column, mixed $direction): Sort
+    {
+        if ($direction instanceof Sort) {
+            // 取实例的方向，列名以键为准
+            return Sort::of($column, $direction->getDirection());
+        }
+        if (!is_string($direction)) {
+            throw new \InvalidArgumentException(sprintf('Invalid sort direction for column "%s", expected "%s" or "%s", %s given', $column, Sort::ASC, Sort::DESC, get_debug_type($direction)));
+        }
+
+        return Sort::of($column, $direction);
     }
 
     /**
