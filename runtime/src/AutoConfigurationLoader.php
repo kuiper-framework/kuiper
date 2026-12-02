@@ -49,6 +49,7 @@ use function kuiper\helper\env;
  *
  * 聚合结果缓存到项目自有目录 `<projectDir>/cache/`（以 JSON 存储，读取时
  * 不执行任何代码），`installed.json` / 根 `composer.json` 变化时自动失效；
+ * 项目目录不可写（只读镜像部署）时回退到 uid + 项目双隔离的系统临时目录；
  * 设环境变量 `AUTO_CONFIGURATION_ENABLED=false` 可整体关闭。
  */
 final class AutoConfigurationLoader
@@ -79,11 +80,12 @@ final class AutoConfigurationLoader
         }
 
         $cacheFile = $this->cacheFile($projectDir);
+        $projectHash = self::projectHash($projectDir);
         if (null !== $cacheFile
             && is_file($cacheFile)
             && filemtime($cacheFile) >= max((int) filemtime($composerJsonFile), is_file($installedJsonFile) ? (int) filemtime($installedJsonFile) : 0)
         ) {
-            $cached = $this->readCache($cacheFile);
+            $cached = $this->readCache($cacheFile, $projectHash);
             if (null !== $cached) {
                 return $cached;
             }
@@ -107,7 +109,7 @@ final class AutoConfigurationLoader
         $aggregate = self::aggregate($rootExtra, $packages);
 
         if (null !== $cacheFile) {
-            $this->writeCache($cacheFile, $aggregate);
+            $this->writeCache($cacheFile, $aggregate, $projectHash);
         }
 
         return $aggregate;
@@ -233,23 +235,64 @@ final class AutoConfigurationLoader
      * 缓存文件放在项目自有目录而非系统临时目录：临时目录世界可写且跨用户共享，
      * 若缓存内容可执行（如 include 一个 PHP 文件），本地攻击者预置同名文件
      * 即可在应用启动时获得代码执行。目录与文件权限收紧到仅属主可访问.
+     *
+     * 项目目录不可写（如只读镜像里部署）时回退到 uid 隔离的系统临时目录。
+     * 回退目录按 uid 共享（同一 uid 下可能有多个应用），因此回退的**文件名**
+     * 还要带项目哈希做逐项目隔离：否则第二个应用会读到第一个应用的配置类
+     * 清单与组件扫描命名空间（缓存失效判断只比各自的 composer.json mtime，
+     * 会加载错配置或启动时报 Class not found）。
      */
     private function cacheFile(string $projectDir): ?string
     {
         $dir = $projectDir.'/'.self::CACHE_DIR;
-        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
-            // 项目目录不可写（如只读镜像里部署）：此前静默放弃缓存，聚合在
-            // 每次启动都重新解析。回退到 uid 隔离的系统临时目录，保持缓存可用
-            $dir = sys_get_temp_dir().'/kuiper-autoconfig-'.(getmyuid() ?: 'anon');
-            if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
-                return null;
+        if (!is_dir($dir)) {
+            if (!@mkdir($dir, 0700, true) && !is_dir($dir)) {
+                // 项目目录不可写（如只读镜像里部署）：此前静默放弃缓存，聚合在
+                // 每次启动都重新解析。回退到 uid 隔离的系统临时目录，保持缓存可用
+                $dir = sys_get_temp_dir().'/kuiper-autoconfig-'.self::currentUid();
+                if (!is_dir($dir)) {
+                    if (!@mkdir($dir, 0700, true) && !is_dir($dir)) {
+                        return null;
+                    }
+                    // 仅本次新建的目录收紧权限
+                    @chmod($dir, 0700);
+                }
+
+                // 回退目录被同一 uid 下的所有应用共享：文件名带项目哈希，
+                // 逐项目隔离（配合 JSON 内的项目哈希二次校验）
+                return $dir.'/'.self::CACHE_FILE.'.'.self::projectHash($projectDir);
             }
-        }
-        if (!@chmod($dir, 0700)) {
-            return null;
+            // 仅本次新建的目录收紧权限：已存在的目录可能是有意共享的
+            // （0755/0775），收紧会让 fpm/cli 双用户部署立即不可访问
+            @chmod($dir, 0700);
         }
 
         return $dir.'/'.self::CACHE_FILE;
+    }
+
+    /**
+     * 进程有效 uid（进程属主）.
+     *
+     * getmyuid() 返回「脚本文件属主」而非进程属主，fpm/常驻进程下二者可能不同，
+     * 与「uid 隔离」的语义不一致；因此优先使用 posix_geteuid()，
+     * posix 扩展缺失时退回 getmyuid()。
+     */
+    private static function currentUid(): string
+    {
+        $uid = \function_exists('posix_geteuid') ? posix_geteuid() : getmyuid();
+        if (!\is_int($uid) || $uid <= 0) {
+            return 'anon';
+        }
+
+        return (string) $uid;
+    }
+
+    /**
+     * 项目目录哈希：缓存归属校验与回退文件名的隔离键.
+     */
+    private static function projectHash(string $projectDir): string
+    {
+        return md5($projectDir);
     }
 
     /**
@@ -259,9 +302,13 @@ final class AutoConfigurationLoader
      * 文件损坏（例如并发写入留下的半截文件）时返回 null，
      * 由调用方重新聚合.
      *
+     * 缓存里带项目哈希做二次校验：回退目录被同一 uid 下的多个应用共享时，
+     * 读到不属于本项目的缓存一律视为未命中（重新聚合），避免加载到别的
+     * 应用的配置类清单与组件扫描命名空间.
+     *
      * @return array{configuration: list<string>, component_scan: list<string>}|null
      */
-    private function readCache(string $cacheFile): ?array
+    private function readCache(string $cacheFile, string $projectHash): ?array
     {
         $content = @file_get_contents($cacheFile);
         if (false === $content) {
@@ -269,8 +316,14 @@ final class AutoConfigurationLoader
         }
         /** @var mixed $cached */
         $cached = json_decode($content, true);
-        if (is_array($cached)
-            && isset($cached['configuration'], $cached['component_scan'])
+        if (!is_array($cached)) {
+            return null;
+        }
+        // 缓存不属于本项目（或旧格式没有项目标识）：按未命中处理
+        if (($cached['project'] ?? null) !== $projectHash) {
+            return null;
+        }
+        if (isset($cached['configuration'], $cached['component_scan'])
             && is_array($cached['configuration'])
             && is_array($cached['component_scan'])
         ) {
@@ -287,9 +340,12 @@ final class AutoConfigurationLoader
     /**
      * @param array{configuration: list<string>, component_scan: list<string>} $aggregate
      */
-    private function writeCache(string $cacheFile, array $aggregate): void
+    private function writeCache(string $cacheFile, array $aggregate, string $projectHash): void
     {
-        $content = json_encode($aggregate, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        $content = json_encode(
+            ['project' => $projectHash] + $aggregate,
+            JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES
+        );
         if (false === $content) {
             return;
         }
