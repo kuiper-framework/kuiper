@@ -585,6 +585,16 @@ class CookieController extends AbstractController
 
 ### 获取客户端信息
 
+::: warning 优先使用框架内置的 `RemoteAddress::getClientIp()`
+自行从 `X-Forwarded-For` 等 header 取客户端 IP 时，这些 header 的内容**可由
+客户端伪造**。框架内置的
+`kuiper\web\middleware\RemoteAddress::getClientIp()` 只有在 `REMOTE_ADDR`
+命中 `application.web.trusted_proxies` 时才采信 `X-Forwarded-For`，并按
+`trusted_proxy_hops` 限制剥离层数（默认 `1`），IP 限流键走的就是这条路径
+（详见[中间件文档](/modules/web/middleware#可信代理跳数-trusted-proxy-hops)）。
+下面的示例仅演示从请求对象读取信息的写法，生产代码请改用内置实现。
+:::
+
 ```php
 <?php
 declare(strict_types=1);

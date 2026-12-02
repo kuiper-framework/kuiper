@@ -588,6 +588,62 @@ use kuiper\swoole\exception\PoolClosedException;
 });
 ```
 
+## 连接代理（ConnectionProxyGenerator）
+
+`kuiper\swoole\pool\ConnectionProxyGenerator::create()` 会为目标连接类生成一个
+子类代理：代理方法经 `PoolExecutor::withConnection()` 借出真实连接、转发调用后
+归还，调用方拿到的始终是同一个代理实例（见
+[RPC 与 Swoole 集成](../rpc/swoole-integration)的「连接代理生成器」一节）。
+
+```php
+<?php
+
+use kuiper\swoole\pool\ConnectionProxyGenerator;
+
+$client = ConnectionProxyGenerator::create(
+    $poolFactory,
+    \GuzzleHttp\ClientInterface::class,
+    static fn () => new \GuzzleHttp\Client()
+);
+```
+
+### 哪些类不可被代理
+
+代理类**无条件继承目标类**，并自带 `__construct(PoolInterface $pool)` 与
+`__destruct()`。因此以下目标类在生成期（`ConnectionProxyGenerator::create()`
+与 `generateProxyClass()`）直接抛 `InvalidArgumentException`，而不是产出一个
+require 时必然 PHP 编译期致命错误（`E_COMPILE_ERROR`，不可 try/catch）的坏代理：
+
+| 目标类情形 | 失败信息要点 |
+|---|---|
+| `final` 类 | 不能被继承（`Cannot extend final class`） |
+| 抽象类 | 不能实例化，且无法补齐非 public 抽象方法 |
+| 含 `final` public 方法 | 代理无法覆盖 |
+| `final` 构造函数（`final public function __construct()`） | 代理声明的构造函数无法覆盖它 |
+| `final` 析构函数（`final public function __destruct()`） | 代理声明的析构函数无法覆盖它 |
+
+`private` 构造 / 析构函数不会被继承，代理声明自己的实现不受影响，因此不在
+检查之列。
+
+可代理性校验发生在**读取代理缓存之前**：即使缓存命中（跳过代码生成），校验
+依然执行——不可代理的目标类不会因为命中旧缓存而绕过检查。
+
+### 缓存与失效
+
+生成的代理文件落盘缓存（默认按进程用户隔离的临时目录，可用 `create()` 的
+`$cacheDir` 参数指定）。缓存文件名掺入生成器版本号（`GENERATOR_VERSION`）与
+目标类名的摘要：**框架升级生成逻辑后旧代理文件不会被复用**，首次运行会自动
+重新生成。源类文件修改时间新于代理文件时同样重新生成。
+
+### 返回类型支持
+
+- `self` / `parent` 参数与返回类型统一解析为**声明该方法的类的 FQCN**；
+- `static` 返回类型保持原样（PHP 禁止子类把父类的 `static` 返回类型收窄成
+  具体类名），方法体把借到的连接实例转换成代理自身；
+- **可空性对所有类型保留**——包括 `?static`（PHP 8.0 起合法）。此前版本生成
+  `?static` 时可空性被剥离成 `static`，返回 `null` 会触发 `TypeError`；升级
+  框架后旧代理文件因生成器版本号变化自动重新生成，无需手动清理缓存。
+
 ## 完整示例
 
 ### 数据库连接池服务

@@ -256,6 +256,11 @@ return [
             // 逗号分隔）。反向代理部署必须配置，否则限流键与访问日志拿到的都是
             // 代理 IP，全站会共享同一个限流桶
             'trusted_proxies' => ['10.0.0.0/8', '192.168.1.100'],
+            // 可信代理跳数（含 REMOTE_ADDR 本身，默认 1）：1 表示只信任直连代理，
+            // 客户端 IP 取 X-Forwarded-For 最右一条；链路上多一层可信代理时设为 2。
+            // 可信网段较宽时（如 10.0.0.0/8 同时覆盖 ingress 与 Pod 网段）必须保持
+            // 默认，否则真实客户端地址会被当作代理剥离，采信伪造的 XFF 条目
+            'trusted_proxy_hops' => 1,
         ],
     ],
 ];
@@ -287,6 +292,12 @@ WEB_SESSION_ENABLED=true
 
 # 健康检查端点（默认关闭）
 WEB_HEALTH_CHECK_ENABLED=false
+
+# 可信反向代理（IP 或 CIDR 网段，逗号分隔）
+WEB_TRUSTED_PROXIES=192.168.1.100,10.0.0.0/8
+
+# 可信代理跳数（含 REMOTE_ADDR 本身，默认 1）
+WEB_TRUSTED_PROXY_HOPS=1
 ```
 
 ## 下一步

@@ -527,6 +527,7 @@ RC1 的取值判定（v0.9.2 / v0.9.3 与此一致）：
 | `symfony/dotenv`、`symfony/event-dispatcher`、`symfony/runtime` | `^7.3` | `^6.4 \|\| ^7.4` | `b90e802b` |
 | `symfony/console`、`symfony/serializer`、`symfony/cache`（require-dev） | `*` / `^6.0` | `^6.4 \|\| ^7.4` | `b90e802b`、`4a7bd750` |
 | `aura/sqlquery` | `^3.0` | `^3.0 \|\| ^7.0` | `f7b4f47f` |
+| `kuiper/cache` 对 `kuiper/di` 的约束 | `^0.9` | `^0.9.4@RC`（正式版 `0.9.4` 同样满足） | `c9d8d81e` |
 
 **symfony 收紧的动机（安全）**：
 
@@ -545,6 +546,12 @@ RC1 的取值判定（v0.9.2 / v0.9.3 与此一致）：
   PHP 8.4+ → aura 7.x；
 - aura 7.x 把 SQL 里的 `?` 改写为 `:__N__` 形式的命名占位符；
 - aura 7.x 的 `Sqlite\Select` **不再支持 `forUpdate()`**。
+
+**`kuiper/cache` 收紧对 `kuiper/di` 约束的动机**：`#[Cacheable]` 实现了本次新增的
+`PureMetadataComponentInterface`——该接口在 v0.9.0 ~ v0.9.3 的任何已发布版本里都
+不存在。约束停留在 `^0.9` 时，只升级 `kuiper/cache` 不升级 `kuiper/di` 的项目会在
+DI 扫描到 `#[Cacheable]` 类时报 `Interface not found` Fatal。抬到 `^0.9.4@RC` 后
+composer 会明确拒绝缺接口的旧版本（解析失败并报错，而不是静默装上）。
 
 **用户要做什么**：
 
@@ -825,6 +832,33 @@ $statement->cols(['name' => $userInput]); // 生成 :name 占位符，值由 PDO
 **用户要做什么**：把 `serialized` 改成 `serialize`（语义一致）；
 camelCase 的旧写法（`maxItems` 等）仍作为兼容别名保留，只触发 `E_USER_DEPRECATED`。
 
+#### M38 `web` 新增 `trusted_proxy_hops`：限制可信代理链的剥离层数 {#m38}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `541adc87`；实现见 `web/src/middleware/RemoteAddress.php`（`setTrustedProxyHops()`、`resolveClientIpFromForwarded()`）与 `web/src/WebConfiguration.php` |
+| 变更 | 新增配置 `application.web.trusted_proxy_hops`（环境变量 `WEB_TRUSTED_PROXY_HOPS`），缺省 `1`。跳数**含 `REMOTE_ADDR` 本身**：`1` = 只信任直连代理这一层，客户端 IP 取 `X-Forwarded-For` **最右一条**（直连代理追加的对端地址）；链路上每多一层可信代理，跳数加 1。解析从右向左进行，至多剥离「跳数 - 1」条命中可信列表的条目，跳数用尽或遇到非可信地址即停在该地址 |
+| 触发条件 | 只有 `application.web.trusted_proxies` 已配置且请求的 `REMOTE_ADDR` 命中可信列表时才采信 `X-Forwarded-For`；未配置可信代理时行为与 v0.9.3 一致（只取 `REMOTE_ADDR`） |
+
+**为什么需要它**：v0.9.3 的解析是「从右向左跳过**所有**命中可信列表的地址」，
+没有跳数上限。可信网段较宽时（k8s 常见配置 `10.0.0.0/8` 同时覆盖 ingress 与
+Pod 网段），真实 Pod IP 会被当成代理跳过，转而采信攻击者注入的伪造值——
+IP 限流键可被完全伪造（全站共用一个限流桶，或定向绕过限流）。
+
+**影响用户**：反向代理部署且配置了 `trusted_proxies` 的项目。
+
+- **默认行为不变**：跳数缺省 `1`，只有直连代理一跳的场景无需改配置；
+- **多级可信代理**：链路上有两层可信代理（如 CDN → ingress → 应用）时须显式
+  设为 `2`，否则客户端 IP 会取到中间代理的地址（限流粒度变粗，而不是报错）；
+- **宽网段告警**：`trusted_proxies` 含 `/8`、`/16` 级别的私网网段（与
+  `10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16` 相交、前缀不大于 `16`）时，
+  启动期经 `error_log` 输出告警。告警的含义是该网段**同时覆盖了客户端地址段**，
+  跳数上限无法修正这个配置错误——应收窄 `trusted_proxies` 到实际代理网段。
+
+**用户要做什么**：核对代理链的实际可信层数，多于一层就把
+`trusted_proxy_hops` 调大；收到宽网段告警就收窄 `trusted_proxies`。
+配置语义详见 [web 中间件文档](/modules/web/middleware#可信代理跳数-trusted-proxy-hops)。
+
 ### 1.6 其它已核实的 API 收紧 {#others}
 
 以下变更同样影响下游，一并列出（均已逐条与源码核对）：
@@ -850,6 +884,7 @@ camelCase 的旧写法（`maxItems` 等）仍作为兼容别名保留，只触�
 |---|---|---|
 | `#[Cacheable]` 属性 | 见 M20 | `0cacdb67` |
 | `trusted_proxies` 配置入口 | 见 M23 | `0fc43d3d` |
+| `trusted_proxy_hops` 配置入口 | 限制 `X-Forwarded-For` 可信链剥离层数，见 M38 | `541adc87` |
 | `db` 的 `Criteria::getNamedBindValues()` | 按列名键控的绑定值 | `29e1e251` |
 | `db` 的 `Criteria::orderBy()` 支持键值对形态 | — | `985dc235` |
 | `cache` 的 `SingleFlightCache`（防击穿）、`AtomicCache` 原子操作、`TtlJitter` | 跨进程一致性增强 | `edc3337e`、`88da1236` |
@@ -1074,6 +1109,13 @@ vendor/bin/phpstan analyse
 - [ ] **M37** 缓存配置里的 `serialized` 键改为 `serialize`。
   *验证*：`grep -rn "'serialized'\|\"serialized\"\|serialized =>" config/ src/` 应无输出；
   启动应用确认不再抛 `Unknown Ephemeral option: "serialized"`。
+- [ ] **M38** 核对可信代理链的实际层数：多于一层时把
+  `application.web.trusted_proxy_hops` 调大（默认 `1`）；收到宽私网网段启动告警时
+  收窄 `application.web.trusted_proxies`。
+  *验证*：`grep -rn "WEB_TRUSTED_PROXY_HOPS\|WEB_TRUSTED_PROXIES" .env* deploy/`；
+  启动应用确认日志里没有「覆盖大段私网」告警；
+  用 `curl -H 'X-Forwarded-For: 1.1.1.1, 2.2.2.2'` 验证限流键取到的是
+  剥离后剩余的地址而非伪造值。
 - [ ] **额外（Redis `allowed_classes`）** 把缓存对象的类列入
   `application.cache.redis.allowed_classes` 白名单。
   *验证*：升级后读一次对象缓存，确认不再出现

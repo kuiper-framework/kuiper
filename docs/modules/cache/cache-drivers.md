@@ -73,6 +73,28 @@ interface DriverInterface
 降级为 `clear($key)` 的键树语义兜底。
 :::
 
+## 损坏条目的统一语义（三驱动一致）
+
+`RedisDriver`、`FileDriver`、`Ephemeral` 三个驱动共用同一个
+`kuiper\cache\stash\IncompleteClassDetector`，对「反序列化产物不可用」的条目
+处理语义完全一致：
+
+1. **嵌套检测**：不仅检查反序列化结果本身，还递归检查数组元素与任意对象的
+   属性（含 `protected` / `private`，深度上限 8）。此前只检查顶层，会漏掉
+   「白名单内的对象里嵌套着白名单外的对象」——业务代码拿到属性全是
+   PHP warning + `null` 的哑对象，既不像命中也不像未命中。
+2. **`__PHP_Incomplete_Class` 按 miss 处理**：`allowed_classes` 白名单外
+   （或缺省 `false`）的类反序列化成 `__PHP_Incomplete_Class`（含嵌套在数组
+   或对象属性里的实例）。检测到即**按未命中返回**并删除损坏条目——留着只会
+   每次读取都重复触发。
+3. **告警通道随驱动而异**：`RedisDriver` 注入 logger 时记录 warning
+   （提示配置 `allowed_classes` 白名单）；`FileDriver` 与 `Ephemeral` 没有
+   logger 依赖，静默按 miss 处理。
+
+**FileDriver 读路径的额外保证**：反序列化抛出的任何 `\Throwable`（含对象
+`__wakeup()` 抛的异常）与 `unserialize` 返回 `false` 都按 miss 处理并删除
+损坏的缓存文件，异常不会穿透到业务代码打挂请求。
+
 ## ArrayCache
 
 ArrayCache 是一个简单的内存缓存实现，基于 PHP 数组存储数据。
@@ -286,6 +308,10 @@ FileDriver 使用文件系统存储缓存数据，支持跨进程共享和持久
 - **版本控制**：支持缓存文件版本管理
 - **目录安全**：构造时校验缓存目录属主并拒绝软链目录
 - **反序列化白名单**：`allowed_classes` 可在多租户/共享目录场景收紧
+- **损坏容错**：反序列化抛异常（含 `__wakeup()` 抛的 `\Throwable`）、返回
+  `false`、检测到 `__PHP_Incomplete_Class`（含嵌套实例）均按 miss 处理并
+  删除损坏文件，异常不穿透到业务代码（见
+  [统一语义](#损坏条目的统一语义-三驱动一致)）
 
 ### 配置参数
 
@@ -432,9 +458,10 @@ ext-redis**。启用 Redis 缓存（L3）时按需二选一。
 - **级联失效**：仅对以 `group.` 开头的键生效（内部机制，见下文说明）
 - **反序列化白名单**：`allowed_classes` 默认 `false`（Redis 是信任边界，防止
   PHP 对象注入）；白名单外的对象按 miss 处理并记录 warning 日志
-- **失败降级**：读失败、反序列化失败、`__PHP_Incomplete_Class` 都按 miss 处理
-  并记录 warning（需要注入 logger 才可见，框架装配时由 `CacheConfiguration`
-  注入）；写失败返回 `false`
+- **失败降级**：读失败、反序列化失败、`__PHP_Incomplete_Class`（含**嵌套**在
+  数组或对象属性里的实例，见[统一语义](#损坏条目的统一语义-三驱动一致)）都按
+  miss 处理并记录 warning（需要注入 logger 才可见，框架装配时由
+  `CacheConfiguration` 注入）；写失败返回 `false`
 - **精确删除**：`delete()` 只删当前键（键不存在视为成功），
   `CacheItemPool::deleteItem()` 走该路径
 
