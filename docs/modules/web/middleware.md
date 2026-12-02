@@ -241,8 +241,52 @@ $limiter = new FixedWindowRateLimiter(
 默认的 IP 限流键取自 `REMOTE_ADDR`。应用部署在反向代理（nginx / Ingress）
 之后时，所有请求的 `REMOTE_ADDR` 都是代理 IP，全站会共享同一个限流桶。
 需要配置 `application.web.trusted_proxies`（IP 或 CIDR 网段，环境变量
-`WEB_TRUSTED_PROXIES`）——框架会从 `X-Forwarded-For` **右侧**向左跳过可信
-代理链，取首个非可信地址作为客户端 IP（最左侧的值可被客户端伪造）。
+`WEB_TRUSTED_PROXIES`）——框架会从 `X-Forwarded-For` **右侧**向左剥离可信
+代理链，剥离层数由 `trusted_proxy_hops` 限制（默认 `1`，见下文）。注意
+`X-Forwarded-For` 的内容本身可由客户端伪造，可信网段配得越宽、剥离层数
+配得越多，采信伪造值的风险越大。
+:::
+
+#### 可信代理跳数 `trusted_proxy_hops`
+
+`application.web.trusted_proxy_hops`（环境变量 `WEB_TRUSTED_PROXY_HOPS`，
+默认 `1`）限制 `X-Forwarded-For` 可信链的剥离层数。
+
+**跳数含 `REMOTE_ADDR` 本身**：
+
+| 跳数 | 含义 | 客户端 IP 取值 |
+|---|---|---|
+| `1`（默认） | 只信任直连代理（nginx / Ingress）这一层 | `X-Forwarded-For` **最右一条**（直连代理追加的对端地址） |
+| `2` | 链路上还有一层可信代理 | 允许在上一条的基础上再向左剥离一条可信条目 |
+| `n` | 链路上有 `n` 层可信代理 | 最多向左剥离 `n - 1` 条可信条目 |
+
+解析从 `X-Forwarded-For` 的**右侧**向左进行：至多剥离「跳数 - 1」条命中可信
+列表的条目，跳数用尽或遇到非可信地址即停在该地址。跳数小于 `1` 的配置值在
+装配期被收敛为 `1`；直接调用 `RemoteAddress::setTrustedProxyHops(0)` 则抛
+`InvalidArgumentException`。
+
+**为什么需要它**：`X-Forwarded-For` 左侧的条目由更早的链路提供，客户端可以
+伪造。不设跳数上限的「跳过所有命中可信列表的地址」写法，在可信网段较宽时
+（如 k8s 常见的 `10.0.0.0/8` 同时覆盖 ingress 与 Pod 网段）会把真实 Pod IP
+当成代理跳过，转而采信攻击者注入的伪造值——IP 限流键可被完全伪造（全站
+共用一个桶，或定向绕过限流）。跳数上限把「能剥离几层」固定下来，伪造值
+最多只能影响被剥离后剩下的条目。
+
+::: danger 宽私网网段会触发启动告警
+`trusted_proxies` 里出现 `/8`、`/16` 级别的私网网段（与 `10.0.0.0/8`、
+`172.16.0.0/12`、`192.168.0.0/16` 相交、且前缀不大于 `16` 的 CIDR）时，
+启动期会输出告警：
+
+```text
+[kuiper\web] 可信代理网段 10.0.0.0/8 覆盖大段私网，真实客户端地址也会命中可信列表，IP 限流键可被 X-Forwarded-For 伪造；请收窄网段，并保持 trusted_proxy_hops 为 1（或按实际代理层数设置）
+```
+
+告警经 `error_log` 输出（装配期还没有可用的 logger）。
+
+收到这条告警说明**可信网段本身就覆盖了客户端地址段**：真实客户端地址同样
+命中可信列表，跳数用尽前剥离掉的条目可能正是攻击者伪造的。把
+`trusted_proxies` 收窄到实际代理所在的网段 / 单个地址才是根治手段——跳数
+上限只能限制剥离层数，无法修正一个「把客户端也当成代理」的网段配置。
 :::
 
 ::: details 速率限制响应头
