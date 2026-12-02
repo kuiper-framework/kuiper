@@ -19,6 +19,7 @@ use kuiper\rpc\transporter\message\TcpTransportRequest;
 use kuiper\rpc\transporter\SwooleCoroutineTcpTransporter;
 use kuiper\rpc\transporter\SwooleTcpTransporter;
 use kuiper\rpc\transporter\TransporterInterface;
+use kuiper\swoole\coroutine\Coroutine;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -179,7 +180,7 @@ class SwooleTcpTransporterTest extends TestCase
             $roundTrip = null;
             $closedError = null;
 
-            \Swoole\Coroutine\run(function () use ($port, $transporterClass, &$roundTrip, &$closedError): void {
+            $this->runInCoroutine(function () use ($port, $transporterClass, &$roundTrip, &$closedError): void {
                 $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', $port));
 
                 $client = $this->createClientSocket($port);
@@ -240,7 +241,7 @@ class SwooleTcpTransporterTest extends TestCase
 
             // 单协程、单通道，不用 Channel/sleep（Swoole 6.2.3 在多协程共享 Channel
             // 或嵌套挂起时进程退出会崩溃）
-            \Swoole\Coroutine\run(function () use ($server, $transporterClass, &$roundTrip, &$closedError): void {
+            $this->runInCoroutine(function () use ($server, $transporterClass, &$roundTrip, &$closedError): void {
                 $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', $server['port']));
                 $roundTrip = $transporter->send(new TcpTransportRequest('ping'))->getContent();
                 $transporter->close();
@@ -276,7 +277,7 @@ class SwooleTcpTransporterTest extends TestCase
         }
 
         $exception = null;
-        \Swoole\Coroutine\run(function () use ($transporterClass, &$exception): void {
+        $this->runInCoroutine(function () use ($transporterClass, &$exception): void {
             $transporter = new $transporterClass(new Endpoint('tcp', '127.0.0.1', 1));
             try {
                 $transporter->send(new TcpTransportRequest('ping'));
@@ -339,6 +340,28 @@ class SwooleTcpTransporterTest extends TestCase
                 proc_close($process);
             },
         ];
+    }
+
+    /**
+     * 在协程内执行回调，兼容"普通形态"与"协程形态"两种执行环境.
+     *
+     * 协程形态（tests/run-with-coroutine.php 把整个 PHPUnit 放进 Swoole\Coroutine\run()）
+     * 下测试方法体本身已运行在协程上下文内，此时再调 Coroutine\run() 属于嵌套事件循环：
+     * Swoole 不支持，内层 Scheduler::start() 会 Fatal
+     * "Unable to call Event::wait() in coroutine"，整个测试进程 exit 255.
+     * 这种情况下直接在当前协程内执行回调即可（Swoole\Coroutine\Socket 本就只在协程内可用）。
+     *
+     * @param callable(): void $callback
+     */
+    private function runInCoroutine(callable $callback): void
+    {
+        if (Coroutine::isEnabled()) {
+            $callback();
+
+            return;
+        }
+
+        \Swoole\Coroutine\run($callback);
     }
 
     /**
