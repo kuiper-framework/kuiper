@@ -121,30 +121,33 @@ jobs:
   # 不装 swoole：守卫自动跳过协程用例（与主矩阵的无扩展列等价），
   # 留作"无扩展跳过路径"的回归观察，属预期而非失败。
   swoole:
-    name: "PHP ${{ matrix.php }} / Swoole ${{ matrix.swoole == 'off' ? 'off (guard skips)' : 'on' }}"
+    name: "PHP ${{ matrix.php }} / Swoole ${{ contains(matrix.extensions, 'swoole') && 'on' || 'off (guard skips)' }}"
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         php: ['8.2', '8.3', '8.4', '8.6']
-        # 全列默认带 swoole；8.6 无可用版本（swoole 6.x 声明 php >=8.2 <8.6），
-        # 显式翻转为不带。注意：matrix 的 include/exclude 不支持布尔字面量
-        # （GitHub 解析期直接拒绝整个 workflow），必须用字符串
-        swoole: ['on']
-        exclude:
-          - php: '8.6'
-            swoole: 'on'
         include:
+          # 全列默认带 swoole；8.6 无可用版本（swoole 6.x 声明 php >=8.2 <8.6），
+          # 不装：守卫自动跳过协程用例（与主矩阵的无扩展列等价），留作
+          # "无扩展跳过路径"的回归观察，属预期而非失败。
+          # 注意：GitHub Actions 表达式没有三元运算符（解析期整个 workflow
+          # 被拒），扩展列表直接放进矩阵，显示名用 contains() 区分。
+          - php: '8.2'
+            extensions: 'redis, pcntl, posix, sqlite, pdo_pgsql, swoole'
+          - php: '8.3'
+            extensions: 'redis, pcntl, posix, sqlite, pdo_pgsql, swoole'
+          - php: '8.4'
+            extensions: 'redis, pcntl, posix, sqlite, pdo_pgsql, swoole'
           - php: '8.6'
-            swoole: 'off'
+            extensions: 'redis, pcntl, posix, sqlite, pdo_pgsql'
     steps:
       - uses: actions/checkout@v4
 
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          # 与主矩阵一致的基础扩展；swoole 仅加在 8.2–8.4 列
-          extensions: "redis, pcntl, posix, sqlite, pdo_pgsql${{ matrix.swoole == 'off' ? '' : ', swoole' }}"
+          extensions: ${{ matrix.extensions }}
           coverage: none
 
       # composer.json 清单一致性（与主矩阵相同的快速失败步骤）
