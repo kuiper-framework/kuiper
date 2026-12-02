@@ -166,26 +166,31 @@ Ephemeral 是一个增强的内存缓存驱动，支持自动过期清理和序�
 use kuiper\cache\stash\driver\Ephemeral;
 
 $driver = new Ephemeral([
-    'maxItems' => 1000,        // 最大缓存项数（默认 256，0 表示不限制）
+    'max_items' => 1000,       // 最大缓存项数（默认 256，0 表示不限制）
     'serialize' => true,       // 是否序列化存储（默认 true）
-    'fillRate' => 0.6,         // 清理后保留比例
-    'maxLifetime' => 7200,     // 条目最大生命周期（秒），0 表示不截断
-    'allowedClasses' => true,  // 反序列化白名单（true/false 或类名数组，支持 'App\Dto\*' 通配）
-    'timeFactory' => 'time',   // 时间函数
+    'fill_rate' => 0.6,        // 触顶收缩时保留比例
+    'max_lifetime' => 7200,    // 条目最大生命周期（秒），0 表示不截断
+    'allowed_classes' => true, // 反序列化白名单（true/false 或类名数组，支持 'App\Dto\*' 通配）
+    'time_factory' => 'time',  // 时间函数
 ]);
 ```
 
-::: warning Ephemeral 选项统一 camelCase
-Ephemeral 的选项键名统一为 camelCase（`maxItems`、`serialize`、`fillRate`、
-`maxLifetime`、`allowedClasses`）。旧键名 `allowed_classes` 保留为 deprecated
-别名（仍然生效，但触发 `E_USER_DEPRECATED` 提示迁移）；`serialized`、
-`lifetime` 从来不是合法选项，传入会被**静默忽略**：
+::: warning 驱动选项键名统一 snake_case
+`Ephemeral` 与 `RedisDriver` 的选项键名统一为 snake_case（`max_items`、
+`serialize`、`fill_rate`、`max_lifetime`、`allowed_classes`；`RedisDriver` 的
+`allowed_classes`、`index_cache_ttl` 不变）。v0.9 早期的 camelCase 键名
+（`maxItems` 等）保留为兼容别名：仍然生效，但触发 `E_USER_DEPRECATED` 提示
+迁移；同名的两种写法同时出现时以 snake_case 为准。
 
-- 要限制 L1 条目的最大存活时间，用 `maxLifetime`（`maxLifetime > 0` 才生效，
-  截断规则是 `expiration = min(expiration, now + maxLifetime)`，没有任何倍数换算）；
+未知选项在装配期显式抛 `InvalidArgumentException`（与 swoole 包的
+`PoolConfig` 一致）——拼错的键名不会被静默忽略。`serialized`、`lifetime`、
+`capacity`、`ttl` 从来不是合法选项，现在会直接失败：
+
+- 要限制 L1 条目的最大存活时间，用 `max_lifetime`（`max_lifetime > 0` 才生效，
+  截断规则是 `expiration = min(expiration, now + max_lifetime)`，没有任何倍数换算）；
 - 通过框架配置 `application.cache.memory.lifetime` 间接设置时，
-  `CacheConfiguration` 在 `lifetime > 0` 时把它原样作为 `maxLifetime`，
-  `lifetime = 0`（默认）表示不截断；
+  `CacheConfiguration` 在 `lifetime > 0` 时把它**原样**作为 `max_lifetime`
+  （无倍数换算），`lifetime = 0`（默认）表示不截断；
 - `Ephemeral` 的默认白名单是 `true`（放行一切类，与 symfony/cache 策略一致）——
   `false`（最严，禁止一切类）只用于显式收紧的场景。
 :::
@@ -201,9 +206,9 @@ use kuiper\cache\stash\CacheItemPool;
 use kuiper\cache\stash\driver\Ephemeral;
 
 $driver = new Ephemeral([
-    'maxItems' => 10000,
+    'max_items' => 10000,
     'serialize' => true,
-    'maxLifetime' => 3600,
+    'max_lifetime' => 3600,
 ]);
 
 $pool = new CacheItemPool($driver);
@@ -224,23 +229,23 @@ $config = $item->get();
 
 Ephemeral 驱动使用以下策略管理容量：
 
-1. **清理过期项**：首先清理所有过期的缓存项
-2. **清理最旧项**：如果仍然超过容量，删除最旧的缓存项
-3. **保留比例**：清理后保留指定比例的缓存项
+1. **清理过期项**：容量触顶时首先清理所有过期的缓存项
+2. **写入后收缩**：写入导致条目数超过容量时，按 `fill_rate` 保留最新的条目
+   （批量收缩摊销淘汰成本）；条目数**始终不超过** `max_items`
 
 ```php
 <?php
 
 // 容量管理配置
 $driver = new Ephemeral([
-    'maxItems' => 1000,    // 最大 1000 项
-    'fillRate' => 0.6,     // 清理后保留 60%
+    'max_items' => 1000,    // 最大 1000 项
+    'fill_rate' => 0.6,     // 触顶收缩后保留 60%
 ]);
 
 // 当缓存项达到 1000 时：
-// 1. 清理所有过期项
-// 2. 如果仍超过 1000，删除最旧的项
-// 3. 最终保留约 600 项（1000 * 0.6）
+// 1. 先清理所有过期项腾位
+// 2. 写入后仍超过 1000 时，收缩到保留最新的 600 项（1000 * 0.6）
+// 3. 条目数不会超过 max_items（触顶不会多存 1 条）
 ```
 
 ### 性能特点
@@ -264,6 +269,8 @@ FileDriver 使用文件系统存储缓存数据，支持跨进程共享和持久
 - **跨进程共享**：支持多进程共享缓存
 - **Swoole 集成**：协程安全的文件操作
 - **版本控制**：支持缓存文件版本管理
+- **目录安全**：构造时校验缓存目录属主并拒绝软链目录
+- **反序列化白名单**：`allowed_classes` 可在多租户/共享目录场景收紧
 
 ### 配置参数
 
@@ -273,7 +280,9 @@ FileDriver 使用文件系统存储缓存数据，支持跨进程共享和持久
 use kuiper\cache\stash\driver\FileDriver;
 
 $driver = new FileDriver([
-    'dir' => '/tmp/cache',    // 缓存目录（默认 {tmp}/kuiper-cache-{uid}，按 uid 隔离）
+    'dir' => '/tmp/cache',          // 缓存目录（默认 {tmp}/kuiper-cache-{uid}，按 uid 隔离）
+    'allowed_classes' => true,      // 反序列化白名单：true / false / 类名数组
+                                    //（元素可为精确类名或 'App\Dto\*' 通配前缀）
 ]);
 ```
 
@@ -282,6 +291,20 @@ FileDriver 不再读取 `ttl` 选项（该选项此前只被保存、从未消�
 没有了），传入会被**静默忽略**。缓存条目的过期时间由 `CacheItemPool` 的默认
 TTL（默认 300 秒，可用 `application.cache.lifetime` 调整）以及
 `$item->expiresAfter()` 决定。
+:::
+
+::: tip 目录安全（属主校验 + 软链拒绝）
+共享临时目录（`/tmp`）上的同名目录可被他人抢先创建（sticky 位只保护删除，
+不保护创建），缓存文件被替换后，读取侧会 `unserialize` 他人写入的载荷——
+PHP 对象注入。因此 FileDriver 在构造时（校验口径与 swoole 包的
+`ConnectionProxyGenerator` 一致）：
+
+1. 目录已存在时同样校验属主：不是当前进程用户的目录直接抛
+   `RuntimeException`，不再继续使用；
+2. 拒绝软链目录（`is_link`，含断链软链）；
+3. 目录权限收紧到 `0700`（缓存文件 `0600`）。
+
+自定义 `dir` 时请指向应用私有的、当前用户拥有的目录。
 :::
 
 ### 使用示例
@@ -348,9 +371,11 @@ FileDriver 使用以下策略确保文件操作的安全：
 1. **原子写入**：先写入临时文件，再原子重命名（临时文件名带 pid + 随机串，
    多线程 worker 也不会互相覆盖）
 2. **权限收敛**：缓存目录 `0700`、缓存文件 `0600`——仅本用户可读写
-3. **版本检查**：读取时检查文件版本，版本不符即删除
-4. **过期清理**：读取到过期条目即删除；`purge()` 批量清理过期文件
-5. **协程安全**：Swoole 环境下使用协程安全操作
+3. **目录校验**：构造时校验目录属主（他人拥有的目录拒绝使用）并拒绝软链
+   目录，防止共享 /tmp 上同名目录被抢先创建后的载荷注入
+4. **版本检查**：读取时检查文件版本，版本不符即删除
+5. **过期清理**：读取到过期条目即删除；`purge()` 批量清理过期文件
+6. **协程安全**：Swoole 环境下使用协程安全操作
 
 ```php
 <?php
@@ -417,12 +442,12 @@ $driver = new RedisDriver([
 ]);
 ```
 
-::: warning 驱动选项名的命名风格
-`RedisDriver` 的选项是 snake_case（`allowed_classes`、`index_cache_ttl`），
-`Ephemeral` 的选项是 camelCase（`allowedClasses`、`maxLifetime`）——两个驱动的
-风格不同，手动构建驱动时按各自驱动的键名传。框架配置
-`application.cache.redis.allowed_classes` 的值会原样传给 `RedisDriver` 的
-`allowed_classes` 选项，所以配置文件这一层始终是 snake_case。
+::: warning 驱动选项键名统一 snake_case
+`RedisDriver`（`allowed_classes`、`index_cache_ttl`）与 `Ephemeral`
+（`max_items`、`max_lifetime`、`allowed_classes` 等）的选项键名统一为
+snake_case（Ephemeral 早期的 camelCase 键保留为 deprecated 别名）。
+框架配置 `application.cache.redis.allowed_classes` 的值会原样传给
+`RedisDriver` 的 `allowed_classes` 选项，所以配置文件这一层始终是 snake_case。
 :::
 
 ### 使用示例
@@ -576,7 +601,7 @@ use kuiper\cache\stash\driver\FileDriver;
 use kuiper\cache\stash\driver\RedisDriver;
 
 // 创建各级驱动
-$level1 = new Ephemeral(['maxItems' => 1000]);
+$level1 = new Ephemeral(['max_items' => 1000]);
 $level2 = new FileDriver(['dir' => '/tmp/cache']);
 $level3 = new RedisDriver(['redis' => $redis]);
 

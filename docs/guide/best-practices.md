@@ -754,7 +754,7 @@ class CacheConfiguration
     {
         return new CacheItemPool(new Composite([
             'drivers' => [
-                new Ephemeral(['maxItems' => 1000]),   // L1: 内存缓存
+                new Ephemeral(['max_items' => 1000]),   // L1: 内存缓存
                 new RedisDriver(['redis' => $redis]),  // L2: Redis 缓存
             ],
         ]));

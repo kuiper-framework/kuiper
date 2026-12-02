@@ -25,7 +25,7 @@ class CacheItemPoolTest extends TestCase
 
     protected function setUp(): void
     {
-        $driver = new Ephemeral(['maxItems' => 1000]);
+        $driver = new Ephemeral(['max_items' => 1000]);
         $this->cache = new CacheItemPool($driver);
     }
 
@@ -386,7 +386,7 @@ class MultiLevelCacheTest extends TestCase
     {
         $this->cacheDir = sys_get_temp_dir().'/test-cache-'.uniqid();
 
-        $l1Driver = new Ephemeral(['maxItems' => 100]);
+        $l1Driver = new Ephemeral(['max_items' => 100]);
         $l2Driver = new FileDriver(['dir' => $this->cacheDir]);
 
         $composite = new Composite([

@@ -39,7 +39,7 @@ final class UserService
 
 | 环境变量 | 默认值 | 作用 |
 |---|---|---|
-| `CACHE_IMPLEMENTATION` | （未设） | **简写**：逗号分隔的驱动列表（`memory,file,redis`），等价于开启对应驱动的 enabled/挂载；未列出的驱动不受影响。⚠️ 简写里的 `redis` 会把整个 `application.cache.redis` 配置**重置为空数组**（已手工配置的 `allowed_classes` 等键会被丢弃）——需要白名单时请用 `CACHE_REDIS_ENABLED=true` 或直接逐项配置 |
+| `CACHE_IMPLEMENTATION` | （未设） | **简写**：逗号分隔的驱动列表（`memory,file,redis`），等价于开启对应驱动的 enabled/挂载；未列出的驱动不受影响。简写里的 `redis` 只负责**确保挂载**：已显式配置过 `application.cache.redis`（`allowed_classes` 白名单等子键）时原样保留，未配置时才挂载空数组——简写和白名单可以同时用 |
 | `CACHE_NAMESPACE` | （空） | Redis 键前缀（`RedisDriver` 的 `prefix`）。**共享 Redis 实例时必须配置**，否则整池清理会误删其它业务的键 |
 | `CACHE_LIFETIME` | `0` | 缓存条目的默认 TTL（秒）；`0` 或未设 → 回落池默认 **300 秒**（`CacheItemPool::DEFAULT_TTL`），非永久 |
 | `CACHE_MEMORY_ENABLED` | `false` | 启用进程内内存层（L1，`Ephemeral`） |
@@ -47,7 +47,7 @@ final class UserService
 | `CACHE_MEMORY_MAX_ITEMS` | `1000` | L1 容量上限 |
 | `CACHE_MEMORY_SERIALIZE` | `false` | L1 存取是否序列化（需要缓存对象等复杂值时开启） |
 | `CACHE_FILE_ENABLED` | `false` | 启用文件层（L2，`FileDriver`） |
-| `CACHE_FILE_DIR` | `{tmp}/kuiper-cache-{uid}` | 文件缓存目录（按 uid 隔离 + `0700` 权限，避免共享 /tmp 泄露；缓存文件 `0600`） |
+| `CACHE_FILE_DIR` | `{tmp}/kuiper-cache-{uid}` | 文件缓存目录（按 uid 隔离 + `0700` 权限，避免共享 /tmp 泄露；缓存文件 `0600`）。`FileDriver` 构造时校验目录属主并拒绝软链目录——他人预创建的同名目录会直接抛异常 |
 | `CACHE_METADATA_ENABLED` | `true` | 框架内部组件元数据缓存（`metadataCache` Bean）用文件存储 |
 | `CACHE_METADATA_FILE_DIR` | `{tmp}/kuiper-metadata-cache-{uid}` | 元数据缓存目录 |
 | `CACHE_REDIS_ENABLED` | `false` | 挂载 Redis 层（L3）；连接参数来自 `REDIS_*` |
@@ -65,8 +65,8 @@ final class UserService
 return [
     'application' => [
         'cache' => [
-            // 简写：逗号分隔的驱动列表；'redis' 会重置下面的 redis 节点，
-            // 需要白名单时不要在简写里写 redis，改为逐项配置
+            // 简写：逗号分隔的驱动列表；'redis' 只负责确保挂载，
+            // 已显式配置的 redis 节点（allowed_classes 等）原样保留
             'implementation' => 'memory,file',
             'namespace' => 'my-app:',
             'lifetime' => 3600,
@@ -243,7 +243,25 @@ class UserDto implements \JsonSerializable
 （`RedisDriverIntegrationTest::testObjectSerializationRespectsAllowedClasses`）。
 L1 内存层（`CACHE_MEMORY_SERIALIZE=false` 时存原值不经反序列化）与
 Swoole 共享内存表不经过这条白名单；给 L1（`Ephemeral`）显式配了
-`allowedClasses` 列表时，通配语法同样生效。
+`allowed_classes` 列表时，通配语法同样生效。
+
+### 文件缓存的白名单（多租户/共享目录收紧）
+
+`FileDriver` 同样支持 `allowed_classes`（默认 `true`，保持「文件缓存用于
+缓存对象」的既有行为）。文件目录被多个应用共享、或缓存内容可能被同机
+其它用户触达时，可显式收紧：
+
+```php
+$driver = new FileDriver([
+    'dir' => '/var/cache/my-app',
+    'allowed_classes' => ['App\Dto\*'],  // 或 false / 精确类名列表
+]);
+```
+
+条目合法性（空串、裸 `"*"`）在构造时即抛 `InvalidArgumentException`，
+与 `RedisDriver` 一致；白名单外的对象不实例化（退化为
+`__PHP_Incomplete_Class`）。注意 `application.cache.file` 配置节点同样接受
+`allowed_classes` 键，值会原样传给驱动。
 
 ## 进阶组件的业务接入
 
@@ -289,7 +307,7 @@ do {
 | 误区 | 正确做法 |
 |---|---|
 | 共享 Redis 不配 `CACHE_NAMESPACE` | 必配，否则整池清理会误删其它业务的键 |
-| 用 `CACHE_IMPLEMENTATION=memory,redis` 又想配 `allowed_classes` | 简写里的 `redis` 会重置整段 `application.cache.redis`；改用 `CACHE_REDIS_ENABLED=true` + 逐项配置 |
+| 用 `CACHE_IMPLEMENTATION=memory,redis` 又想配 `allowed_classes` | 现在可以直接同时用：简写里的 `redis` 只确保挂载，已配置的 `application.cache.redis` 子键原样保留 |
 | 计数用 PSR-16 get→+1→set | 用 `AtomicCache::increment()`（PSR-16 路径多进程实测丢更新 76-79%） |
 | 用普通键名指望「按前缀删除」 | 只有 `group.` 开头的分组键支持级联失效（`clear('group.users')`）；普通键精确删除 |
 | 写入键名 `''`、`'/'`、`'//'` | `KeyValidator` 会抛 `InvalidArgumentException`（键必须至少含一个非空分段）。注意 `'user/'`、`'a//b'` 这类**含空分段**的键是合法的（空分段被跳过），不会被拒绝 |

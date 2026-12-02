@@ -40,7 +40,7 @@
 ```
 
 ::: warning 图中 TTL 仅为示意
-`Composite` 写入时会把**同一个过期时间**写给所有驱动，因此 L2/L3 没有独立的 TTL 配置；只有 `Ephemeral` 的 `maxLifetime` 能为 L1 设置存活时间上限（`maxLifetime > 0` 才生效，截断规则是 `min(条目过期时间, now + maxLifetime)`，没有任何倍数换算；FileDriver 不消费 `ttl` 选项，该选项会被静默忽略）。实际条目 TTL 由 `application.cache.lifetime` 或 `$item->expiresAfter()` 决定。详见[缓存配置](./configuration.md#ttl-配置)。
+`Composite` 写入时会把**同一个过期时间**写给所有驱动，因此 L2/L3 没有独立的 TTL 配置；只有 `Ephemeral` 的 `max_lifetime` 能为 L1 设置存活时间上限（`max_lifetime > 0` 才生效，截断规则是 `min(条目过期时间, now + max_lifetime)`，没有任何倍数换算；FileDriver 不消费 `ttl` 选项，该选项会被静默忽略）。实际条目 TTL 由 `application.cache.lifetime` 或 `$item->expiresAfter()` 决定。详见[缓存配置](./configuration.md#ttl-配置)。
 :::
 
 ### 读取流程
@@ -139,8 +139,8 @@ use kuiper\cache\stash\driver\RedisDriver;
 
 // 创建各级驱动
 $l1Driver = new Ephemeral([
-    'maxItems' => 1000,
-    'maxLifetime' => 60,   // L1 条目最大存活时间上限（Ephemeral 合法选项）
+    'max_items' => 1000,
+    'max_lifetime' => 60,  // L1 条目最大存活时间上限（Ephemeral 合法选项）
 ]);
 
 $l2Driver = new FileDriver([
@@ -158,7 +158,7 @@ $composite = new Composite([
     'drivers' => [$l1Driver, $l2Driver, $l3Driver],
 ]);
 
-// 创建缓存池（默认 TTL 同时作用于所有级别，L1 还受 maxLifetime 上限约束）
+// 创建缓存池（默认 TTL 同时作用于所有级别，L1 还受 max_lifetime 上限约束）
 $pool = new CacheItemPool($composite);
 $pool->setDefaultTtl(7200);
 
@@ -464,10 +464,10 @@ use kuiper\cache\stash\driver\Ephemeral;
 use kuiper\cache\stash\driver\FileDriver;
 use kuiper\cache\stash\driver\RedisDriver;
 
-// L1 用 maxLifetime 设置存活时间上限；L2/L3 共享条目 TTL（无法按级别单独设置）
+// L1 用 max_lifetime 设置存活时间上限；L2/L3 共享条目 TTL（无法按级别单独设置）
 $l1Driver = new Ephemeral([
-    'maxItems' => 1000,
-    'maxLifetime' => 60,   // L1: 条目最长存活 60 秒
+    'max_items' => 1000,
+    'max_lifetime' => 60,  // L1: 条目最长存活 60 秒
 ]);
 
 $l2Driver = new FileDriver([
@@ -756,7 +756,7 @@ class CacheMonitor
 
 ## 最佳实践
 
-1. **合理设置 TTL**：L1 用 `Ephemeral::maxLifetime` 设存活上限，L2/L3 共享
+1. **合理设置 TTL**：L1 用 `Ephemeral` 的 `max_lifetime` 设存活上限，L2/L3 共享
    条目 TTL（`Composite` 把同一个过期时间写给所有层，无法按层分别设置）
 2. **使用随机 TTL**：避免同时失效
 3. **缓存空值**：防止缓存穿透

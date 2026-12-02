@@ -175,7 +175,7 @@ return [
             'lifetime' => 3600,
             'memory' => [
                 'enabled' => true,
-                // 框架会把它换算成 Ephemeral 的 maxLifetime（取 2 倍，即 120 秒），
+                // 原样换算成 Ephemeral 的 max_lifetime（无倍数，60 秒就是 60 秒），
                 // 这是 L1 条目存活时间的上限，不是逐条 TTL
                 'lifetime' => 60,
                 'max_items' => 1000,
@@ -263,7 +263,7 @@ Kuiper 缓存模块遵循以下设计原则：
 | `CACHE_NAMESPACE` | 缓存命名空间（Redis 驱动中作为键前缀） | - |
 | `CACHE_LIFETIME` | 默认缓存生命周期（秒），`0` 表示使用内置默认 300 秒 | 0 |
 | `CACHE_MEMORY_ENABLED` | 是否启用内存缓存 | false |
-| `CACHE_MEMORY_LIFETIME` | L1 条目最大存活时间上限（秒），框架换算为 `maxLifetime`（2 倍） | 1 |
+| `CACHE_MEMORY_LIFETIME` | L1 条目最大存活时间上限（秒），原样作为 `max_lifetime`（无倍数换算），默认不截断 | 0 |
 | `CACHE_MEMORY_MAX_ITEMS` | 内存缓存最大项数 | 1000 |
 | `CACHE_MEMORY_SERIALIZE` | 是否序列化内存缓存 | false |
 | `CACHE_FILE_ENABLED` | 是否启用文件缓存 | false |

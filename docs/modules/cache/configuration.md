@@ -28,9 +28,10 @@ return [
             // 内存缓存配置
             'memory' => [
                 'enabled' => true,        // 是否启用内存缓存
-                'lifetime' => 60,         // L1 条目最大存活时间（框架换算为 Ephemeral 的 maxLifetime，取 2 倍）
+                'lifetime' => 60,         // L1 条目最大存活时间（秒），原样作为 Ephemeral 的 max_lifetime，无倍数换算
                 'max_items' => 1000,      // 最大缓存项数
                 'serialize' => false,     // 是否序列化存储
+                // 'allowed_classes' => true, // L1 反序列化白名单（默认 true；见缓存驱动文档）
             ],
 
             // 文件缓存配置
@@ -280,12 +281,16 @@ public function stashEphemeralDriver(
     #[Inject('application.cache.memory')] ?array $config
 ): Ephemeral {
     $config = $config ?? [];
-    // application.cache.memory.lifetime 不是 Ephemeral 的合法选项，
-    // 这里换算成 Ephemeral 的 maxLifetime（2 倍），作为 L1 条目存活时间上限
-    $defaultLifetime = $config['lifetime'] ?? 1;
+    // 'enabled' 是装配开关、'lifetime' 是配置面键名，都不是驱动选项
+    // （Ephemeral 对未知选项显式抛 InvalidArgumentException）
+    unset($config['enabled']);
+    $lifetime = $config['lifetime'] ?? 0;
+    unset($config['lifetime']);
 
-    if (!isset($config['maxLifetime'])) {
-        $config['maxLifetime'] = $defaultLifetime * 2;
+    // memory.lifetime > 0 时原样换算为 max_lifetime（无倍数）；
+    // lifetime = 0（默认）表示不截断；显式配置过 max_lifetime 时以显式配置为准
+    if (is_numeric($lifetime) && (int) $lifetime > 0 && !isset($config['max_lifetime'])) {
+        $config['max_lifetime'] = (int) $lifetime;
     }
 
     return new Ephemeral($config);
@@ -300,10 +305,14 @@ public function stashFileDriver(
     #[Inject('application.cache.file')] ?array $config
 ): FileDriver {
     $config = $config ?? [];
-    $config['dir'] = $config['dir'] ?? sys_get_temp_dir().'/kuiper-cache';
-    // ttl 会传给 FileDriver，但该选项当前不生效（见上文说明）
-    $config['ttl'] = $config['ttl'] ?? 3600;
+    // 兜底目录必须按 uid 隔离：共享 /tmp 上的 kuiper-cache 目录其他本地
+    // 用户可读缓存内容（与 FileDriver::defaultDir() 一致）
+    $config['dir'] = $config['dir'] ?? FileDriver::defaultDir();
 
+    // 注意：条目的过期时间由 CacheItem 的 expiration 决定（池的默认 TTL 在
+    // getItem() 时注入），FileDriver 不消费 'ttl' 选项——该选项此前从未生效；
+    // FileDriver 在构造时校验缓存目录属主并拒绝软链目录（见缓存驱动文档），
+    // 并支持 'allowed_classes' 反序列化白名单（默认 true）
     return new FileDriver($config);
 }
 ```
@@ -318,20 +327,22 @@ public function cacheItemPool(ContainerInterface $container): CacheItemPoolInter
     $drivers = [];
 
     // 1. 进程内内存缓存 (L1)
-    if (isset($options['memory']['enabled']) && $options['memory']['enabled']) {
+    if (($options['memory']['enabled'] ?? false)) {
         $drivers[] = $container->get(Ephemeral::class);
     }
 
     // 2. 文件缓存 (L2)
-    if (isset($options['file']['enabled']) && $options['file']['enabled']) {
+    if (($options['file']['enabled'] ?? false)) {
         $drivers[] = $container->get(FileDriver::class);
     }
 
-    // 3. Redis 缓存 (L3)
+    // 3. Redis 缓存 (L3)：Redis 是信任边界，默认禁止反序列化出任意类
+    //    （allowed_classes 白名单 ∪ 扫描到的 #[Cacheable] 类名）
     if (isset($options['redis'])) {
         $redisDriver = new RedisDriver([
             'redis' => $container->get(\Redis::class),
             'prefix' => $options['namespace'] ?? '',
+            'allowed_classes' => /* resolveAllowedClasses(...)，见 best-practices */,
         ]);
         $drivers[] = $redisDriver;
     }
@@ -369,7 +380,9 @@ public function simpleCache(CacheItemPoolInterface $cacheItemPool): CacheInterfa
 ### 缓存通用配置
 
 ```bash
-# 启用的缓存驱动（逗号分隔：memory,file,redis），等价于开启对应的 CACHE_*_ENABLED
+# 启用的缓存驱动（逗号分隔：memory,file,redis），等价于开启对应的 CACHE_*_ENABLED。
+# 简写里的 redis 只负责「确保挂载」：已显式配置过 application.cache.redis
+# （allowed_classes 白名单等）时原样保留，未配置时才挂载空数组
 export CACHE_IMPLEMENTATION="redis"
 
 # 缓存命名空间
@@ -385,7 +398,7 @@ export CACHE_LIFETIME="3600"
 # 是否启用内存缓存
 export CACHE_MEMORY_ENABLED="true"
 
-# L1 条目最大存活时间上限（秒）；框架会换算为 Ephemeral 的 maxLifetime（2 倍）
+# L1 条目最大存活时间上限（秒）；原样作为 Ephemeral 的 max_lifetime，无倍数换算
 export CACHE_MEMORY_LIFETIME="60"
 
 # 内存缓存最大项数
@@ -401,7 +414,7 @@ export CACHE_MEMORY_SERIALIZE="false"
 # 是否启用文件缓存
 export CACHE_FILE_ENABLED="true"
 
-# 文件缓存目录
+# 文件缓存目录（默认按 uid 隔离；构造时会校验目录属主并拒绝软链，见缓存驱动文档）
 export CACHE_FILE_DIR="/var/cache/kuiper"
 
 # 文件缓存 TTL（秒）。当前不会被 FileDriver 消费，条目 TTL 由 CACHE_LIFETIME / expiresAfter() 决定
@@ -511,7 +524,7 @@ return [
     'application' => [
         'cache' => [
             'memory' => [
-                // 换算为 Ephemeral 的 maxLifetime（2 倍），仅限制 L1 条目最长存活时间
+                // 原样作为 Ephemeral 的 max_lifetime（无倍数换算），仅限制 L1 条目最长存活时间
                 'lifetime' => 60,
             ],
             'file' => [
@@ -523,7 +536,7 @@ return [
 ```
 
 ::: warning 驱动级 TTL 的限制
-- `memory.lifetime` 会被换算成 `Ephemeral::maxLifetime`（`lifetime × 2`），它是**上限**而不是逐条 TTL；
+- `memory.lifetime` 会**原样**换算成 `Ephemeral` 的 `max_lifetime`（无倍数换算），它是**上限**而不是逐条 TTL；
 - `file.ttl`（以及 `metadata.ttl`）当前不会被 `FileDriver` 消费；
 - `Composite` 写入时会把同一个过期时间写给所有驱动，因此 L2/L3 没有独立的 TTL 配置。
 :::
