@@ -97,8 +97,9 @@ class SingleFlightCache implements CacheInterface
         try {
             $acquired = (bool) $this->redis->set($lockKey, $token, ['nx', 'ex' => $lockTtl]);
         } catch (\Throwable $e) {
-            // Redis 抖动：退化为直接回源，不阻塞调用方
-            $this->log('warning', sprintf('Single-flight lock acquisition failed, falling back to direct produce: %s', $e->getMessage()));
+            // Redis 抖动：与「没抢到锁」同等处理——等待持锁者写好，超时再自己
+            // 回源兜底（文案必须与实际行为一致：此处并不是直接回源）
+            $this->log('warning', sprintf('Single-flight lock acquisition failed, falling back to wait-then-produce: %s', $e->getMessage()));
         }
 
         if (!$acquired) {

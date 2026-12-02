@@ -247,9 +247,10 @@ class SingleFlightCacheTest extends TestCase
      * Redis 抖动导致抢锁失败时记录 warning，并最终自己回源（不抛异常）.
      *
      * 抢锁失败按「未抢到锁」处理：先等待持锁者最多 maxWaitSeconds，
-     * 超时后自己回源兜底。
+     * 超时后自己回源兜底——日志文案必须与此一致（不能写成「直接回源」，
+     * 那会让人以为等待窗口被跳过）。
      */
-    public function testFallsBackToDirectProduceWhenLockAcquisitionFails(): void
+    public function testFallsBackToWaitThenProduceWhenLockAcquisitionFails(): void
     {
         $redis = new SingleFlightFakeRedis();
         $redis->failSet = true;
@@ -273,5 +274,8 @@ class SingleFlightCacheTest extends TestCase
         self::assertSame('produced', $value);
         self::assertNotEmpty($logs);
         self::assertStringContainsString('lock acquisition failed', $logs[0]);
+        // 文案要反映真实语义：等待持锁者 → 超时后自己回源
+        self::assertStringContainsString('wait-then-produce', $logs[0]);
+        self::assertStringNotContainsString('direct produce', $logs[0]);
     }
 }
