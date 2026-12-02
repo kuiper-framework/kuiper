@@ -148,24 +148,51 @@ $repository->deleteAllBy(
 或 `deleteFirstBy()`（只删一条）；按主键删除仍用 `deleteById()`。
 :::
 
-### 数据库：`Statement::set()` 的标量值改为走绑定层
+### 数据库：`Statement::set()` 的非字符串值改为走绑定层
 
 aura/sqlquery 7.0.0 把 `set()` 的值参数收窄为 `?string`，且两版 aura 都把值直接
-内联进 SQL（不转义、不绑定）。v0.9 起 `set()` 对非字符串值统一改走 kuiper 自己的
-绑定层：生成命名占位符交给 aura，原值执行期由 PDO 绑定。
+内联进 SQL（不转义、不绑定）。v0.9 起 `set()` 对**非字符串**值统一改走 kuiper 自己的
+绑定层：生成命名占位符交给 aura，原值执行期由 PDO 绑定。**字符串值不走绑定层**，
+仍按 SQL 表达式语义原样内联。
 
 | 调用 | v0.8（aura 3.x） | v0.9 |
 |---|---|---|
 | `set('status', 7)` | SQL 内联 `SET status = 7` | `SET "status" = :kuiper_kw_set_0` + 绑定 `7`，结果相同 |
 | `set('flag', true)` / `false` | 内联 `1` / 语法错误的空值 | 按 `0` / `1` 绑定 |
 | `set('col', null)` | 内联 `NULL` | 绑定 `null`，写入 SQL `NULL`，结果相同 |
-| `set('name', 'abc')` | 内联 `SET name = abc`（`abc` 被当列名） | 绑定字符串 `'abc'` |
+| `set('name', 'abc')` | 内联 `SET name = abc`（`abc` 被当列名） | **不变**：仍是内联 `SET name = abc`（`abc` 被当列名），**不是绑定** |
 | `set('col', '表达式')` | SQL 表达式原样传递 | 不变：字符串仍按表达式语义原样传递 |
 
-执行结果对数字与 null 值完全等价；字符串值从「当列名/表达式拼接」变为「按值绑定」，
-这是修复而非破坏。需要继续传 SQL 表达式（含 `NOW()`、`:name` 占位符、`NULL` 字面量）
-的用法不受影响。副作用：值不再出现在 SQL 文本里，依赖 SQL 文本的断言或慢查询日志
-会看到占位符而不是字面量。
+执行结果对数字与 null 值完全等价；**变化的只有非字符串标量**（它们从「内联字面量」
+变为「占位符 + 绑定」）。字符串值在 v0.8 与 v0.9 下**行为完全一致**：都是按
+SQL 表达式语义原样内联，**从未提供过绑定语义**。需要继续传 SQL 表达式
+（含 `NOW()`、`:name` 占位符、`NULL` 字面量）的用法不受影响。副作用：非字符串标量
+不再出现在 SQL 文本里，依赖 SQL 文本的断言或慢查询日志会看到占位符而不是字面量。
+
+::: danger `set()` 的字符串分支是 SQL 注入面，禁止传入用户输入
+`set($column, $value)` 的**字符串** `$value` 会被原样拼进 SQL 语句，既不转义也不绑定。
+因此 `set('name', $userInput)` 生成的 SQL 形如 `SET "name" = <用户输入原样>`：
+若用户输入是 `abc`，`abc` 会被数据库当作**列名**（不是字符串字面量）解析；
+若用户输入含引号或 SQL 片段，得到的就不是「写入一个字符串」而是**可被利用的
+SQL 注入**。
+
+安全写法只有两种：
+
+```php
+// ① 需要写入一个「值」：用标量类型（int / float / bool / null / DateTimeInterface），
+//    v0.9 起走绑定层，值不出现在 SQL 文本里
+$statement->set('status', 42);
+$statement->set('created_at', $now);      // DateTimeInterface 走绑定层
+
+// ② 需要写入任意字符串（含用户输入）：用 cols()，它始终走 aura 的绑定层
+$statement->cols(['name' => $userInput]); // 生成 :name 占位符，值由 PDO 绑定
+```
+:::
+
+::: tip 一句话记住
+`set()` 只把**非字符串**当值，**字符串**一律当 SQL 表达式。用户输入一律走 `cols()`
+或标量类型。
+:::
 
 
 ### 缓存：池层校验键合法性，批量方法不再部分生效

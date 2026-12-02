@@ -677,6 +677,44 @@ class StatementSqliteTest extends TestCase
         );
     }
 
+    /**
+     * 契约测试：set() 的字符串分支是**内联表达式**、非字符串标量走**占位符绑定**.
+     *
+     * 这条契约与 v0.8 一致（字符串分支从未提供绑定语义），但很容易被误读成
+     * 「set() 的值都会绑定」——那会让调用方把用户输入交给 set()，从而引入
+     * SQL 注入。因此在此把两条分支的行为都钉死。
+     */
+    public function testUpdateSetInlinesStringValuesAndBindsScalarValues(): void
+    {
+        $this->seed();
+
+        // ① 字符串值：按 SQL 表达式语义内联——不转义、不绑定。
+        //    set('status', 'abc') 生成 `SET "status" = abc`（abc 是裸拼进 SQL 的
+        //    片段，数据库会把它当列名解析），而不是 `SET "status" = 'abc'`。
+        $inline = $this->builder->update('users')
+            ->set('status', 'abc')
+            ->where('name = ?', 'foo');
+
+        $inlineSql = $this->sql($inline);
+        $this->assertMatchesRegularExpression('/=\s*abc\b/', $inlineSql);
+        $this->assertStringNotContainsString("'abc'", $inlineSql);
+        $this->assertStringNotContainsString(':abc', $inlineSql);
+        // 字符串分支不产生任何绑定值
+        $this->assertArrayNotHasKey('abc', $inline->getBindValues());
+        $this->assertArrayNotHasKey('status', $inline->getBindValues());
+
+        // ② 非字符串标量：走 kuiper 自己的绑定层——占位符 + bindValues，
+        //    原值不出现在 SQL 文本里。
+        $bound = $this->builder->update('users')
+            ->set('status', 42)
+            ->where('name = ?', 'foo');
+
+        $boundSql = $this->sql($bound);
+        $this->assertStringContainsString(':kuiper_kw_set_0', $boundSql);
+        $this->assertStringNotContainsString('42', $boundSql);
+        $this->assertSame(42, $bound->getBindValues()['kuiper_kw_set_0']);
+    }
+
     public function testIntegrityConstraintViolationIsTranslated(): void
     {
         // 翻译前唯一键/主键冲突原样抛 PDOException，

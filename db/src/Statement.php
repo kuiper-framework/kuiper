@@ -263,6 +263,18 @@ class Statement implements StatementInterface
      * aura，原值在执行期绑定，语义不依赖 aura 承载，两版 aura 行为一致，
      * 且值不再内联进 SQL。字符串保持表达式语义原样传递（命名占位符、SQL
      * 表达式、NULL 字面量）。
+     *
+     * @warning 安全警告：字符串按 SQL 表达式内联，禁止传入用户输入.
+     *
+     *   字符串值走的是 aura 的 setCol()，原样拼进 SQL——既不转义也不绑定。
+     *   set('name', 'abc') 生成的是 `SET "name" = abc`（`abc` 被数据库当作
+     *   列名解析，不是字符串字面量）；set('name', $userInput) 生成的是
+     *   `SET "name" = <用户输入原样>`，用户输入含引号或 SQL 片段时即构成
+     *   SQL 注入。本方法从 v0.8 到 v0.9 的字符串分支行为**完全一致**，
+     *   从未提供过绑定语义。
+     *
+     *   需要传值请用标量类型（int / float / bool / null / DateTimeInterface，
+     *   它们走绑定层）或 cols()（始终走 aura 的绑定层）。
      */
     public function set(string $column, mixed $value): static
     {
