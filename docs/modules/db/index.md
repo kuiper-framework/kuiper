@@ -32,7 +32,7 @@ return [
             'host' => env('DB_HOST', 'localhost'),
             'port' => (int) env('DB_PORT', '3306'),
             'user' => env('DB_USER'),
-            'password' => env('DB_PASSWORD'),
+            'password' => env('DB_PASSWORD', env('DB_PASS')),
             'name' => env('DB_NAME'),
             'charset' => env('DB_CHARSET', 'utf8mb4'),
         ],

@@ -77,11 +77,11 @@ class User
 
 ### 时间戳填充
 
-`#[CreationTimestamp]` / `#[UpdateTimestamp]` 由仓储在构建 INSERT / UPDATE 语句时自动填充，时间值经 `DateTimeFactoryInterface` 产生（装了 Carbon 返回 Carbon 实例，否则原生 `\DateTime`）。
+`#[CreationTimestamp]` / `#[UpdateTimestamp]` 由仓储在构建 INSERT / UPDATE 语句时自动填充，填充值是 `DateTimeFactoryInterface::currentTimeString()` 产出的字符串（`Y-m-d H:i:s`）；写回实体属性时经该列的转换器（`DateTimeConverter`）解析成日期时间对象——装了 Carbon 得到 `\Carbon\CarbonImmutable`，否则得到原生 `\DateTimeImmutable`。
 
 ### 嵌入对象
 
-属性类型是标了 `#[Embeddable]` 的类时，该属性展开为嵌入类属性对应的列（列名按嵌入类属性名蛇形化，不加外层前缀；嵌入类属性不能用 `#[Column]` 显式列名）；嵌入属性类型未注册转换器且不是枚举时按嵌入对象展开，否则仍按单列转换：
+属性类型是标了 `#[Embeddable]` 的类时，该属性展开为嵌入类属性对应的列（列名不加外层前缀）：嵌入类**内部**属性上的 `#[Column]` 生效（显式列名优先于蛇形化结果），而实体上那个「嵌入类型属性」自身的 `#[Column]` 不生效——它只负责声明这是一个嵌入对象。嵌入属性类型未注册转换器且不是枚举时按嵌入对象展开，否则仍按单列转换：
 
 ```php
 <?php
@@ -128,7 +128,7 @@ class Customer
 | `findFirstBy(mixed $criteria): ?object` | 条件查询，`LIMIT 1` |
 | `findByNaturalId(object $example): ?object` | 按实体示例的全部 `#[NaturalId]` 属性值查询 |
 | `findAllByNaturalId(array $examples): array` | 多个自然键批量查询 |
-| `findAllById(array $ids): array` | 主键 `IN` 查询（空列表抛 `InvalidArgumentException`） |
+| `findAllById(array $ids): array` | 主键 `IN` 查询（**空列表直接返回 `[]`**，不抛异常——调用方无需自己判空） |
 | `findAllBy(mixed $criteria): array` | 条件查询全部 |
 | `query(mixed $criteria): array` | 同 `findAllBy` |
 | `count(mixed $criteria): int` | 条件计数 |
@@ -138,7 +138,7 @@ class Customer
 | `deleteAllById(array $ids): void` | 主键 IN 删除 |
 | `deleteAll(array $entities): void` | 按实体主键批量删除 |
 | `deleteAllBy(mixed $criteria): void` | 条件删除 |
-| `getQueryBuilder(): QueryBuilderInterface` | 拿底层查询构建器（自动绑定当前表） |
+| `getQueryBuilder(): QueryBuilderInterface` | 拿底层查询构建器（构建器本身**不绑定表**，调用 `from()` / `insert()` / `update()` / `delete()` 时才指定表名） |
 | `getMetaModel(): MetaModelInterface` | 拿实体元数据 |
 
 ### criteria 参数形态
@@ -175,7 +175,7 @@ class UserRepository extends AbstractCrudRepository
 
 - `#[Repository]` 让仓储类进入组件扫描，业务直接注入仓储类
 - `MetaModelFactory` 从 `#[Repository]` 的实体类名解析元数据；仓储构造函数（`QueryBuilderInterface` / `MetaModelFactoryInterface` / `DateTimeFactoryInterface`）由容器自动注入
-- 元数据解析按仓储子类缓存，同一个实体类的多个仓储不重复解析
+- 元数据解析结果由 `MetaModelFactory` **按实体类名缓存**（`MetaModelFactory::$cache` 的键是实体类名）：同一个实体类的多个仓储共用同一份元数据，不重复解析；不同实体类各自解析
 
 ## 相关页面
 

@@ -35,23 +35,27 @@ interface AttributeConverterInterface
 
 ## 内置转换器
 
-`AttributeConverterRegistry::createDefault()` 注册的转换器（同时注册「类型名」键与「类名」键）：
+`AttributeConverterRegistry::createDefault()` 注册的转换器（多数同时注册「类型名」键与「类名」键）：
 
 | 转换器 | 注册键 | 行为 |
 |--------|--------|------|
 | `PrimitiveConverter` | `int` / `string` / `float`（类型名键）+ 类名键 | 标量类型转换（含严格类型校验） |
 | `BoolConverter` | `bool` / `BoolConverter::class` | 布尔 ↔ 整数 0/1 |
 | `JsonConverter` | `JsonConverter::class` | 数组 ↔ JSON 字符串 |
-| `JoinerConverter` | `JoinerConverter::class` | 字符串数组 ↔ 分隔符拼接（默认 `|`，构造可指定分隔符与首尾包裹） |
+| `JoinerConverter` | `JoinerConverter::class` | 字符串数组 ↔ 分隔符拼接（默认分隔符为竖线 &#124;；构造可指定分隔符，首尾包裹参数已废弃） |
 | `PhpEnumConverter` | `\UnitEnum::class` | 枚举 ↔ backing value / case 名，见下文 |
 | `DateTimeConverter` | `\DateTimeInterface::class` / 类名键 | 日期时间 ↔ 字符串（格式由 `DateTimeFactory` 决定） |
 | `DateConverter` | `DateConverter::class` | 日期 ↔ 字符串（仅日期部分） |
 
+::: warning 日期时间转换器是条件注册的
+`DateTimeConverter` / `DateConverter` **只有在 `createDefault()` 传入 `DateTimeFactoryInterface` 时才注册**——`createDefault()`（无参）拿到的注册表里没有它们，日期时间属性会被当成嵌入对象解析并抛 `MetaModelException`。`DbConfiguration` 的 `attributeConverterRegistry` bean 传入了 `DateTimeFactoryInterface`，框架默认装配下这两个转换器是齐的；自己手工 `createDefault()` 时记得传参。
+:::
+
 另有一个可用的 `JsonObjectConverter`（对象 ↔ JSON 字符串），**不在默认全集里**——需要时自行注册到注册表。
 
-⚠️ **按属性类型名精确查找**：注册表以属性类型的字面类名为键（`Registry::get($type->getName())`），不做类型层级匹配。日期时间属性必须声明为 `\DateTimeInterface`（含可空 `?\DateTimeInterface`）——写成 `?\DateTimeImmutable` 等具体子类会命中不到转换器，属性被当成嵌入对象解析，最终抛 `MetaModelException`。枚举同理：属性类型本身就是枚举类时走 `\UnitEnum::class` 键（见下文枚举转换），不受此约束影响。
+⚠️ **按属性类型名精确查找**：注册表以属性类型的字面类名为键（`AttributeConverterRegistry::get($type->getName())`），不做类型层级匹配。日期时间属性必须声明为 `\DateTimeInterface`（含可空 `?\DateTimeInterface`）——写成 `?\DateTimeImmutable` 等具体子类会命中不到转换器，属性被当成嵌入对象解析，最终抛 `MetaModelException`。枚举同理：属性类型本身就是枚举类时走 `\UnitEnum::class` 键（见下文枚举转换），不受此约束影响。
 
-`DateTimeConverter` / `DateConverter` 由 `DateTimeFactoryInterface` 构造——装了 Carbon 时返回 Carbon 实例（`CarbonDateTimeFactory`），否则原生 `\DateTimeImmutable`（`DateTimeFactory`），见[配置指南](configuration)的条件装配。
+`DateTimeConverter` / `DateConverter` 由 `DateTimeFactoryInterface` 构造——装了 Carbon 时由 `CarbonDateTimeFactory` 产出 `\Carbon\CarbonImmutable`，否则由 `DateTimeFactory` 产出原生 `\DateTimeImmutable`（见[配置指南](configuration)的条件装配）。
 
 非嵌入对象的**对象类型属性**默认没有转换器（按嵌入对象展开）；需要单列存储对象时自定义转换器并 `#[Convert]` 指定。
 

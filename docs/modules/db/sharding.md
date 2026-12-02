@@ -113,17 +113,24 @@ class OrderRepository extends AbstractShardingCrudRepository
 
 ## API 语义与限制
 
-`AbstractShardingCrudRepository` 的方法分两类（源码类注释明确声明）：
+`AbstractShardingCrudRepository` 覆写的公有仓储方法只有四个，按语义分两类：
 
 **跨分片（按分片键分组 fan-out 后聚合）**：
 
-- `batchInsert()` / `batchUpdate()` / `batchSave()`
-- `findByNaturalId()` / `findAllByNaturalId()`
-- `save()`
+- `batchInsert()` —— 按分片键分组，每组各自插入后展平结果
+- `batchUpdate()` —— 同上，逐组更新后展平结果
+- `findAllByNaturalId()` —— 按分片键分组查询后展平结果
 
 **仅作用单分区（路由到当前连接/分区，不跨分片）**：
 
-- `findAllBy()` / `findFirstBy()` / `count()` / `query()` / `deleteAllBy()` / `updateBy()` 等
+- `findAllBy()` / `findFirstBy()` / `count()` / `query()` / `deleteAllBy()` / `updateBy()` 等（继承父类实现）
+- `findByNaturalId()` —— 覆写为按示例对象的分片键字段路由到**单个**分区（`LIMIT 1`），不跨分片
+- `save()` —— **未覆写**，继承父类实现，按实体自身的分片键值路由到单个分区
+- `batchSave()` —— **未覆写**，继承父类实现，但父类内部调用的是被覆写后的 `batchInsert()` / `batchUpdate()`，因此间接具备 fan-out 语义（注意父类先按「新增 / 更新」拆成两批，fan-out 分组在两批内各自进行）
+
+::: warning 源码类注释与实现有出入
+`AbstractShardingCrudRepository` 的类注释把 `findByNaturalId()` / `saveAll()` 列进跨分片清单，但 `saveAll()` 在代码中并不存在（真实方法名是 `batchSave()`），`findByNaturalId()` 的实现也只路由单个分区。以上表格以实际覆写的方法为准。
+:::
 
 ⚠️ **重要**：单分区方法返回的是**被路由分区的数据**——例如 `count()` 返回的是路由到的分区的行数，不是全表行数。需要跨分区统计时按分区逐个查询自行聚合。
 
@@ -144,8 +151,12 @@ class OrderRepository extends AbstractShardingCrudRepository
 
 分片表（尤其是月表）首次写入时物理表可能尚未创建。`kuiper\db\sharding\Statement` 执行失败且 SQLSTATE 为 `42S02`（表不存在，`SqlState::BAD_TABLE`）时分发 `ShardTableNotExistEvent`（实现了 `StoppableEventInterface`）：
 
-- 监听器可以建表后调用事件的 `setTableCreated()`（`tableCreated` 置 true）并 `stopPropagation()`
+- 监听器可以建表后调用事件的 `markTableCreated()`（`tableCreated` 置 true，只能置 true）并 `stopPropagation()`
 - Statement 检测到 `isTableCreated()` 为 true 时**重试原语句**
+
+::: warning `setTableCreated()` 已废弃
+`ShardTableNotExistEvent::setTableCreated(bool)` 带 `@deprecated` 注解——允许置回 `false` 会破坏「建表后重试」的握手协议，下个大版本移除。请改用 `markTableCreated()`。
+:::
 
 框架提供现成的监听器 `AutoCreateShardTable`（`kuiper\db\event\listener`），按分片表结构自动建表；需要自定义建表逻辑（如预建未来几个月的表）时监听同一事件即可。
 
@@ -164,7 +175,7 @@ class PreCreateShardTables implements EventListenerInterface
     public function __invoke(object $event): void
     {
         // ...建表逻辑
-        $event->setTableCreated(true);
+        $event->markTableCreated();
         $event->stopPropagation();
     }
 

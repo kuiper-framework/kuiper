@@ -26,7 +26,7 @@
 
 `Connection` 的 DSN 由上述键拼装：
 
-```
+```text
 {driver}:dbname={name};host={host};port={port};charset={charset}
 ```
 
@@ -38,8 +38,8 @@
 |------|------|------|
 | `connectionPool` | 无 `Swoole\Coroutine\Channel` 类 | `SingleConnectionPool`（单连接，非协程环境） |
 | `swooleConnectionPool` | 有 Swoole（`Channel` 类存在） | `ConnectionPool`（池名 `db`，经 [Swoole PoolFactory](/modules/swoole/connection-pool)） |
-| `dateTimeFactory` | 无 Carbon 类 | `DateTimeFactory`（原生 `\DateTime`） |
-| `carbonDateTimeFactory` | 有 Carbon 类 | `CarbonDateTimeFactory`（返回 Carbon 实例） |
+| `dateTimeFactory` | 无 Carbon 类 | `DateTimeFactory`（`stringToTime()` 返回原生 `\DateTimeImmutable`） |
+| `carbonDateTimeFactory` | 有 Carbon 类 | `CarbonDateTimeFactory`（继承 `DateTimeFactory`，`stringToTime()` 返回 `\Carbon\CarbonImmutable`） |
 | `logQueryEventListener` | `application.database.logging` 为 true | `LogStatementQuery`（SQL 日志） |
 | `traceDbQuery` | 有 `kuiper\otel\Telemetry` 类 | `TraceDbQuery`（OTel 埋点，见[事件与可观测](events-and-observability)） |
 
@@ -90,7 +90,7 @@ class MyDbConfiguration
 安装了 `kuiper/otel` 且满足以下条件时，`DbConfiguration` 会把 `TraceDbQuery` 监听器追加到 `application.listeners`：
 
 1. `OTEL_ENABLED=true`（**字符串严格比较**）
-2. `OTEL_INSTRUMENTATION_DB_ENABLED` 不为 `'false'`（默认开启）
+2. `OTEL_INSTRUMENTATION_DB_ENABLED` 为 `'true'`（字符串严格比较，默认值就是 `'true'`；设为 `'1'` / `'yes'` 反而不会开启）
 
 未安装 otel 时埋点 bean 与监听器都不注册，db 包不硬依赖 otel。详见[事件与可观测](events-and-observability)。
 

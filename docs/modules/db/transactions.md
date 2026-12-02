@@ -46,7 +46,7 @@ class OrderService
 
 - **回滚**: 回调抛出任何 `\Throwable` 时回滚并原样抛出
 - **提交**: 回调正常返回即提交
-- **嵌套调用**: `transaction()` 内再调 `transaction()` 会开启内层事务（PDO 层不支持真正的嵌套事务，内层事务边界形同普通语句执行）；业务代码避免嵌套，用「一个业务事务一个回调」组织
+- **嵌套调用**: `transaction()` 内再调 `transaction()` **不会开启内层事务**——`TransactionManager` 检测到连接已在事务中（`inTransaction()`）时直接复用同一连接执行回调，不做 `beginTransaction()`，也不做独立提交。**内层回调抛出的异常会一路冒泡到最外层，最外层捕获后回滚整个事务**（内层的写操作一并回滚，无法只回滚内层）。业务代码避免嵌套，用「一个业务事务一个回调」组织
 - **死锁**: 死锁错误（SQLSTATE `40001`、MySQL 错误码 1205/1213）被翻译为 `DeadlockException`，捕获后可在新事务中重试，见[事件与可观测](events-and-observability)的异常翻译
 
 ## 事务中的仓储操作

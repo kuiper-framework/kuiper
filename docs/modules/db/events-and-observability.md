@@ -13,8 +13,8 @@ kuiper/db 的可观测性建立在事件之上：`Connection` 与 `Statement` �
 | `ConnectedEvent` | 连接建立后 | 携带 `Connection` |
 | `DisconnectedEvent` | 连接断开后 | 携带 `Connection` |
 | `TimedOutEvent` | 连接超时 | 携带 `Connection` |
-| `SqlPreparedEvent` | 语句 prepare 前 | 携带查询语句字符串 |
-| `SqlQueriedEvent` | `Connection::query()` 成功后 | 携带 SQL 与参数 |
+| `SqlPreparedEvent` | 语句 **prepare 成功后**（`PDO::prepare()` 返回后） | 携带查询语句字符串 |
+| `SqlQueriedEvent` | `Connection::query()` 成功后 | 携带 SQL 与 `query()` 的实参（fetch mode 等，**不是绑定参数**——`PDO::query()` 不做参数绑定；`getParams()` 已废弃，请用 `getArgs()`） |
 | `SqlExecutedEvent` | `Connection::exec()` 成功后 | 携带 SQL |
 | `StatementQueriedEvent` | **每次 Statement 执行后**（成功或失败） | 成功：携带 Statement；失败：同时携带 `\PDOException`。实现了 `StoppableEventInterface` |
 | `ShardTableNotExistEvent` | 分片表不存在（SQLSTATE `42S02`） | 见[分片](sharding)的表不存在事件一节 |
@@ -23,11 +23,17 @@ kuiper/db 的可观测性建立在事件之上：`Connection` 与 `Statement` �
 
 ## SQL 日志（LogStatementQuery）
 
-`application.database.logging` 配置为 true（或环境变量 `DB_LOGGING=true`）时，`DbConfiguration` 注册 `LogStatementQuery` 监听器，订阅 `StatementQueriedEvent` 记录每条执行的 SQL（含绑定参数与耗时）。日志器按类名创建（`LoggerFactoryInterface`），级别过滤遵循[日志模块](/modules/logger/)的命名空间配置。
+`application.database.logging` 配置为 true（或环境变量 `DB_LOGGING=true`）时，`DbConfiguration` 注册 `LogStatementQuery` 监听器，订阅 `StatementQueriedEvent` 记录每条执行的 SQL 与耗时。
+
+::: warning 绑定参数只记录数量，不记录明文
+日志上下文里只有 `params_count`（绑定参数个数），**不含绑定参数的值**——源码注释说明绑定参数可能含口令/令牌，默认只记数量以避免明文落盘。
+:::
+
+日志器按类名创建（`LoggerFactoryInterface`），级别过滤遵循[日志模块](/modules/logger/)的命名空间配置。日志级别随执行结果变化：失败记 `error`，成功但耗时超过 1 秒记 `warning`，其余记 `debug`；SQL 超过 500 字符会被截断。
 
 ## OpenTelemetry 埋点（TraceDbQuery）
 
-安装 `kuiper/otel` 且 `OTEL_ENABLED=true`（`OTEL_INSTRUMENTATION_DB_ENABLED` 未显式置 false，默认开启）时：
+安装 `kuiper/otel` 且 `OTEL_ENABLED=true`（字符串严格比较），并且 `OTEL_INSTRUMENTATION_DB_ENABLED` 为 `'true'`（同样是字符串严格比较，默认值即 `'true'`）时：
 
 - `TraceDbQuery` bean 注册（无 otel 时整个 bean 不注册，db 包不硬依赖 otel）
 - `DbConfiguration` 把 `TraceDbQuery` 追加到 `application.listeners`
@@ -45,7 +51,7 @@ kuiper/db 的可观测性建立在事件之上：`Connection` 与 `Statement` �
 
 异常体系（`kuiper\db\exception`，全部实现 `Exception` 标记接口）：
 
-```
+```text
 RuntimeException
 ├── DataAccessException                （abstract）
 │   ├── TransientDataAccessException   （abstract，瞬时错误，可重试）
@@ -95,7 +101,7 @@ sequenceDiagram
 
     App->>S: execute()/query()
     S->>C: prepare(SQL)
-    C->>D: SqlPreparedEvent
+    C->>D: SqlPreparedEvent（prepare 成功后）
     S->>C: 执行 + 绑定参数
     alt 执行成功
         C-->>S: 结果

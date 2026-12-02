@@ -79,10 +79,49 @@ $criteria = Criteria::create()
 
 ### 绑定值
 
-- `getBindValues()`: 只收录**等值条件**（`where()` 缺省运算符），键为列名——分片路由用它提取分片键
-- `getNamedBindValues()`: 按列名 / 参数名键控的**全部具名条件**绑定值——`where()` / `like()` / `in()` / `not()` 的值都收录，`in()` 的值以数组整体作为该键的值；`expression()` 的原生表达式按位置占位符绑定，没有列名，不收录
+- `getBindValues()`: 只收录 `where()` 的**等值条件**（运算符为 `'='`，含显式传 `'='` 的写法），键为列名——分片路由用它提取分片键。`orWhere()` 不进这里（实现只在 `where()` 里记录），需要被路由提取的分片键请用 `where()` 而不是 `orWhere()`
+- `getNamedBindValues()`: 按列名 / 参数名键控的**全部具名条件**绑定值——`where()` / `orWhere()` / `like()` / `in()` / `not()` 的值都收录，`in()` 的值以数组整体作为该键的值；同一列名出现多次时保留首次；`expression()` 的原生表达式按位置占位符绑定，没有列名，不收录
 
 测试里要按列名检查绑定值时用 `getNamedBindValues()`（见[数据库测试](testing)）。
+
+### 排序键值对形态示例
+
+`orderBy()` 的键值对形态（键=列名，值=方向）在调用时归一化为 `Sort` 实例，可与列表形态混用。下面的例子同时演示它与 `getNamedBindValues()` 的配合：
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use kuiper\db\Criteria;
+use kuiper\db\criteria\Sort;
+
+$criteria = Criteria::create()
+    ->where('status', 'ACTIVE')
+    ->like('user_name', '%alice%')
+    ->in('dept_id', [1, 2, 3])
+    ->orderBy(['id' => Sort::DESC, 'created_at' => 'asc'])
+    ->limit(20);
+
+// 键值对形态归一化为 Sort 实例，字符串方向会转成大写
+foreach ($criteria->getOrderBy() as $sort) {
+    echo $sort, PHP_EOL;
+}
+// id DESC
+// created_at ASC
+
+// getBindValues()：只有等值条件
+var_export($criteria->getBindValues());
+// ['status' => 'ACTIVE']
+
+// getNamedBindValues()：全部具名条件，IN 的值是数组整体
+var_export($criteria->getNamedBindValues());
+// ['status' => 'ACTIVE', 'user_name' => '%alice%', 'dept_id' => [1, 2, 3]]
+```
+
+::: tip 两者的选择
+分片路由依赖 `getBindValues()` 的「只收 `where()` 等值条件」语义，不要改用 `getNamedBindValues()` 提取分片键；按列名断言 / 取值（如写测试、构造审计日志）用 `getNamedBindValues()`。
+:::
 
 ### matches（自然键批量查询）
 
@@ -90,7 +129,7 @@ $criteria = Criteria::create()
 
 ## QueryBuilder 与 Statement
 
-仓储的 `getQueryBuilder()` 返回绑定当前表的构建器；也可以直接注入 `QueryBuilderInterface` 指定任意表：
+仓储的 `getQueryBuilder()` 返回底层构建器本身（表名在调用 `from()` / `insert()` / `update()` / `delete()` 时才指定，仓储内部用的是实体表名）；也可以直接注入 `QueryBuilderInterface` 指定任意表：
 
 ```php
 <?php
@@ -164,11 +203,26 @@ class MaintenanceService
 
     public function archiveOldLogs(): void
     {
-        // Connection::query() / exec()：带事件分发与异常翻译
-        $this->connection->query('DELETE FROM logs WHERE created_at < ?', date('Y-m-d', strtotime('-90 days')));
+        // Connection::query() / exec()：带事件分发与异常翻译，但不做参数绑定
+        // 需要绑定值时用 prepare() + execute()（prepare 成功后分发 SqlPreparedEvent）
+        $stmt = $this->connection->prepare(
+            'DELETE FROM logs WHERE created_at < ?'
+        );
+        if (false === $stmt) {
+            throw new \RuntimeException('Failed to prepare statement');
+        }
+
+        // 时间格式与 DateTimeFactory::TIME_FORMAT 一致（Y-m-d H:i:s）
+        $stmt->execute([date('Y-m-d H:i:s', strtotime('-90 days'))]);
     }
 }
 ```
+
+::: warning 参数绑定不要用 `query()`
+`Connection::query()` 的签名是 `query($statement, $mode = null, ...$fetch_mode_args)`——第二个参数是 **PDO 的 fetch mode**（`int|null`），不是绑定值。传日期字符串会抛 `TypeError`（`PDO::query(): Argument #2 ($fetchMode) must be of type ?int, string given`）；而且 `PDO::query()` 根本不做参数绑定，SQL 里的 `?` 不会被替换。需要绑定值时用 `prepare()` + `execute()`。
+:::
+
+原生 `PDOStatement` 不经 kuiper 的 `Statement`：`StatementQueriedEvent`、异常翻译（`PdoExceptionTranslator`）与断线重连重试都不生效。要这些能力请走 `QueryBuilder` / `Statement`（见上文）。
 
 连接池环境下应通过 `TransactionManager` 或仓储借连接（见[事务](transactions)），避免绕过池。
 
