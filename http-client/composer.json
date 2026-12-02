@@ -12,6 +12,12 @@
             "email": "wenbinye@gmail.com"
         }
     ],
+    "homepage": "https://kuiper-framework.github.io/modules/http-client/",
+    "support": {
+        "issues": "https://github.com/kuiper-framework/http-client/issues",
+        "source": "https://github.com/kuiper-framework/http-client",
+        "docs": "https://kuiper-framework.github.io/modules/http-client/"
+    },
     "require": {
         "php": "^8.2",
         "guzzlehttp/guzzle": "^7.0",

@@ -1,6 +1,6 @@
 {
     "name": "kuiper/rpc",
-    "description": "RPC client library for PHP ",
+    "description": "Declarative JSON-RPC 2.0 client and server library",
     "license": "MIT",
     "type": "library",
     "keywords": [
@@ -12,6 +12,12 @@
             "email": "wenbinye@gmail.com"
         }
     ],
+    "homepage": "https://kuiper-framework.github.io/modules/rpc/",
+    "support": {
+        "issues": "https://github.com/kuiper-framework/rpc/issues",
+        "source": "https://github.com/kuiper-framework/rpc",
+        "docs": "https://kuiper-framework.github.io/modules/rpc/"
+    },
     "require": {
         "php": "^8.2",
         "guzzlehttp/guzzle": "^7.0",

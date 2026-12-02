@@ -13,6 +13,12 @@
             "email": "wenbinye@gmail.com"
         }
     ],
+    "homepage": "https://kuiper-framework.github.io/modules/db/",
+    "support": {
+        "issues": "https://github.com/kuiper-framework/db/issues",
+        "source": "https://github.com/kuiper-framework/db",
+        "docs": "https://kuiper-framework.github.io/modules/db/"
+    },
     "require": {
         "php": "^8.2",
         "ext-pdo": "*",

@@ -9,6 +9,12 @@
             "email": "wenbinye@gmail.com"
         }
     ],
+    "homepage": "https://kuiper-framework.github.io/modules/console/",
+    "support": {
+        "issues": "https://github.com/kuiper-framework/console/issues",
+        "source": "https://github.com/kuiper-framework/console",
+        "docs": "https://kuiper-framework.github.io/modules/console/"
+    },
     "require": {
         "php": "^8.2",
         "kuiper/di": "^0.9",

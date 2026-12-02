@@ -1,6 +1,6 @@
 {
     "name": "kuiper/serializer",
-    "description": "serializer component",
+    "description": "Type-safe object and JSON serializer",
     "license": "MIT",
     "type": "library",
     "keywords": [],
@@ -10,6 +10,12 @@
             "email": "wenbinye@gmail.com"
         }
     ],
+    "homepage": "https://kuiper-framework.github.io/modules/serializer/",
+    "support": {
+        "issues": "https://github.com/kuiper-framework/serializer/issues",
+        "source": "https://github.com/kuiper-framework/serializer",
+        "docs": "https://kuiper-framework.github.io/modules/serializer/"
+    },
     "require": {
         "php": "^8.2",
         "kuiper/di": "^0.9",

@@ -1,6 +1,6 @@
 {
     "name": "kuiper/event",
-    "description": "event helper",
+    "description": "PSR-14 event dispatcher with attribute-driven listener registration",
     "license": "MIT",
     "type": "library",
     "keywords": [],
@@ -10,6 +10,12 @@
             "email": "wenbinye@gmail.com"
         }
     ],
+    "homepage": "https://kuiper-framework.github.io/modules/event/",
+    "support": {
+        "issues": "https://github.com/kuiper-framework/event/issues",
+        "source": "https://github.com/kuiper-framework/event",
+        "docs": "https://kuiper-framework.github.io/modules/event/"
+    },
     "require": {
         "php": "^8.2",
         "kuiper/di": "^0.9",

@@ -1,6 +1,6 @@
 {
     "name": "kuiper/resilience",
-    "description": "Fault tolerance library for PHP ",
+    "description": "Circuit breaker and retry components",
     "license": "MIT",
     "type": "library",
     "keywords": [
@@ -12,6 +12,12 @@
             "email": "wenbinye@gmail.com"
         }
     ],
+    "homepage": "https://kuiper-framework.github.io/modules/resilience/",
+    "support": {
+        "issues": "https://github.com/kuiper-framework/resilience/issues",
+        "source": "https://github.com/kuiper-framework/resilience",
+        "docs": "https://kuiper-framework.github.io/modules/resilience/"
+    },
     "require": {
         "php": "^8.2",
         "kuiper/di": "^0.9",

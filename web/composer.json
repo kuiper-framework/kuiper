@@ -1,6 +1,6 @@
 {
     "name": "kuiper/web",
-    "description": "kuiper web component",
+    "description": "Web framework component based on Slim 4",
     "license": "MIT",
     "type": "library",
     "keywords": [],
@@ -10,6 +10,12 @@
             "email": "wenbinye@gmail.com"
         }
     ],
+    "homepage": "https://kuiper-framework.github.io/modules/web/",
+    "support": {
+        "issues": "https://github.com/kuiper-framework/web/issues",
+        "source": "https://github.com/kuiper-framework/web",
+        "docs": "https://kuiper-framework.github.io/modules/web/"
+    },
     "require": {
         "php": "^8.2",
         "kuiper/di": "^0.9",
