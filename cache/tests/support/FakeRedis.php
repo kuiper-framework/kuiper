@@ -39,6 +39,11 @@ final class FakeRedis extends \Redis
     public bool $failSetex = false;
 
     /**
+     * 置为 true 时 get() 抛异常，用于模拟 Redis 读失败.
+     */
+    public bool $failGet = false;
+
+    /**
      * 调用记录：['method' => 'get', 'key' => ..., ...].
      *
      * @var array<int, array<string, mixed>>
@@ -48,6 +53,9 @@ final class FakeRedis extends \Redis
     public function get(string $key): mixed
     {
         $this->calls[] = ['method' => 'get', 'key' => $key];
+        if ($this->failGet) {
+            throw new \RedisException('connection lost');
+        }
 
         return $this->store[$key] ?? false;
     }

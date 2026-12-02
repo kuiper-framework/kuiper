@@ -36,6 +36,18 @@ interface DriverInterface
     public function storeData(string $key, mixed $data, int $expiration): bool;
 
     /**
+     * 精确删除单个键（不做键树/前缀级联）
+     *
+     * 与 clear() 的区别：clear($key) 是「键树」语义（删除该键及其
+     * '/' 分隔的子键），delete() 只删除 key 本身，供
+     * CacheItemPool::deleteItem() 使用。
+     *
+     * @param string $key 缓存键
+     * @return bool 删除是否成功（键不存在视为成功）
+     */
+    public function delete(string $key): bool;
+
+    /**
      * 清除缓存
      *
      * @param string|null $key 缓存键，null 表示清空所有
@@ -52,6 +64,15 @@ interface DriverInterface
 }
 ```
 
+::: tip `delete()` 与 `clear($key)` 的区别
+`delete($key)` 只删这一个键；`clear($key)` 按「键树」语义删该键及其
+`'/'` 分隔的子键（`clear('a')` 会连带删除 `a/b`，但不会删除 `ab`——
+裸前缀匹配会误删同前缀的兄弟键）。PSR-6 的 `CacheItemPool::deleteItem()`
+走的是 `delete()`（精确删除），池级的 `clear()` 则整池清空。
+继承 `AbstractDriver` 的自定义驱动不实现 `delete()` 也能工作：基类
+降级为 `clear($key)` 的键树语义兜底。
+:::
+
 ## ArrayCache
 
 ArrayCache 是一个简单的内存缓存实现，基于 PHP 数组存储数据。
@@ -60,8 +81,9 @@ ArrayCache 是一个简单的内存缓存实现，基于 PHP 数组存储数据�
 
 - **存储介质**：PHP 数组
 - **生命周期**：进程级，进程结束数据丢失
-- **序列化**：可选
+- **序列化**：无——直接存 PHP 值（对象可原样存取，不需要反序列化白名单）
 - **容量限制**：支持最大容量配置
+- **本地失效**：实现 `LocalInvalidationInterface`，跨进程失效广播时只清理本进程
 - **适用场景**：单进程应用、测试环境
 
 ### 配置参数
@@ -144,17 +166,28 @@ Ephemeral 是一个增强的内存缓存驱动，支持自动过期清理和序�
 use kuiper\cache\stash\driver\Ephemeral;
 
 $driver = new Ephemeral([
-    'maxItems' => 1000,        // 最大缓存项数
-    'serialized' => true,      // 是否序列化（兼容旧键名 serialize）
+    'maxItems' => 1000,        // 最大缓存项数（默认 256，0 表示不限制）
+    'serialize' => true,       // 是否序列化存储（默认 true）
     'fillRate' => 0.6,         // 清理后保留比例
-    'maxLifetime' => 7200,     // 条目最大生命周期（秒），0 表示不限制
-    'allowed_classes' => true, // 反序列化白名单（true/false 或类名数组）
+    'maxLifetime' => 7200,     // 条目最大生命周期（秒），0 表示不截断
+    'allowedClasses' => true,  // 反序列化白名单（true/false 或类名数组，支持 'App\Dto\*' 通配）
     'timeFactory' => 'time',   // 时间函数
 ]);
 ```
 
-::: warning `lifetime` 不是 Ephemeral 的合法选项
-`new Ephemeral(['lifetime' => 60])` 中的 `lifetime` 会被**静默忽略**。如果要限制 L1 条目的最大存活时间，请使用 `maxLifetime`。通过框架配置 `application.cache.memory.lifetime` 间接设置时，`CacheConfiguration` 会把它换算成 `maxLifetime = lifetime × 2`。
+::: warning Ephemeral 选项统一 camelCase
+Ephemeral 的选项键名统一为 camelCase（`maxItems`、`serialize`、`fillRate`、
+`maxLifetime`、`allowedClasses`）。旧键名 `allowed_classes` 保留为 deprecated
+别名（仍然生效，但触发 `E_USER_DEPRECATED` 提示迁移）；`serialized`、
+`lifetime` 从来不是合法选项，传入会被**静默忽略**：
+
+- 要限制 L1 条目的最大存活时间，用 `maxLifetime`（`maxLifetime > 0` 才生效，
+  截断规则是 `expiration = min(expiration, now + maxLifetime)`，没有任何倍数换算）；
+- 通过框架配置 `application.cache.memory.lifetime` 间接设置时，
+  `CacheConfiguration` 在 `lifetime > 0` 时把它原样作为 `maxLifetime`，
+  `lifetime = 0`（默认）表示不截断；
+- `Ephemeral` 的默认白名单是 `true`（放行一切类，与 symfony/cache 策略一致）——
+  `false`（最严，禁止一切类）只用于显式收紧的场景。
 :::
 
 ### 使用示例
@@ -169,7 +202,7 @@ use kuiper\cache\stash\driver\Ephemeral;
 
 $driver = new Ephemeral([
     'maxItems' => 10000,
-    'serialized' => true,
+    'serialize' => true,
     'maxLifetime' => 3600,
 ]);
 
@@ -240,12 +273,15 @@ FileDriver 使用文件系统存储缓存数据，支持跨进程共享和持久
 use kuiper\cache\stash\driver\FileDriver;
 
 $driver = new FileDriver([
-    'dir' => '/tmp/cache',    // 缓存目录
+    'dir' => '/tmp/cache',    // 缓存目录（默认 {tmp}/kuiper-cache-{uid}，按 uid 隔离）
 ]);
 ```
 
-::: warning `ttl` 选项当前不生效
-FileDriver 会读取 `ttl` 并保存到内部属性，但该属性**从未被消费**。缓存条目的过期时间由 `CacheItemPool` 的默认 TTL（默认 300 秒，可用 `application.cache.lifetime` 调整）以及 `$item->expiresAfter()` 决定。
+::: warning `ttl` 选项不被消费
+FileDriver 不再读取 `ttl` 选项（该选项此前只被保存、从未消费，现在连保存都
+没有了），传入会被**静默忽略**。缓存条目的过期时间由 `CacheItemPool` 的默认
+TTL（默认 300 秒，可用 `application.cache.lifetime` 调整）以及
+`$item->expiresAfter()` 决定。
 :::
 
 ### 使用示例
@@ -282,36 +318,47 @@ FileDriver 使用以下文件结构：
 
 ```
 cache/
-├── a1b2c3d4e5f6...cache  # 缓存文件（文件名是键的哈希值）
-├── f6e5d4c3b2a1...cache
+├── 3f8a9c2b...e1.cache   # 缓存文件（文件名 = sha256(键) 的十六进制）
+├── 7b41d0aa...9c.cache
 └── ...
 ```
 
-每个缓存文件包含 JSON 格式数据：
+每个缓存文件是 PHP `serialize()` 编码的数组（版本 `v2`）：
 
-```json
-{
-  "data": {...},
-  "expiration": 1772529300,
-  "version": "v1"
-}
+```php
+[
+    'data' => ['return' => $value],   // 缓存值
+    'expiration' => 1772529300,       // 过期时间戳
+    'version' => 'v2',                // 文件格式版本
+]
 ```
+
+::: tip 为什么是 serialize 而不是 JSON
+早期版本用 `json_encode` 存 payload，代价是：对象值往返后变成数组、
+非 UTF-8 二进制直接写入失败。现在的 payload 用 `serialize()` 编码，
+**对象与二进制值都能原样往返**；代价是缓存文件不再是跨语言可读的 JSON。
+版本号不匹配（`v1` 的 JSON 文件）、反序列化失败、缺字段的文件都会在读取时
+被删除并按 miss 处理。
+:::
 
 ### 文件操作
 
 FileDriver 使用以下策略确保文件操作的安全：
 
-1. **原子写入**：先写入临时文件，然后重命名
-2. **版本检查**：读取时检查文件版本
-3. **过期清理**：自动清理过期文件
-4. **协程安全**：Swoole 环境下使用协程安全操作
+1. **原子写入**：先写入临时文件，再原子重命名（临时文件名带 pid + 随机串，
+   多线程 worker 也不会互相覆盖）
+2. **权限收敛**：缓存目录 `0700`、缓存文件 `0600`——仅本用户可读写
+3. **版本检查**：读取时检查文件版本，版本不符即删除
+4. **过期清理**：读取到过期条目即删除；`purge()` 批量清理过期文件
+5. **协程安全**：Swoole 环境下使用协程安全操作
 
 ```php
 <?php
 
 // 文件写入过程
-$tempPath = $filePath . '.tmp.' . getmypid();
-writeFile($tempPath, $data);  // 写入临时文件
+$tempPath = $filePath . '.tmp.' . getmypid() . '-' . bin2hex(random_bytes(8));
+file_put_contents($tempPath, $payload, LOCK_EX);  // 写入临时文件
+chmod($tempPath, 0600);
 rename($tempPath, $filePath);  // 原子性重命名
 ```
 
@@ -342,6 +389,13 @@ ext-redis**。启用 Redis 缓存（L3）时按需二选一。
 - **分布式支持**：支持 Redis 集群
 - **键名哈希**：最终 Redis 键为 `prefix + md5(...)`，避免键名过长
 - **级联失效**：仅对以 `group.` 开头的键生效（内部机制，见下文说明）
+- **反序列化白名单**：`allowed_classes` 默认 `false`（Redis 是信任边界，防止
+  PHP 对象注入）；白名单外的对象按 miss 处理并记录 warning 日志
+- **失败降级**：读失败、反序列化失败、`__PHP_Incomplete_Class` 都按 miss 处理
+  并记录 warning（需要注入 logger 才可见，框架装配时由 `CacheConfiguration`
+  注入）；写失败返回 `false`
+- **精确删除**：`delete()` 只删当前键（键不存在视为成功），
+  `CacheItemPool::deleteItem()` 走该路径
 
 ### 配置参数
 
@@ -355,10 +409,21 @@ $redis = new Redis();
 $redis->connect('localhost', 6379);
 
 $driver = new RedisDriver([
-    'redis' => $redis,     // Redis 实例
-    'prefix' => 'myapp:',  // 键前缀
+    'redis' => $redis,             // \Redis 实例（必填）
+    'prefix' => 'myapp:',          // 键前缀（共享 Redis 时必配）
+    'allowed_classes' => false,    // 反序列化白名单：false / true / 类名数组
+                                   //（元素可为精确类名或 'App\Dto\*' 通配前缀）
+    'index_cache_ttl' => 1,        // 分组索引版本号本地缓存 TTL（秒），0 = 禁用
 ]);
 ```
+
+::: warning 驱动选项名的命名风格
+`RedisDriver` 的选项是 snake_case（`allowed_classes`、`index_cache_ttl`），
+`Ephemeral` 的选项是 camelCase（`allowedClasses`、`maxLifetime`）——两个驱动的
+风格不同，手动构建驱动时按各自驱动的键名传。框架配置
+`application.cache.redis.allowed_classes` 的值会原样传给 `RedisDriver` 的
+`allowed_classes` 选项，所以配置文件这一层始终是 snake_case。
+:::
 
 ### 使用示例
 
@@ -434,7 +499,8 @@ RedisDriver 的键映射规则以源码 `RedisDriver::makeKeyString()` / `normal
 `RedisDriver::clear(null)` 会按 `prefix + 32 位 hex` 的键形 SCAN 并删除本驱动的数据键与
 `:pathdb::` 索引键，并重置本地分组索引缓存；其它前缀或非 md5 形态的键不受影响。
 **共享 Redis 时请务必配置 namespace**（prefix 为空时任意 32 位 hex 键都在本驱动的
-清理范围内）。`purge()` 仍是空操作；`clear($key)` 只删除精确匹配的键。
+清理范围内）。`purge()` 仍是空操作；`clear($key)` 对普通键只删除精确匹配的键，
+对 `group.` 开头的分组键还会递增索引版本号，使整组子键一次性失效（级联失效）。
 :::
 
 ## Composite
@@ -444,9 +510,14 @@ Composite 是复合驱动，可以组合多个缓存驱动，实现多级缓存�
 ### 特性
 
 - **多级缓存**：支持 L1、L2、L3 多级缓存
-- **自动同步**：自动同步各级缓存
-- **容错机制**：部分驱动故障不影响整体
+- **自动同步**：读取时把命中层的条目回填到 miss 的层（含回填过期时间，
+  回填失败只记 warning 不中断）
+- **容错机制**：部分驱动故障不抛异常；写/删/清路径逐层执行并**聚合结果**，
+  任一层失败整体返回 `false`（失败不会静默吞掉）
 - **读取优化**：从最快的缓存开始读取
+- **精确删除**：`delete()` 从后往前对每一层精确删除；`clear($key)` 按
+  键树语义对每一层级联删除（分组键的级联失效由 `RedisDriver` 的索引
+  递增实现）
 
 ### 配置参数
 
@@ -525,7 +596,7 @@ if (!$item->isHit()) {
     $pool->save($item);  // 自动写入所有级别
 }
 
-$user = $item->get();  // 从 L1 读取
+$user = $item->get();  // 返回刚写入的值（条目内存值）
 ```
 
 ### 性能特点
@@ -696,6 +767,18 @@ class MemcachedDriver extends AbstractDriver
             return $this->memcached->flush();
         }
 
+        return $this->memcached->delete($this->prefixKey($key));
+    }
+
+    /**
+     * 精确删除单个键（可选）。
+     *
+     * 不实现也能工作：AbstractDriver 默认降级为 clear($key)，
+     * 但那是「键树」语义（会连带删掉子键），与 deleteItem() 的
+     * 精确删除语义不同，Memcached 这类不支持前缀扫描的存储建议覆写。
+     */
+    public function delete(string $key): bool
+    {
         return $this->memcached->delete($this->prefixKey($key));
     }
 

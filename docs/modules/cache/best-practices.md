@@ -39,7 +39,7 @@ final class UserService
 
 | 环境变量 | 默认值 | 作用 |
 |---|---|---|
-| `CACHE_IMPLEMENTATION` | （未设） | **简写**：逗号分隔的驱动列表（`memory,file,redis`），等价于开启对应驱动的 enabled/挂载；未列出的驱动不受影响 |
+| `CACHE_IMPLEMENTATION` | （未设） | **简写**：逗号分隔的驱动列表（`memory,file,redis`），等价于开启对应驱动的 enabled/挂载；未列出的驱动不受影响。⚠️ 简写里的 `redis` 会把整个 `application.cache.redis` 配置**重置为空数组**（已手工配置的 `allowed_classes` 等键会被丢弃）——需要白名单时请用 `CACHE_REDIS_ENABLED=true` 或直接逐项配置 |
 | `CACHE_NAMESPACE` | （空） | Redis 键前缀（`RedisDriver` 的 `prefix`）。**共享 Redis 实例时必须配置**，否则整池清理会误删其它业务的键 |
 | `CACHE_LIFETIME` | `0` | 缓存条目的默认 TTL（秒）；`0` 或未设 → 回落池默认 **300 秒**（`CacheItemPool::DEFAULT_TTL`），非永久 |
 | `CACHE_MEMORY_ENABLED` | `false` | 启用进程内内存层（L1，`Ephemeral`） |
@@ -47,7 +47,7 @@ final class UserService
 | `CACHE_MEMORY_MAX_ITEMS` | `1000` | L1 容量上限 |
 | `CACHE_MEMORY_SERIALIZE` | `false` | L1 存取是否序列化（需要缓存对象等复杂值时开启） |
 | `CACHE_FILE_ENABLED` | `false` | 启用文件层（L2，`FileDriver`） |
-| `CACHE_FILE_DIR` | `{tmp}/kuiper-cache-{uid}` | 文件缓存目录（按 uid 隔离，避免共享 /tmp 泄露） |
+| `CACHE_FILE_DIR` | `{tmp}/kuiper-cache-{uid}` | 文件缓存目录（按 uid 隔离 + `0700` 权限，避免共享 /tmp 泄露；缓存文件 `0600`） |
 | `CACHE_METADATA_ENABLED` | `true` | 框架内部组件元数据缓存（`metadataCache` Bean）用文件存储 |
 | `CACHE_METADATA_FILE_DIR` | `{tmp}/kuiper-metadata-cache-{uid}` | 元数据缓存目录 |
 | `CACHE_REDIS_ENABLED` | `false` | 挂载 Redis 层（L3）；连接参数来自 `REDIS_*` |
@@ -65,7 +65,9 @@ final class UserService
 return [
     'application' => [
         'cache' => [
-            'implementation' => 'memory,redis',   // 或逐项配置：
+            // 简写：逗号分隔的驱动列表；'redis' 会重置下面的 redis 节点，
+            // 需要白名单时不要在简写里写 redis，改为逐项配置
+            'implementation' => 'memory,file',
             'namespace' => 'my-app:',
             'lifetime' => 3600,
             'memory' => [
@@ -260,10 +262,11 @@ $value = $sf->getOrCreate("hot/$id", fn () => $this->db->load($id), ttl: 60);
 
 占位锁自带 TTL（持锁进程崩溃后自动过期，不会死锁）；等待超过
 `maxWaitSeconds`（默认 5 秒）时自己回源兜底；未装 ext-redis 时退化为
-普通 get→produce→set。
+普通 get→produce→set。Redis 抖动导致抢锁失败时按「没抢到锁」处理
+（记录 warning 后等待持锁者，超时再自己回源），不会抛异常。
 
 **原子计数 / 无锁读改写**——PSR-16 没有 CAS 原语，多进程 get→改→set
-实测丢更新 66-79%（`CacheConcurrencyIntegrationTest` 反例），一律用
+实测丢更新 76-79%（`CacheConcurrencyIntegrationTest` 反例），一律用
 `AtomicCache`：
 
 ```php
@@ -286,11 +289,13 @@ do {
 | 误区 | 正确做法 |
 |---|---|
 | 共享 Redis 不配 `CACHE_NAMESPACE` | 必配，否则整池清理会误删其它业务的键 |
-| 计数用 PSR-16 get→+1→set | 用 `AtomicCache::increment()`（PSR-16 路径多进程实测丢更新 66-79%） |
+| 用 `CACHE_IMPLEMENTATION=memory,redis` 又想配 `allowed_classes` | 简写里的 `redis` 会重置整段 `application.cache.redis`；改用 `CACHE_REDIS_ENABLED=true` + 逐项配置 |
+| 计数用 PSR-16 get→+1→set | 用 `AtomicCache::increment()`（PSR-16 路径多进程实测丢更新 76-79%） |
 | 用普通键名指望「按前缀删除」 | 只有 `group.` 开头的分组键支持级联失效（`clear('group.users')`）；普通键精确删除 |
-| 写入键名 `''`、`'/'` 或空分段拼接结果 | `KeyValidator` 会抛 `InvalidArgumentException`；动态拼键注意后半段可能为空 |
+| 写入键名 `''`、`'/'`、`'//'` | `KeyValidator` 会抛 `InvalidArgumentException`（键必须至少含一个非空分段）。注意 `'user/'`、`'a//b'` 这类**含空分段**的键是合法的（空分段被跳过），不会被拒绝 |
 | 缓存对象到 Redis 不配白名单 | `allowed_classes` 白名单（类多用 `'App\Dto\*'` 通配，或给类标 `#[Cacheable]`）；默认 false 时对象按 miss 处理（拿不到值） |
 | 不存在的 key 每次都查库 | null 结果也写短 TTL 缓存（防穿透） |
+| PSR-6 里 `set()` 之后 `isHit()` 还是 `false` | 正常：`CacheItem::set()` 只改内存值，不改命中状态（与 symfony/cache 一致），命中状态只反映驱动里的内容 |
 | 批量写入同 TTL | `TtlJitter::apply()` 加抖动，防同批键同时过期的雪崩 |
 
 ## 维护者参考

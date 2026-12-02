@@ -45,6 +45,25 @@ class CacheItemPoolTest extends TestCase
         $this->assertSame(60, $this->pool->getDefaultTtl());
     }
 
+    /**
+     * CacheItem::set() 只改内存值，不改写命中状态（与 symfony/cache 一致）：
+     * 命中状态只反映驱动里的内容，未落盘的值不应表现为「命中」。
+     */
+    public function testSetDoesNotMarkTheItemAsHit(): void
+    {
+        $item = $this->pool->getItem('k');
+        $this->assertFalse($item->isHit());
+
+        $item->set('v');
+
+        $this->assertFalse($item->isHit(), 'set() 不得把条目变成命中');
+        $this->assertSame('v', $item->get(), 'get() 返回刚设置的值');
+
+        $this->pool->save($item);
+
+        $this->assertTrue($this->pool->getItem('k')->isHit(), '落盘后重新取条目才是命中');
+    }
+
     public function testItemInheritsThePoolDefaultTtl(): void
     {
         $item = $this->pool->getItem('k');

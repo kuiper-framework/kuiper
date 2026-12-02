@@ -6,6 +6,7 @@ namespace kuiper\cache;
 
 use kuiper\cache\stash\CacheItemPool;
 use kuiper\cache\stash\driver\Composite;
+use kuiper\cache\stash\driver\Ephemeral;
 use kuiper\cache\stash\driver\FileDriver;
 use kuiper\cache\stash\driver\RedisDriver;
 use kuiper\cache\support\FakeRedis;
@@ -166,6 +167,159 @@ class CacheConfigurationTest extends TestCase
         self::assertInstanceOf(\Closure::class, $reader);
 
         return $reader($object);
+    }
+
+    /**
+     * CACHE_LIFETIME 未设（或 0）时，池不覆盖默认 TTL，
+     * 回落 CacheItemPool::DEFAULT_TTL = 300 秒（非永久）.
+     */
+    public function testCacheItemPoolFallsBackToDefaultTtlWhenLifetimeUnset(): void
+    {
+        $pool = $this->buildPool([
+            'memory' => ['enabled' => false],
+            'file' => ['enabled' => false],
+            'redis' => null,
+        ]);
+
+        self::assertSame(CacheItemPool::DEFAULT_TTL, $pool->getDefaultTtl());
+        self::assertSame(300, $pool->getDefaultTtl());
+    }
+
+    /**
+     * CACHE_LIFETIME > 0 时写入 setDefaultTtl，PSR-16 set() 不传 TTL 时生效.
+     */
+    public function testCacheItemPoolAppliesConfiguredLifetime(): void
+    {
+        $pool = $this->buildPool([
+            'lifetime' => 3600,
+            'memory' => ['enabled' => false],
+            'file' => ['enabled' => false],
+            'redis' => null,
+        ]);
+
+        self::assertSame(3600, $pool->getDefaultTtl());
+    }
+
+    /**
+     * CACHE_IMPLEMENTATION 简写（memory,file,redis）按固定顺序
+     * memory → file → redis 组装 Composite 驱动链.
+     */
+    public function testImplementationShorthandAssemblesDriversInMemoryFileRedisOrder(): void
+    {
+        $pool = $this->buildPool([
+            'memory' => ['enabled' => true],
+            'file' => ['enabled' => true],
+            'redis' => [],
+        ]);
+
+        $drivers = self::compositeDrivers($pool);
+        self::assertCount(3, $drivers);
+        self::assertInstanceOf(Ephemeral::class, $drivers[0]);
+        self::assertInstanceOf(FileDriver::class, $drivers[1]);
+        self::assertInstanceOf(RedisDriver::class, $drivers[2]);
+    }
+
+    /**
+     * 只启用部分驱动时按剩余顺序组链（如 memory,redis：L1 → L3）.
+     */
+    public function testImplementationShorthandKeepsOrderForPartialDrivers(): void
+    {
+        $pool = $this->buildPool([
+            'memory' => ['enabled' => true],
+            'file' => ['enabled' => false],
+            'redis' => [],
+        ]);
+
+        $drivers = self::compositeDrivers($pool);
+        self::assertCount(2, $drivers);
+        self::assertInstanceOf(Ephemeral::class, $drivers[0]);
+        self::assertInstanceOf(RedisDriver::class, $drivers[1]);
+    }
+
+    /**
+     * memory.lifetime > 0 时原样换算为 Ephemeral 的 maxLifetime（无倍数）；
+     * lifetime = 0（默认）时不截断.
+     */
+    public function testMemoryLifetimeMapsToMaxLifetimeWithoutScaling(): void
+    {
+        $configuration = new CacheConfiguration();
+        $driver = $configuration->stashEphemeralDriver(['lifetime' => 60]);
+        self::assertSame(60, self::readEphemeralMaxLifetime($driver));
+
+        $driver = $configuration->stashEphemeralDriver(['lifetime' => 0]);
+        self::assertSame(0, self::readEphemeralMaxLifetime($driver));
+
+        $driver = $configuration->stashEphemeralDriver([]);
+        self::assertSame(0, self::readEphemeralMaxLifetime($driver));
+    }
+
+    /**
+     * 构建一个最小的容器替身并装配 cacheItemPool Bean.
+     *
+     * @param array<string, mixed> $cacheOptions application.cache 配置
+     */
+    private function buildPool(array $cacheOptions): CacheItemPoolInterface
+    {
+        $logger = new RecordingLogger();
+        $redis = new FakeRedis();
+        $container = new class(['application.cache' => $cacheOptions], $redis, $logger) implements ContainerInterface {
+            /**
+             * @param array<string, mixed> $values
+             */
+            public function __construct(
+                private readonly array $values,
+                private readonly FakeRedis $redis,
+                private readonly RecordingLogger $logger,
+            ) {
+            }
+
+            public function get(string $id): mixed
+            {
+                return match ($id) {
+                    'application.cache' => $this->values['application.cache'],
+                    \Redis::class => $this->redis,
+                    LoggerInterface::class => $this->logger,
+                    Ephemeral::class => new Ephemeral(),
+                    FileDriver::class => new FileDriver(['dir' => sys_get_temp_dir().'/kuiper-cache-test-'.getmypid()]),
+                    default => throw new class("Unknown id $id") extends \Exception implements \Psr\Container\NotFoundExceptionInterface {},
+                };
+            }
+
+            public function has(string $id): bool
+            {
+                return isset($this->values[$id]) || \in_array($id, [\Redis::class, LoggerInterface::class, Ephemeral::class, FileDriver::class], true);
+            }
+        };
+
+        $configuration = new CacheConfiguration();
+        $pool = $configuration->cacheItemPool($container);
+        self::assertInstanceOf(CacheItemPoolInterface::class, $pool);
+
+        return $pool;
+    }
+
+    /**
+     * @return array<int, object>
+     */
+    private static function compositeDrivers(CacheItemPoolInterface $pool): array
+    {
+        $reflection = new \ReflectionProperty(CacheItemPool::class, 'driver');
+        $reflection->setAccessible(true);
+        $composite = $reflection->getValue($pool);
+        self::assertInstanceOf(Composite::class, $composite);
+
+        $driversProperty = new \ReflectionProperty(Composite::class, 'drivers');
+        $driversProperty->setAccessible(true);
+
+        return $driversProperty->getValue($composite);
+    }
+
+    private static function readEphemeralMaxLifetime(Ephemeral $driver): int
+    {
+        $reader = \Closure::bind(static fn (Ephemeral $d): int => $d->maxLifetimeSeconds, null, Ephemeral::class);
+        self::assertInstanceOf(\Closure::class, $reader);
+
+        return $reader($driver);
     }
 
     private function createConfig(): Config
