@@ -46,6 +46,7 @@
         "psr/simple-cache": "^3.0",
         "slim/slim": "^4.0",
         "symfony/console": "^6.4 || ^7.4",
+        "symfony/dotenv": "^6.4 || ^7.4",
         "symfony/event-dispatcher": "^6.4 || ^7.4",
         "symfony/runtime": "^6.4 || ^7.4",
         "webmozart/assert": "^1.12 || ^2.0"
@@ -65,7 +66,6 @@
         "slim/psr7": "^1.7",
         "swoole/ide-helper": "^6.0",
         "symfony/cache": "^6.4 || ^7.4",
-        "symfony/dotenv": "^6.4 || ^7.4",
         "symfony/serializer": "^6.4 || ^7.4",
         "twig/twig": "^3.21",
         "winwin/composer-phpcs-plugin": "^0.4"
