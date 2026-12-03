@@ -52,6 +52,11 @@
             "kuiper\\otel\\": "tests/"
         }
     },
+    "config": {
+        "allow-plugins": {
+            "symfony/runtime": true
+        }
+    },
     "extra": {
         "kuiper": {
             "configuration": [
