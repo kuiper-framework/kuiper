@@ -12,6 +12,16 @@
 
 ### Added
 
+- **rpc**：RPC 语义层访问日志（`kuiper\rpc\server\middleware\AccessLog`）**默认启用**，
+  记录每次 RPC 调用的业务成败（成功 / 业务失败 / 异常）到专用通道
+  `rpc-access.log`（默认 `{application.logging.path}/rpc-access.log`），补上传输层
+  access.log 看不到的「调用业务上成没成」——JSON-RPC 业务错误在 HTTP 层仍是 200。
+  失败记录附带失败原因类型（`error_type`，取根因）与 JSON-RPC 错误码（`error_code`）；
+  采样率 `application.rpc.log_sample_rate`（环境变量 `RPC_LOG_SAMPLE_RATE`）**只采样
+  成功请求**，失败始终记录；总开关 `application.rpc.access_log_enabled`
+  （环境变量 `RPC_ACCESS_LOG_ENABLED`，默认 `true`）可整体关停。
+  两层日志的字段分工与高流量收敛建议见
+  [RPC 服务端文档的访问日志章节](docs/modules/rpc/server.md)
 - **web**：新增 `application.web.access_log_include_rpc` 配置（环境变量
   `WEB_ACCESS_LOG_INCLUDE_RPC`，默认 `true`），控制 RPC HTTP 请求
   （`POST /rpc`）是否计入访问日志
@@ -24,8 +34,9 @@
   流量（0.9.4-RC4 下游冒烟反馈）。修复后 RPC 请求与 web 请求写入同一个
   access.log、同一种 CLF 格式，请求行里的路径（`/rpc`）天然区分；
   `application.web.access_log_include_rpc=false` 可关闭。
-  注意 JSON-RPC 业务错误在 HTTP 层仍返回 200，RPC 成败需另看
-  `kuiper\rpc\server\middleware\AccessLog`（默认不启用）
+  注意 JSON-RPC 业务错误在 HTTP 层仍返回 200，RPC 成败看
+  `kuiper\rpc\server\middleware\AccessLog` 写出的 rpc-access.log（现已默认启用，
+  见上方 Added 条目）
 
 ## [v0.9.4-RC1] - 2026-12-02（预览版，未正式发布）
 

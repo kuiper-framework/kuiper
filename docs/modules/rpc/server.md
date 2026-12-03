@@ -277,11 +277,62 @@ web + RPC 共存且需要 HTTP 健康检查时，用 web 层的能力：
 - 总开关：`application.web.access_log_enabled` 关闭时，web 与 RPC 请求都不记录；
 - 只记录真正进入 JSON-RPC 处理的 `POST` 请求；RPC 端点自身的 404 / 405
   （方法不对、路径不在 `paths` 内）不记录；
-- **RPC 的成败不在 HTTP 层**：JSON-RPC 业务错误仍返回 HTTP 200，需要区分成败
-  请启用 `kuiper\rpc\server\middleware\AccessLog`（见
-  [服务端中间件](./middleware#内置服务端中间件)）。
+- **RPC 的成败不在 HTTP 层**：JSON-RPC 业务错误仍返回 HTTP 200，业务成败由
+  下面的 RPC 语义层访问日志记录。
 
 详见 [web 中间件文档的访问日志章节](../web/middleware#accesslog-访问日志中间件)。
+
+### RPC 语义层访问日志（业务成败）
+
+传输层 access.log 回答「请求到没到、HTTP 状态是什么」，回答不了「这次调用
+业务上成没成」——JSON-RPC 业务错误在 HTTP 层仍是 200。RPC 语义层访问日志
+（中间件 `kuiper\rpc\server\middleware\AccessLog`）**默认启用**，挂在服务端
+中间件链最外层，每次 RPC 调用写一行到**专用通道** `rpc-access.log`
+（HTTP 与 TCP 共用同一条处理链，TCP 调用同样被记录）：
+
+```text
+rpc server request {"service":"EchoService","method":"hello","total_duration_ms":0.35,"success":true} {"pid":1234567}
+rpc server request {"service":"EchoService","method":"missing","total_duration_ms":0.11,"success":false,"error_type":"JsonRpcServerException","error":"Method EchoService::missing() does not exist","error_code":-32601} {"pid":1234567}
+rpc server request {"service":"EchoService","method":"boom","total_duration_ms":1.2,"success":false,"error_type":"RuntimeException","error":"service exploded","error_code":-32603} {"pid":1234567}
+```
+
+#### 字段
+
+| 字段 | 含义 | 出现条件 |
+|---|---|---|
+| `service` | 服务名（ServiceLocator） | 恒有 |
+| `method` | 方法名 | 恒有 |
+| `total_duration_ms` | 服务端处理总耗时（毫秒，含中间件链） | 恒有 |
+| `success` | 业务成败：`true` 成功；`false` 业务失败或异常 | 恒有 |
+| `error_type` | 失败原因类型（异常类短名，取根因） | 仅失败 |
+| `error` | 失败原因描述（异常 message） | 仅失败 |
+| `error_code` | JSON-RPC 错误码（如 -32601 方法不存在、-32603 内部错误） | 仅协议级失败 |
+
+三类结局的区分：`success:true` 成功；`success:false` + `error_type` 为业务
+异常类 = 业务失败；`success:false` + error 级别（message `rpc server request
+failed`）= 异常未被中间件转换、穿出中间件链（如限流、鉴权中间件抛出）。
+
+#### 配置
+
+| 配置项 | 环境变量 | 默认值 | 说明 |
+|---|---|---|---|
+| `application.rpc.access_log_enabled` | `RPC_ACCESS_LOG_ENABLED` | `true` | 语义层总开关，关闭后不挂载中间件、不写 rpc-access.log |
+| `application.rpc.access_log_file` | `RPC_ACCESS_LOG_FILE` | `{application.logging.path}/rpc-access.log` | 专用日志文件 |
+| `application.rpc.log_sample_rate` | `RPC_LOG_SAMPLE_RATE` | `1.0` | 采样率，取值 [0, 1]；**只采样成功请求** |
+
+配置里显式挂载 `AccessLog`（`application.rpc.server.middlewares`）时不重复
+挂载，仍只记一行；自定义采样率/过滤回调时可按
+[服务端中间件](./middleware#内置服务端中间件)的方式手动挂载。
+
+#### 高流量服务的收敛建议
+
+- 传输层与语义层各自独立开关/采样，按需组合：
+  - 只看业务成败：关传输层 `application.web.access_log_include_rpc`，
+    保留语义层；
+  - 只看请求到达：关语义层 `RPC_ACCESS_LOG_ENABLED=false`，保留传输层；
+- 高 QPS 下用 `application.rpc.log_sample_rate` 采样成功请求（如 `0.1`），
+  **失败请求始终记录**，采样不会丢掉业务失败的告警信号（与传输层采样不同）；
+- 关停语义层后，业务失败只能从传输层 200 里间接推断，监控应改用 metrics/otel。
 
 ### FrankenPHP
 

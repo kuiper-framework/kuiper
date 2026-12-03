@@ -65,25 +65,27 @@ CLF 格式的请求行本身就带路径（`POST .../rpc`），web 请求与 RPC
 
 ::: warning RPC 的成败看 RPC 层日志
 JSON-RPC 的业务错误在 HTTP 层仍返回 **200**（协议规定：错误信息在响应体的
-`error` 字段里），因此访问日志里的 `200` **不代表 RPC 调用成功**。需要区分
-RPC 成败时，请启用 RPC 层的访问日志中间件
-`kuiper\rpc\server\middleware\AccessLog`（记录服务名、方法、耗时与成功标志），
-两层日志互补：
+`error` 字段里），因此访问日志里的 `200` **不代表 RPC 调用成功**。RPC 的
+业务成败由 RPC 语义层访问日志（`kuiper\rpc\server\middleware\AccessLog`，
+默认启用）记录，两层日志互补：
 
-| 日志 | 层次 | 内容 |
-|---|---|---|
-| `application.web.log_file` | HTTP 传输层 | 路径、状态码、耗时、来源 IP（RPC 与 web 混在一起） |
-| `kuiper\rpc\server\middleware\AccessLog` | RPC 调用层 | 服务名、方法名、耗时、成功/失败 |
+| 日志 | 层次 | 内容 | 默认文件 |
+|---|---|---|---|
+| `application.web.log_file` | HTTP 传输层 | 路径、状态码、耗时、来源 IP（RPC 与 web 混在一起） | `{application.logging.path}/access.log` |
+| RPC 语义层访问日志 | RPC 调用层 | 服务名、方法名、耗时、业务成败、失败原因类型 | `{application.logging.path}/rpc-access.log` |
 
-两处都是**独立**的：RPC 中间件默认不启用，需要在
-`application.rpc.server.middlewares` 里显式配置（见
-[RPC 服务端中间件文档](../rpc/middleware#内置服务端中间件)）。
+两层各自独立：传输层用 `application.web.access_log_enabled` /
+`access_log_include_rpc` 控制；语义层用 `application.rpc.access_log_enabled`
+控制、`application.rpc.log_sample_rate` 采样（失败请求不参与采样），
+详见 [RPC 服务端文档的访问日志章节](../rpc/server#rpc-语义层访问日志-业务成败)。
 :::
 
 ::: tip 什么时候关掉 RPC 记录
-RPC 流量远大于 web 流量时（如内部服务间调用 QPS 很高），把
-`application.web.access_log_include_rpc` 设为 `false`，
-或用 `application.web.log_sample_rate` 采样，避免访问日志膨胀。
+RPC 流量远大于 web 流量时（如内部服务间调用 QPS 很高），有三种收敛方式：
+关掉传输层的 `application.web.access_log_include_rpc`、用
+`application.web.log_sample_rate` 采样传输层、或用
+`application.rpc.log_sample_rate` 采样语义层（失败请求始终记录，
+采样不会丢掉业务失败的告警信号）。
 :::
 
 ::: warning 开启 log_post_body 时注意 RPC 参数
