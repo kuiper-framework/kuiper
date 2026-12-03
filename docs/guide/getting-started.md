@@ -258,6 +258,9 @@ LOGGING_PATH=logs
 LOGGING_LEVEL=info
 ```
 
+> `.env` 不是启动的必要文件：项目没有 `.env` 时运行时静默跳过加载（不会报错），
+> 应用回落到各配置项默认值。需要覆盖默认值时再创建即可。
+
 ### 配置类示例
 
 创建 `src/attributes/AppConfiguration.php`：
@@ -461,7 +464,7 @@ composer dump-autoload
 ### 问题：环境变量未生效
 
 **可能原因**：
-- `.env` 文件未创建
+- `.env` 文件未创建（缺失时运行时静默跳过加载，不报错、变量回落默认值）
 - `.env` 文件位置不正确
 
 **解决方案**：

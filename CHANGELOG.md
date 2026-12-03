@@ -40,6 +40,16 @@
 
 ### Fixed
 
+- **runtime**：修复项目无 `.env` 时开箱启动 Fatal——dotenv 提为
+  `kuiper/runtime` 硬依赖（见上方 Added）后，`SymfonyRuntime` 对带 `project_dir`
+  的选项无条件 `Dotenv::bootEnv()`，主文件与其 `.dist` 都缺失时直接抛
+  `PathException`（`dotenv_extra_paths` 中不存在的文件同样抛错）；而 dotenv
+  硬依赖前缺失 `.env` 是静默跳过，快速开始的步骤顺序（先启动、后建 `.env`）
+  正好踩中（0.9.4-RC5 下游冒烟反馈）。`kuiper\runtime\Runtime` 现在在把选项
+  交给 symfony/runtime 之前探测文件存在性：项目无 `.env`（含显式 `dotenv_path`
+  与 `dotenv_extra_paths` 中不存在的条目）一律静默跳过，恢复旧行为；`.env`
+  存在时照常加载（既有 `.env` 加载回归测试保持绿），`disable_dotenv: true`
+  语义不变。见 [M19 dotenv](docs/guide/migration-v0.9.4.md#m19-dotenv)
 - **rpc**：修复 RPC HTTP 请求不写入访问日志的问题——`POST /rpc` 经
   `MappedRequestHandler` 按 `rpc_path` 前缀分发后绕过 Slim 中间件栈
   （web 的 `AccessLog` 挂在那里），运维侧在 access.log 里看不到任何 RPC

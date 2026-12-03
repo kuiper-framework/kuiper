@@ -598,6 +598,15 @@ composer 会明确拒绝缺接口的旧版本（解析失败并报错，而不�
   `symfony/dotenv`——这类应用不经过 `SymfonyRuntime::__construct`，框架不再
   替它们加载 `.env`。
 
+**缺失 `.env` 静默跳过（0.9.4 后续 RC 修正）**：dotenv 提为硬依赖后暴露出一个
+回归——`SymfonyRuntime` 只要拿到 `project_dir` 就无条件 `bootEnv()` 加载主文件，
+项目没有 `.env`（且无 `.env.dist` / `.env.local.php` 编译文件）时直接抛
+`PathException` 开箱 Fatal（dotenv 硬依赖前缺失 `.env` 是静默跳过，快速开始的
+步骤顺序正好踩中）。`kuiper\runtime\Runtime` 现在在把选项交给 symfony/runtime
+之前做存在性探测：项目无 `.env`（含显式 `dotenv_path` 指向不存在的文件、
+`dotenv_extra_paths` 中不存在的条目）一律**静默跳过**，恢复旧行为；`.env`
+存在时照常加载，`disable_dotenv: true` 关闭加载的语义不变。
+
 下面“用户要做什么”一节按**未用 Runtime 引导**的场景保留；用 Runtime 引导的应用
 升级到 0.9.4 后可据此删掉自己多余的 `symfony/dotenv` 声明（保留也无害）。
 

@@ -245,6 +245,10 @@ APP_ENV=dev
 LOGGING_PATH=logs
 ```
 
+> 项目没有 `.env` 也能启动：运行时对缺失的 `.env`（含 `dotenv_path`、
+> `dotenv_extra_paths` 中不存在的文件）静默跳过加载，应用回落到各配置项默认值。
+> 建议仍用 `.env` 管理环境变量；不需要时也可设 `disable_dotenv: true` 显式关闭。
+
 #### 4. 启动开发服务器
 
 ```bash
