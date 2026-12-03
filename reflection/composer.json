@@ -20,8 +20,8 @@
     },
     "require": {
         "php": "^8.2",
-        "kuiper/di": "^0.9.4@RC",
-        "kuiper/helper": "^0.9.4@RC",
+        "kuiper/di": "^0.9.4",
+        "kuiper/helper": "^0.9.4",
         "nikic/php-parser": "^5.3.0",
         "phpstan/phpdoc-parser": "^2.0",
         "psr/cache": "^3.0",

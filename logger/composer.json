@@ -24,8 +24,8 @@
     },
     "require": {
         "php": "^8.2",
-        "kuiper/di": "^0.9.4@RC",
-        "kuiper/helper": "^0.9.4@RC",
+        "kuiper/di": "^0.9.4",
+        "kuiper/helper": "^0.9.4",
         "monolog/monolog": "^3.0",
         "php-di/php-di": "^7.1",
         "psr/container": "^2.0",

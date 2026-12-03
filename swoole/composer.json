@@ -18,10 +18,10 @@
     },
     "require": {
         "php": "^8.2",
-        "kuiper/di": "^0.9.4@RC",
-        "kuiper/helper": "^0.9.4@RC",
-        "kuiper/logger": "^0.9.4@RC",
-        "kuiper/reflection": "^0.9.4@RC",
+        "kuiper/di": "^0.9.4",
+        "kuiper/helper": "^0.9.4",
+        "kuiper/logger": "^0.9.4",
+        "kuiper/reflection": "^0.9.4",
         "psr/log": "^3.0"
     },
     "suggest": {

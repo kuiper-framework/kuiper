@@ -1266,8 +1266,7 @@ require** 中尊重它；子包 require 里的 `@RC` 对下游**不生效**（�
 
 - 只写 `"kuiper/web": "^0.9.4@RC"` 且不设 `minimum-stability`（默认 `stable`）时：
   `kuiper/web` 本身锁 RC，但它 require 的兄弟包约束 `^0.9.4@RC` 的 flag 不生效，
-  等价于 `^0.9.4`——0.9.4 系列的 stable 尚未发布时，`composer update` 会**直接解析失败**
-  （报 `does not match your minimum-stability` 之类的错误）。这是约束抬高的预期效果：
+  等价于 `^0.9.4`——0.9.3 stable 满足 `^0.9.4` 前会解析失败。这是约束抬高的预期效果：
   版本混搭从「静默安装」变成「明确报错」，而不是「能装出来」；
 - 想让**全量**子包（含传递依赖）都锁在 RC，必须设置：
 
@@ -1275,6 +1274,12 @@ require** 中尊重它；子包 require 里的 `@RC` 对下游**不生效**（�
 composer config minimum-stability RC
 composer config prefer-stable true
 ```
+
+::: tip 0.9.4 stable 已发布——以下 RC 期说明仅适用于历史安装
+`v0.9.4` stable 已在 packagist 发布。常规安装直接 `composer require "kuiper/web:^0.9.4"`
+即可，无需任何 stability 设置：0.9.4 地板 + stable 满足一切约束，本节与下节的
+RC 期规则仅在你需要装 **0.9.4-RC1 ~ RC5** 历史预发布版时才适用。
+:::
 
 ::: warning prefer-stable 与第三方库夹带的旧约束
 `prefer-stable true` 只在「所有 kuiper 包都是**当前项目直接依赖**（`@RC` flag 生效、
