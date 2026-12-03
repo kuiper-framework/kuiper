@@ -24,6 +24,10 @@ return [
 
 ## 2. 客户端配置
 
+`host` / `port` 可以完全不配——未配置 host 时以客户端的服务命名空间（ns）作为
+主机名（[零配置寻址](#零配置寻址-ns-作为主机名)），端口默认 `8000`。
+下面是显式配置的写法：
+
 ```php
 <?php
 // src/config.php
@@ -59,8 +63,8 @@ return [
 |------|--------|------|
 | `protocol` | `http` | 目前只支持 `http` |
 | `serialization` | `tars` | 序列化方式：`tars`（与 kuiper v0.8 服务协议一致）/ `jsonrpc`（严格 JSON-RPC 2.0） |
-| `host` | `localhost` | 服务地址 |
-| `port` | `8080` | 服务端口 |
+| `host` | 未配置（**按 ns 寻址**） | 服务地址；未配置时以客户端的服务命名空间（ns）作为主机名，见[零配置寻址](#零配置寻址-ns-作为主机名) |
+| `port` | `8000` | 服务端口（与 v0.8 时代的 `JSONRPC_DEFAULT_PORT` 一致） |
 | `path` | `/rpc` | JSON-RPC 路径 |
 | `tls` | `false` | 是否使用 HTTPS |
 | `timeout` | 未设置（不超时） | 单次请求总超时（秒）；不配置时沿用 Guzzle 默认，生产环境务必显式配置 |
@@ -69,6 +73,60 @@ return [
 | `service_discovery` | 见下 | 服务发现配置，默认关闭 |
 
 > 超时与重试的配合关系、最坏耗时估算见[客户端最佳实践](/modules/rpc/best-practices#3-超时必须显式配置)。
+
+### 零配置寻址（ns 作为主机名）
+
+客户端接口只写 `#[RpcClient(ns: 'winwin-corp')]`、而 `application.rpc` 里**没有**
+为它配置 `host` 时，框架用**服务命名空间（ns）本身作为主机名**发起调用——
+上面的客户端不需要任何地址配置，请求会发往 `http://winwin-corp:8000/rpc`。
+
+这与 kuiper v0.8 的行为一致：v0.8 由 `NamespaceAsHost` 中间件在请求 URI 的 host
+为空时用 namespace 补齐，端口取 `JSONRPC_DEFAULT_PORT`（默认 8000）。
+ns 既是协议命名空间，也是 k8s headless Service 的名字——Service 的 A 记录把
+`winwin-corp` 解析到服务 pod IP，因此「协议命名空间」同时就是「网络主机名」，
+调用方无需知道任何 IP 或端口。
+
+::: tip 只在什么都没配的时候生效
+显式配置的 host / endpoint **永远优先**，已显式配置的服务行为不变。
+完整优先级（上覆盖下）：
+
+```text
+环境变量 RPC_{NS}_{SERVICE}__HOST / __ENDPOINT
+  > #[RpcClient(endpoint: '...')]（attribute 上的地址）
+    > application.rpc.services[] 匹配项的 host
+      > application.rpc.default.host
+        > 都没配 → 以 ns 为主机名（接口没写 ns 时回退 localhost）
+```
+
+端口同理：未配置时默认 `8000`，可用 `application.rpc.default.port`、
+`application.rpc.services[].port` 或 `RPC_{NS}_{SERVICE}__PORT` 覆盖。
+:::
+
+显式覆盖示例：
+
+```php
+// 固定所有客户端的地址
+'application' => ['rpc' => ['default' => ['host' => 'rpc-gateway', 'port' => 8080]]],
+
+// 只固定某个服务
+'application' => ['rpc' => ['services' => [[
+    'ns' => 'winwin-corp', 'service' => 'CorpObj', 'version' => '',
+    'host' => '10.0.0.10', 'port' => 8080,
+]]]],
+```
+
+```bash
+# 环境变量覆盖单个服务（最高优先级）
+export RPC_WINWIN_CORP_CORPOBJ__HOST=10.0.0.10
+export RPC_WINWIN_CORP_CORPOBJ__PORT=8080
+```
+
+::: warning 适用范围与例外
+- 零配置寻址只作用于 HTTP 协议（v0.9 客户端的 `protocol` 只允许 `http`）；
+  TCP 客户端仍需显式配置 `host` / `port`。
+- 启用服务发现（`service_discovery.enabled=true`）时，服务发现给出的地址优先，
+  ns 兜底不生效。
+:::
 
 `service_discovery` 支持：
 

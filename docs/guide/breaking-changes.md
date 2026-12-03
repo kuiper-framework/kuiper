@@ -34,9 +34,9 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 
 | 维度 | 结论 |
 |---|---|
-| 是否需要改代码 | **是**。42 条变更中，12 条会导致**致命错误 / 编译错误**（M1 ~ M3 被删类、M5 继承 final 类、M6 访问私有属性、M12 / M13 / M25 ~ M29 接口新增方法），必须修改代码；M30 / M35 两条**漏捕异常**路径会以未捕获异常形式 fatal。另有两条**反向修复**（M39 / M40）：v0.9.3 下生成即 Fatal 的代理签名在 RC1 恢复可用，无需改动 |
+| 是否需要改代码 | **是**。43 条变更中，12 条会导致**致命错误 / 编译错误**（M1 ~ M3 被删类、M5 继承 final 类、M6 访问私有属性、M12 / M13 / M25 ~ M29 接口新增方法），必须修改代码；M30 / M35 两条**漏捕异常**路径会以未捕获异常形式 fatal。另有两条**反向修复**（M39 / M40）：v0.9.3 下生成即 Fatal 的代理签名在 RC1 恢复可用，无需改动 |
 | 改动量最大的模块 | `db`（删 3 组类 + 接口扩展 + 属性可见性变更 + 异常层级与 SQLSTATE 翻译变更 + 依赖约束变更）、`cache`（接口扩展 + 驱动选项收紧 + `deleteItem` 语义变化 + 文件驱动目录校验）、`web`（会话 Cookie 默认值 + 安全加固 + 限流类更名） |
-| 是否需要改配置 | **是**。会话 Cookie 安全属性、可信代理、可信代理跳数、Redis 白名单、RPC 服务端中间件键、`OTEL_INSTRUMENTATION_DB_ENABLED` 取值、连接池 `PoolConfig` 键名与取值区间、`Ephemeral` 的 `serialized` 键均需复核 |
+| 是否需要改配置 | **是**。会话 Cookie 安全属性、可信代理、可信代理跳数、Redis 白名单、RPC 服务端中间件键、**RPC 客户端的 host / port 默认值（M43）**、`OTEL_INSTRUMENTATION_DB_ENABLED` 取值、连接池 `PoolConfig` 键名与取值区间、`Ephemeral` 的 `serialized` 键均需复核 |
 | 是否需要改依赖 | **是**。`symfony/*` 必须升到 `>= 6.4.51` 或 `>= 7.4.24`；`predis/predis` 与 `cuyz/valinor` 需显式安装；**依赖 `.env` 的根包用户需显式安装 `symfony/dotenv`**（根包不再传递携带）；PHP 需升到 8.2+；`kuiper/cache` 要求 `kuiper/di` ≥ `0.9.4` |
 | 是否需要重新生成代码 | 视使用情况：自定义 `ChannelInterface` / `StatementInterface` / `DriverInterface` / `StrategyInterface` / `ClusterInterface` / `DateTimeFactoryInterface` 实现、熔断 `StateStore` / `Counter` 实现、`#[Repository]` 子类、`ObjectConverter` 子类 |
 | 运行时是否可能静默行为变化 | **是**。M9（RPC 重试）、M18（DB 埋点开关）、Redis `allowed_classes`、M34（`deleteItem` 不再级联清组）、**M19 dotenv 移除（`.env` 静默失效）** 这几类**不报错**，需主动验证 |
@@ -110,6 +110,8 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 | 额外 | `cache\stash\driver\RedisDriver::$allowedClasses` | `true` | `false` | `d633bdf4` | [额外项](./migration-v0.9.4.md#x1) |
 | M24 | `application.rpc.server.middleware` → `middlewares` | 单数键 | 复数键优先（单数键仍兼容） | `cca97c7c`、`2767a9ca` | [M24](./migration-v0.9.4.md#m24) |
 | M31 | `rpc\server\middleware\AuthenticationMiddleware` 新增 `requireExp` 参数 | 无该参数（不校验 exp） | 缺省 `true`：token 不带 `exp` 一律 401 | `d9363228` | [M31](./migration-v0.9.4.md#m31) |
+| M43 | `application.rpc.default.host` | `localhost` | 未配置（客户端没写 ns 时回退 `localhost`） | `9b61b0ce` | [M43](./migration-v0.9.4.md#m43) |
+| M43 | `application.rpc.default.port` | `8080` | `8000`（与 v0.8 时代 `JSONRPC_DEFAULT_PORT` 一致） | `9b61b0ce` | [M43](./migration-v0.9.4.md#m43) |
 
 ## 四、约束变更（依赖 / 运行环境）
 
@@ -154,6 +156,7 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 | M40 | `swoole` 连接代理生成修复：`?static` 可空性保留、`self`/`parent` 解析为声明类名、不可代理类生成期提前校验；`GENERATOR_VERSION` 3 → 7（落盘代理自动重新生成） | `5cfbe2ce`、`365f3437`、`0bdb3b0c` | **从运行期 `TypeError` / 编译期 fatal 变为生成期明确报错**；旧代理缓存自动失效 | [M40](./migration-v0.9.4.md#m40) |
 | M41 | `RPC_SERVER_CODEC=json` 无法兼容 v0.8 客户端；新增诊断：服务端收到带 `@extended` 的请求时记 warning（默认仍是 `tars`，行为不变） | 互操作验证（minikube）报告 §7 | **误配时静默失败**：客户端不报错、字段全空；告警只提示不阻断 | [M41](./migration-v0.9.4.md#m41) |
 | M42 | 错误报文 `error.data` 由 `base64(php serialize)` 改为 `base64(json)`；v0.9 客户端已向后兼容 v0.8 报文 | 互操作验证报告 §6.2 / §6.3 | 跨版本混跑时 v0.8 客户端打 `unserialize` Notice（功能不中断）；**升级次序：先升服务端并保持 `tars`，再升客户端** | [M42](./migration-v0.9.4.md#m42) |
+| M43 | RPC 客户端零配置寻址：未配置 host 时以服务命名空间（ns）为主机名，恢复 v0.8 寻址语义；`NamespaceAsHost` 复活为运行时兜底（`Endpoint` 新增 `withHost()` / `withPort()`） | v0.8 行为对齐 | **显式配置不受影响**；依赖旧默认 `localhost:8080` 的客户端端口变为 8000，需显式配置回 8080 | [M43](./migration-v0.9.4.md#m43) |
 
 ## 六、按模块速查
 
@@ -162,7 +165,7 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 | `db` | M1、M2、M3、M4、M5、M6、M7、M25、M26、M27、M28、M35、M18、M19（aura）、`ErrorCode`/`SqlState` final、`Connection::isRetryableError()` 弃用、`set()` 字符串分支注入面（[安全提示](./migration-v0.9.4.md#set-security)） |
 | `web` | M8、M14、M23（trusted_proxies / 会话禁对象 / 禁堆栈）、M38（trusted_proxy_hops） |
 | `cache` | M13、M20、M22、M34、M36、M37、`allowed_classes` 缺省收紧、对 `kuiper/di` 的约束抬到 `^0.9.4@RC`（M19）、`SwooleTableCache` 访问器弃用 |
-| `rpc` | M9、M24、M31、M39（代理签名修复）、M41（codec 误配告警）、M42（错误报文格式）、`RpcClient` 零引用 SPI 弃用 |
+| `rpc` | M9、M24、M31、M39（代理签名修复）、M41（codec 误配告警）、M42（错误报文格式）、M43（零配置寻址：host/port 默认值变更 + `NamespaceAsHost` 复活）、`RpcClient` 零引用 SPI 弃用 |
 | `swoole` | M11、M12、M32、M40（连接代理修复，`GENERATOR_VERSION` 3 → 7） |
 | `di` | M10、M15、M33、`ComponentTrait` 弃用 |
 | `helper` | M16、M17 |

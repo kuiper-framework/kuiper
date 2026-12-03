@@ -1036,6 +1036,55 @@ IP 限流键可被完全伪造（全站共用一个限流桶，或定向绕过�
 以把 Notice 窗口缩到最短）。**也不要在过渡期把服务端设成 `RPC_SERVER_CODEC=json`**，
 否则 v0.8 客户端会静默拿到空字段（见 [M41](#m41)）。
 
+#### M43 RPC 客户端零配置寻址：未配置 host 时以服务命名空间（ns）为主机名 {#m43}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 与 v0.8 行为对齐（v0.8 的 `NamespaceAsHost` 中间件 + `JSONRPC_DEFAULT_PORT=8000`）；实现见 `rpc/src/RpcClientConfiguration.php` 的 `createEndpoint()` / `resolveHost()` |
+| 变更 | `application.rpc.default.host` 缺省由 `localhost` 改为**未配置**：客户端没有任何 host 配置时，以它的服务命名空间（ns）作为主机名发起调用；`application.rpc.default.port` 缺省由 `8080` 改为 `8000`（与 v0.8 时代部署一致） |
+
+**这是把 v0.8 的「零配置 RPC 寻址」带回 v0.9**：v0.8 客户端只写
+`#[JsonRpcClient(service: 'CorpObj', ns: 'winwin-corp')]` 即可发起调用——k8s
+headless Service 以 ns 同名，A 记录把 `winwin-corp` 解析到服务 pod IP，
+ns 既是协议命名空间也是网络主机名，全程无 endpoint 配置。v0.9.4 恢复该语义：
+
+```php
+// 什么都不用配，请求发往 http://winwin-corp:8000/rpc
+#[RpcClient(service: 'CorpObj', version: '1.0', ns: 'winwin-corp')]
+interface CorpClient { /* ... */ }
+```
+
+**优先级不变，显式配置永远优先**（上覆盖下）：
+
+```text
+环境变量 RPC_{NS}_{SERVICE}__HOST / __ENDPOINT
+  > #[RpcClient(endpoint: '...')]
+    > application.rpc.services[] 匹配项的 host
+      > application.rpc.default.host
+        > 都没配 → 以 ns 为主机名（接口没写 ns 时回退 localhost）
+```
+
+**实现位置与 v0.8 的差异**：v0.8 由 `NamespaceAsHost` 中间件在**请求期**补 host、
+端口由装配层注入（`winwin/support` 注册中间件并传 `JSONRPC_DEFAULT_PORT`）；
+v0.9 的请求地址在**装配期**固定（每个客户端持有 `Endpoint`），因此等价语义落在
+装配层（`RpcClientConfiguration::createEndpoint()`）。`NamespaceAsHost` 中间件
+保留并改回 v0.8 语义（endpoint 的 host 为空时用命名空间补齐，`Endpoint` 新增
+`withHost()` / `withPort()`），默认挂在客户端链上（服务发现之后）作为运行时兜底——
+覆盖手工装配 `RpcExecutorFactory`、自定义中间件替换 endpoint 的场景。
+
+**影响用户与复核动作**：
+
+- **什么也不用做**：接口写了 `ns` 且没配 host 的客户端，升级后自动按 ns 寻址
+  （这正是 v0.8 的用法，v0.9.3 快照期间的过渡行为被纠正回来）；
+- **要复核**：依赖旧默认值 `localhost:8080` 的客户端（接口没写 ns 或 ns 为空）——
+  host 仍是 `localhost`（ns 为空的回退），但**端口由 8080 变成 8000**，
+  需要显式配 `application.rpc.default.port: 8080` 或 `RPC_{NS}_{SERVICE}__PORT=8080`
+  才能保持原行为；
+- **范围**：零配置寻址只作用于 HTTP 协议（v0.9 客户端 `protocol` 只允许 `http`）；
+  启用服务发现时服务发现的地址优先，ns 兜底不生效。
+
+详见 [RPC 配置参考的「零配置寻址」](../modules/rpc/configuration.md#零配置寻址-ns-作为主机名)。
+
 ### 1.6 其它已核实的 API 收紧 {#others}
 
 以下变更同样影响下游，一并列出（均已逐条与源码核对）：
@@ -1059,6 +1108,7 @@ IP 限流键可被完全伪造（全站共用一个限流桶，或定向绕过�
 
 | 能力 | 说明 | 依据 |
 |---|---|---|
+| RPC 客户端零配置寻址（ns 作为主机名，端口默认 8000） | 恢复 v0.8 的寻址语义，见 M43 | `9b61b0ce`、`d99b0510` |
 | `#[Cacheable]` 属性 | 见 M20 | `0cacdb67` |
 | `trusted_proxies` 配置入口 | 见 M23 | `0fc43d3d` |
 | `trusted_proxy_hops` 配置入口 | 限制 `X-Forwarded-For` 可信链剥离层数，见 M38 | `541adc87` |
@@ -1377,6 +1427,12 @@ vendor/bin/phpstan analyse
   启动应用确认日志里没有「覆盖大段私网」告警；
   用 `curl -H 'X-Forwarded-For: 1.1.1.1, 2.2.2.2'` 验证限流键取到的是
   剥离后剩余的地址而非伪造值。
+- [ ] **M43** 依赖旧默认端口 `8080` 的 RPC 客户端显式配置端口
+  （`application.rpc.default.port: 8080` 或 `RPC_{NS}_{SERVICE}__PORT=8080`）；
+  未配置 host 的客户端核对 ns 与 k8s headless Service 同名（升级后按 ns 寻址）。
+  *验证*：`grep -rn "RPC_DEFAULT\|__PORT" .env* deploy/` 对照复核；
+  升级后对每个 RPC 客户端发一次真实调用，确认请求到达预期主机
+  （访问日志 / 抓包看 Host），不再出现「连不上 localhost:8080」。
 - [ ] **额外（Redis `allowed_classes`）** 把缓存对象的类列入
   `application.cache.redis.allowed_classes` 白名单。
   *验证*：升级后读一次对象缓存，确认不再出现
