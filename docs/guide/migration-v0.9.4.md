@@ -970,6 +970,72 @@ IP 限流键可被完全伪造（全站共用一个限流桶，或定向绕过�
   而不是运行期的编译期 fatal——清单与校验时机见
   [连接代理文档](/modules/swoole/connection-pool#哪些类不可被代理)。
 
+#### M41 `RPC_SERVER_CODEC=json` 无法兼容 v0.8 客户端（新增误配告警） {#m41}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 跨版本互操作验证（minikube，v0.8 客户端 × v0.9 服务端，报告 §7 对照实验） |
+| 变更 | 服务端 `application.rpc.server.codec`（环境变量 `RPC_SERVER_CODEC`）**默认仍是 `tars`**（见 `rpc/src/RpcServerConfiguration.php:88`），本次不改变默认值；新增的是**诊断能力**：显式设 `json` 且收到带 `@extended` 的请求时，服务端记一条 `warning`，提示改回 `tars` |
+| 探测依据 | kuiper 自身的 `jsonrpc` 客户端（`AbstractJsonRpcCodec::buildJsonRpcData`）**从不**输出 `@extended`；只有 v0.8 客户端与 `TarsHttpJsonRpcCodec` 会带。因此在 `HttpJsonRpcCodec`（严格 JSON-RPC 形态）收到该字段即可确定对端是 v0.8/TARS 客户端，探测不会误伤合法 json 请求 |
+
+**失败形态（误配时）**：**静默失败**。v0.8 客户端请求带 `@extended`，服务端
+按严格 JSON-RPC 返回 `result` 为单值/非数组形态；v0.8 的 `#[JsonRpcClient]`
+代理按对象反序列化，取不到字段就落默认值——**客户端不报错、HTTP/RPC 都成功，
+但业务字段全空**（报告 §7：国家/省/市为空、经纬度 0）。
+
+::: warning 告警只提示、不阻断
+纯 `json` 部署（对端都是 v0.9 及以上客户端）是合法形态，探测**只记 warning**
+（同一 codec 实例只记一次，避免高频请求刷爆日志），不会中断服务、也不会改变响应。
+看到该告警说明存在版本不匹配的对端，应改回 `RPC_SERVER_CODEC=tars` 或把该客户端升级。
+:::
+
+**影响用户**：把服务端显式设成 `RPC_SERVER_CODEC=json`（或
+`application.rpc.server.codec = 'default'`）**且**仍有 v0.8 客户端调用的项目。
+
+**用户要做什么**：
+
+- 保持 `RPC_SERVER_CODEC=tars`（默认即如此，滚动升级期**不要**改成 json）；
+- 若日志出现上述 warning：确认是否有 v0.8 客户端，有则改回 `tars`，
+  待客户端全部升级后再考虑切严格 JSON-RPC；
+- 业务侧不要只看 `jsonrpc.error` / HTTP 状态，**关键字段做非空校验**——
+  codec 误配的失败形态是空数据而不是报错。
+
+#### M42 错误报文 `error.data` 由 php serialize 改为 JSON（跨版本互操作变更） {#m42}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 跨版本互操作验证（minikube，v0.8 ↔ v0.9 四组合矩阵，报告 §6.2 / §6.3）；实现见 `serializer/src/normalizer/ExceptionNormalizer.php` |
+| 变更 | JSON-RPC 错误响应里的 `error.data`（base64 编码的异常载荷），v0.8 是 `base64(php serialize(数组))`，**v0.9 改为 `base64(json_encode(数组))`**。载荷内容仍是 `class` / `message` / `code` 三个字段（不含 `file` / `line`） |
+
+**这是本批次唯一破坏跨版本互操作性的报文变更**，且方向不对称：
+
+| 组合 | 行为 | 严重度 |
+|---|---|---|
+| v0.8 客户端 ← v0.9 服务端 | `unserialize()` 失败并打 `PHP Notice`，随后回退为普通 `ServerException`，**功能不中断** | 告警级 |
+| v0.9 客户端 ← v0.8 服务端 | 原实现 `json_decode` 失败直接抛 `UnexpectedValueException`，原始 `class` / `code` 全丢 | **零容忍**（本次修复） |
+
+::: tip v0.9 客户端已向后兼容（本次修复内容）
+`ExceptionNormalizer::denormalize` 改为：先按 `base64(json)` 解（v0.9 现路径不变），
+失败后回退 `unserialize(base64_decode())` 解 v0.8 报文，两者都失败才抛错。
+回退时 `allowed_classes => false` 且吞掉 `unserialize` 的 `Notice`——既不会把远端
+报文实例化成任意对象，也不会在严格 `error_reporting` 下把告警升级成致命错误。
+**encode 侧仍是 `base64(json)`，格式不回退。**
+:::
+
+**影响用户**：滚动升级期 **v0.8 与 v0.9 两代服务端 / 客户端混跑**的项目。
+
+**滚动升级次序**（务必按此执行）：
+
+1. **先升服务端到 v0.9，并保持 `RPC_SERVER_CODEC=tars`**——此阶段 v0.8 客户端
+   只会看到 `unserialize` 的 `PHP Notice`，业务功能不受影响（可先用日志过滤屏蔽该
+   Notice，或确认 `error_reporting` 未把 Notice 转成异常）；
+2. **再升客户端到 v0.9**——客户端升完即两端都是 JSON 报文，Notice 消失。
+
+**不要反向操作**：若先升客户端，v0.9 客户端连旧版 v0.8 服务端时会遇到上述错误报文
+解析问题（本次修复已让 v0.9 客户端能降级解析，但升级次序仍应服务端先行，
+以把 Notice 窗口缩到最短）。**也不要在过渡期把服务端设成 `RPC_SERVER_CODEC=json`**，
+否则 v0.8 客户端会静默拿到空字段（见 [M41](#m41)）。
+
 ### 1.6 其它已核实的 API 收紧 {#others}
 
 以下变更同样影响下游，一并列出（均已逐条与源码核对）：
