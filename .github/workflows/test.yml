@@ -63,9 +63,9 @@ jobs:
         # 同一版本线，避免某组件不受矩阵约束时两列环境混版。
         symfony: ['6.4.*', '7.4.*']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2 (2.40.0)
         with:
           php-version: ${{ matrix.php }}
           # composer.json require 的扩展：json/pdo；
@@ -158,9 +158,9 @@ jobs:
           - php: '8.6'
             extensions: 'redis, pcntl, posix, sqlite, pdo_pgsql'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2 (2.40.0)
         with:
           php-version: ${{ matrix.php }}
           extensions: ${{ matrix.extensions }}
