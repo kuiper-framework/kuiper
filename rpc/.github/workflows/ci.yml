@@ -1,0 +1,111 @@
+name: CI
+
+# 由 monorepo ci/split-repo/apply.sh 从 ci.yml.tmpl 渲染生成（包名：rpc）。
+# 模板更新流程：修改 monorepo 的 ci/split-repo/ci.yml.tmpl，
+# 然后在 monorepo 执行 ci/split-repo/apply.sh --force 重新下发。
+
+on:
+  push:
+  pull_request:
+  # 拆包仓分支更新经由 SPLIT_TOKEN/GITHUB_TOKEN 推送时不触发 workflow
+  # （GitHub 防递归约定），需要重跑时用 workflow_dispatch 手动触发
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    # db/cache 模块的集成测试需要真实 MySQL/PostgreSQL/Redis；
+    # 与 monorepo 主 CI 相同的 service 组合，无集成用例的包额外开销约 40s
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: kuiper_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: kuiper_test
+          POSTGRES_DB: kuiper_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d kuiper_test"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 8.2 = composer.json 支持下限（^8.2），8.4 = 最新稳定线；
+        # 全版本兼容矩阵由 monorepo 主 CI 覆盖，拆包仓保持轻量
+        php: ['8.2', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          # 扩展与 monorepo 主 CI 主矩阵一致；不装 swoole——
+          # Swoole 相关用例由 SwooleHelper 守卫自动 skip（扩展编译波动
+          # 不该拖累拆包 CI 的基本信号，swoole 包后续可单独加扩展）
+          extensions: redis, pcntl, posix, sqlite, pdo_pgsql
+          coverage: none
+
+      # 拆包仓不提交 composer.lock，install 即按 composer.json 全量解析
+      # （packagist 最新可用版）。RC/dev 线稳定性用环境变量放宽，
+      # 不改仓库自身的 composer.json——语义与 monorepo 根一致
+      # （minimum-stability: dev + prefer-stable: true）
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+        env:
+          COMPOSER_MINIMUM_STABILITY: dev
+          COMPOSER_PREFER_STABLE: 'true'
+
+      # 拆包仓 require-dev 未声明 phpunit：CI 环境内临时安装（改动不提交），
+      # 版本线与 monorepo 一致（^11.0）
+      - name: Install PHPUnit
+        run: composer require --dev phpunit/phpunit:^11.0 --with-all-dependencies --no-interaction
+
+      - name: Run tests
+        run: |
+          if [ ! -d tests ]; then
+            echo "::notice::本包无 tests/ 目录，跳过测试"
+            exit 0
+          fi
+          # 包内无 phpunit.xml(.dist)：直接指定 tests 目录，
+          # PHPUnit 11 按默认规则发现 *Test.php
+          vendor/bin/phpunit tests --no-coverage
+        env:
+          # 集成测试凭据与 monorepo 主 CI 一致（service 已就绪，
+          # 用例真实执行）；非 db/cache 包的集成用例本就不存在
+          KUIPER_TEST_MYSQL_DSN: 'mysql:dbname=kuiper_test;host=127.0.0.1;port=3306;charset=utf8mb4'
+          KUIPER_TEST_MYSQL_USER: root
+          KUIPER_TEST_MYSQL_PASS: root
+          KUIPER_TEST_PGSQL_DSN: 'pgsql:dbname=kuiper_test;host=127.0.0.1;port=5432'
+          KUIPER_TEST_PGSQL_USER: postgres
+          KUIPER_TEST_PGSQL_PASS: kuiper_test
+          KUIPER_TEST_REDIS_HOST: 127.0.0.1
+          KUIPER_TEST_REDIS_PORT: '6379'
