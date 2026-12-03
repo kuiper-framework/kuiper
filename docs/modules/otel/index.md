@@ -237,6 +237,23 @@ final class RequestAudit implements EventSubscriberInterface
 > 自行调用 `$telemetry->flush()` 冲刷；`flush()` 是同步导出（会等待 collector
 > 响应），高频场景请自己做节流。
 
+### 没有请求边界的常驻 worker（pcntl / 队列消费者）
+
+消息队列 worker、调度器这类 pcntl 常驻进程**没有 HTTP 请求边界**，
+`RequestFinished` 事件不会分发，接入 OTel 要自己兜三件事：
+
+| 事项 | 做法 |
+|---|---|
+| **拿到实例** | 进程内有 DI 容器就注入 `Telemetry` Bean；拿不到容器的遗留代码用静态门面 `Telemetry::getInstance()`（`setInstance()` 由容器装配时调用，应用不要手动调），用 `Telemetry::isEnabled()` 判开关 |
+| **冲刷责任** | 没有请求事件可挂，自己定时冲刷：`Swoole\Timer::tick` / 信号量 / 每处理 N 个任务调一次 `$telemetry->flush()`（同步导出，会等待 collector 响应，注意节流） |
+| **fork 出的 worker** | 静态实例随进程复制；`Telemetry` Bean 创建时注册的 `register_shutdown_function` 会在进程退出时兜底 flush + shutdown，短命 worker 依赖它即可；长命 worker 仍在主循环里定期 `flush()`，否则 span 会滞留到进程退出才导出 |
+
+::: tip 跨进程接续 trace
+投递端把 `injectIntoCarrier()` 的结果（`traceparent`）写进消息属性，消费端用
+`propagator()->extract($carrier)` 接续；没有活动 span 时 `traceparent` 为
+`null`（消费端自起新 trace，链路断开但不影响正确性）。
+:::
+
 ## 下一步
 
 - [配置指南](./configuration)：全部环境变量与配置项

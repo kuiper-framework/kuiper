@@ -159,6 +159,43 @@ if (Telemetry::isEnabled()) {
 }
 ```
 
+### Telemetry 门面方法迁移对照（@deprecated）
+
+`Telemetry` 的 5 个门面方法（`startSpan` / `endSpan` / `recordCounter` /
+`recordHistogram` / `currentTraceparent`）在 0.9.4 标注 `@deprecated`
+（依据提交 `7da6ef47`，零生产调用方的投机性 API）。deprecated 写法与 SDK
+正式入口的参数 / 语义映射并不显然，逐条对照如下（均已与 `Telemetry` 源码核对）：
+
+| deprecated 方法 | 等价的正式写法 | 文档未提的语义点 |
+|---|---|---|
+| `startSpan($name, $attrs, $parentTraceparent, $spanKind, $scope)` | `$telemetry->tracer($scope)->spanBuilder($name)->setSpanKind(SpanKind::KIND_*)->setAttributes($attrs)->setParent($propagator()->extract(['traceparent' => $parent]))->startSpan()` | ① spanKind 字符串（`producer\|consumer\|server\|client\|internal`）映射到 `OpenTelemetry\API\Trace\SpanKind` 常量，未知取值旧 API 抛 `OtelException`；② 父 trace 接续需要先 `extract()`；③ 未启用追踪（`enabled=false` 或 `tracesEnabled=false`）时旧 API 返回 `null`，新写法要自己判 `isTracingEnabled()` |
+| `endSpan($span, $error, $attrs)` | `$span->recordException($error); $span->setStatus(StatusCode::STATUS_ERROR, $error->getMessage()); $span->setAttribute(...); $span->end();` | 旧 API 的完整语义是这 4 步（含 `recordException` + `STATUS_ERROR`），调用方须自己复刻——漏一步，链路上的错误状态就丢了 |
+| `recordCounter($name, $attrs, $value, $unit, $desc, $scope)` | `$telemetry->meter($scope)->createCounter($name, $unit, $description)->add($value, $attrs)` | 参数重排（unit / description 移位）；旧 API 在 `metricsEnabled=false` 时早退，新写法要自己判 `isMetricsEnabled()` |
+| `recordHistogram($name, $value, $attrs, $unit, $desc, $scope)` | `$telemetry->meter($scope)->createHistogram($name, $unit, $description)->record($value, $attrs)` | 同上 |
+| `currentTraceparent()` | `$telemetry->injectIntoCarrier()['traceparent'] ?? null` | **无活动 span 时返回 `null`**（不抛错、也不是空串）——投递端无上下文时跨进程 trace 静默断开，消费端自起新 trace：行为正确但排查困难 |
+
+两个细分开关与旧 API 的交互（迁移到 SDK API 后，这些早退语义由调用方自己保持）：
+
+| 开关组合 | `startSpan()` | `currentTraceparent()` | `recordCounter/recordHistogram()` |
+|---|---|---|---|
+| `enabled=true` 且 `tracesEnabled=true` | 正常创建 | 取当前上下文值 | 按 `metricsEnabled` 决定 |
+| `enabled=true` 但 `tracesEnabled=false` | **返回 `null`** | **仍取当前上下文值** | 按 `metricsEnabled` 决定 |
+| `metricsEnabled=false` | 不受影响 | 不受影响 | **早退，不记录** |
+
+### 「OpenTelemetry SDK 是可选依赖」的说法已失效
+
+`Telemetry` 门面方法的 docblock（连同大量 v0.9.x 时代的下游代码注释）声称
+「OpenTelemetry SDK 是可选依赖，未启用时相关类甚至不在 vendor 里」。
+**0.9.4 起 `open-telemetry/*`（api / context / sdk / exporter-otlp / sem-conv）
+是 `kuiper/otel` 的 `require` 硬依赖**（见[版本兼容矩阵](/guide/compatibility#四-主要依赖版本区间)）。
+这组「不透明 object 句柄」门面 API 存在的唯一理由（避免业务库引用不在 vendor
+里的 SDK 类型）已经不成立，因此：
+
+- 按 v0.9.3 语义设计的「门面 + 不引用 SDK 类型」代码现在**可以也应该**直接
+  引用 `SpanInterface`、`SpanKind`、`StatusCode` 等 OTel 类型；
+- 这也是推动外部调用方离开上一节 deprecated API 的关键信息：那个「无 SDK
+  环境」从 0.9.4 起不再存在。
+
 ## ip-server / ip-server-client 接入指引
 
 这是两个独立服务启用 trace/metrics 时需要的完整步骤。

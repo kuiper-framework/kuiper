@@ -928,7 +928,7 @@ IP 限流键可被完全伪造（全站共用一个限流桶，或定向绕过�
 | `kuiper\db\exception\MetaModelException` 之外的 db 异常统一走 `kuiper\db\exception\Exception` 标记接口 | `649dcba3` | 捕获 `DataAccessException` 等的具体异常类型的代码需复核 |
 | `kuiper\reflection\ReflectionException` 基类改为继承 `\RuntimeException` | `eadab2e8` | 与 M4 同类的层级变化 |
 | `kuiper\rpc\server\Service` 的服务端中间件键复数化（见 M24） | `cca97c7c` | 见 M24 |
-| `kuiper\otel\Telemetry` 的 5 个投机性公共方法标注 `@deprecated` | `7da6ef47` | 调用方需改用正式入口 |
+| `kuiper\otel\Telemetry` 的 5 个投机性公共方法标注 `@deprecated` | `7da6ef47` | 调用方需改用正式入口；**逐条对照表**见 [otel 配置指南](/modules/otel/configuration#telemetry-门面方法迁移对照-deprecated)；`open-telemetry/*` 自 0.9.4 起是 `kuiper/otel` 的硬依赖，「SDK 可选」的前提已失效（见同页说明） |
 | `kuiper\di\ComponentTrait` 标注废弃 | `30f470e7` | 使用该 trait 的自定义组件需调整 |
 | `kuiper\db\Connection::isRetryableError()` 弃用（与 `ErrorCode::isRetryable` 重复） | `dea46f02` | 改用 `ErrorCode::isRetryable()` |
 | `kuiper\rpc` 的零引用 SPI 类标注 `@deprecated` | `0fc95a08` | 调用方需迁移到正式入口 |
@@ -1263,8 +1263,9 @@ vendor/bin/phpstan analyse
 - [ ] 把 `Arrays::toMap()` 的调用清零（计划在确认无外部使用者后移除）。
 - [ ] 把 `ComponentScanner::register()` 的调用清零（无等价公开扩展点）。
 - [ ] 复核 `catch (\RuntimeException)` 的覆盖面：db 与 reflection 的异常层级已变化。
-- [ ] 复核 `kuiper\otel\Telemetry` 上已废弃的 5 个方法、`ComponentTrait`、
-  `Connection::isRetryableError()` 的调用点。
+- [ ] 复核 `kuiper\otel\Telemetry` 上已废弃的 5 个方法（deprecated 门面与 SDK API
+  的逐条对照见 [otel 配置指南](/modules/otel/configuration#telemetry-门面方法迁移对照-deprecated)）、
+  `ComponentTrait`、`Connection::isRetryableError()` 的调用点。
 
 ### 4.3 正式发布前的验证建议
 
