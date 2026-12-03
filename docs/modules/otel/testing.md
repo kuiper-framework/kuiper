@@ -84,6 +84,15 @@ class TelemetryTest extends TestCase
 `setInstance(null)`，其它不碰 OTel 的用例可能读到残留实例而行为异常。
 :::
 
+::: tip 两个容易踩的测试细节
+- **`MeterProvider` 不加 reader 也能构建成功**：`MeterProvider::builder()->build()`
+  在没有挂任何 reader 时不报错，指标写入被**静默丢弃**。想断言「metrics 启用
+  但不导出」的行为，正好可以用这种构造；要断言指标内容，必须挂
+  `ExportingReader`（见上）。
+- **W3C `traceparent` 的 flags 位实测输出 `03`**（采样位 `01` + 随机位 `02`），
+  不是最小的 `01`。写断言时别用 `/^00-.*-01$/` 这类正则，否则会误报。
+:::
+
 ## 断言 span 名称、属性与错误状态
 
 `startSpan()` / `endSpan()` 是 `Telemetry` 的门面方法（返回不透明句柄，
