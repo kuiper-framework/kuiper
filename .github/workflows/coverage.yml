@@ -1,0 +1,125 @@
+name: Coverage
+
+# 覆盖率报告（issue #13 条目 #29）——观察式，非门禁。
+#
+# 目的：主 CI 全部 `coverage: none`，未被测到的路径不可见。本 job 用 PCOV
+# 产出覆盖率报告（text 摘要 + html 明细）作为 artifact，用于识别盲区。
+#
+# 非门禁的具体含义：
+#   - 不设任何覆盖率阈值（不因覆盖率数字而失败）；
+#   - 未配置为 required check，不参与合并判定；
+#   - 本 job 变红只表示「这次跑覆盖率时测试失败」，与覆盖率数值无关。
+#
+# 触发：
+#   - workflow_dispatch：手动跑；
+#   - workflow_call：被 deps-weekly.yml 在巡检成功后调用，与依赖巡检同批
+#     产出覆盖率快照（见该 workflow 的 coverage job）。
+#
+# runtime / 成本控制：
+#   - 单版本 PHP 8.3 + PCOV：PCOV 开销远低于 Xdebug，且无需 xdebug.mode 配置；
+#   - 不装 swoole：扩展编译波动不该进覆盖率信号，Swoole 相关用例由
+#     SwooleHelper 守卫自动 skip（与 deps-weekly 同一处理）；
+#   - 只跑 phpunit.xml 已定义的全量 suite（unit + integration），覆盖率白名单
+#     直接取自 phpunit.xml 的 <source> 段（16 包 src/），不额外扩大采集面。
+
+on:
+  workflow_dispatch:
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+# 覆盖率 artifact 有存储成本；手动重跑不打断已在跑的实例
+concurrency:
+  group: coverage
+  cancel-in-progress: false
+
+jobs:
+  coverage:
+    name: PHPUnit coverage (PHP 8.3 / PCOV)
+    runs-on: ubuntu-latest
+    # db/cache 的集成测试需要真实 MySQL / PostgreSQL / Redis，
+    # 否则用例守卫自动 skip，覆盖率报告会缺 db/cache 层的真实执行路径
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: kuiper_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: kuiper_test
+          POSTGRES_DB: kuiper_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d kuiper_test"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          # 扩展清单与主 CI 一致；coverage: pcov 提供覆盖率驱动
+          extensions: redis, pcntl, posix, sqlite, pdo_pgsql
+          coverage: pcov
+
+      # 仓库不提交 composer.lock（决策记录见
+      # docs/reviews/ci-dependency-strategy-2026-12-03.md），CI 统一
+      # composer update 解析最新依赖，与主 CI / deps-weekly 同一策略
+      - name: Install dependencies
+        run: composer update --prefer-dist --no-interaction --no-progress
+
+      # 全量测试 + 覆盖率：phpunit.xml 定义 unit / integration 两个 suite，
+      # 未指定 --testsuite 时 PHPUnit 依次执行全部；覆盖率采集范围取
+      # phpunit.xml 的 <source> 段。
+      - name: Run tests with coverage
+        run: |
+          vendor/bin/phpunit \
+            --coverage-text=coverage/summary.txt \
+            --coverage-html=coverage/html
+        env:
+          # 集成测试凭据与主 CI 一致（service 已就绪，用例真实执行）
+          KUIPER_TEST_MYSQL_DSN: 'mysql:dbname=kuiper_test;host=127.0.0.1;port=3306;charset=utf8mb4'
+          KUIPER_TEST_MYSQL_USER: root
+          KUIPER_TEST_MYSQL_PASS: root
+          KUIPER_TEST_PGSQL_DSN: 'pgsql:dbname=kuiper_test;host=127.0.0.1;port=5432'
+          KUIPER_TEST_PGSQL_USER: postgres
+          KUIPER_TEST_PGSQL_PASS: kuiper_test
+          KUIPER_TEST_REDIS_HOST: 127.0.0.1
+          KUIPER_TEST_REDIS_PORT: '6379'
+
+      # 摘要直接打进 job log：不下载 artifact 也能看到总览
+      - name: Show coverage summary
+        if: always()
+        run: cat coverage/summary.txt || true
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-php83-pcov
+          path: coverage/
+          retention-days: 14
+          if-no-files-found: warn

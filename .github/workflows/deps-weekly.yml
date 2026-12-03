@@ -18,6 +18,8 @@ on:
     # 每周一 UTC 03:00（北京时间周一 11:00）
     - cron: "0 3 * * 1"
   workflow_dispatch:
+  # 供本 workflow 的 coverage job 调用 coverage.yml（覆盖率报告，非门禁）
+  workflow_call: {}
 
 permissions:
   contents: read
@@ -197,3 +199,13 @@ jobs:
               -f state=closed -f state_reason=completed --jq '.number'
             echo "已自动关闭失败 issue #$n"
           done
+
+  # ---- 覆盖率报告（TODO #29，非门禁）----
+  # 巡检成功后同步跑一次覆盖率 job（复用 coverage.yml 的定义），与依赖
+  # 巡检同批产出覆盖率快照。巡检失败时不出覆盖率——依赖组合未通过验证，
+  # 此时的覆盖率数字没有参考意义。非门禁：不设阈值、不进 required check。
+  coverage:
+    name: Coverage report (non-gating)
+    needs: deps
+    if: success()
+    uses: ./.github/workflows/coverage.yml
