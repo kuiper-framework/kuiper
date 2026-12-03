@@ -29,6 +29,7 @@ use Psr\Http\Message\UploadedFileFactoryInterface;
 use Psr\Http\Message\UriFactoryInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Dotenv\Dotenv;
 use Symfony\Component\Runtime\GenericRuntime;
 use Symfony\Component\Runtime\RunnerInterface;
 use Symfony\Component\Runtime\SymfonyRuntime;
@@ -40,13 +41,33 @@ use Symfony\Component\Runtime\SymfonyRuntime;
  * and FrankenPHP worker mode.
  *
  * `.env` 默认加载：symfony/dotenv 是 kuiper/runtime 的硬依赖（不再是
- * require-dev），构造时由父类 SymfonyRuntime 读取 `<project_dir>/.env`。
+ * require-dev），构造时由父类 SymfonyRuntime 读取 `<project_dir>/.env`；
+ * **文件不存在时静默跳过**（dotenv 硬依赖前的行为，见 tolerateMissingDotenv()）。
  * 关闭方式（测试或配置全部来自命令行/环境时）：
  *  - `disable_dotenv: true` —— 跳过 .env；
- *  - `dotenv_path: 'config.env'` —— 换 .env 文件名；
- *  - `dotenv_extra_paths` / `dotenv_overload` / `use_putenv` —— 追加文件、覆盖已存在的
- *    变量、写回 putenv()（都不推荐用于生产）。
+ *  - `dotenv_path: 'config.env'` —— 换 .env 文件名（不存在同样静默跳过）；
+ *  - `dotenv_extra_paths` / `dotenv_overload` / `use_putenv` —— 追加文件（缺失的
+ *    静默跳过）、覆盖已存在的变量、写回 putenv()（都不推荐用于生产）。
  * `APP_ENV` / `APP_DEBUG` 由 .env 提供时以 .env 为准（`dotenv_overload` 才反过来）。
+ *
+ * @phpstan-type RuntimeOptions array{
+ *   debug?: ?bool,
+ *   env?: ?string,
+ *   disable_dotenv?: ?bool,
+ *   project_dir?: ?string,
+ *   prod_envs?: ?string[],
+ *   dotenv_path?: ?string,
+ *   test_envs?: ?string[],
+ *   use_putenv?: ?bool,
+ *   runtimes?: ?array<class-string, GenericRuntime>,
+ *   error_handler?: string|false,
+ *   env_var_name?: string,
+ *   debug_var_name?: string,
+ *   project_dir_var?: string|false,
+ *   dotenv_overload?: ?bool,
+ *   dotenv_extra_paths?: ?string[],
+ *   worker_loop_max?: int,
+ * }
  *
  * @author Tobias Nyholm <tobias.nyholm@gmail.com>
  */
@@ -61,24 +82,7 @@ class Runtime extends SymfonyRuntime
     /**
      * 运行时选项全量透传给 SymfonyRuntime，project_dir 等键在 getBasePath() 中读取.
      *
-     * @param array{
-     *   debug?: ?bool,
-     *   env?: ?string,
-     *   disable_dotenv?: ?bool,
-     *   project_dir?: ?string,
-     *   prod_envs?: ?string[],
-     *   dotenv_path?: ?string,
-     *   test_envs?: ?string[],
-     *   use_putenv?: ?bool,
-     *   runtimes?: ?array<class-string, GenericRuntime>,
-     *   error_handler?: string|false,
-     *   env_var_name?: string,
-     *   debug_var_name?: string,
-     *   project_dir_var?: string|false,
-     *   dotenv_overload?: ?bool,
-     *   dotenv_extra_paths?: ?string[],
-     *   worker_loop_max?: int,
-     * } $options
+     * @param RuntimeOptions $options
      */
     public function __construct(array $options = [])
     {
@@ -95,7 +99,75 @@ class Runtime extends SymfonyRuntime
             }
         }
 
+        $options = self::tolerateMissingDotenv($options);
+
         parent::__construct($options);
+    }
+
+    /**
+     * 项目缺 .env 时静默跳过加载，恢复 dotenv 成为硬依赖之前的行为.
+     *
+     * 父类 SymfonyRuntime 只要 `project_dir` 存在且 dotenv 未禁用，就无条件
+     * `Dotenv::bootEnv()` 加载主文件：主文件与其 `.dist` 都缺失时 `doLoad()`
+     * 直接抛 PathException（`Dotenv.php` 的 `!is_readable($path)` 分支），
+     * dotenv_extra_paths 走 `Dotenv::load()` 对缺失文件同样抛错——全新项目
+     * 按快速开始的步骤启动直接开箱 Fatal。这里在把选项交给父类之前探测：
+     *
+     *  - `dotenv_extra_paths`：剔除不存在的路径（父类会无条件拼 project_dir
+     *    前缀再加载，探测用同一拼接规则；全被剔除后父类对空数组本就不加载）；
+     *  - 主文件：`.env` / `.env.dist` / `.env.local.php`（编译优化文件）任一存在
+     *    就原样交给父类——它对 `.env.local`、`.env.{env}` 等变体均有 is_file
+     *    守卫，不会再抛 PathException；
+     *  - 三者都缺失：置 `disable_dotenv` 让父类走非 dotenv 分支（它在该分支
+     *    补 `APP_ENV`/`APP_DEBUG` 默认值，与旧版「无 .env 静默跳过」一致），
+     *    extra_paths 里仍存在的文件改由这里以与父类相同的配置自行加载。
+     *
+     * @param RuntimeOptions $options
+     *
+     * @return RuntimeOptions
+     */
+    private static function tolerateMissingDotenv(array $options): array
+    {
+        // 与 SymfonyRuntime dotenv 块的执行条件对齐：禁用 dotenv、缺 project_dir、
+        // 或 dotenv 未安装（Internal\MissingDotenv 占位类已加载）时父类本来
+        // 就不会加载，无需探测
+        if (!empty($options['disable_dotenv'])
+            || !isset($options['project_dir'])
+            || class_exists(\Symfony\Component\Runtime\Internal\MissingDotenv::class, false)) {
+            return $options;
+        }
+
+        $projectDir = $options['project_dir'];
+
+        if (\is_array($options['dotenv_extra_paths'] ?? null) && $options['dotenv_extra_paths']) {
+            $options['dotenv_extra_paths'] = array_values(array_filter(
+                $options['dotenv_extra_paths'],
+                static fn (string $path): bool => is_file($projectDir.'/'.$path)
+            ));
+        }
+
+        $mainPath = $projectDir.'/'.($options['dotenv_path'] ?? '.env');
+        if (is_file($mainPath) || is_file($mainPath.'.dist') || is_file($mainPath.'.local.php')) {
+            return $options;
+        }
+
+        $extraPaths = \is_array($options['dotenv_extra_paths'] ?? null) ? $options['dotenv_extra_paths'] : [];
+        if ($extraPaths) {
+            $dotenv = (new Dotenv($options['env_var_name'] ?? 'APP_ENV', $options['debug_var_name'] ?? 'APP_DEBUG'))
+                ->setProdEnvs((array) ($options['prod_envs'] ?? ['prod']))
+                ->usePutenv($options['use_putenv'] ?? false);
+
+            if ($options['dotenv_overload'] ?? false) {
+                $dotenv->overload(...$extraPaths);
+            } else {
+                $dotenv->load(...$extraPaths);
+            }
+        }
+
+        $options['disable_dotenv'] = true;
+        unset($options['dotenv_extra_paths']);
+
+        return $options;
     }
 
     /**

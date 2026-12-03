@@ -7,6 +7,7 @@ namespace kuiper\runtime\tests;
 use kuiper\runtime\fixtures\TempProject;
 use kuiper\runtime\Runtime;
 use PHPUnit\Framework\TestCase;
+use Psr\Container\ContainerInterface;
 
 /**
  * Runtime 构造时的 .env 加载行为。
@@ -36,7 +37,7 @@ class RuntimeDotenvTest extends TestCase
         parent::setUp();
         // Dotenv::bootEnv 会写 $_ENV/$_SERVER（含 APP_ENV/APP_DEBUG），
         // 只备份本测试涉及的键，tearDown 精确恢复，不污染进程环境
-        foreach (['APP_ENV', 'APP_DEBUG', 'KUIPER_DOTENV_PROBE'] as $key) {
+        foreach (['APP_ENV', 'APP_DEBUG', 'KUIPER_DOTENV_PROBE', 'KUIPER_DOTENV_EXTRA'] as $key) {
             $this->envBackup[$key] = $_ENV[$key] ?? null;
             $this->serverBackup[$key] = $_SERVER[$key] ?? null;
             unset($_ENV[$key], $_SERVER[$key]);
@@ -119,6 +120,109 @@ class RuntimeDotenvTest extends TestCase
         ]);
 
         $this->assertSame('custom-path', $_ENV['KUIPER_DOTENV_PROBE'] ?? null);
+    }
+
+    public function testMissingEnvFileIsSilentlySkipped(): void
+    {
+        // dotenv 成为硬依赖前的行为：项目无 .env 时静默跳过加载。
+        // 0.9.4-RC5 回归：SymfonyRuntime 对缺失的主文件无条件 bootEnv() 抛
+        // PathException，快速开始的操作顺序（先启动、后建 .env）直接开箱 Fatal
+        $this->project = TempProject::create();
+
+        $runtime = new Runtime([
+            'project_dir' => $this->project->dir(),
+            'env' => 'dev',
+            'debug' => false,
+            'error_handler' => false,
+        ]);
+
+        $this->assertArrayNotHasKey('KUIPER_DOTENV_PROBE', $_ENV);
+        $this->assertArrayNotHasKey('KUIPER_DOTENV_PROBE', $_SERVER);
+        // 启动引导完整走通：容器正常构建
+        $this->assertInstanceOf(ContainerInterface::class, $runtime->getContainer());
+    }
+
+    public function testMissingExtraPathsAreSkipped(): void
+    {
+        // dotenv_extra_paths 中不存在的文件静默跳过；存在的文件照常加载
+        $this->project = TempProject::create();
+        file_put_contents($this->project->dir().'/.env', "KUIPER_DOTENV_PROBE=main\n");
+        file_put_contents($this->project->dir().'/shared.env', "KUIPER_DOTENV_EXTRA=shared\n");
+
+        new Runtime([
+            'project_dir' => $this->project->dir(),
+            'env' => 'dev',
+            'debug' => false,
+            'dotenv_extra_paths' => ['shared.env', 'does-not-exist.env'],
+            'error_handler' => false,
+        ]);
+
+        $this->assertSame('main', $_ENV['KUIPER_DOTENV_PROBE'] ?? null);
+        $this->assertSame('shared', $_ENV['KUIPER_DOTENV_EXTRA'] ?? null);
+    }
+
+    public function testAllExtraPathsMissingWithNoEnvFileIsSilentlySkipped(): void
+    {
+        // 主 .env 与全部 extra_paths 都不存在：不抛错、不加载
+        $this->project = TempProject::create();
+
+        new Runtime([
+            'project_dir' => $this->project->dir(),
+            'env' => 'dev',
+            'debug' => false,
+            'dotenv_extra_paths' => ['does-not-exist.env'],
+            'error_handler' => false,
+        ]);
+
+        $this->assertArrayNotHasKey('KUIPER_DOTENV_EXTRA', $_ENV);
+    }
+
+    public function testMissingCustomDotenvPathIsTolerated(): void
+    {
+        // 显式 dotenv_path 指向不存在的文件：与默认 .env 同语义，静默跳过
+        $this->project = TempProject::create();
+
+        new Runtime([
+            'project_dir' => $this->project->dir(),
+            'env' => 'dev',
+            'debug' => false,
+            'dotenv_path' => 'config.env',
+            'error_handler' => false,
+        ]);
+
+        $this->assertArrayNotHasKey('KUIPER_DOTENV_PROBE', $_ENV);
+    }
+
+    public function testDistFileIsLoadedWhenEnvFileMissing(): void
+    {
+        // symfony 原生兜底：.env 缺失但 .env.dist 存在时加载 dist（不该被误伤为跳过）
+        $this->project = TempProject::create();
+        file_put_contents($this->project->dir().'/.env.dist', "KUIPER_DOTENV_PROBE=from-dist\n");
+
+        new Runtime([
+            'project_dir' => $this->project->dir(),
+            'env' => 'dev',
+            'debug' => false,
+            'error_handler' => false,
+        ]);
+
+        $this->assertSame('from-dist', $_ENV['KUIPER_DOTENV_PROBE'] ?? null);
+    }
+
+    public function testCompiledEnvFileIsLoadedWhenEnvFileMissing(): void
+    {
+        // symfony 原生兜底：生产只部署 .env.local.php（编译优化文件）时不抛错、值生效
+        $this->project = TempProject::create();
+        file_put_contents($this->project->dir().'/.env.local.php', "<?php\n\nreturn ['KUIPER_DOTENV_PROBE' => 'compiled'];\n");
+
+        new Runtime([
+            'project_dir' => $this->project->dir(),
+            'env' => 'dev',
+            'debug' => false,
+            'error_handler' => false,
+        ]);
+
+        $this->assertSame('compiled', $_ENV['KUIPER_DOTENV_PROBE'] ?? null);
     }
 
     public function testComposerJsonDeclaresDotenvAsHardDependency(): void
