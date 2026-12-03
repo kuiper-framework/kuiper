@@ -1,0 +1,122 @@
+name: Bench Weekly
+
+# 周度基准趋势 job（TODO #32，非门禁）。
+#
+# 定位与主 CI / deps-weekly 的区别：不做正确性验证，只回答「性能随时间
+# 往哪个方向走」。每周跑一轮三路径基准（代理生成 / DI 容器 / 缓存驱动），
+# 快照以日期命名入库（benchmarks/results/<ISO 日期>.json），并与仓库里
+# 上一份快照做周环比：
+#
+#   - 超过 ±20% 的指标在 job log 标红 + 写入 step summary（趋势观察用）；
+#   - 非门禁：趋势回归不 fail。把顶层 env TREND_GATE 改为 'true' 可切换为
+#     门禁模式（回归使 job 转红），默认关。
+#   - 与 baseline.json 的对比（compare.php）是「当前 vs 参考点」的门禁语义，
+#     属于本地开发流程，见 benchmarks/README.md；本 job 是「本周 vs 上周」
+#     的趋势语义，两者判定规则共享 lib/Diff.php，口径不会漂移。
+#
+# runner 环境同构（同 ubuntu-latest + 同 PHP 8.3 + 同 Redis service），周
+# 环比的可信度高于跨机器对比 baseline；代码层面的性能回归仍应优先靠本地
+# `just bench-compare` 在提交前发现，本 job 兜底捕捉跨周漂移。
+#
+# 注意：schedule 触发只读取默认分支上的 workflow 文件——本文件需合并进
+# 默认分支后定时任务才会生效（手动 workflow_dispatch 在任意分支可用）。
+# 提交快照使用 GITHUB_TOKEN（committer 为 github-actions[bot]）：用它推送
+# 不会触发其他 workflow，无递归风险。
+
+on:
+  schedule:
+    # 每周一 UTC 05:00（北京时间周一 13:00）；与 deps-weekly 的 03:00 错峰
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# 同一时刻只跑一轮基准：基准数字对机器负载敏感，两轮并发互相污染计时；
+# 排队串行（不取消进行中的）保证每轮结果完整
+concurrency:
+  group: bench-weekly
+  cancel-in-progress: false
+
+# 趋势门禁开关：'true'/'1' 时趋势回归使 job 失败（非门禁定位下默认关）。
+# 需要临时排查「哪一周开始退化的」时打开很有用：回归周会直接红在时间线上。
+env:
+  TREND_GATE: ''
+
+jobs:
+  bench:
+    name: Weekly benchmark trend
+    runs-on: ubuntu-latest
+    # cache 基准的 RedisDriver 需要真实 Redis：有服务时 redis 组计入结果，
+    # 趋势序列才能覆盖缓存驱动路径（无服务该组整组跳过，数据面收窄）
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2 (2.40.0)
+        with:
+          # 8.3 在 composer.json 支持线（>=8.2 <8.6）内，作为趋势序列的固定
+          # 版本锚点（PHP 版本变化会让绝对值不可比）。扩展只装基准实际需要
+          # 的（redis 供 cache 基准）；不装 swoole——三条基准路径均为纯 PHP，
+          # swoole 扩展编译波动反而会污染趋势（deps-weekly 同理）。coverage
+          # none 且 runner 本就无 xdebug：计时不受调试器干扰（run_all.php
+          # 另有 -d xdebug.mode=off 兜底）。
+          php-version: '8.3'
+          extensions: redis, pcntl, posix
+          coverage: none
+
+      # 仓库不提交 composer.lock（owner 既有决策），composer update 解析
+      # 最新依赖，与主 CI / deps-weekly 同一策略
+      - name: Install dependencies
+        run: composer update --prefer-dist --no-interaction --no-progress
+
+      # 跑全部三条基准并把三份结果合并为一份带日期快照（等价 `just bench`
+      # 的非交互形式 + 快照落盘）；基准脚本自身失败（跑不起来）仍使 job 变红
+      - name: Run benchmarks
+        id: bench
+        run: |
+          date=$(date -u +%F)
+          php benchmarks/run_all.php --snapshot "benchmarks/results/$date.json"
+          echo "snapshot_date=$date" >> "$GITHUB_OUTPUT"
+
+      # 快照入库（committer = github-actions[bot]）：同日重跑覆盖同一天的
+      # 文件，无 diff 时跳过提交。放在趋势对比之前——即使下方 TREND_GATE
+      # 门禁模式因回归转红，本轮数据也已入库，趋势序列不会断档
+      - name: Commit snapshot
+        env:
+          SNAPSHOT_DATE: ${{ steps.bench.outputs.snapshot_date }}
+        run: |
+          if [ -z "$(git status --porcelain -- benchmarks/results)" ]; then
+            echo "快照与已入库版本一致，跳过提交"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add benchmarks/results/
+          git commit -m "⏱️ ci(bench): 周度基准快照 ${SNAPSHOT_DATE}"
+          git push
+
+      # 周环比：与仓库里已入库的上一份快照对比（git ls-files 取 ISO 日期名
+      # 的最大者、排除本次），超阈值指标在 job log 标红（--color always：
+      # CI 管道输出非 tty，需显式开着色）并追加写入 step summary。
+      # 非门禁：trend.php 默认恒 0 退出；TREND_GATE 开启时回归以 2 退出转红。
+      - name: Trend compare vs previous snapshot
+        env:
+          SNAPSHOT_DATE: ${{ steps.bench.outputs.snapshot_date }}
+        run: |
+          prev=$(git ls-files 'benchmarks/results/2???-??-??.json' \
+            | grep -v "/${SNAPSHOT_DATE}.json$" | sort | tail -1 || true)
+          php benchmarks/trend.php \
+            --current "benchmarks/results/${SNAPSHOT_DATE}.json" \
+            --previous "$prev" \
+            --markdown "$GITHUB_STEP_SUMMARY" \
+            --color always
