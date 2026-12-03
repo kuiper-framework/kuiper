@@ -1,0 +1,21 @@
+{
+	admin off
+	auto_https off
+	frankenphp {
+		worker {
+			# worker 入口即应用的 public/index.php（绝对路径由 run.php 生成临时项目时替换）
+			file __E2E_PROJECT_DIR__/public/index.php
+			# 双保险：kuiper Runtime 也按 FRANKENPHP_WORKER 自动识别 worker 模式
+			env SERVER_MODE frankenphp
+			# 多 worker 线程争用临时文件（kuiper 代理生成用 getmypid() 拼路径），矩阵只需 1
+			num 1
+		}
+	}
+	order php_server before file_server
+}
+
+:__E2E_PORT__ {
+	bind 127.0.0.1
+	root * __E2E_PROJECT_DIR__/public
+	php_server
+}
