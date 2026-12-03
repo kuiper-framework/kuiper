@@ -610,6 +610,15 @@ composer require "symfony/dotenv:^6.4 || ^7.4"
 **用户要做什么**：升级到 PHP 8.2 及以上（推荐 8.2 LTS 或更高的 8.x）。
 PHP 8.1 已于 2025-12 结束安全支持。
 
+::: tip 中间库作者：同步声明自身 `php: ^8.2`
+require kuiper 的**中间库**（本身也被别的项目 require 的库，如内部的
+support / 工具库）应同步收紧自身的 composer.json：`"php": "^8.2"`。
+只靠 kuiper 的约束时，PHP 8.1 的下游装到你的库时，报错出现在 kuiper
+传递依赖解析的深处（`kuiper/otel → open-telemetry/sdk → php:^8.2`），
+难以定位；自己声明 php 下限后，composer 在「装你的库」这一步就给出
+明确的不兼容报错（下游库实测实践：补声明后 PHP 8.1 环境第一步即报错）。
+:::
+
 #### M22 `predis/predis` 与 `cuyz/valinor` 从硬依赖改为可选 {#m22}
 
 | 项 | 内容 |
@@ -633,6 +642,24 @@ composer require cuyz/valinor
 
 > 根包 `composer.json`（monorepo 聚合包）仍把 `predis/predis` 列在 `require` 中，
 > 那是仓库自身的开发依赖，与**各子包**对下游的约束不是一回事。
+
+::: warning 传递依赖它们也会一并消失
+「谁需要显式安装」不止看你的直接代码：**其他第三方库若经自己的 require
+传递依赖 predis / valinor，`composer update` 后同样会从 vendor 静默消失**
+（composer 只在没有任何包 require 它们时才卸载——kuiper 卸掉后，只要还有
+第三方库 require 就会保留；真正危险的是「只有 kuiper 在 require」的情况，
+此时卸载完全静默）。升级前先检查整树：
+
+```bash
+# 无输出 = 只有 kuiper（的旧版本）在依赖它，升级后会消失
+composer why predis/predis
+composer why cuyz/valinor
+```
+
+下游库实测：`kuiper/cache` 旧版本 require predis 时 `composer why` 有输出，
+升到 RC 后两者清空——用 Predis 连接（`RedisFactory::createConnection`）或
+`SERIALIZER_TYPE=valinor` 的服务需按上面命令显式补装。
+:::
 
 ### 1.5 行为变更 {#behavior}
 
@@ -1158,10 +1185,14 @@ vendor/bin/phpstan analyse
 - [ ] **M20** 给需要缓存的对象类加 `#[Cacheable]`（若使用）。
   *验证*：`grep -rn "#\[Cacheable" src/` 确认标注类都在 `component_scan` 覆盖的命名空间内；
   读一次对象缓存，确认不再出现 `__PHP_Incomplete_Class` 的 miss warning。
-- [ ] **M21** PHP 升级到 8.2+。
-  *验证*：`php -v`；`composer show --platform | grep php`。
-- [ ] **M22** 显式安装 `predis/predis` / `cuyz/valinor`（若用到）。
-  *验证*：`composer show predis/predis cuyz/valinor`；Redis / valinor 相关测试通过。
+- [ ] **M21** PHP 升级到 8.2+；require kuiper 的**中间库**同步声明 `"php": "^8.2"`。
+  *验证*：`php -v`；`composer show --platform | grep php`；中间库自己的
+  composer.json 含 php 约束（`composer validate` 通过）。
+- [ ] **M22** 显式安装 `predis/predis` / `cuyz/valinor`（若用到）；升级前用
+  `composer why` 确认没有只经 kuiper 传递依赖它们的第三方库。
+  *验证*：`composer show predis/predis cuyz/valinor`；
+  `composer why predis/predis` / `composer why cuyz/valinor` 的输出无「仅 kuiper 传递」项；
+  Redis / valinor 相关测试通过。
 - [ ] **M23** 配置 `application.web.trusted_proxies`；会话里改存标量 / 数组；
   生产环境确认不再返回错误堆栈。
   *验证*：`grep -rn "WEB_TRUSTED_PROXIES" .env* deploy/`；
