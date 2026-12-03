@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\server\middleware;
 
+use kuiper\rpc\exception\JsonRpcServerException;
+use kuiper\rpc\message\RpcMethodInterface;
 use kuiper\rpc\message\RpcRequestInterface;
 use kuiper\rpc\message\RpcResponseInterface;
 use kuiper\rpc\middleware\AccessLogField;
@@ -31,6 +33,13 @@ use Psr\Log\LoggerAwareTrait;
  * Logger 由容器的 LoggerAwareInterface 注入机制提供（见 LoggerConfiguration），
  * 未注入时使用 null，调用点统一使用 `?->`。
  *
+ * 与传输层访问日志（web 的 AccessLog）的分工：
+ *
+ * - 传输层记「请求到达 + HTTP 状态」——JSON-RPC 业务错误在 HTTP 层仍是 200，
+ *   传输层看不出成败；
+ * - 这里记「这次调用业务上成没成」——成功、业务失败（响应带 error）、异常三类可辨识，
+ *   失败时附带失败原因类型（error_type）与原因描述（error）。
+ *
  * @see \kuiper\rpc\client\middleware\AccessLog
  */
 class AccessLog implements MiddlewareInterface, LoggerAwareInterface
@@ -47,7 +56,8 @@ class AccessLog implements MiddlewareInterface, LoggerAwareInterface
 
     /**
      * @param callable|null $requestFilter 日志过滤回调，null 表示不过滤
-     * @param float         $sampleRate    采样率，取值 (0, 1]，1 表示全部记录
+     * @param float         $sampleRate    采样率，取值 [0, 1]，1 表示全部记录；
+     *                                     失败请求（错误响应/异常）不参与采样，始终记录
      */
     public function __construct(
         ?callable $requestFilter = null,
@@ -62,43 +72,95 @@ class AccessLog implements MiddlewareInterface, LoggerAwareInterface
     public function process(RpcRequestInterface $request, RpcRequestHandlerInterface $handler): RpcResponseInterface
     {
         $rpcMethod = $request->getRpcMethod();
-        $serviceLocator = $rpcMethod->getServiceLocator();
         $startTime = microtime(true);
 
         try {
             $response = $handler->handle($request);
         } catch (\Throwable $error) {
-            $this->logger?->error('rpc server request failed', [
-                AccessLogField::SERVICE => $serviceLocator->getName(),
-                AccessLogField::METHOD => $rpcMethod->getMethodName(),
-                AccessLogField::TOTAL_DURATION_MS => round((microtime(true) - $startTime) * 1000, 2),
-                'error' => $error->getMessage(),
-            ]);
+            $this->logger?->error(
+                'rpc server request failed',
+                $this->buildContext($rpcMethod, $startTime, false, $error)
+            );
 
             throw $error;
         }
 
-        if (!$this->shouldLog($request, $response)) {
+        $error = $response->getError();
+        $success = null === $error;
+        if (!$this->shouldLog($request, $response, $success)) {
             return $response;
         }
 
-        $this->logger?->info('rpc server request', [
-            AccessLogField::SERVICE => $serviceLocator->getName(),
-            AccessLogField::METHOD => $rpcMethod->getMethodName(),
-            AccessLogField::TOTAL_DURATION_MS => round((microtime(true) - $startTime) * 1000, 2),
-            AccessLogField::SUCCESS => null === $response->getError(),
-        ]);
+        $this->logger?->info(
+            'rpc server request',
+            $this->buildContext($rpcMethod, $startTime, $success, $error)
+        );
 
         return $response;
     }
 
     /**
+     * 组装日志上下文：成功、失败、异常三类共用同一套字段，便于日志侧统一解析.
+     *
+     * 失败原因取根因：服务端会把业务异常包成 JsonRpcServerException
+     * （error message 透传，previous 指向原始异常），运维关心的是根因类型.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildContext(
+        RpcMethodInterface $rpcMethod,
+        float $startTime,
+        bool $success,
+        ?\Throwable $error,
+    ): array {
+        $context = [
+            AccessLogField::SERVICE => $rpcMethod->getServiceLocator()->getName(),
+            AccessLogField::METHOD => $rpcMethod->getMethodName(),
+            AccessLogField::TOTAL_DURATION_MS => round((microtime(true) - $startTime) * 1000, 2),
+            AccessLogField::SUCCESS => $success,
+        ];
+        if (null !== $error) {
+            $rootError = $error;
+            while (null !== $rootError->getPrevious()) {
+                $rootError = $rootError->getPrevious();
+            }
+            $context[AccessLogField::ERROR_TYPE] = self::errorType($rootError);
+            $context[AccessLogField::ERROR] = $rootError->getMessage();
+            if ($error instanceof JsonRpcServerException) {
+                $context[AccessLogField::ERROR_CODE] = $error->getErrorCode()->value;
+            }
+        }
+
+        return $context;
+    }
+
+    /**
+     * 失败原因类型：异常类的短名（不含命名空间）.
+     *
+     * 日志面向人读与看板聚合，完整命名空间噪音大；定位到具体类还需要
+     * 结合 error message 与调用栈。
+     */
+    private static function errorType(\Throwable $error): string
+    {
+        $class = get_debug_type($error);
+        $position = strrpos($class, '\\');
+
+        return false === $position ? $class : substr($class, $position + 1);
+    }
+
+    /**
      * 判断本次请求是否需要记录日志.
      */
-    private function shouldLog(RpcRequestInterface $request, RpcResponseInterface $response): bool
+    private function shouldLog(RpcRequestInterface $request, RpcResponseInterface $response, bool $success): bool
     {
         if (null !== $this->requestFilter && !($this->requestFilter)($request, $response)) {
             return false;
+        }
+
+        // 失败不参与采样：语义层访问日志的价值就是业务成败可见，
+        // 采样把失败一起丢掉等于丢掉了告警信号（采样只作用于成功请求）
+        if (!$success) {
+            return true;
         }
 
         if ($this->sampleRate >= 1.0) {
