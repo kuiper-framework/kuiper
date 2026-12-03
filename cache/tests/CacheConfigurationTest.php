@@ -62,7 +62,7 @@ class CacheConfigurationTest extends TestCase
     {
         $_ENV['CACHE_REDIS_ENABLED'] = 'true';
 
-        self::assertSame([], $this->createConfig()->get('application.cache.redis'));
+        self::assertSame(['enabled' => true], $this->createConfig()->get('application.cache.redis'));
     }
 
     public function testImplementationShorthandEnablesDrivers(): void
@@ -72,8 +72,111 @@ class CacheConfigurationTest extends TestCase
         $config = $this->createConfig();
 
         self::assertTrue($config->get('application.cache.file.enabled'));
-        self::assertSame([], $config->get('application.cache.redis'));
+        self::assertTrue($config->get('application.cache.redis.enabled'));
         self::assertFalse($config->get('application.cache.memory.enabled'));
+    }
+
+    /**
+     * 显式配置 application.cache.redis 节点不能让 CACHE_REDIS_ENABLED=false 失效.
+     *
+     * mergeWhenAbsent 只在节点缺失时写默认值：用户一旦显式配置了 redis 节点
+     * （例如 allowed_classes 白名单），环境变量关闭开关就被跳过，Redis L3
+     * 驱动仍被挂载——与「显式关闭」的意图相反.
+     */
+    public function testExplicitRedisNodeDoesNotDefeatCacheRedisEnabledFalse(): void
+    {
+        $_ENV['CACHE_REDIS_ENABLED'] = 'false';
+
+        $config = $this->createConfig([
+            'redis' => ['allowed_classes' => ['App\Dto\*']],
+        ]);
+
+        $redis = $config->get('application.cache.redis');
+        self::assertIsArray($redis);
+        self::assertFalse($redis['enabled'], 'CACHE_REDIS_ENABLED=false 必须关闭挂载');
+        self::assertSame(['App\Dto\*'], $redis['allowed_classes'], '显式子键必须保留');
+    }
+
+    /**
+     * 环境变量未设置时，显式配置 redis 节点的旧行为不变（节点存在即挂载）.
+     */
+    public function testExplicitRedisNodeStillMountsWhenEnvIsNotSet(): void
+    {
+        $config = $this->createConfig([
+            'redis' => ['allowed_classes' => ['App\Dto\*']],
+        ]);
+
+        $redis = $config->get('application.cache.redis');
+        self::assertIsArray($redis);
+        self::assertTrue($redis['enabled'], '环境变量未设置时保持旧语义：显式节点即挂载');
+        self::assertSame(['App\Dto\*'], $redis['allowed_classes']);
+    }
+
+    /**
+     * 显式 enabled=false 是最明确的关闭意图，压过 CACHE_REDIS_ENABLED=true.
+     */
+    public function testExplicitRedisEnabledFalseBeatsEnvTrue(): void
+    {
+        $_ENV['CACHE_REDIS_ENABLED'] = 'true';
+
+        $config = $this->createConfig([
+            'redis' => ['enabled' => false],
+        ]);
+
+        self::assertFalse($config->get('application.cache.redis.enabled'));
+    }
+
+    /**
+     * enabled=false 时不挂载 Redis 驱动（cacheItemPool 装配层）.
+     */
+    public function testCacheItemPoolDoesNotMountRedisDriverWhenDisabled(): void
+    {
+        $container = new class(['application.cache' => ['memory' => ['enabled' => false], 'file' => ['enabled' => false], 'redis' => ['enabled' => false]]]) implements ContainerInterface {
+            /**
+             * @param array<string, mixed> $values
+             */
+            public function __construct(
+                private readonly array $values,
+            ) {
+            }
+
+            public function get(string $id): mixed
+            {
+                if ('application.cache' === $id) {
+                    return $this->values['application.cache'];
+                }
+                if (\Redis::class === $id) {
+                    throw new class("Redis bean must not be resolved") extends \Exception implements \Psr\Container\NotFoundExceptionInterface {};
+                }
+                if (Ephemeral::class === $id) {
+                    // drivers 为空时的兜底驱动（无 Redis 挂载的容器需要它能解析）
+                    return new Ephemeral();
+                }
+
+                throw new class("Unknown id $id") extends \Exception implements \Psr\Container\NotFoundExceptionInterface {};
+            }
+
+            public function has(string $id): bool
+            {
+                return 'application.cache' === $id;
+            }
+        };
+
+        $configuration = new CacheConfiguration();
+        $pool = $configuration->cacheItemPool($container);
+
+        $reflection = new \ReflectionProperty(CacheItemPool::class, 'driver');
+        $reflection->setAccessible(true);
+        $composite = $reflection->getValue($pool);
+        self::assertInstanceOf(Composite::class, $composite);
+
+        $driversProperty = new \ReflectionProperty(Composite::class, 'drivers');
+        $driversProperty->setAccessible(true);
+        /** @var array<int, object> $drivers */
+        $drivers = $driversProperty->getValue($composite);
+        foreach ($drivers as $driver) {
+            self::assertNotInstanceOf(RedisDriver::class, $driver, 'enabled=false 时不得挂载 Redis 驱动');
+        }
     }
 
     /**
@@ -348,9 +451,12 @@ class CacheConfigurationTest extends TestCase
         return $reader($driver);
     }
 
-    private function createConfig(): Config
+    /**
+     * @param array<string, mixed> $cache application.cache 的用户配置
+     */
+    private function createConfig(array $cache = []): Config
     {
-        $config = Config::create();
+        $config = Config::create(['application' => ['cache' => $cache]]);
         $configuration = new CacheConfiguration();
         $configuration->setConfig($config);
         $configuration->getDefinitions();

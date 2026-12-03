@@ -180,6 +180,31 @@ return function (ContainerInterface $container) {
 $app->post('/rpc', [$container->get(JsonRpcHttpRequestHandler::class), 'handle']);
 ```
 
+### web + RPC 共存时的路由与健康检查
+
+入口返回 `$container->get(MappedRequestHandler::class)` 时，路由规则是：
+
+- `application.http.rpc_path`（默认 `/rpc`）前缀的请求交给 `JsonRpcHttpApplication`；
+- 其余请求落到 web handler（Slim 应用）兜底。
+
+注意：上表里的健康检查路径（`/`、`/status.html`、`/health`）只在
+`JsonRpcHttpApplication` **本身作为入口 handler**（纯 RPC 服务）时生效。
+web + RPC 共存时这些 GET 请求按前缀规则落到 web 层——如果 web 层没有对应
+路由或健康检查中间件，会返回 web 的 404，而不是 RPC 的健康响应。
+
+纯 RPC 服务的两个可选方案：
+
+1. 入口直接返回 `JsonRpcHttpApplication`（见上文），健康检查路径全部可达；
+2. 入口返回 `MappedRequestHandler` 时把 `application.http.rpc_path` 配成 `/`，
+   所有请求进入 `JsonRpcHttpApplication`（web 路由同时失效，适合确实没有
+   web 页面的服务）。
+
+web + RPC 共存且需要 HTTP 健康检查时，用 web 层的能力：
+`WEB_HEALTH_CHECK_ENABLED=true`（默认响应 `/status.html`，路径可经
+`application.web.middleware` 自定义），或在 web 路由里自行实现。
+框架不在 `MappedRequestHandler` 里把健康路径抢占给 RPC 分支——那样会
+覆盖 web 应用自定义的健康检查路由与响应内容。
+
 ### FrankenPHP
 
 ```text

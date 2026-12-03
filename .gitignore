@@ -13,3 +13,4 @@ node_modules/
 # 但本仓库的 runtime/ 是 v0.9 的正式包（psr-4: kuiper\runtime\），必须入库。
 # 仓库级 .gitignore 优先级高于 core.excludesFile，此处反向声明即可解除忽略。
 !/runtime/
+!/tests/integration/runtime/

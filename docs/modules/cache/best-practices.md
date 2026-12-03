@@ -39,7 +39,7 @@ final class UserService
 
 | 环境变量 | 默认值 | 作用 |
 |---|---|---|
-| `CACHE_IMPLEMENTATION` | （未设） | **简写**：逗号分隔的驱动列表（`memory,file,redis`），等价于开启对应驱动的 enabled/挂载；未列出的驱动不受影响。简写里的 `redis` 只负责**确保挂载**：已显式配置过 `application.cache.redis`（`allowed_classes` 白名单等子键）时原样保留，未配置时才挂载空数组——简写和白名单可以同时用 |
+| `CACHE_IMPLEMENTATION` | （未设） | **简写**：逗号分隔的驱动列表（`memory,file,redis`），等价于开启对应驱动的 enabled/挂载；未列出的驱动不受影响。简写里的 `redis` 只负责**确保挂载**：已显式配置过 `application.cache.redis`（`allowed_classes` 白名单等子键）时原样保留，未配置时才挂载——简写和白名单可以同时用；用户显式写了 `enabled=false` 时简写不推翻（明确的关闭意图优先） |
 | `CACHE_NAMESPACE` | （空） | Redis 键前缀（`RedisDriver` 的 `prefix`）。**共享 Redis 实例时必须配置**，否则整池清理会误删其它业务的键 |
 | `CACHE_LIFETIME` | `0` | 缓存条目的默认 TTL（秒）；`0` 或未设 → 回落池默认 **300 秒**（`CacheItemPool::DEFAULT_TTL`），非永久 |
 | `CACHE_MEMORY_ENABLED` | `false` | 启用进程内内存层（L1，`Ephemeral`） |
@@ -50,7 +50,7 @@ final class UserService
 | `CACHE_FILE_DIR` | `{tmp}/kuiper-cache-{uid}` | 文件缓存目录（按 uid 隔离 + `0700` 权限，避免共享 /tmp 泄露；缓存文件 `0600`）。`FileDriver` 构造时校验目录属主并拒绝软链目录——他人预创建的同名目录会直接抛异常 |
 | `CACHE_METADATA_ENABLED` | `true` | 框架内部组件元数据缓存（`metadataCache` Bean）用文件存储 |
 | `CACHE_METADATA_FILE_DIR` | `{tmp}/kuiper-metadata-cache-{uid}` | 元数据缓存目录 |
-| `CACHE_REDIS_ENABLED` | `false` | 挂载 Redis 层（L3）；连接参数来自 `REDIS_*` |
+| `CACHE_REDIS_ENABLED` | `false` | 挂载 Redis 层（L3）；连接参数来自 `REDIS_*`。**显式设置时优先于 `application.cache.redis` 节点的显式配置**（`false` 能关掉已显式配置的节点）；未设置时保持旧语义：显式配置了节点即挂载 |
 | `REDIS_HOST` | `localhost` | Redis 主机 |
 | `REDIS_PORT` | `6379` | Redis 端口 |
 | `REDIS_PASSWORD`（别名 `REDIS_PASS`） | （空） | Redis 认证密码 |
@@ -84,7 +84,8 @@ return [
                 'enabled' => true,
                 'dir' => '/var/cache/my-app-metadata',
             ],
-            'redis' => [                          // 数组即挂载 Redis 层；null 为不挂载
+            'redis' => [                          // enabled=false 显式关闭；null 为不挂载
+                'enabled' => true,                // 挂载开关：显式写的值 > CACHE_REDIS_ENABLED > 节点存在性
                 'allowed_classes' => false,       // 反序列化白名单，默认 false；支持 'App\Dto\*' 通配（见下文安全）
             ],
         ],
