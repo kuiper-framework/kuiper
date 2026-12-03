@@ -1083,6 +1083,17 @@ v0.9 的请求地址在**装配期**固定（每个客户端持有 `Endpoint`）
 - **范围**：零配置寻址只作用于 HTTP 协议（v0.9 客户端 `protocol` 只允许 `http`）；
   启用服务发现时服务发现的地址优先，ns 兜底不生效。
 
+**排查项：`.env.dist` 等模板里的遗留 `JSONRPC_CLIENT_*__ENDPOINT`**（实测踩过）：
+v0.9 保留了读取 v0.8 前缀 `JSONRPC_CLIENT_{接口全类名}__{KEY}` 的兼容层
+（`RpcClientConfiguration` 的 legacy 前缀解析）。如果项目的 `.env.dist` / `.env.example`
+里还留着 v0.8 时代的写法，例如
+`JSONRPC_CLIENT_<接口>__ENDPOINT=http://127.0.0.1:8000/`，而 `.env` 又恰好缺失，
+Symfony Dotenv 会**回退加载 `.env.dist`**——这条显式 endpoint 会静默覆盖零配置寻址，
+客户端永远连 `127.0.0.1`（现象是零配置「不生效」但没有任何报错）。
+排查：`env | grep JSONRPC_CLIENT_`，或在容器里确认环境变量来源；处置：删除模板里
+过时的 endpoint、或显式提供 `.env`。注意这是**优先级链的正常行为**——显式配置优先
+于 ns 兜底——问题在于模板把「显式配置」留给了所有人。
+
 详见 [RPC 配置参考的「零配置寻址」](../modules/rpc/configuration.md#零配置寻址-ns-作为主机名)。
 
 ### 1.6 其它已核实的 API 收紧 {#others}
