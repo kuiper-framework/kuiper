@@ -8,7 +8,31 @@
 本项目是 monorepo，按组件独立发包（`kuiper/web`、`kuiper/db`、`kuiper/rpc` 等）。
 版本号对**所有子包统一**；各子包的 changelog 以本文件为准。
 
-## [Unreleased]
+## [0.9.4] - 2026-12-04（正式版）
+
+首个稳定版（v0.9.4-RC1 ~ RC5 五轮预发布后转正）。
+
+### 新增
+- RPC 零配置寻址：客户端注解只写 `ns` 即可调用（ns 即 K8s Service 名，默认端口 8000）
+- 两层 RPC 访问日志：传输层 access.log 覆盖 /rpc + 语义层 rpc-access.log（业务成败/error_type/error_code）
+- 错误报文 v0.8 向后兼容（v0.9 客户端可解析 v0.8 服务端错误报文）与 codec 误配告警
+- 包内 ci.yml：16 个拆包仓独立 CI
+- `composer test:db`（job-queue-server）与基准基线（benchmarks/）
+
+### 修复
+- CoroutineAwareLock：修复 SingleConnectionPool 线程级锁在协程内持锁让出死锁
+- 错误报文 v0.8 双向兼容解析（含 `allowed_classes=false` 防反序列化攻击面）
+- Runtime 容忍缺失 .env（dotenv 成为硬依赖后缺失 .env 不再 Fatal）
+- 136 处 skip 守卫治理（解除类级屏蔽暴露并修复断言缺陷与产品死锁）
+
+### 变更
+- PHP 下限 8.2；symfony 安全下限 6.4.51/7.4.24（由 serializer 决定；runtime 自身 6.4.40/7.4.12）
+- 上游业务错误码原样透传（不再一律归并 1011400）
+- `kuiper/runtime` 硬依赖 `symfony/dotenv`（缺失 .env 静默跳过）
+- `NamespaceAsHost` 复活为运行时兜底中间件（endpoint host 为空时用 ns 补齐）
+
+> RC 期（RC1–RC5）的逐条变更已合并入本节；RC 与正式版无功能差异，
+> 仅 dotenv 容忍与 8.6 兼容为 RC5 之后新增。
 
 ### Added
 
