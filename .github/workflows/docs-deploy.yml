@@ -4,12 +4,15 @@ name: Deploy Docs
 # 构建 VitePress 站点后，把产物推送到 kuiper-framework.github.io（Pages 站点仓库，
 # 该仓库的 main 分支即站点根，由 Pages 的分支模式直接发布）。
 
+# 快照式发布：站点内容 = 最近一次 tag（v*）commit 的文档快照，与发布代码
+# 严格同 commit；开发期 push 不上站（文档改动随下次发版一起出站）。
+#
+# 热修通道：发版窗口外的文档勘误，手动触发 workflow_dispatch（选 v0.9 分支），
+# 从 v0.9 最新 commit 构建出站。
+
 on:
   push:
-    branches: [v0.9]
-    paths:
-      - 'docs/**'
-      - '.github/workflows/docs-deploy.yml'
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
