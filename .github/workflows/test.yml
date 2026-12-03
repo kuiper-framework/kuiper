@@ -173,13 +173,18 @@ jobs:
       #    协程守卫自动 skip——pcntl_fork/pcntl_waitpid 在协程内被 Swoole 主动禁用
       #    （扩展行为——fork 出的子进程继承悬空的事件循环，swoole 视之为不安全；
       #    调用只发 E_WARNING 并返回 false），多进程语义与协程正交，上一步已全量覆盖；
-      # 2) unit 侧协程用例所在四包（logger 协程处理器、resilience 协程时钟/计数器、
-      #    cache 序列化、rpc 传输器——rpc 回环用例已修为兼容协程形态：嵌套
-      #    Coroutine\run 是 Swoole 禁区，runInCoroutine helper 已在协程内则直接执行）。
+      # 2) unit 侧协程用例所在五包（logger 协程处理器、resilience 协程时钟/计数器、
+      #    cache 序列化、rpc 传输器、swoole 包全量——rpc 回环用例与 swoole 包的
+      #    协程入口均已兼容协程形态：嵌套 Coroutine\run 是 Swoole 禁区，
+      #    共享 trait RunsInCoroutine 已在协程内则直接执行）。
       #    其余 unit 包无协程守卫用例，不进协程步。
-      # 暂不纳入并另列议题：swoole 包（CoroutineTest 的 WhenDisabled 系列在协程形态
-      # 断言语义翻转，且 CoroutineTest/ChannelTest/ConcurrencyFactoryTest 仍嵌套
-      # Coroutine\run 会 fatal）；otel 包（RedisBeanInstrumentationTest 在协程形态暴露
+      # swoole 包协程守卫已集中治理（issue #8 条目 200）：WhenDisabled 系列
+      # 仅普通形态运行（协程形态「未启用协程」分支不可达，属有意 skip 非
+      # fatal）；协程并发专项在 Swoole < 6.2.6 上游 segfault bug 下自动版本
+      # 跳过、6.2.6+ 真实执行（6.3.0 实测全绿）；testConcurrentAccessWithMutex
+      # 因 SingleConnectionPool 线程级锁在协程内死锁（产品缺陷，另列议题）
+      # 按守卫自动跳过。
+      # 暂不纳入并另列议题：otel 包（RedisBeanInstrumentationTest 在协程形态暴露
       # PoolFactoryInterface 缺 DI 绑定，普通形态绿，与协程 hook 无关）。
       - name: Coroutine tests (PHPUnit inside Swoole coroutine)
         # 协程 runner 本身要求 swoole 扩展（SwooleHelper::requireSwoole fatal）；
@@ -187,4 +192,4 @@ jobs:
         if: contains(matrix.extensions, 'swoole')
         run: |
           php tests/run-with-coroutine.php --no-coverage --testsuite integration
-          php tests/run-with-coroutine.php --no-coverage logger/tests resilience/tests cache/tests rpc/tests
+          php tests/run-with-coroutine.php --no-coverage logger/tests resilience/tests cache/tests rpc/tests swoole/tests

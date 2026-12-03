@@ -15,18 +15,22 @@ namespace kuiper\swoole;
 
 use kuiper\swoole\coroutine\Coroutine;
 use PHPUnit\Framework\TestCase;
-
 /**
- * @requires extension swoole
+ * Coroutine 门面（kuiper\swoole\coroutine\Coroutine）的启用/禁用语义.
+ *
+ * 刻意不用类级的扩展 requires 注解：类里混有反向用例
+ * （*WithoutSwoole 专测无扩展路径），类级守卫会在无扩展环境整类屏蔽，
+ * 反向用例将永不执行。需要扩展的用例在方法级 docblock 里逐个声明
+ * requires 注解；WhenDisabled 系列验证的是 isEnabled() 为 false 的
+ * fallback 分支，无扩展与有扩展非协程两种环境下语义相同，无需扩展守卫。
  */
 class CoroutineTest extends TestCase
 {
+    use RunsInCoroutine;
+
     protected function setUp(): void
     {
         parent::setUp();
-        if (!extension_loaded('swoole')) {
-            $this->markTestSkipped('Swoole extension is not loaded');
-        }
         // Reset Coroutine state before each test
         $this->resetCoroutineState();
     }
@@ -56,21 +60,6 @@ class CoroutineTest extends TestCase
         if (Coroutine::isEnabled()) {
             $this->markTestSkipped('协程形态下「未启用协程」分支不可达，本用例仅在普通形态运行');
         }
-    }
-
-    /**
-     * Swoole 禁区：协程内不能再嵌套 Coroutine\run()（Fatal Unable to call
-     * Event::wait()）。协程形态下直接执行回调；普通形态才新起协程。
-     */
-    private function runInCoroutine(callable $callback): void
-    {
-        if (Coroutine::isEnabled()) {
-            $callback();
-
-            return;
-        }
-
-        \Swoole\Coroutine\run($callback);
     }
 
     public function testIsEnabledWhenDisabled(): void
@@ -142,6 +131,9 @@ class CoroutineTest extends TestCase
         $this->assertFalse($executed);
     }
 
+    /**
+     * @requires extension swoole
+     */
     public function testSetHookFlags(): void
     {
         $this->skipInCoroutineForm();
@@ -160,7 +152,8 @@ class CoroutineTest extends TestCase
         }
 
         $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('Swoole extension is not loaded');
+        // Coroutine::enable() 经 SwooleHelper::requireSwoole() 抛出的消息
+        $this->expectExceptionMessage('Swoole extension is required');
 
         Coroutine::enable();
     }

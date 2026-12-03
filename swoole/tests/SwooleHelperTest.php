@@ -16,16 +16,18 @@ namespace kuiper\swoole;
 use PHPUnit\Framework\TestCase;
 
 /**
- * @requires extension swoole
+ * SwooleHelper 的扩展探测/缓存语义.
+ *
+ * 刻意不用类级的扩展 requires 注解：类里混有反向用例
+ * （*WhenSwooleNotLoaded / *WhenNotLoaded 专测无扩展路径），类级守卫会
+ * 在无扩展环境整类屏蔽，反向用例将永不执行。需要扩展的用例在方法级
+ * docblock 里逐个声明 requires 注解；其余用例在无扩展环境同样可执行。
  */
 class SwooleHelperTest extends TestCase
 {
     protected function setUp(): void
     {
         parent::setUp();
-        if (!extension_loaded('swoole')) {
-            $this->markTestSkipped('Swoole extension is not loaded');
-        }
         // 重置静态状态
         $this->resetSwooleHelperState();
     }

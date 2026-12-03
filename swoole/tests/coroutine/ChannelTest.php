@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\swoole\coroutine;
 
 use kuiper\swoole\coroutine\Channel;
+use kuiper\swoole\RunsInCoroutine;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 
@@ -28,6 +29,7 @@ use PHPUnit\Framework\TestCase;
 #[RequiresPhpExtension('swoole')]
 class ChannelTest extends TestCase
 {
+    use RunsInCoroutine;
     public function testPushAndPopInFifoOrder(): void
     {
         $result = $this->inCoroutine(static function (Channel $channel): array {
@@ -108,15 +110,13 @@ class ChannelTest extends TestCase
     /**
      * 在协程内执行回调（Channel 的 push/pop 只能在协程上下文中调用）.
      *
-     * Swoole 禁区：协程内不能再嵌套 Coroutine\run()（Fatal Unable to call
-     * Event::wait()）。协程形态（tests/run-with-coroutine.php）下整个
-     * PHPUnit 已在协程内，直接执行回调；仅普通形态新起协程。
+     * 嵌套 Coroutine\run 禁区（协程内不能再 run）由共享 trait
+     * RunsInCoroutine 的形态分支处理：协程形态下直接执行，仅普通形态
+     * 新起协程.
      */
     private function inCoroutine(callable $callback): mixed
     {
-        if (!extension_loaded('swoole')) {
-            $this->markTestSkipped('Swoole extension is not loaded');
-        }
+        // 扩展存在性已由类级 #[RequiresPhpExtension] 守卫声明，此处无需重复检测
 
         $run = static function () use ($callback, &$result): void {
             $channel = new Channel(2);
@@ -125,13 +125,7 @@ class ChannelTest extends TestCase
             unset($channel);
         };
 
-        if (Coroutine::isEnabled()) {
-            $run();
-
-            return $result;
-        }
-
-        \Swoole\Coroutine\run($run);
+        $this->runInCoroutine($run);
 
         return $result;
     }
