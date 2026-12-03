@@ -13,11 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\concurrency;
 
-use kuiper\swoole\coroutine\Coroutine;
+use kuiper\swoole\RunsInCoroutine;
 use PHPUnit\Framework\TestCase;
 
 class ConcurrencyFactoryTest extends TestCase
 {
+    use RunsInCoroutine;
+
     public function testCreateCounterWithoutSwoole(): void
     {
         if (extension_loaded('swoole')) {
@@ -260,21 +262,6 @@ class ConcurrencyFactoryTest extends TestCase
             $this->assertTrue($lock->lock());
             $this->assertTrue($lock->unlock());
         });
-    }
-
-    /**
-     * 协程内执行回调：协程形态（tests/run-with-coroutine.php）下已在协程内，
-     * 直接执行；仅普通形态新起协程.
-     */
-    private function runInCoroutine(callable $callback): void
-    {
-        if (Coroutine::isEnabled()) {
-            $callback();
-
-            return;
-        }
-
-        \Swoole\Coroutine\run($callback);
     }
 
     /**

@@ -13,11 +13,13 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\concurrency;
 
-use kuiper\swoole\coroutine\Coroutine;
+use kuiper\swoole\RunsInCoroutine;
 use PHPUnit\Framework\TestCase;
 
 class LockTest extends TestCase
 {
+    use RunsInCoroutine;
+
     /**
      * Check if Swoole\Lock supports trylock() method
      */
@@ -291,21 +293,6 @@ class LockTest extends TestCase
             $this->assertTrue($lock->unlock());
             $this->assertTrue($lock->trylock());
         });
-    }
-
-    /**
-     * 协程内执行回调：协程形态（tests/run-with-coroutine.php）下已在协程内，
-     * 直接执行；仅普通形态新起协程.
-     */
-    private function runInCoroutine(callable $callback): void
-    {
-        if (Coroutine::isEnabled()) {
-            $callback();
-
-            return;
-        }
-
-        \Swoole\Coroutine\run($callback);
     }
 
     /**

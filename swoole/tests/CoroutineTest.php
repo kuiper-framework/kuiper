@@ -15,7 +15,6 @@ namespace kuiper\swoole;
 
 use kuiper\swoole\coroutine\Coroutine;
 use PHPUnit\Framework\TestCase;
-
 /**
  * Coroutine 门面（kuiper\swoole\coroutine\Coroutine）的启用/禁用语义.
  *
@@ -27,6 +26,8 @@ use PHPUnit\Framework\TestCase;
  */
 class CoroutineTest extends TestCase
 {
+    use RunsInCoroutine;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -59,21 +60,6 @@ class CoroutineTest extends TestCase
         if (Coroutine::isEnabled()) {
             $this->markTestSkipped('协程形态下「未启用协程」分支不可达，本用例仅在普通形态运行');
         }
-    }
-
-    /**
-     * Swoole 禁区：协程内不能再嵌套 Coroutine\run()（Fatal Unable to call
-     * Event::wait()）。协程形态下直接执行回调；普通形态才新起协程。
-     */
-    private function runInCoroutine(callable $callback): void
-    {
-        if (Coroutine::isEnabled()) {
-            $callback();
-
-            return;
-        }
-
-        \Swoole\Coroutine\run($callback);
     }
 
     public function testIsEnabledWhenDisabled(): void
