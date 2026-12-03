@@ -86,6 +86,14 @@ class TarsHttpJsonRpcCodec extends HttpJsonRpcCodec
     }
 
     /**
+     * 本 codec 下带 @extended 是正常协议，关掉父类的 v0.8 误配探测.
+     */
+    protected function isV08ClientFeatureProbeSupported(): bool
+    {
+        return false;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     protected function buildJsonRpcData(RpcRequestInterface $request): array

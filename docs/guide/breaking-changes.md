@@ -34,7 +34,7 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 
 | 维度 | 结论 |
 |---|---|
-| 是否需要改代码 | **是**。40 条变更中，12 条会导致**致命错误 / 编译错误**（M1 ~ M3 被删类、M5 继承 final 类、M6 访问私有属性、M12 / M13 / M25 ~ M29 接口新增方法），必须修改代码；M30 / M35 两条**漏捕异常**路径会以未捕获异常形式 fatal。另有两条**反向修复**（M39 / M40）：v0.9.3 下生成即 Fatal 的代理签名在 RC1 恢复可用，无需改动 |
+| 是否需要改代码 | **是**。42 条变更中，12 条会导致**致命错误 / 编译错误**（M1 ~ M3 被删类、M5 继承 final 类、M6 访问私有属性、M12 / M13 / M25 ~ M29 接口新增方法），必须修改代码；M30 / M35 两条**漏捕异常**路径会以未捕获异常形式 fatal。另有两条**反向修复**（M39 / M40）：v0.9.3 下生成即 Fatal 的代理签名在 RC1 恢复可用，无需改动 |
 | 改动量最大的模块 | `db`（删 3 组类 + 接口扩展 + 属性可见性变更 + 异常层级与 SQLSTATE 翻译变更 + 依赖约束变更）、`cache`（接口扩展 + 驱动选项收紧 + `deleteItem` 语义变化 + 文件驱动目录校验）、`web`（会话 Cookie 默认值 + 安全加固 + 限流类更名） |
 | 是否需要改配置 | **是**。会话 Cookie 安全属性、可信代理、可信代理跳数、Redis 白名单、RPC 服务端中间件键、`OTEL_INSTRUMENTATION_DB_ENABLED` 取值、连接池 `PoolConfig` 键名与取值区间、`Ephemeral` 的 `serialized` 键均需复核 |
 | 是否需要改依赖 | **是**。`symfony/*` 必须升到 `>= 6.4.51` 或 `>= 7.4.24`；`predis/predis` 与 `cuyz/valinor` 需显式安装；**依赖 `.env` 的根包用户需显式安装 `symfony/dotenv`**（根包不再传递携带）；PHP 需升到 8.2+；`kuiper/cache` 要求 `kuiper/di` ≥ `0.9.4` |
@@ -137,12 +137,12 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 
 签名不变，运行时结果与 v0.9.3 不同。
 
-| 编号 | 变更 | 依据 | 预览版说明 |
-|---|---|---|---|
-| M20 | 新增 `cache\attribute\Cacheable`：被扫到的 `#[Cacheable]` 类自动并入 Redis `allowed_classes` 白名单 | `0cacdb67` | [M20](./migration-v0.9.4.md#m20) |
-| M23 | 新增 `application.web.trusted_proxies` 配置入口（支持 CIDR），可信代理下客户端 IP 从右向左解析 | `0fc43d3d`、`94bdcb23`、`a5deeb48` | [M23](./migration-v0.9.4.md#m23) |
-| M23 | 会话反序列化禁止对象实例化：含对象的键被丢弃并告警 | `991b89dc`、`098e8995` | [M23](./migration-v0.9.4.md#m23) |
-| M23 | 生产环境**强制**禁用错误堆栈显示（`include_stacktrace` 恒为 `never`） | `c529a356` | [M23](./migration-v0.9.4.md#m23) |
+| 编号 | 变更 | 依据 | 影响 / 失败形态 | 预览版说明 |
+|---|---|---|---|---|
+| M20 | 新增 `cache\attribute\Cacheable`：被扫到的 `#[Cacheable]` 类自动并入 Redis `allowed_classes` 白名单 | `0cacdb67` | 新增能力，无破坏 | [M20](./migration-v0.9.4.md#m20) |
+| M23 | 新增 `application.web.trusted_proxies` 配置入口（支持 CIDR），可信代理下客户端 IP 从右向左解析 | `0fc43d3d`、`94bdcb23`、`a5deeb48` | 新增能力，无破坏 | [M23](./migration-v0.9.4.md#m23) |
+| M23 | 会话反序列化禁止对象实例化：含对象的键被丢弃并告警 | `991b89dc`、`098e8995` | **静默**：含对象的键被丢弃 | [M23](./migration-v0.9.4.md#m23) |
+| M23 | 生产环境**强制**禁用错误堆栈显示（`include_stacktrace` 恒为 `never`） | `c529a356` | **静默**：堆栈恒为 never | [M23](./migration-v0.9.4.md#m23) |
 | M32 | `swoole` 的 `PoolConfig` 构造期拒绝未知选项、非法值与 `min > max`（原静默忽略） | `281010cb`、`fec170a0` | **启动失败**：装配期抛 `InvalidArgumentException` | [M32](./migration-v0.9.4.md#m32) |
 | M33 | `di` 的同接口双组件（无 `value:` 别名）由静默覆盖改抛 `InvalidAttribute` | `0c0c07d7` | 错误暴露时机从装配期推迟到**首次 `get()`**（请求期） | [M33](./migration-v0.9.4.md#m33) |
 | M34 | `cache` 的 `deleteItem()` 改为精确删除：Redis 分组键不再级联失效整组 | `58b22ef9` | **静默读到脏数据**（不报错）；Ephemeral 的前缀误删被顺带修复 | [M34](./migration-v0.9.4.md#m34) |
@@ -152,6 +152,8 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 | M38 | `web` 新增 `application.web.trusted_proxy_hops`（缺省 `1`）：可信代理链剥离层数受限，宽私网网段启动告警 | `541adc87` | **默认行为不变**；多级可信代理需显式调大跳数，否则客户端 IP 取到中间代理地址 | [M38](./migration-v0.9.4.md#m38) |
 | M39 | `rpc` 客户端代理生成修复：参数默认值 / variadic / 联合返回类型不再丢失（v0.9.3 生成即 Fatal），代理类名掺入接口 FQCN 摘要 | `51a6eed7`、`cd198602` | **从不可用变可用**；曾为绕开 Fatal 改过的接口签名可恢复 | [M39](./migration-v0.9.4.md#m39) |
 | M40 | `swoole` 连接代理生成修复：`?static` 可空性保留、`self`/`parent` 解析为声明类名、不可代理类生成期提前校验；`GENERATOR_VERSION` 3 → 7（落盘代理自动重新生成） | `5cfbe2ce`、`365f3437`、`0bdb3b0c` | **从运行期 `TypeError` / 编译期 fatal 变为生成期明确报错**；旧代理缓存自动失效 | [M40](./migration-v0.9.4.md#m40) |
+| M41 | `RPC_SERVER_CODEC=json` 无法兼容 v0.8 客户端；新增诊断：服务端收到带 `@extended` 的请求时记 warning（默认仍是 `tars`，行为不变） | 互操作验证（minikube）报告 §7 | **误配时静默失败**：客户端不报错、字段全空；告警只提示不阻断 | [M41](./migration-v0.9.4.md#m41) |
+| M42 | 错误报文 `error.data` 由 `base64(php serialize)` 改为 `base64(json)`；v0.9 客户端已向后兼容 v0.8 报文 | 互操作验证报告 §6.2 / §6.3 | 跨版本混跑时 v0.8 客户端打 `unserialize` Notice（功能不中断）；**升级次序：先升服务端并保持 `tars`，再升客户端** | [M42](./migration-v0.9.4.md#m42) |
 
 ## 六、按模块速查
 
@@ -160,13 +162,13 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 | `db` | M1、M2、M3、M4、M5、M6、M7、M25、M26、M27、M28、M35、M18、M19（aura）、`ErrorCode`/`SqlState` final、`Connection::isRetryableError()` 弃用、`set()` 字符串分支注入面（[安全提示](./migration-v0.9.4.md#set-security)） |
 | `web` | M8、M14、M23（trusted_proxies / 会话禁对象 / 禁堆栈）、M38（trusted_proxy_hops） |
 | `cache` | M13、M20、M22、M34、M36、M37、`allowed_classes` 缺省收紧、对 `kuiper/di` 的约束抬到 `^0.9.4@RC`（M19）、`SwooleTableCache` 访问器弃用 |
-| `rpc` | M9、M24、M31、M39（代理签名修复）、`RpcClient` 零引用 SPI 弃用 |
+| `rpc` | M9、M24、M31、M39（代理签名修复）、M41（codec 误配告警）、M42（错误报文格式）、`RpcClient` 零引用 SPI 弃用 |
 | `swoole` | M11、M12、M32、M40（连接代理修复，`GENERATOR_VERSION` 3 → 7） |
 | `di` | M10、M15、M33、`ComponentTrait` 弃用 |
 | `helper` | M16、M17 |
 | `otel` | `Telemetry` 的 5 个公共方法弃用 |
 | `reflection` | `ReflectionException` 基类变更 |
 | `resilience` | M29、`maxWaitDurationInHalfOpenState` 配置项弃用 |
-| `serializer` | M30 |
+| `serializer` | M30、M42（`ExceptionNormalizer` 兼容 v0.8 serialize 报文） |
 | `console` / `event` / `http-client` | 无接口变更（仅 `symfony/console` 约束收紧） |
 | `runtime` | M19 dotenv 移除（根包不再传递携带 `symfony/dotenv`，`.env` 静默失效需显式安装） |

@@ -194,6 +194,20 @@ return [
 
 > `JsonRpcHttpApplication` 的 POST 路径限制使用 `paths`，而不是 `path`。
 
+::: danger 不要在有 v0.8 客户端时把 codec 改成 json
+`codec=json`（`RPC_SERVER_CODEC=default`）只输出严格 JSON-RPC 2.0 形态，
+**不能与 v0.8 客户端兼容**：v0.8 客户端请求带 `@extended`，服务端按严格 JSON-RPC
+返回单值/非数组形态的 `result`，客户端代理取不到字段就会落默认值——
+**不报错、HTTP 与 RPC 都成功，但业务字段全空**（这是最难察觉的失败模式）。
+
+滚动升级期请保持默认 `tars`；待所有客户端都升到 v0.9 及以上、且确认无 v0.8
+客户端后再切换。切换后若服务端日志出现
+「检测到 v0.8 客户端特征（请求带 @extended）但服务端 codec=json」的 warning，
+说明仍有版本不匹配的对端——该告警只提示、不阻断（同一进程只记一次），
+看到就应改回 `tars` 或升级对端客户端。详见
+[v0.9.4 迁移说明的 M41](/guide/migration-v0.9.4#m41)。
+:::
+
 ## 4. 完整示例
 
 ```php
