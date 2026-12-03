@@ -19,6 +19,10 @@
 
 declare(strict_types=1);
 
+use kuiper\benchmarks\Diff;
+
+require __DIR__.'/lib/Diff.php';
+
 const BENCH_PATHS = ['proxy', 'di', 'cache'];
 
 $options = getopt('', ['path:', 'threshold:', 'no-run']);
@@ -34,7 +38,7 @@ $noRun = isset($options['no-run']);
 
 $baselineFile = __DIR__.'/baseline.json';
 if (!is_file($baselineFile)) {
-    fwrite(STDERR, "缺少 $baselineFile：先跑 just bench-write-baseline 生成基线\n");
+    fwrite(STDERR, "缺少 {$baselineFile}：先跑 just bench-write-baseline 生成基线\n");
     exit(1);
 }
 $baseline = json_decode((string) file_get_contents($baselineFile), true, 512, JSON_THROW_ON_ERROR);
@@ -44,7 +48,7 @@ foreach ($paths as $path) {
     $resultFile = __DIR__."/results/$path.json";
     if (!is_file($resultFile)) {
         if ($noRun) {
-            fwrite(STDERR, "缺少 $resultFile（--no-run 模式不现场跑基准），跳过 $path\n");
+            fwrite(STDERR, "缺少 {$resultFile}（--no-run 模式不现场跑基准），跳过 {$path}\n");
             continue;
         }
         passthru(sprintf(
@@ -54,7 +58,7 @@ foreach ($paths as $path) {
             $path,
         ), $exitCode);
         if (0 !== $exitCode) {
-            fwrite(STDERR, "bench_$path 失败（exit $exitCode）\n");
+            fwrite(STDERR, "bench_{$path} 失败（exit {$exitCode}）\n");
             exit($exitCode);
         }
     }
@@ -98,25 +102,20 @@ foreach ($paths as $path) {
                 continue;
             }
             $currentValue = $currentGroup['metrics'][$metric];
-            if (0.0 === (float) $baseValue) {
+            ['deviation' => $deviation, 'verdict' => $verdict] = Diff::judge($metric, $baseValue, $currentValue, $threshold);
+            if (Diff::ZERO_BASE === $verdict) {
                 $rows[] = ["$path.$groupName.$metric", $baseValue, $currentValue, '-', $yellow('基线为 0，跳过')];
                 continue;
             }
-            $deviation = ($currentValue - $baseValue) / $baseValue * 100.0;
-            $isThroughput = str_ends_with($metric, 'ops_per_sec');
-            $worse = $isThroughput ? $deviation < -$threshold : $deviation > $threshold;
-            $better = $isThroughput ? $deviation > $threshold : $deviation < -$threshold;
-            if ($worse) {
+            $status = match ($verdict) {
                 // 阈值 3 倍以内可能是基准噪声，红色标注附复跑提示；超出判定实锤回归
-                $status = abs($deviation) <= 3 * $threshold
+                Diff::REGRESSION => Diff::isNoise($deviation, $threshold)
                     ? $red('REGRESSION（可能在噪声区间，建议复跑确认）')
-                    : $red('REGRESSION');
-                $hasRegression = true;
-            } elseif ($better) {
-                $status = $green('IMPROVED');
-            } else {
-                $status = $green('ok');
-            }
+                    : $red('REGRESSION'),
+                Diff::IMPROVED => $green('IMPROVED'),
+                default => $green('ok'),
+            };
+            $hasRegression = $hasRegression || Diff::REGRESSION === $verdict;
             $rows[] = [
                 "$path.$groupName.$metric",
                 sprintf('%.4g', $baseValue),
