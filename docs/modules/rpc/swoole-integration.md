@@ -185,3 +185,24 @@ SERVER_MODE=swoole SWOOLE_WORKER_NUM=4 SWOOLE_PORT=8080 php public/index.php
 - 某些旧版 kuiper v0.8 + Swoole 代码在 Swoole 6.x 下可能出现兼容问题；
   v0.9 的 RPC 客户端默认不依赖 Swoole。
 - 使用 `SwooleTcpTransporter` 时，服务端必须使用一致的分帧协议。
+
+### 已知缺陷：swoole 模式下 `POST /rpc` 全 404（v0.9 系列，含 0.9.4-RC3）
+
+swoole 模式下，runtime 在每个 worker 的 `onWorkerStart` 重建容器时
+（`kuiper\runtime\Runtime::createApplicationFactory()`）优先取容器注册的
+`RequestHandlerInterface` 条目，可能绕过入口的 `MappedRequestHandler`
+（负责按 `application.http.rpc_path` 分发）——**所有 `POST /rpc` 请求 404**。
+`php -S` / php-fpm / FrankenPHP 模式不受影响（它们的入口解析不经过这条路径）。
+
+该逻辑自 v0.9.0 起即存在，**不是 0.9.4 引入的回归**；v0.9.4-RC3 是第一个
+被下游在 swoole 模式下实测暴露的版本。
+
+- **状态**：v0.9 系列（含 0.9.4-RC3）均存在；修复在 **v0.9.4 正式版**合入
+  （分支 `fix/swoole-worker-rpc-404`，提交 `b593263c`）；
+- **规避**：升级到含修复的正式版；此前可临时改用 `SERVER_MODE=php` /
+  `frankenphp`，或把 `application.http.rpc_path` 设为 `/`；
+- **健康检查同样受入口分发影响**：`JsonRpcHttpApplication` 内置的
+  `/health` / `/status.html` 响应只对 rpc_path 前缀内的请求可达（纯 RPC
+  服务默认前缀 `/rpc`，`GET /health` 必 404）——设 `rpc_path=/` 可让
+  `/health` 与 `/rpc` 同时可用，见
+  [服务端文档](./server#健康检查路径与-rpc-path-的关系)。

@@ -235,6 +235,12 @@ class OrderApplication
 
 代理由 `ProxyGenerator` 使用 `laminas/laminas-code` 生成，并通过 `eval()` 加载。目标必须是 **interface**。
 
+代理方法**原样保留接口签名**：参数默认值（`?string $x = null`）、variadic
+（`string ...$parts`）与联合返回类型（`: int|string`）都会被完整生成。
+（v0.9.3 生成这类签名时会丢失细节、在 `eval()` 阶段直接 Fatal，
+见 [M39](/guide/migration-v0.9.4#m39)。）代理类名掺入接口全限定名的摘要，
+不同命名空间下的同名接口不会互相覆盖。
+
 ## 5. 请求执行流程
 
 ```text
@@ -280,6 +286,19 @@ public function delete(string $id): void;               // void → null
 - 类类型（`Serializer::denormalize`）
 - 数组元素类型（`Order[]`、`int[]`）
 - 可空类型、联合类型（按顺序尝试）
+
+::: warning DTO 属性类型校验是严格的：null 落到非空类型属性会抛 TypeError
+`Serializer::denormalize` 按属性声明类型赋值：数据里的 `null` 落到声明为
+`string` 等非空类型的属性时，直接抛 PHP `TypeError`
+（`Cannot assign null to property ... of type string`）——请求参数与服务端
+读 DTO 两个方向都是这个行为。
+
+典型场景：存量数据里有 NULL 字段（如 `payload` 列历史上放过 NULL），
+DTO 字段声明为 `string` 时，命中旧行即抛 TypeError。处理方式二选一：
+
+- 先清洗存量数据（NULL → 空串 / 默认值）；
+- 或把 DTO 字段放宽为 `?string`，业务代码自行处理 null。
+:::
 
 ## 7. 错误处理
 

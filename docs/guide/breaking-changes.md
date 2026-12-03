@@ -9,6 +9,12 @@
 - 版本兼容矩阵见 [版本兼容矩阵](./compatibility.md)；
 - v0.8 → v0.9 的变更见 [v0.8 → v0.9 迁移说明](./migration-v0.9.md)。
 
+::: tip 版本口径
+本页标题与表格沿用初版 v0.9.4-RC1 的措辞，**条目集合已按 v0.9.4-RC3 核对**
+（下游 support / job-queue / job-queue-server / ip-server 四个项目的升级
+实测即以 RC3 为准）。
+:::
+
 ::: tip 为什么这里不叫「破坏性变更」
 **0.9 系列尚未正式发布**——v0.9.0 ~ v0.9.3 都是 dev 快照，packagist 上 16 个子包
 只有 9 个提供了 v0.9.3，根包 `kuiper/kuiper` 从未发布过。因此下面这些条目
@@ -28,12 +34,12 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 
 | 维度 | 结论 |
 |---|---|
-| 是否需要改代码 | **是**。38 条变更中，12 条会导致**致命错误 / 编译错误**（M1 ~ M3 被删类、M5 继承 final 类、M6 访问私有属性、M12 / M13 / M25 ~ M29 接口新增方法），必须修改代码；M30 / M35 两条**漏捕异常**路径会以未捕获异常形式 fatal |
+| 是否需要改代码 | **是**。40 条变更中，12 条会导致**致命错误 / 编译错误**（M1 ~ M3 被删类、M5 继承 final 类、M6 访问私有属性、M12 / M13 / M25 ~ M29 接口新增方法），必须修改代码；M30 / M35 两条**漏捕异常**路径会以未捕获异常形式 fatal。另有两条**反向修复**（M39 / M40）：v0.9.3 下生成即 Fatal 的代理签名在 RC1 恢复可用，无需改动 |
 | 改动量最大的模块 | `db`（删 3 组类 + 接口扩展 + 属性可见性变更 + 异常层级与 SQLSTATE 翻译变更 + 依赖约束变更）、`cache`（接口扩展 + 驱动选项收紧 + `deleteItem` 语义变化 + 文件驱动目录校验）、`web`（会话 Cookie 默认值 + 安全加固 + 限流类更名） |
 | 是否需要改配置 | **是**。会话 Cookie 安全属性、可信代理、可信代理跳数、Redis 白名单、RPC 服务端中间件键、`OTEL_INSTRUMENTATION_DB_ENABLED` 取值、连接池 `PoolConfig` 键名与取值区间、`Ephemeral` 的 `serialized` 键均需复核 |
-| 是否需要改依赖 | **是**。`symfony/*` 必须升到 `>= 6.4.51` 或 `>= 7.4.24`；`predis/predis` 与 `cuyz/valinor` 需显式安装；PHP 需升到 8.2+；`kuiper/cache` 要求 `kuiper/di` ≥ `0.9.4` |
+| 是否需要改依赖 | **是**。`symfony/*` 必须升到 `>= 6.4.51` 或 `>= 7.4.24`；`predis/predis` 与 `cuyz/valinor` 需显式安装；**依赖 `.env` 的根包用户需显式安装 `symfony/dotenv`**（根包不再传递携带）；PHP 需升到 8.2+；`kuiper/cache` 要求 `kuiper/di` ≥ `0.9.4` |
 | 是否需要重新生成代码 | 视使用情况：自定义 `ChannelInterface` / `StatementInterface` / `DriverInterface` / `StrategyInterface` / `ClusterInterface` / `DateTimeFactoryInterface` 实现、熔断 `StateStore` / `Counter` 实现、`#[Repository]` 子类、`ObjectConverter` 子类 |
-| 运行时是否可能静默行为变化 | **是**。M9（RPC 重试）、M18（DB 埋点开关）、Redis `allowed_classes`、M34（`deleteItem` 不再级联清组）这几类**不报错**，需主动验证 |
+| 运行时是否可能静默行为变化 | **是**。M9（RPC 重试）、M18（DB 埋点开关）、Redis `allowed_classes`、M34（`deleteItem` 不再级联清组）、**M19 dotenv 移除（`.env` 静默失效）** 这几类**不报错**，需主动验证 |
 | 调整工作量估计 | 仅使用 `runtime` + `web` 的典型应用：约 0.5 ~ 1 人日；深度使用 `db` / `rpc` / `cache` / `resilience` 扩展点的应用：2 ~ 5 人日 |
 
 ::: danger 安全提示：`Statement::set()` 的字符串分支是 SQL 注入面
@@ -111,6 +117,7 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 |---|---|---|---|---|---|
 | M18 | `OTEL_INSTRUMENTATION_DB_ENABLED` | v0.9.0 / v0.9.1：无该开关（db 包尚无埋点） | 必须严格等于 `'true'`（**v0.9.2 起即如此**，v0.9.3 → RC1 无变化） | `ea503994` | [M18](./migration-v0.9.4.md#m18) |
 | M19 | `symfony/dotenv`、`event-dispatcher`、`runtime` | `^7.3` | `^6.4 \|\| ^7.4` | `b90e802b` | [M19](./migration-v0.9.4.md#m19) |
+| M19 | **根包 `kuiper/kuiper` 的 `symfony/dotenv`** | `require`（随根包传递给下游） | `require-dev`（**不再传递**：`.env` 静默失效，需显式安装） | `909a53aa` | [M19 dotenv 移除](./migration-v0.9.4.md#m19-dotenv) |
 | M19 | `symfony/console`、`serializer`、`cache`（require-dev） | `*` / `^6.0` | `^6.4 \|\| ^7.4` | `b90e802b`、`4a7bd750` | [M19](./migration-v0.9.4.md#m19) |
 | M19 | `aura/sqlquery` | `^3.0` | `^3.0 \|\| ^7.0`（7.x 需 PHP ^8.4） | `f7b4f47f` | [M19](./migration-v0.9.4.md#m19) |
 | M21 | PHP 版本下限 | `>=8.1` / `^8.1` | `^8.2` | 见 M21 说明 | [M21](./migration-v0.9.4.md#m21) |
@@ -143,6 +150,8 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 | M36 | `cache` 的 `FileDriver` 校验缓存目录属主并拒绝符号链接（含 metadata 目录） | `34b369a8` | **启动失败**：混合 uid 或软链目录部署在构造期抛 `RuntimeException` | [M36](./migration-v0.9.4.md#m36) |
 | M37 | `cache` 的 `Ephemeral` 不再接受 `serialized` 选项（v0.9.3 的合法首选键） | `e311e2d8`、`914dac44` | **装配期硬失败**：`Unknown Ephemeral option: "serialized"` | [M37](./migration-v0.9.4.md#m37) |
 | M38 | `web` 新增 `application.web.trusted_proxy_hops`（缺省 `1`）：可信代理链剥离层数受限，宽私网网段启动告警 | `541adc87` | **默认行为不变**；多级可信代理需显式调大跳数，否则客户端 IP 取到中间代理地址 | [M38](./migration-v0.9.4.md#m38) |
+| M39 | `rpc` 客户端代理生成修复：参数默认值 / variadic / 联合返回类型不再丢失（v0.9.3 生成即 Fatal），代理类名掺入接口 FQCN 摘要 | `51a6eed7`、`cd198602` | **从不可用变可用**；曾为绕开 Fatal 改过的接口签名可恢复 | [M39](./migration-v0.9.4.md#m39) |
+| M40 | `swoole` 连接代理生成修复：`?static` 可空性保留、`self`/`parent` 解析为声明类名、不可代理类生成期提前校验；`GENERATOR_VERSION` 3 → 7（落盘代理自动重新生成） | `5cfbe2ce`、`365f3437`、`0bdb3b0c` | **从运行期 `TypeError` / 编译期 fatal 变为生成期明确报错**；旧代理缓存自动失效 | [M40](./migration-v0.9.4.md#m40) |
 
 ## 六、按模块速查
 
@@ -151,8 +160,8 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 | `db` | M1、M2、M3、M4、M5、M6、M7、M25、M26、M27、M28、M35、M18、M19（aura）、`ErrorCode`/`SqlState` final、`Connection::isRetryableError()` 弃用、`set()` 字符串分支注入面（[安全提示](./migration-v0.9.4.md#set-security)） |
 | `web` | M8、M14、M23（trusted_proxies / 会话禁对象 / 禁堆栈）、M38（trusted_proxy_hops） |
 | `cache` | M13、M20、M22、M34、M36、M37、`allowed_classes` 缺省收紧、对 `kuiper/di` 的约束抬到 `^0.9.4@RC`（M19）、`SwooleTableCache` 访问器弃用 |
-| `rpc` | M9、M24、M31、`RpcClient` 零引用 SPI 弃用 |
-| `swoole` | M11、M12、M32 |
+| `rpc` | M9、M24、M31、M39（代理签名修复）、`RpcClient` 零引用 SPI 弃用 |
+| `swoole` | M11、M12、M32、M40（连接代理修复，`GENERATOR_VERSION` 3 → 7） |
 | `di` | M10、M15、M33、`ComponentTrait` 弃用 |
 | `helper` | M16、M17 |
 | `otel` | `Telemetry` 的 5 个公共方法弃用 |
@@ -160,3 +169,4 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 | `resilience` | M29、`maxWaitDurationInHalfOpenState` 配置项弃用 |
 | `serializer` | M30 |
 | `console` / `event` / `http-client` | 无接口变更（仅 `symfony/console` 约束收紧） |
+| `runtime` | M19 dotenv 移除（根包不再传递携带 `symfony/dotenv`，`.env` 静默失效需显式安装） |

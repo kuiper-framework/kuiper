@@ -20,6 +20,13 @@ packagist 上 16 个子包只有 9 个提供了 v0.9.3，根包 `kuiper/kuiper` 
 > 本次的变更总索引见 [变更索引（相对 v0.9.3 dev 快照）](./breaking-changes.md)，
 > 版本兼容矩阵见 [版本兼容矩阵](./compatibility.md)。
 
+::: tip 版本口径：标题写 RC1，条目已按 RC3 核对
+本页初版撰写于 v0.9.4-RC1，标题与表格里的「v0.9.4-RC1」列沿用初版措辞；
+**条目集合已按 v0.9.4-RC3 逐条核对**（RC1 → RC3 之间的变更并入对应条目，
+如 M19 的「v0.9.4 后续 RC（本次批次）」行）。下游实测（support / job-queue /
+job-queue-server / ip-server 四个项目）即以 RC3 为准。
+:::
+
 ## 零、版本号与安装形态
 
 ### 为什么是 v0.9.4-RC1 而不是 v0.10.0-RC1
@@ -194,6 +201,17 @@ RC 版没有稳定性承诺，`composer update` 在 `prefer-stable: true` 下也
 `PoolExecutor::withConnection($pool, $call)`。两者行为完全一致（`PoolHelper::call()`
 内部就是转发到 `PoolExecutor::withConnection()`）。框架内部生成的连接代理
 （`ConnectionProxyGenerator`）已全部切换到新写法，无需用户干预。
+
+**`withConnection()` 的语义（适配时值得用测试固定）**：
+
+| 情形 | 行为 |
+|---|---|
+| 回调正常返回 | `release()` 归还连接，随后返回回调结果 |
+| 回调抛 `\Throwable` | `discard()` **永久丢弃**该连接后**原样重抛**异常 |
+
+丢弃不是 bug：长驻 worker 靠这个语义自愈已经损坏的连接（异常连接回到池里
+会污染下一次借出）。适配到新入口时，建议补一条测试固定「成功 release /
+异常 discard 并重抛」两件事（下游 job-queue 的 `JobQueuePoolTest` 即如此）。
 
 #### M12 `swoole` 的 `ChannelInterface` 新增 `waitingConsumers(): int` {#m12}
 
@@ -529,6 +547,7 @@ RC1 的取值判定（v0.9.2 / v0.9.3 与此一致）：
 | `aura/sqlquery` | `^3.0` | `^3.0 \|\| ^7.0` | `f7b4f47f` |
 | `kuiper/cache` 对 `kuiper/di` 的约束 | `^0.9` | `^0.9.4@RC`（正式版 `0.9.4` 同样满足） | `c9d8d81e` |
 | 全部子包对兄弟包 `kuiper/*` 的约束 | `^0.9` | `^0.9.4@RC`（统一抬高，含 require-dev） | v0.9.4 后续 RC（本次批次） |
+| **根包 `kuiper/kuiper` 的 `symfony/dotenv`** | `require`（随根包传递给下游） | **`require-dev`（不再传递）** | `909a53aa` |
 
 **symfony 收紧的动机（安全）**：
 
@@ -554,7 +573,37 @@ RC1 的取值判定（v0.9.2 / v0.9.3 与此一致）：
 DI 扫描到 `#[Cacheable]` 类时报 `Interface not found` Fatal。抬到 `^0.9.4@RC` 后
 composer 会明确拒绝缺接口的旧版本（解析失败并报错，而不是静默装上）。
 
+#### 根包不再传递携带 `symfony/dotenv`：下游 `.env` 静默失效 {#m19-dotenv}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `909a53aa`（根包 `require` 改为 16 包第三方依赖的并集，`symfony/dotenv` 移入 `require-dev`） |
+| 变更 | v0.9.3 的**根包** `kuiper/kuiper` 在 `require` 里携带 `symfony/dotenv`（`^7.3`），装根包即自动获得；RC 起移入 `require-dev`，**不再传递给下游**。子包（`kuiper/runtime` 等）本就不 require `symfony/dotenv`，不受影响 |
+| 失败形态 | **静默失效**：symfony/runtime 的 `SymfonyRuntime` 只在检测到 `symfony/dotenv` 已安装时才进入 `.env` 加载分支；未安装时该分支被整体跳过（`Symfony\Component\Runtime\Internal\MissingDotenv` 占位类使 `class_exists(Dotenv::class)` 为假），**不抛异常、不给提示**——下游 `composer update` 后 `.env` 里的变量一个都读不到，应用静默回落到各配置项的默认值 |
+
+**影响用户**：通过 `composer require kuiper/kuiper` 安装根包、且靠 `.env` 提供环境变量
+（数据库地址、日志路径、OTel 开关等）的项目。用 `vlucas/phpdotenv` 自行加载的
+项目不受影响（v0.9.3 根包本来也只把 `vlucas/phpdotenv` 放在 `require-dev`，不传递）。
+
 **用户要做什么**：
+
+```bash
+# 依赖 .env 的项目显式声明（约束与框架一致）
+composer require "symfony/dotenv:^6.4 || ^7.4"
+```
+
+*验证*：`composer show symfony/dotenv` 有输出；启动后确认 `$_ENV` / `$_SERVER`
+里有 `.env` 的键（例如 `APP_ENV`）。若 `.env` 未被加载，`kuiper\helper\env()`
+会返回各配置项的默认值——**没有异常可依**，只能靠这条验证确认。
+
+::: tip 与 v0.8 → v0.9 迁移说明的关系
+[v0.8 → v0.9 迁移说明](./migration-v0.9)的「`.env` 加载」一节讲的是
+「v0.8 手工调 `vlucas/phpdotenv` → v0.9 由 symfony/runtime 自动加载」；
+那一节默认 dotenv 已被框架携带。本条补的是 **v0.9.3 → v0.9.4** 这一跳：
+自动加载机制仍在，但 dotenv 不再由框架传递，需要应用自己声明。
+:::
+
+**其余约束（symfony 收紧 / aura 放宽）的用户要做什么**：
 
 - 依赖 `symfony/*` 的项目：执行 `composer update symfony/*` 后确认锁到的版本
   ≥ 6.4.51 / 7.4.24；仍停留在 7.0 ~ 7.3 的项目需要显式升级到 7.4 或退回 6.4；
@@ -579,6 +628,15 @@ composer 会明确拒绝缺接口的旧版本（解析失败并报错，而不�
 **用户要做什么**：升级到 PHP 8.2 及以上（推荐 8.2 LTS 或更高的 8.x）。
 PHP 8.1 已于 2025-12 结束安全支持。
 
+::: tip 中间库作者：同步声明自身 `php: ^8.2`
+require kuiper 的**中间库**（本身也被别的项目 require 的库，如内部的
+support / 工具库）应同步收紧自身的 composer.json：`"php": "^8.2"`。
+只靠 kuiper 的约束时，PHP 8.1 的下游装到你的库时，报错出现在 kuiper
+传递依赖解析的深处（`kuiper/otel → open-telemetry/sdk → php:^8.2`），
+难以定位；自己声明 php 下限后，composer 在「装你的库」这一步就给出
+明确的不兼容报错（下游库实测实践：补声明后 PHP 8.1 环境第一步即报错）。
+:::
+
 #### M22 `predis/predis` 与 `cuyz/valinor` 从硬依赖改为可选 {#m22}
 
 | 项 | 内容 |
@@ -602,6 +660,24 @@ composer require cuyz/valinor
 
 > 根包 `composer.json`（monorepo 聚合包）仍把 `predis/predis` 列在 `require` 中，
 > 那是仓库自身的开发依赖，与**各子包**对下游的约束不是一回事。
+
+::: warning 传递依赖它们也会一并消失
+「谁需要显式安装」不止看你的直接代码：**其他第三方库若经自己的 require
+传递依赖 predis / valinor，`composer update` 后同样会从 vendor 静默消失**
+（composer 只在没有任何包 require 它们时才卸载——kuiper 卸掉后，只要还有
+第三方库 require 就会保留；真正危险的是「只有 kuiper 在 require」的情况，
+此时卸载完全静默）。升级前先检查整树：
+
+```bash
+# 无输出 = 只有 kuiper（的旧版本）在依赖它，升级后会消失
+composer why predis/predis
+composer why cuyz/valinor
+```
+
+下游库实测：`kuiper/cache` 旧版本 require predis 时 `composer why` 有输出，
+升到 RC 后两者清空——用 Predis 连接（`RedisFactory::createConnection`）或
+`SERIALIZER_TYPE=valinor` 的服务需按上面命令显式补装。
+:::
 
 ### 1.5 行为变更 {#behavior}
 
@@ -860,6 +936,40 @@ IP 限流键可被完全伪造（全站共用一个限流桶，或定向绕过�
 `trusted_proxy_hops` 调大；收到宽网段告警就收窄 `trusted_proxies`。
 配置语义详见 [web 中间件文档](/modules/web/middleware#可信代理跳数-trusted-proxy-hops)。
 
+#### M39 `rpc` 的客户端代理生成修复：带默认值 / variadic / 联合返回类型的接口恢复可用 {#m39}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `51a6eed7`（参数默认值 / variadic / 联合返回类型丢失）、`cd198602`（代理类名掺入接口全限定名摘要，避免同名接口冲突） |
+| 变更 | v0.9.3 的 `kuiper\rpc\client\ProxyGenerator` 手工构造 `ParameterGenerator`，丢失了接口签名的细节：① `?string $x = null` 的默认值（生成成必填参数）；② `string ...$parts` 的 variadic（生成成普通数组参数）；③ `: int\|string` 的联合返回类型（被整体省略）。生成的代理与接口签名不兼容，`eval()` 直接 Fatal（`Declaration of ... must be compatible`）。RC1 起保留完整签名，代理类名同时掺入接口 FQCN 摘要 |
+
+**影响用户**：接口带默认值参数 / variadic 参数 / 联合返回类型，且用 `#[RpcClient]`
+生成客户端代理的项目。v0.9.3 下这类接口**完全不可用**（生成即 Fatal），
+下游可能曾为绕开它改过接口签名。
+
+**用户要做什么**：无需改动；若此前为绕开 Fatal 删过默认值或改过签名，可以
+恢复原样。验证：对该接口调一次带默认参数的方法。
+
+#### M40 `swoole` 的连接代理生成修复：`?static` 可空性、`self`/`parent` 解析与不可代理类的提前校验 {#m40}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `5cfbe2ce`（`self`/`parent` 解析为声明类名）、`365f3437`（保留 `?static` 的可空性）、`0bdb3b0c`（生成期提前校验抽象类 / final 构造析构）；生成器版本号 `GENERATOR_VERSION` 由 `3` 升为 `7`（`swoole/src/pool/ConnectionProxyGenerator.php:25`） |
+| 变更 | v0.9.3 的连接代理生成器：① `?static` 返回类型被退化成 `static`（返回 `null` 时运行期 `TypeError`）；② `self` / `parent` 不解析为声明该方法的类的 FQCN；③ 抽象类、final 类、含 final 构造 / 析构的目标类会生成出**编译期致命错误**（`E_COMPILE_ERROR`，不可 try/catch）的坏代理；④ 落盘代理的文件名掺入生成器版本号，版本号变化即触发重新生成 |
+
+**影响用户**：自实现 `ConnectionInterface`（或任何走 `ConnectionProxyGenerator::create()`
+的连接类）且签名含 `?static` / `self` / `parent` 的项目；以及把连接代理落盘
+（`writeProxiesToFile` 路径）的项目。
+
+**用户要做什么**：
+
+- 升级到 RC1+ 后，落盘的旧代理文件会因生成器版本号变化**自动重新生成**，
+  无需手动清理代理缓存目录；
+- 此前因 `?static` 退化为 `static` 而在运行期遇到 `TypeError` 的场景应已消失；
+- 目标类若命中不可代理清单，错误会提前到**生成期**（`InvalidArgumentException`）
+  而不是运行期的编译期 fatal——清单与校验时机见
+  [连接代理文档](/modules/swoole/connection-pool#哪些类不可被代理)。
+
 ### 1.6 其它已核实的 API 收紧 {#others}
 
 以下变更同样影响下游，一并列出（均已逐条与源码核对）：
@@ -870,7 +980,7 @@ IP 限流键可被完全伪造（全站共用一个限流桶，或定向绕过�
 | `kuiper\db\exception\MetaModelException` 之外的 db 异常统一走 `kuiper\db\exception\Exception` 标记接口 | `649dcba3` | 捕获 `DataAccessException` 等的具体异常类型的代码需复核 |
 | `kuiper\reflection\ReflectionException` 基类改为继承 `\RuntimeException` | `eadab2e8` | 与 M4 同类的层级变化 |
 | `kuiper\rpc\server\Service` 的服务端中间件键复数化（见 M24） | `cca97c7c` | 见 M24 |
-| `kuiper\otel\Telemetry` 的 5 个投机性公共方法标注 `@deprecated` | `7da6ef47` | 调用方需改用正式入口 |
+| `kuiper\otel\Telemetry` 的 5 个投机性公共方法标注 `@deprecated` | `7da6ef47` | 调用方需改用正式入口；**逐条对照表**见 [otel 配置指南](/modules/otel/configuration#telemetry-门面方法迁移对照-deprecated)；`open-telemetry/*` 自 0.9.4 起是 `kuiper/otel` 的硬依赖，「SDK 可选」的前提已失效（见同页说明） |
 | `kuiper\di\ComponentTrait` 标注废弃 | `30f470e7` | 使用该 trait 的自定义组件需调整 |
 | `kuiper\db\Connection::isRetryableError()` 弃用（与 `ErrorCode::isRetryable` 重复） | `dea46f02` | 改用 `ErrorCode::isRetryable()` |
 | `kuiper\rpc` 的零引用 SPI 类标注 `@deprecated` | `0fc95a08` | 调用方需迁移到正式入口 |
@@ -991,7 +1101,55 @@ composer config prefer-stable true
 正式版发布后 `@RC` 会被收敛掉，届时 `minimum-stability` 可改回 `stable`。
 :::
 
-### 3.3 安装后自检
+### 3.3 RC 期的稳定性与锁文件实操
+
+上面两条规则落到实际工程里，还有三类容易踩的坑（均来自四个下游项目
+0.9.4-RC3 升级实测）：
+
+::: warning 部分包带 `@RC`、其余保持 `^0.9`：装出来的是混装树
+`@RC` flag 只在根 require 生效，于是「root 只把部分 kuiper 包写成 `@RC`、
+其余保持 `^0.9`」会按根项目 `minimum-stability` 的取值走出两条岔路：
+
+- `minimum-stability=stable`：带 flag 的包锁 RC，其余按 `^0.9` 落 0.9.3（stable）；
+  但子包之间互相依赖已统一抬到 `^0.9.4@RC`（flag 在非 root require 不生效，
+  按 `^0.9.4` 过滤）——被任何子包约束到的包必须 ≥ 0.9.4-RC（无 stable 可选），
+  composer 会**直接解析失败**（上一节 warning 讲的情形）；
+- `minimum-stability=dev`（不少项目 RC 期这样配置）+ `prefer-stable: true`：
+  根依赖里不写 flag 的包按 prefer-stable 选中 **0.9.3 stable**，被子包约束
+  `^0.9.4@RC` 抬高的包落 RC——composer **不报错，装出 0.9.3 与 RC3 的混装树**
+  （下游升级实测：复核时发现部分包 0.9.3 残留在 RC3 树里，运行期行为不可预期）。
+
+实践规则：**RC 期间不要用部分 `@RC` flag 拼「刚好够用」的依赖树**，
+统一放开稳定性并靠 prefer-stable 收敛：
+
+```bash
+composer config minimum-stability rc
+composer config prefer-stable true
+# 自检：输出里不应再出现 0.9.3
+composer show | grep kuiper/
+```
+:::
+
+**库项目（`composer.lock` 不入库）的 RC 期取舍**：
+
+- 无 lock 时 `composer install` 不可用，CI 必须改用 `composer update`；
+- lock 不入库意味着「依赖树由每次安装的时点决定」——库作者本地验证的版本组合
+  与 CI / 下游实际拿到的可能不同。RC 期收紧 kuiper 约束（如 `^0.9.4@RC`、
+  php `^8.2`）时，**先本地 `composer update` 并跑全量测试，再提交约束**；
+  只改约束不重新安装，等于没验证过新约束解析出的树；
+- CI 建议加一步版本核对，把解析结果钉在日志里便于事后比对：
+
+```bash
+composer show | grep kuiper/   # 期望全部为 0.9.4-RC*
+```
+
+**用分支约束装开发版时的命名陷阱**：composer 把 `v0.9` 这类带 `v` 前缀的
+版本分支解析成 **`0.9.x-dev`**，而不是 `dev-v0.9`。约束写成
+`"kuiper/rpc": "dev-v0.9"` 会静默解析失败（不存在这个版本别名）。直接写
+`0.9.x-dev`，或在被引用的仓库 `composer.json` 里加
+`"branch-alias": {"dev-v0.9": "0.9.x-dev"}`（下游经 path 仓引入 v0.9 分支时实测踩到）。
+
+### 3.4 安装后自检
 
 ```bash
 # 版本核对：确认各 kuiper 包都落在 RC1
@@ -1070,16 +1228,23 @@ vendor/bin/phpstan analyse
   （v0.9.2 起即生效，v0.9.3 用户不受影响；从 v0.9.0 / v0.9.1 升上来才需要处理）。
   *验证*：`grep -rn "OTEL_INSTRUMENTATION_DB_ENABLED" .env* deploy/ 2>/dev/null`
   确认取值；打开 DB 埋点后确认 span 正常上报。
-- [ ] **M19** 升级 `symfony/*` 到 `>= 6.4.51` 或 `>= 7.4.24`。
+- [ ] **M19** 升级 `symfony/*` 到 `>= 6.4.51` 或 `>= 7.4.24`；依赖 `.env` 的项目
+  显式 `composer require "symfony/dotenv:^6.4 || ^7.4"`（根包不再传递携带，
+  见 [M19 dotenv 移除](#m19-dotenv)）。
   *验证*：`composer show symfony/runtime symfony/serializer | grep -E "^versions"`；
-  `composer audit` 无 security advisory。
+  `composer audit` 无 security advisory；`composer show symfony/dotenv` 有输出，
+  启动后 `$_ENV` 里能读到 `.env` 的键。
 - [ ] **M20** 给需要缓存的对象类加 `#[Cacheable]`（若使用）。
   *验证*：`grep -rn "#\[Cacheable" src/` 确认标注类都在 `component_scan` 覆盖的命名空间内；
   读一次对象缓存，确认不再出现 `__PHP_Incomplete_Class` 的 miss warning。
-- [ ] **M21** PHP 升级到 8.2+。
-  *验证*：`php -v`；`composer show --platform | grep php`。
-- [ ] **M22** 显式安装 `predis/predis` / `cuyz/valinor`（若用到）。
-  *验证*：`composer show predis/predis cuyz/valinor`；Redis / valinor 相关测试通过。
+- [ ] **M21** PHP 升级到 8.2+；require kuiper 的**中间库**同步声明 `"php": "^8.2"`。
+  *验证*：`php -v`；`composer show --platform | grep php`；中间库自己的
+  composer.json 含 php 约束（`composer validate` 通过）。
+- [ ] **M22** 显式安装 `predis/predis` / `cuyz/valinor`（若用到）；升级前用
+  `composer why` 确认没有只经 kuiper 传递依赖它们的第三方库。
+  *验证*：`composer show predis/predis cuyz/valinor`；
+  `composer why predis/predis` / `composer why cuyz/valinor` 的输出无「仅 kuiper 传递」项；
+  Redis / valinor 相关测试通过。
 - [ ] **M23** 配置 `application.web.trusted_proxies`；会话里改存标量 / 数组；
   生产环境确认不再返回错误堆栈。
   *验证*：`grep -rn "WEB_TRUSTED_PROXIES" .env* deploy/`；
@@ -1150,8 +1315,12 @@ vendor/bin/phpstan analyse
 - [ ] 把 `Arrays::toMap()` 的调用清零（计划在确认无外部使用者后移除）。
 - [ ] 把 `ComponentScanner::register()` 的调用清零（无等价公开扩展点）。
 - [ ] 复核 `catch (\RuntimeException)` 的覆盖面：db 与 reflection 的异常层级已变化。
-- [ ] 复核 `kuiper\otel\Telemetry` 上已废弃的 5 个方法、`ComponentTrait`、
-  `Connection::isRetryableError()` 的调用点。
+- [ ] 用 swoole 模式部署的服务：确认 `POST /rpc` 可达（v0.9 系列的已知缺陷——
+  worker 重建时绕过入口 handler，修复随 v0.9.4 正式版合入（`b593263c`），详见
+  [RPC 服务端文档](/modules/rpc/server#swoole-rpc-404)）。
+- [ ] 复核 `kuiper\otel\Telemetry` 上已废弃的 5 个方法（deprecated 门面与 SDK API
+  的逐条对照见 [otel 配置指南](/modules/otel/configuration#telemetry-门面方法迁移对照-deprecated)）、
+  `ComponentTrait`、`Connection::isRetryableError()` 的调用点。
 
 ### 4.3 正式发布前的验证建议
 

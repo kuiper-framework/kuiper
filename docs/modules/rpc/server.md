@@ -172,6 +172,63 @@ return function (ContainerInterface $container) {
 ],
 ```
 
+### 健康检查路径与 `rpc_path` 的关系
+
+`JsonRpcHttpApplication` 自身能响应三条健康检查路径：`/`、`/status.html`、
+`/health`（`GET`/`HEAD` 返回 `200 ok`）。但**入口层的分发范围由
+`application.http.rpc_path` 决定**：`kuiper\rpc\RpcServerConfiguration::createMappedRequestHandler()`
+只把 **rpc_path 前缀内**的请求（默认 `/rpc`）分发给 `JsonRpcHttpApplication`，
+其余请求走 fallback handler。
+
+因此在纯 RPC 服务里（未装 `kuiper/web`，默认 `rpc_path=/rpc`）：
+
+| 请求 | 结果 |
+|------|------|
+| `POST /rpc` | 正常进入 JSON-RPC |
+| `GET /health` / `GET /status.html` | **404**——不在 `/rpc` 前缀内，请求到不了 `JsonRpcHttpApplication` |
+
+需要健康检查时，二选一：
+
+- 把 rpc_path 改成 `/`（`application.http.rpc_path` = `/`）：所有路径都进入
+  `JsonRpcHttpApplication`，`/health` 与 `/rpc` 同时可用；
+- 或者让探针指向 rpc_path 前缀内的路径（如 `/rpc/health` 并不存在时，改用
+  应用自己挂在 web 层或其它前缀下的健康检查端点）。
+
+::: tip web + RPC 共存时的归属
+装了 `kuiper/web` 的应用里，`/health` 这类 GET 请求按前缀规则落到 **web 层**
+——web 没有对应路由就返回 web 的 404。`HEALTH_PATHS` 只在
+`JsonRpcHttpApplication` **本身作为入口 handler**（纯 RPC 服务）时生效：
+框架无法区分「web 应用想自己处理 health」与「web 未处理 health」，
+默认抢占会覆盖用户自定义的健康检查路由（甚至让故意返回 503 的就绪探针
+被 200 ok 掩盖）。web 应用请用 web 自己的健康检查
+（`WEB_HEALTH_CHECK_ENABLED`）或自定义路由。
+:::
+
+#### 已知缺陷：swoole 模式下 `POST /rpc` 全 404 {#swoole-rpc-404}
+
+::: warning
+`SERVER_MODE=swoole` 时，runtime 在 worker 启动时重建容器并重新解析入口
+handler（`kuiper\runtime\Runtime::createApplicationFactory()`），该过程**优先
+取容器里注册的 `RequestHandlerInterface` 条目**，可能绕过入口的
+`MappedRequestHandler`（负责按 rpc_path 分发）——表现为**所有 `POST /rpc`
+请求 404**，而 `php -S` / php-fpm / FrankenPHP 模式不受影响。
+
+该逻辑自 v0.9.0 起即存在（`v0.9.0` / `v0.9.3` / `0.9.4-RC3` 的
+`Runtime::createApplicationFactory()` 相同），**不是 0.9.4 引入的回归**；
+但 v0.9.4 是第一个被下游在 swoole 模式下实测暴露的版本。
+
+- **状态**：v0.9 系列（含 0.9.4-RC3）均存在，修复在 **v0.9.4 正式版**合入
+  （分支 `fix/swoole-worker-rpc-404`，提交 `b593263c`——worker 重建优先取入口
+  `MappedRequestHandler`）；
+- **规避**：升级到含修复的正式版；在此之前，纯 RPC 服务可临时把
+  `application.http.rpc_path` 设为 `/`，或改用非 swoole 运行模式
+  （`SERVER_MODE=php` / `frankenphp`）；
+- **自查**：swoole 模式下部署后立刻 `curl -X POST http://<host>:<port>/rpc`
+  一次，确认不是 404。
+
+详见 [Swoole 集成文档的已知缺陷条目](./swoole-integration#已知缺陷-swoole-模式下-post-rpc-全-404-v0-9-系列-含-0-9-4-rc3)。
+:::
+
 ### 手动注册路由（Slim 等）
 
 如果使用自定义 PSR-15 路由，可以只取 `JsonRpcHttpRequestHandler`：
