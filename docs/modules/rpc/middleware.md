@@ -178,8 +178,14 @@ new NormalizeArguments($normalizer);
 
 ### NamespaceAsHost
 
-把 `ServiceLocator::getNamespace()` 写入请求属性 `rpc.host`，用于基于 namespace
-的 host 路由扩展。
+零配置寻址的运行时兜底：请求的 endpoint 的 host 为空时，用
+`ServiceLocator::getNamespace()` 补齐主机名（v0.8 的同名中间件语义）。
+
+框架自建客户端的 host 已在装配层解析好（未配置 host 时直接取 ns），因此该中间件
+在客户端链上是 no-op；它默认挂在服务发现之后、用户配置的中间件之前，保证手工装配
+`RpcExecutorFactory`、或自定义中间件替换了 endpoint 的场景仍然零配置可用。
+
+构造参数：`port`（覆盖端口）、`subDomain`（追加在命名空间之后的域名后缀）。
 
 ### ServiceDiscovery
 

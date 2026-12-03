@@ -85,4 +85,31 @@ class EndpointTest extends TestCase
         $this->assertEquals(10, $endpoint->getOption('pool_size'));
         $this->assertEquals('5', $endpoint->getOption('timeout'));
     }
+
+    public function testWithHostKeepsOtherParts(): void
+    {
+        $endpoint = Endpoint::fromString('http://127.0.0.1:8080/rpc');
+
+        $newEndpoint = $endpoint->withHost('winwin-corp');
+
+        $this->assertSame('winwin-corp', $newEndpoint->getHost());
+        $this->assertSame(8080, $newEndpoint->getPort());
+        $this->assertSame('/rpc', $newEndpoint->getPath());
+        $this->assertSame('http', $newEndpoint->getProtocol());
+        // 原对象不变
+        $this->assertSame('127.0.0.1', $endpoint->getHost());
+    }
+
+    public function testWithPortKeepsOtherParts(): void
+    {
+        $endpoint = Endpoint::fromString('http://127.0.0.1:8080/rpc');
+
+        $newEndpoint = $endpoint->withPort(9000);
+
+        $this->assertSame(9000, $newEndpoint->getPort());
+        $this->assertSame('127.0.0.1', $newEndpoint->getHost());
+        $this->assertSame('/rpc', $newEndpoint->getPath());
+        // 原对象不变
+        $this->assertSame(8080, $endpoint->getPort());
+    }
 }

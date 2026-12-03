@@ -18,6 +18,10 @@
 `{NS}`、`{SERVICE}` 大写并把 `.` `\` `-` 换成 `_`（tars-generator 生成的
 `winwin-event-bus` 这类带连字符的服务名才能做成合法的环境变量名）。
 
+四层都没有提供 `host` 时，客户端以**自己的服务命名空间（ns）作为主机名**发起
+调用（零配置寻址，与 v0.8 一致），端口默认 `8000`——见
+[零配置寻址](/modules/rpc/configuration#零配置寻址-ns-作为主机名)。
+
 常用键：
 
 | 键 | 说明 |
@@ -156,7 +160,7 @@ ServiceDiscovery（自动置顶）
 |---|---|
 | `kuiper\rpc\client\middleware\AccessLog` | 调用日志（耗时、结果） |
 | `kuiper\rpc\client\middleware\NormalizeArguments` | 参数归一化 |
-| `kuiper\rpc\client\middleware\NamespaceAsHost` | 以 namespace 作为 Host 头 |
+| `kuiper\rpc\client\middleware\NamespaceAsHost` | 零配置寻址兜底：endpoint 的 host 为空时以服务命名空间补齐 |
 | `kuiper\resilience\middleware\CircuitBreaker` | 完整熔断（失败率 + 滑动窗口 + 慢调用率），支持状态共享 |
 | `kuiper\resilience\middleware\Retry` | 可配置异常分类、指数退避 + 抖动、指标与事件 |
 | `kuiper\rpc\client\middleware\CircuitBreaker` / `Retry` | 轻量版（固定失败计数 / 固定异常类型），适合快速兜底 |
@@ -177,7 +181,9 @@ resilience 版中间件的完整配置见[弹性组件](/modules/resilience/inde
 
 ## 6. 容器化部署
 
-- **用 Service 名做 host**：`host: winwin-ip`（集群内 DNS），不要写 Pod IP。
+- **用 Service 名做 host**：`host: winwin-ip`（集群内 DNS），不要写 Pod IP；
+  更省事的是干脆不配 host——框架会用客户端的 `ns` 当主机名（ns 与 headless
+  Service 同名时天然可用）。
 - **路径与端口**：v0.9 的服务端在同一个端口上同时提供网页与 `/rpc`，
   `path` 默认就是 `/rpc`。
 - **环境变量要真的进到进程**：PHP 的 `variables_order` 不含 `E` 时 `$_ENV` 为空，

@@ -150,6 +150,11 @@ return [
 环境变量 > attribute 上的 endpoint > application.rpc.services 匹配项 > application.rpc.default
 ```
 
+**都没配 host 时以客户端的服务命名空间（ns）作为主机名**（零配置寻址，与 v0.8
+一致）：`#[RpcClient(ns: 'winwin-corp')]` 的客户端在没有任何地址配置时，请求发往
+`http://winwin-corp:8000/rpc`——ns 同时是 k8s headless Service 的名字，由集群
+DNS 解析到服务 pod。端口默认 `8000`。详见[零配置寻址](/modules/rpc/configuration#零配置寻址-ns-作为主机名)。
+
 环境变量有两种前缀，新的优先：
 
 ```text
