@@ -11,6 +11,62 @@
 
 ## 未完成
 
+- [ ] #15: **CI 增加 composer audit 安全公告扫描**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：grep .github/workflows/*.yml 无任何 audit 步骤，依赖漏洞公告完全
+    依赖人工（本轮各次 composer update 都是 worker 手跑 audit 才发现的）。
+  - 需求：deps-weekly.yml（已在 v0.9 分支，需同步默认分支才能 cron 生效）
+    增加 `composer audit` 步骤；主 CI 加观察式 audit（可先不阻断）。
+  - 参考：deps-weekly.yml 已含失败自动开/更新 issue 的模式可复用。
+
+- [ ] #16: **开启 GitHub 仓库安全功能（Dependabot / secret scanning / dependency review）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：gh api repos/kuiper-framework/kuiper 实测三项均为 null（未开启）。
+  - 需求：开启 vulnerability alerts、secret scanning、dependency review
+    （gh api -X PUT repos/kuiper-framework/kuiper/vulnerability-alerts 等，
+    需 owner 在 GitHub 设置层面确认授权）。
+
+- [ ] #17: **添加 SECURITY.md 漏洞报告政策**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：仓库根无 SECURITY.md，无漏洞报告渠道说明。
+  - 需求：补 SECURITY.md（报告渠道、响应流程、支持版本矩阵
+    ——与 compatibility.md 的版本支持表保持一致）。
+
+- [ ] #18: **第三方 GitHub Actions 改 SHA pinning**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：全部 workflows 用 tag 引用（actions/checkout@v4、setup-node@v4、
+    extractions/setup-just@v2、shivammathur/setup-php@v2），action 仓库被攻破时自动中毒。
+  - 需求：改 commit SHA pinning + 注释保留版本号；配合 Dependabot（#16 开启后）
+    可自动升级 SHA。权衡：维护成本略增。
+
+- [ ] #19: **框架全面安全审计**（2026-12-04 Ye Wenbin 登记）：
+  - 现状（已核实的点）：会话 HttpOnly 默认 true 已核；RPC 错误报文不泄漏
+    file/line 已核；cache 序列化 allowed_classes 默认 false 已核；客户端
+    log_params 默认关已核。未核的面：web 会话 secure/SameSite 属性、
+    RPC 端点默认无认证（rpc/src/server/middleware/AuthenticationMiddleware.php
+    存在但默认链不含——部署语义需文档显式写清「/rpc 挂载即暴露，须网关限制」）、
+    SensitiveDataMaskingMiddleware 与客户端 JSONRPC_CLIENT_LOG_PARAMS 的组合
+    语义、db 包其他 SQL 拼接面（Statement::set 文档已修）、ProxyGenerator eval
+    输入来源、OIDC 端点、RPC 异常消息是否泄漏内部细节、WEB_ERROR_INCLUDE_STACKTRACE
+    生产配置核查（dev configmap 为 always）。
+  - 需求：只读审计产出报告，高危项另行立条目修复。
+
+- [ ] #20: **量化 0.8 线的安全暴露面（0.8 lock 跑 composer audit）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：dev 集群大量服务仍跑 kuiper 0.8.x（audit 报告
+    /home/yewenbin/kuiper-dotenv-audit-20261203.md：develop 44 服务全 0.8.x）；
+    0.8 依赖的 symfony 6.4 老版本与 0.9.4 收紧的安全下限（6.4.40/6.4.51/7.4.24，
+    见 compatibility.md）是否覆盖 0.8 线未量化。
+  - 需求：用 0.8 lock（如 winwin-ip 的 lock）跑 composer audit，输出漏洞清单
+    与影响评级，为「0.8 服务升级到 0.9.4」的排期提供数据。
+
+- [ ] #21: **治理记录：SPLIT_TOKEN 权限范围**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：Split & Release 使用的 org secret SPLIT_TOKEN 对 kuiper-framework
+    全部仓库有 contents:write，作用域较宽。
+  - 需求：不必改（既有架构），但在 ci/split-repo/README.md 标注 token 权限
+    范围与最小化建议（如后续可按仓单独建 token）。
+
+- [ ] #22: **评估分支保护规则**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：v0.9 与默认分支无分支保护，tag/release 由维护者直接 push
+    （单人维护 + worker 流程下实际风险低）。
+  - 需求：评估是否需要保护规则（如禁止 force push、要求 CI 过）；若团队
+    扩大再启用，先记录决策即可。
+
 ## 已完成
 - [x] #14: **cache 原子 RMW / compare-and-set 扩展方法；附带 TTL jitter 备注**（2026-12-02 Ye Wenbin 登记；2026-12-02，Ye Wenbin 执行）：
   - 现状：PSR-16 无 CAS/原子读改写接口，多进程 get→改→set 丢更新；实测
