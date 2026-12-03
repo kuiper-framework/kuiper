@@ -118,11 +118,17 @@
   - 需求：本地 docker 起一个 MySQL 并建 ci schema（表结构来自测试 fixture），
     或把 dbunit 初始化并入 composer test 前置。
 
-- [ ] #32: **benchmark 定期趋势 job（可选）**（2026-12-04 Ye Wenbin 登记）：
+- [x] #32: **benchmark 定期趋势 job（可选）**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
   - 现状：benchmarks/ 基线与 just bench / compare 已就绪（条目 204），
     但无定期趋势记录。
   - 需求：（可选）每周跑 just bench 写 results/ 并保留历史，观察趋势；
     非门禁。低优先。
+  - 产出：bench-weekly.yml 每周一 UTC 05:00（与 deps-weekly 错峰）跑三条
+    基准，快照以日期入库（results/<ISO 日期>.json，.gitignore 白名单），
+    trend.php 与上一份快照周环比（±20% 标红 + step summary，非门禁，
+    TREND_GATE 可切门禁）；run_all.php 加 --snapshot，顺修 compare.php/
+    run_all.php 的全角标点吞变量名与 getopt 双冒号丢值两类既有 bug。
+    合并进默认分支后 schedule 生效。
 
 - [x] #33: **composer.lock 提交政策的决策与落地**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
   - 现状：lock 被 gitignore、CI 每次 update 到最新（第三方发版可让 CI
