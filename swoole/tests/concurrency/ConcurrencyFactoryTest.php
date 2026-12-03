@@ -62,7 +62,9 @@ class ConcurrencyFactoryTest extends TestCase
     {
         $lock = ConcurrencyFactory::createLock();
 
-        $this->assertInstanceOf(SwooleLock::class, $lock);
+        // 死锁修复（原 SwooleLock）：协程内持锁让出会冻结 worker，
+        // 工厂改为返回协程感知的混合锁
+        $this->assertInstanceOf(CoroutineAwareLock::class, $lock);
         $this->assertInstanceOf(LockInterface::class, $lock);
     }
 
@@ -102,7 +104,7 @@ class ConcurrencyFactoryTest extends TestCase
     {
         $lock = ConcurrencyFactory::createLock();
 
-        $this->assertInstanceOf(SwooleLock::class, $lock);
+        $this->assertInstanceOf(CoroutineAwareLock::class, $lock);
 
         $this->assertTrue($lock->lock());
         $this->assertTrue($lock->unlock());
@@ -134,8 +136,8 @@ class ConcurrencyFactoryTest extends TestCase
         $lock1 = ConcurrencyFactory::createLock();
         $lock2 = ConcurrencyFactory::createLock();
 
-        $this->assertInstanceOf(SwooleLock::class, $lock1);
-        $this->assertInstanceOf(SwooleLock::class, $lock2);
+        $this->assertInstanceOf(CoroutineAwareLock::class, $lock1);
+        $this->assertInstanceOf(CoroutineAwareLock::class, $lock2);
 
         // 不同的锁实例应该独立工作
         $this->assertTrue($lock1->lock());
@@ -238,7 +240,7 @@ class ConcurrencyFactoryTest extends TestCase
         }
 
         foreach ($locks as $lock) {
-            $this->assertInstanceOf(SwooleLock::class, $lock);
+            $this->assertInstanceOf(CoroutineAwareLock::class, $lock);
         }
     }
 
@@ -254,7 +256,7 @@ class ConcurrencyFactoryTest extends TestCase
             $lock = ConcurrencyFactory::createLock();
 
             $this->assertInstanceOf(SwooleCounter::class, $counter);
-            $this->assertInstanceOf(SwooleLock::class, $lock);
+            $this->assertInstanceOf(CoroutineAwareLock::class, $lock);
 
             $counter->add(10);
             $this->assertEquals(15, $counter->get());
