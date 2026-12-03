@@ -39,7 +39,9 @@ class ExceptionMessagesTest extends TestCase
             Serializer::decodeJson('{');
             $this->fail('decodeJson 应抛 MalformedJsonException');
         } catch (MalformedJsonException $e) {
-            $this->assertSame('Malformed JSON: Syntax error', $e->getMessage());
+            // PHP 8.6 起 json 错误消息带位置后缀（"Syntax error near location 1:2"），
+            // 断言稳定前缀；JsonException 前驱与 code 由后续断言锁定
+            $this->assertStringStartsWith('Malformed JSON: Syntax error', $e->getMessage());
             $this->assertSame(0, $e->getCode());
             $this->assertInstanceOf(\JsonException::class, $e->getPrevious());
         }
