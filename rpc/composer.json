@@ -40,11 +40,11 @@
         "psr/log": "^3.0",
         "psr/simple-cache": "^3.0"
     },
-    "suggest": {
-        "kuiper/otel": "启用 OpenTelemetry 的 RPC 客户端/服务端埋点（需配合 OTEL_ENABLED=true）"
-    },
     "require-dev": {
         "kuiper/otel": "^0.9.4"
+    },
+    "suggest": {
+        "kuiper/otel": "启用 OpenTelemetry 的 RPC 客户端/服务端埋点（需配合 OTEL_ENABLED=true）"
     },
     "autoload": {
         "psr-4": {
@@ -56,17 +56,17 @@
             "kuiper\\rpc\\": "tests/"
         }
     },
+    "config": {
+        "allow-plugins": {
+            "symfony/runtime": true
+        }
+    },
     "extra": {
         "kuiper": {
             "configuration": [
                 "kuiper\\rpc\\RpcClientConfiguration",
                 "kuiper\\rpc\\RpcServerConfiguration"
             ]
-        }
-    },
-    "config": {
-        "allow-plugins": {
-            "symfony/runtime": true
         }
     }
 }

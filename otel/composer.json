@@ -31,16 +31,16 @@
         "psr/http-server-middleware": "^1.0",
         "webmozart/assert": "^1.12 || ^2.0"
     },
-    "suggest": {
-        "guzzlehttp/promises": "启用 HTTP 客户端埋点（TraceGuzzleRequest）时需要；未安装时该中间件不装配"
-    },
     "require-dev": {
+        "guzzlehttp/promises": "^1.5 || ^2.0",
+        "guzzlehttp/psr7": "^2.13",
         "kuiper/cache": "^0.9.4",
         "kuiper/rpc": "^0.9.4",
         "kuiper/runtime": "^0.9.4",
-        "guzzlehttp/promises": "^1.5 || ^2.0",
-        "guzzlehttp/psr7": "^2.13",
         "nyholm/psr7": "^1.8"
+    },
+    "suggest": {
+        "guzzlehttp/promises": "启用 HTTP 客户端埋点（TraceGuzzleRequest）时需要；未安装时该中间件不装配"
     },
     "autoload": {
         "psr-4": {

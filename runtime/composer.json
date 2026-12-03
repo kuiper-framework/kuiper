@@ -35,6 +35,11 @@
         "symfony/dotenv": "^6.4 || ^7.4",
         "symfony/runtime": "^6.4 || ^7.4"
     },
+    "require-dev": {
+        "guzzlehttp/psr7": "^2.13",
+        "kuiper/web": "^0.9.4",
+        "symfony/console": "^6.4 || ^7.4"
+    },
     "suggest": {
         "ext-swoole": "SERVER_MODE=swoole 的 SwooleHttpRunner 需要（SwooleHttpRunner 内部已守卫）"
     },
@@ -52,10 +57,5 @@
         "allow-plugins": {
             "symfony/runtime": true
         }
-    },
-    "require-dev": {
-        "kuiper/web": "^0.9.4",
-        "guzzlehttp/psr7": "^2.13",
-        "symfony/console": "^6.4 || ^7.4"
     }
 }
