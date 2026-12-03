@@ -31,13 +31,15 @@ class SingleConnectionPoolConcurrencyTest extends TestCase
         if (!Coroutine::isEnabled()) {
             $this->markTestSkipped('Coroutine is not enabled');
         }
-        // Swoole 6.2.3 上游 bug：Coroutine\run 内创建过让出/睡眠的子协程后，
-        // 进程退出（或后续 timer sleep）必 segfault。最小复现仅裸 Swoole：
-        // run(function () { Coroutine::create(function () { usleep(50000); });
-        // Coroutine::sleep(0.2); }) → exit 139。本类并发语义必须依赖子协程
-        // 与时序让出，无法规避该路径，协程形态同样跳过，待上游修复
-        // （建议升级到 6.2.6+）后移除本守卫
-        $this->markTestSkipped('Swoole 6.2.3 segfaults on exit when child coroutines yield/sleep (upstream bug)');
+        // Swoole 6.2.x < 6.2.6 上游 bug：Coroutine\run 内创建过让出/睡眠的
+        // 子协程后，进程退出（或后续 timer sleep）必 segfault。最小复现仅裸
+        // Swoole：run(function () { Coroutine::create(function () {
+        // usleep(50000); }); Coroutine::sleep(0.2); }) → exit 139（本机
+        // SWOOLE_VERSION=6.2.3 实测）。本类并发语义必须依赖子协程与时序让出，
+        // 无法规避该路径，仅 < 6.2.6 跳过——版本条件本身即收窄
+        if (version_compare(\SWOOLE_VERSION, '6.2.6', '<')) {
+            $this->markTestSkipped('Swoole < 6.2.6 segfaults on exit when child coroutines yield/sleep (upstream bug)');
+        }
     }
 
     public function testConcurrentConnectionCreation(): void
