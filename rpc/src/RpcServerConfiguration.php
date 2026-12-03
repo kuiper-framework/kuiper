@@ -62,6 +62,7 @@ use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 #[Configuration(dependsOn: [HttpMessageFactoryConfiguration::class])]
 class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInterface
@@ -188,13 +189,17 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
         return $registry;
     }
 
-    public function createCodecRegistry(): CodecRegistry
+    public function createCodecRegistry(?LoggerInterface $logger = null): CodecRegistry
     {
         $codec = self::configString($this->config->get('application.rpc.server.codec', 'tars'), 'tars');
         // default 表示严格 JSON-RPC 2.0，tars 表示 v0.8 服务协议的 TARS 报文
         $httpCodec = 'tars' === $codec
             ? new TarsHttpJsonRpcCodec()
             : new HttpJsonRpcCodec();
+        // 严格 JSON-RPC codec 需要探测 v0.8 客户端特征并告警（codec 误配是静默失败，
+        // 见互操作验证报告 §7）；TARS codec 覆写了探测开关，@extended 属于正常协议，
+        // 注入 logger 不会产生误报
+        $httpCodec->setLogger($logger ?? new NullLogger());
 
         return new CodecRegistry([
             $httpCodec,

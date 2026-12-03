@@ -58,6 +58,61 @@ class RpcServerConfigurationTest extends TestCase
         $this->assertSame(HttpJsonRpcCodec::class, get_class($registry->getCodec('http', 'jsonrpc')));
     }
 
+    public function testJsonCodecRegistryCarriesLoggerForMisconfigurationWarning(): void
+    {
+        // 误配探测的告警必须真的进日志：容器装配时把 logger 注入 codec
+        $logger = new class extends \Psr\Log\AbstractLogger {
+            /** @var array<int, string> */
+            public array $warnings = [];
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                if ('warning' === (string) $level) {
+                    $this->warnings[] = (string) $message;
+                }
+            }
+        };
+
+        $registry = $this->createCodecRegistry(['codec' => 'json'], $logger);
+        $codec = $registry->getCodec('http', 'jsonrpc');
+
+        $codec->decodeRequest(new \kuiper\rpc\transporter\message\HttpTransportRequest(
+            'http://rpc.test/rpc',
+            'POST',
+            '{"id":1,"jsonrpc":"2.0","method":"Demo.query","params":["1.1.1.1"],"@extended":"1.0"}',
+            ['Content-Type' => 'application/json']
+        ));
+
+        $this->assertNotSame([], $logger->warnings);
+        $this->assertStringContainsString('RPC_SERVER_CODEC=tars', $logger->warnings[0]);
+    }
+
+    public function testTarsCodecRegistryDoesNotWarnOnExtendedRequest(): void
+    {
+        $logger = new class extends \Psr\Log\AbstractLogger {
+            /** @var array<int, string> */
+            public array $warnings = [];
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                if ('warning' === (string) $level) {
+                    $this->warnings[] = (string) $message;
+                }
+            }
+        };
+
+        // 默认 codec 是 tars：@extended 是正常协议，不得告警
+        $registry = $this->createCodecRegistry([], $logger);
+        $registry->getCodec('http', 'jsonrpc')->decodeRequest(new \kuiper\rpc\transporter\message\HttpTransportRequest(
+            'http://rpc.test/rpc',
+            'POST',
+            '{"id":1,"jsonrpc":"2.0","method":"Demo.query","params":["1.1.1.1"],"@extended":"1.0"}',
+            ['Content-Type' => 'application/json']
+        ));
+
+        $this->assertSame([], $logger->warnings);
+    }
+
     private function setEnv(string $name, string $value): void
     {
         if (!array_key_exists($name, $this->savedEnv)) {
@@ -66,13 +121,13 @@ class RpcServerConfigurationTest extends TestCase
         $_ENV[$name] = $_SERVER[$name] = $value;
     }
 
-    private function createCodecRegistry(array $serverConfig): \kuiper\rpc\codec\CodecRegistry
+    private function createCodecRegistry(array $serverConfig, ?\Psr\Log\LoggerInterface $logger = null): \kuiper\rpc\codec\CodecRegistry
     {
         $configuration = new RpcServerConfiguration();
         $configuration->setConfig(Config::create(['application' => ['rpc' => ['server' => $serverConfig]]]));
         // mergeWhenAbsent 在 getDefinitions() 时填充默认值
         $configuration->getDefinitions();
 
-        return $configuration->createCodecRegistry();
+        return $configuration->createCodecRegistry($logger);
     }
 }
