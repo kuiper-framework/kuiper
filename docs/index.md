@@ -66,10 +66,12 @@ php -S localhost:8000 -t public vendor/autoload_runtime.php
 文档的**单一来源是 kuiper-framework/kuiper 仓库的 `docs/`**（与代码同仓、同 PR，不会漂移）。
 
 - 改文档 → 在 `docs/` 下编辑并提交；
-- 推送 `v0.9` 且改动涉及 `docs/` 时，`Deploy Docs` workflow 在本仓构建 VitePress
-  站点，并把产物推送到
+- 发布 tag（`v*`）时，`Deploy Docs` workflow 从该 tag commit 构建文档快照
+  （与发布代码严格同 commit，开发期 push 不上站），并把产物推送到
   [kuiper-framework.github.io](https://github.com/kuiper-framework/kuiper-framework.github.io)
   的 main 分支（该仓 Pages 以分支模式直接发布，推送即上线）；
+  发版窗口外的文档勘误走热修通道：手动触发 workflow_dispatch 从
+  `v0.9` 最新 commit 出站；
 - 线上站点：https://kuiper-framework.github.io/
 
 约定：
