@@ -31,9 +31,9 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 | 是否需要改代码 | **是**。38 条变更中，12 条会导致**致命错误 / 编译错误**（M1 ~ M3 被删类、M5 继承 final 类、M6 访问私有属性、M12 / M13 / M25 ~ M29 接口新增方法），必须修改代码；M30 / M35 两条**漏捕异常**路径会以未捕获异常形式 fatal |
 | 改动量最大的模块 | `db`（删 3 组类 + 接口扩展 + 属性可见性变更 + 异常层级与 SQLSTATE 翻译变更 + 依赖约束变更）、`cache`（接口扩展 + 驱动选项收紧 + `deleteItem` 语义变化 + 文件驱动目录校验）、`web`（会话 Cookie 默认值 + 安全加固 + 限流类更名） |
 | 是否需要改配置 | **是**。会话 Cookie 安全属性、可信代理、可信代理跳数、Redis 白名单、RPC 服务端中间件键、`OTEL_INSTRUMENTATION_DB_ENABLED` 取值、连接池 `PoolConfig` 键名与取值区间、`Ephemeral` 的 `serialized` 键均需复核 |
-| 是否需要改依赖 | **是**。`symfony/*` 必须升到 `>= 6.4.51` 或 `>= 7.4.24`；`predis/predis` 与 `cuyz/valinor` 需显式安装；PHP 需升到 8.2+；`kuiper/cache` 要求 `kuiper/di` ≥ `0.9.4` |
+| 是否需要改依赖 | **是**。`symfony/*` 必须升到 `>= 6.4.51` 或 `>= 7.4.24`；`predis/predis` 与 `cuyz/valinor` 需显式安装；**依赖 `.env` 的根包用户需显式安装 `symfony/dotenv`**（根包不再传递携带）；PHP 需升到 8.2+；`kuiper/cache` 要求 `kuiper/di` ≥ `0.9.4` |
 | 是否需要重新生成代码 | 视使用情况：自定义 `ChannelInterface` / `StatementInterface` / `DriverInterface` / `StrategyInterface` / `ClusterInterface` / `DateTimeFactoryInterface` 实现、熔断 `StateStore` / `Counter` 实现、`#[Repository]` 子类、`ObjectConverter` 子类 |
-| 运行时是否可能静默行为变化 | **是**。M9（RPC 重试）、M18（DB 埋点开关）、Redis `allowed_classes`、M34（`deleteItem` 不再级联清组）这几类**不报错**，需主动验证 |
+| 运行时是否可能静默行为变化 | **是**。M9（RPC 重试）、M18（DB 埋点开关）、Redis `allowed_classes`、M34（`deleteItem` 不再级联清组）、**M19 dotenv 移除（`.env` 静默失效）** 这几类**不报错**，需主动验证 |
 | 调整工作量估计 | 仅使用 `runtime` + `web` 的典型应用：约 0.5 ~ 1 人日；深度使用 `db` / `rpc` / `cache` / `resilience` 扩展点的应用：2 ~ 5 人日 |
 
 ::: danger 安全提示：`Statement::set()` 的字符串分支是 SQL 注入面
@@ -111,6 +111,7 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 |---|---|---|---|---|---|
 | M18 | `OTEL_INSTRUMENTATION_DB_ENABLED` | v0.9.0 / v0.9.1：无该开关（db 包尚无埋点） | 必须严格等于 `'true'`（**v0.9.2 起即如此**，v0.9.3 → RC1 无变化） | `ea503994` | [M18](./migration-v0.9.4.md#m18) |
 | M19 | `symfony/dotenv`、`event-dispatcher`、`runtime` | `^7.3` | `^6.4 \|\| ^7.4` | `b90e802b` | [M19](./migration-v0.9.4.md#m19) |
+| M19 | **根包 `kuiper/kuiper` 的 `symfony/dotenv`** | `require`（随根包传递给下游） | `require-dev`（**不再传递**：`.env` 静默失效，需显式安装） | `909a53aa` | [M19 dotenv 移除](./migration-v0.9.4.md#m19-dotenv) |
 | M19 | `symfony/console`、`serializer`、`cache`（require-dev） | `*` / `^6.0` | `^6.4 \|\| ^7.4` | `b90e802b`、`4a7bd750` | [M19](./migration-v0.9.4.md#m19) |
 | M19 | `aura/sqlquery` | `^3.0` | `^3.0 \|\| ^7.0`（7.x 需 PHP ^8.4） | `f7b4f47f` | [M19](./migration-v0.9.4.md#m19) |
 | M21 | PHP 版本下限 | `>=8.1` / `^8.1` | `^8.2` | 见 M21 说明 | [M21](./migration-v0.9.4.md#m21) |
@@ -160,3 +161,4 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 | `resilience` | M29、`maxWaitDurationInHalfOpenState` 配置项弃用 |
 | `serializer` | M30 |
 | `console` / `event` / `http-client` | 无接口变更（仅 `symfony/console` 约束收紧） |
+| `runtime` | M19 dotenv 移除（根包不再传递携带 `symfony/dotenv`，`.env` 静默失效需显式安装） |

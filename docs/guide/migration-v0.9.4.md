@@ -529,6 +529,7 @@ RC1 的取值判定（v0.9.2 / v0.9.3 与此一致）：
 | `aura/sqlquery` | `^3.0` | `^3.0 \|\| ^7.0` | `f7b4f47f` |
 | `kuiper/cache` 对 `kuiper/di` 的约束 | `^0.9` | `^0.9.4@RC`（正式版 `0.9.4` 同样满足） | `c9d8d81e` |
 | 全部子包对兄弟包 `kuiper/*` 的约束 | `^0.9` | `^0.9.4@RC`（统一抬高，含 require-dev） | v0.9.4 后续 RC（本次批次） |
+| **根包 `kuiper/kuiper` 的 `symfony/dotenv`** | `require`（随根包传递给下游） | **`require-dev`（不再传递）** | `909a53aa` |
 
 **symfony 收紧的动机（安全）**：
 
@@ -554,7 +555,37 @@ RC1 的取值判定（v0.9.2 / v0.9.3 与此一致）：
 DI 扫描到 `#[Cacheable]` 类时报 `Interface not found` Fatal。抬到 `^0.9.4@RC` 后
 composer 会明确拒绝缺接口的旧版本（解析失败并报错，而不是静默装上）。
 
+#### 根包不再传递携带 `symfony/dotenv`：下游 `.env` 静默失效 {#m19-dotenv}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `909a53aa`（根包 `require` 改为 16 包第三方依赖的并集，`symfony/dotenv` 移入 `require-dev`） |
+| 变更 | v0.9.3 的**根包** `kuiper/kuiper` 在 `require` 里携带 `symfony/dotenv`（`^7.3`），装根包即自动获得；RC 起移入 `require-dev`，**不再传递给下游**。子包（`kuiper/runtime` 等）本就不 require `symfony/dotenv`，不受影响 |
+| 失败形态 | **静默失效**：symfony/runtime 的 `SymfonyRuntime` 只在检测到 `symfony/dotenv` 已安装时才进入 `.env` 加载分支；未安装时该分支被整体跳过（`Symfony\Component\Runtime\Internal\MissingDotenv` 占位类使 `class_exists(Dotenv::class)` 为假），**不抛异常、不给提示**——下游 `composer update` 后 `.env` 里的变量一个都读不到，应用静默回落到各配置项的默认值 |
+
+**影响用户**：通过 `composer require kuiper/kuiper` 安装根包、且靠 `.env` 提供环境变量
+（数据库地址、日志路径、OTel 开关等）的项目。用 `vlucas/phpdotenv` 自行加载的
+项目不受影响（v0.9.3 根包本来也只把 `vlucas/phpdotenv` 放在 `require-dev`，不传递）。
+
 **用户要做什么**：
+
+```bash
+# 依赖 .env 的项目显式声明（约束与框架一致）
+composer require "symfony/dotenv:^6.4 || ^7.4"
+```
+
+*验证*：`composer show symfony/dotenv` 有输出；启动后确认 `$_ENV` / `$_SERVER`
+里有 `.env` 的键（例如 `APP_ENV`）。若 `.env` 未被加载，`kuiper\helper\env()`
+会返回各配置项的默认值——**没有异常可依**，只能靠这条验证确认。
+
+::: tip 与 v0.8 → v0.9 迁移说明的关系
+[v0.8 → v0.9 迁移说明](./migration-v0.9)的「`.env` 加载」一节讲的是
+「v0.8 手工调 `vlucas/phpdotenv` → v0.9 由 symfony/runtime 自动加载」；
+那一节默认 dotenv 已被框架携带。本条补的是 **v0.9.3 → v0.9.4** 这一跳：
+自动加载机制仍在，但 dotenv 不再由框架传递，需要应用自己声明。
+:::
+
+**其余约束（symfony 收紧 / aura 放宽）的用户要做什么**：
 
 - 依赖 `symfony/*` 的项目：执行 `composer update symfony/*` 后确认锁到的版本
   ≥ 6.4.51 / 7.4.24；仍停留在 7.0 ~ 7.3 的项目需要显式升级到 7.4 或退回 6.4；
@@ -1070,9 +1101,12 @@ vendor/bin/phpstan analyse
   （v0.9.2 起即生效，v0.9.3 用户不受影响；从 v0.9.0 / v0.9.1 升上来才需要处理）。
   *验证*：`grep -rn "OTEL_INSTRUMENTATION_DB_ENABLED" .env* deploy/ 2>/dev/null`
   确认取值；打开 DB 埋点后确认 span 正常上报。
-- [ ] **M19** 升级 `symfony/*` 到 `>= 6.4.51` 或 `>= 7.4.24`。
+- [ ] **M19** 升级 `symfony/*` 到 `>= 6.4.51` 或 `>= 7.4.24`；依赖 `.env` 的项目
+  显式 `composer require "symfony/dotenv:^6.4 || ^7.4"`（根包不再传递携带，
+  见 [M19 dotenv 移除](#m19-dotenv)）。
   *验证*：`composer show symfony/runtime symfony/serializer | grep -E "^versions"`；
-  `composer audit` 无 security advisory。
+  `composer audit` 无 security advisory；`composer show symfony/dotenv` 有输出，
+  启动后 `$_ENV` 里能读到 `.env` 的键。
 - [ ] **M20** 给需要缓存的对象类加 `#[Cacheable]`（若使用）。
   *验证*：`grep -rn "#\[Cacheable" src/` 确认标注类都在 `component_scan` 覆盖的命名空间内；
   读一次对象缓存，确认不再出现 `__PHP_Incomplete_Class` 的 miss warning。
