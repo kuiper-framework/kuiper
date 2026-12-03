@@ -64,23 +64,25 @@ return [
 ];
 ```
 
-::: warning 显式配置 `application.cache.redis` 节点 = 启用 Redis 层，`CACHE_REDIS_ENABLED=false` 不再生效
+::: warning 显式配置 `application.cache.redis` 节点：0.9.4-RC3 及之前等价于「启用」，`CACHE_REDIS_ENABLED=false` 不再生效
 `CacheConfiguration` 用 `mergeWhenAbsent()` 装配缓存默认值：**只有
 `application.cache.redis` 键不存在时**才写入缺省值
-（`'true' === env('CACHE_REDIS_ENABLED', 'false') ? [] : null`，即默认不挂载）。
-应用配置里一旦显式写了该节点（典型是给 Redis 缓存配 `allowed_classes` 白名单），
-mergeWhenAbsent 不再覆盖它，装配层按「节点存在 = 挂载 Redis 驱动」处理
-（`isset($options['redis'])`）——**环境变量里的 `CACHE_REDIS_ENABLED=false`
-被无声跳过，Redis 层照常挂载**。
+（由 `CACHE_REDIS_ENABLED` 决定，默认不挂载）。应用配置里一旦显式写了该节点
+（典型是给 Redis 缓存配 `allowed_classes` 白名单），mergeWhenAbsent 不再覆盖它，
+0.9.4-RC3 的装配层按「节点存在 = 挂载 Redis 驱动」处理（`isset($options['redis'])`）——
+**环境变量里的 `CACHE_REDIS_ENABLED=false` 被无声跳过，Redis 层照常挂载**。
 
 下游实测（ip-server）：为对象缓存白名单显式配置了
 `application.cache.redis.allowed_classes` 后，测试环境依赖
 `CACHE_REDIS_ENABLED=false` 关闭 Redis 层失效，查询命中了本地 Redis 里
-早前写入的缓存。规避与要点：
+早前写入的缓存。
 
-- 想禁用 Redis 层就不要配置该节点（连空数组也不要）；
-- 显式配置该节点即视为启用，此时开关只有配置本身；
-- 自查：`var_dump($container->get('application.cache')['redis'])`——
+- **修复**：v0.9.4 正式版归一化挂载语义（提交 `f35309a1`）——挂载改由
+  `application.cache.redis` 的 **`enabled` 子键**显式控制：显式节点 +
+  `'enabled' => false` 可以关闭；显式节点未写 `enabled` 仍默认启用；
+- **RC3 及更早版本的规避**：想禁用 Redis 层就不要配置该节点（连空数组也不要）；
+  显式配置节点即视为启用，此时开关只有配置本身；
+- **自查（RC3）**：`var_dump($container->get('application.cache')['redis'])`——
   显式配置场景下它是数组而非 `null`。
 :::
 

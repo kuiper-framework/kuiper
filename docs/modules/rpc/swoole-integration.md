@@ -198,7 +198,7 @@ swoole 模式下，runtime 在每个 worker 的 `onWorkerStart` 重建容器时
 被下游在 swoole 模式下实测暴露的版本。
 
 - **状态**：v0.9 系列（含 0.9.4-RC3）均存在；修复在 **v0.9.4 正式版**合入
-  （`fix/swoole-worker-rpc-404`）；
+  （分支 `fix/swoole-worker-rpc-404`，提交 `b593263c`）；
 - **规避**：升级到含修复的正式版；此前可临时改用 `SERVER_MODE=php` /
   `frankenphp`，或把 `application.http.rpc_path` 设为 `/`；
 - **健康检查同样受入口分发影响**：`JsonRpcHttpApplication` 内置的
