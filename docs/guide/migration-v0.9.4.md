@@ -1095,8 +1095,16 @@ require** 中尊重它；子包 require 里的 `@RC` 对下游**不生效**（�
 ```bash
 composer config minimum-stability RC
 composer config prefer-stable true
-# prefer-stable 保证第三方 stable 依赖仍优先 stable，只有 RC 期的 kuiper 包落 RC
 ```
+
+::: warning prefer-stable 与第三方库夹带的旧约束
+`prefer-stable true` 只在「所有 kuiper 包都是**当前项目直接依赖**（`@RC` flag 生效、
+0.9.4 地板已抬）」时安全。若依赖链里夹带**已发布的第三方库**（其 composer.json
+锁定的是发布时点的旧约束，如仍写 `^0.9`），`prefer-stable` 会把这些传递依赖拉回
+0.9.3 stable，造成混装。此时应移除 `prefer-stable`（RC 期允许 kuiper 包落 RC），
+或对直接依赖的每个 kuiper 模块显式声明 `^0.9.4@RC` 把地板抬起来，等该库发布
+适配 0.9.4 的新版本后再回到 stable 偏好。
+:::
 
 正式版发布后 `@RC` 会被收敛掉，届时 `minimum-stability` 可改回 `stable`。
 :::
