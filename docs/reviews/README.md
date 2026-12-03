@@ -10,6 +10,7 @@
 | `ERRATA.md` | **勘误与修复指向索引**——唯一权威位置，新勘误统一追加到这里 |
 | `audit-test-gaps-2026-12-01.md` | 仍然有效：补测发现的源码缺陷清单，大部分条目仍待决策 |
 | `symfony-runtime.md` | 仍然有效：Symfony Runtime 用户参考文档（`symfony/runtime` 为真实依赖） |
+| `ci-dependency-strategy-2026-12-03.md` | 仍然有效：deps-weekly 依赖巡检与拆包仓 CI 模板交付报告（issue #13 条目 205；composer.lock 取舍分析供后续决策） |
 | `archive/` | 已修复或已过时的历史报告（`git mv` 迁入，历史可追溯） |
 
 ## archive/ 清单与状态判定
