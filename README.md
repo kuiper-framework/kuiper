@@ -282,6 +282,10 @@ The full documentation lives at **[kuiper-framework.github.io](https://kuiper-fr
 - [Migration from v0.8](https://kuiper-framework.github.io/guide/migration-v0.9)
 - [RPC client best practices](https://kuiper-framework.github.io/modules/rpc/best-practices)
 
+Documentation for **v0.8 and earlier** is archived in the
+[old repository](https://github.com/wenbinye/kuiper/tree/v0.8/docs)
+(read-only); the former kuiper.wiki site is offline.
+
 To work on the docs locally:
 
 ```bash
@@ -292,6 +296,10 @@ The site is built with VitePress (`docs/`), and the API reference is
 generated with `composer docs:api`.
 
 ## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development guide —
+local environment, `just` commands, branching convention, split-repo & release
+flow, testing conventions, and AI worker collaboration rules.
 
 ```bash
 composer install

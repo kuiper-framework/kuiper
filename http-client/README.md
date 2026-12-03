@@ -43,4 +43,4 @@ final class UserSyncService
 
 ## 文档
 
-[HTTP 客户端模块](../docs/modules/http-client/)
+[HTTP 客户端模块](https://kuiper-framework.github.io/modules/http-client/)

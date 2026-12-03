@@ -53,4 +53,4 @@ final class UserService
 
 ## 文档
 
-[事件模块](../docs/modules/event/)
+[事件模块](https://kuiper-framework.github.io/modules/event/)

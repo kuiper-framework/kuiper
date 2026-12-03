@@ -25,4 +25,4 @@ $result = $retry->call(fn () => callRemoteService());
 
 ## 文档
 
-[弹性组件](../docs/modules/resilience/)
+[弹性组件](https://kuiper-framework.github.io/modules/resilience/)

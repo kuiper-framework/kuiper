@@ -35,4 +35,4 @@ EnumHelper::tryFrom(Status::class, 'active');  // Status::Active
 
 ## 文档
 
-[工具模块](../docs/modules/helper/)
+[工具模块](https://kuiper-framework.github.io/modules/helper/)

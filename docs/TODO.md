@@ -24,10 +24,6 @@
     （gh api -X PUT repos/kuiper-framework/kuiper/vulnerability-alerts 等，
     需 owner 在 GitHub 设置层面确认授权）。
 
-- [ ] #17: **添加 SECURITY.md 漏洞报告政策**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：仓库根无 SECURITY.md，无漏洞报告渠道说明。
-  - 需求：补 SECURITY.md（报告渠道、响应流程、支持版本矩阵
-    ——与 compatibility.md 的版本支持表保持一致）。
 
 - [ ] #18: **第三方 GitHub Actions 改 SHA pinning**（2026-12-04 Ye Wenbin 登记）：
   - 现状：全部 workflows 用 tag 引用（actions/checkout@v4、setup-node@v4、
@@ -138,11 +134,6 @@
     触发条件见 docs/reviews/ci-dependency-strategy-2026-12-03.md
     「决策记录（2026-12-04）」。
 
-- [ ] #34: **docs：拆包仓 README 链接改文档站绝对 URL**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：16 个拆包仓 README 的 `../docs/modules/<name>/` 相对链接在
-    拆包仓 404（拆包子树无 docs/ 目录，已实测确认）。
-  - 需求：改为文档站绝对链接（kuiper-framework.github.io/modules/<name>/），
-    monorepo 改完随下次 Split & Release 同步到拆包仓。
 
 - [ ] #35: **docs：CHANGELOG [Unreleased] → [0.9.4] 发布节**（2026-12-04 Ye Wenbin 登记）：
   - 现状：CHANGELOG.md 的 RC 期条目全在 [Unreleased] 节，v0.9.4 已 tag
@@ -150,23 +141,8 @@
   - 需求：[Unreleased] 改为 [0.9.4] - 2026-12-04；安装指南的 stable 发布
     指引与 migration 的 tip 同步核对一遍。
 
-- [ ] #36: **docs：可观测性迁移指南（kuiper/metrics + tracing-client → otel）**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：0.8 的 kuiper/metrics、tracing-client 在 0.9 由内置 otel 取代
-    （拆包 org 仍留 0.8 版本仓）；otel 的 Telemetry 迁移对照表已有雏形
-    （docs/modules/otel/configuration.md）。
-  - 需求：扩展为完整迁移指南（admin-center 这类 0.8 依赖 tracing-client
-    的服务升级时的实际路径）。
 
-- [ ] #37: **docs：CONTRIBUTING.md / 开发者文档汇总**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：开发流程散在 CLAUDE.md、Justfile、各 review 报告：本地环境、
-    just 命令、分支约定、拆包机制、发版流程（helm/chart 依赖、
-    k8s-config-* 配置）、基准怎么跑——无一处完整记载。
-  - 需求：汇总成 CONTRIBUTING.md（含 AI worker 协作约定）。
 
-- [ ] #38: **docs：API 参考文档（phpDocumentor）**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：站点无类/方法级 API 参考。
-  - 需求：phpDocumentor 生成静态 API docs 部署到站点 /api/ 路径
-    （与 Deploy Docs 流程整合），工程投入需 owner 判断。
 
 - [ ] #39: **docs：文档站版本化策略评估**（2026-12-04 Ye Wenbin 登记）：
   - 现状：Deploy Docs 每次 push v0.9 全量覆盖站点——0.10 开发期文档
@@ -174,13 +150,43 @@
   - 需求：评估 stable/dev 分离（版本选择器）或冻结窗口约定，
     在 0.10 开发开始前定下来。
 
-- [ ] #40: **docs：0.8 旧文档去向**（2026-12-04 Ye Wenbin 登记）：
+
+## 已完成
+- [x] #17: **添加 SECURITY.md 漏洞报告政策**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
+  - 现状：仓库根无 SECURITY.md，无漏洞报告渠道说明。
+  - 需求：补 SECURITY.md（报告渠道、响应流程、支持版本矩阵
+    ——与 compatibility.md 的版本支持表保持一致）。
+
+- [x] #34: **docs：拆包仓 README 链接改文档站绝对 URL**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
+  - 现状：16 个拆包仓 README 的 `../docs/modules/<name>/` 相对链接在
+    拆包仓 404（拆包子树无 docs/ 目录，已实测确认）。
+  - 需求：改为文档站绝对链接（kuiper-framework.github.io/modules/<name>/），
+    monorepo 改完随下次 Split & Release 同步到拆包仓。
+
+- [x] #36: **docs：可观测性迁移指南（kuiper/metrics + tracing-client → otel）**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
+  - 现状：0.8 的 kuiper/metrics、tracing-client 在 0.9 由内置 otel 取代
+    （拆包 org 仍留 0.8 版本仓）；otel 的 Telemetry 迁移对照表已有雏形
+    （docs/modules/otel/configuration.md）。
+  - 需求：扩展为完整迁移指南（admin-center 这类 0.8 依赖 tracing-client
+    的服务升级时的实际路径）。
+
+- [x] #37: **docs：CONTRIBUTING.md / 开发者文档汇总**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
+  - 现状：开发流程散在 CLAUDE.md、Justfile、各 review 报告：本地环境、
+    just 命令、分支约定、拆包机制、发版流程（helm/chart 依赖、
+    k8s-config-* 配置）、基准怎么跑——无一处完整记载。
+  - 需求：汇总成 CONTRIBUTING.md（含 AI worker 协作约定）。
+
+- [x] #38: **docs：API 参考文档（phpDocumentor）**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
+  - 现状：站点无类/方法级 API 参考。
+  - 需求：phpDocumentor 生成静态 API docs 部署到站点 /api/ 路径
+    （与 Deploy Docs 流程整合），工程投入需 owner 判断。
+
+- [x] #40: **docs：0.8 旧文档去向**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
   - 现状：dev 一大堆 kuiper 0.8 服务，0.8 无任何文档可看（旧文档在已
     archive 的 wenbinye/kuiper 仓）。
   - 需求：评估 0.8 文档归档到站点 /legacy/ 路径，或至少站首页加
     「0.8 文档在旧仓」指引。低成本。
 
-## 已完成
 - [x] #14: **cache 原子 RMW / compare-and-set 扩展方法；附带 TTL jitter 备注**（2026-12-02 Ye Wenbin 登记；2026-12-02，Ye Wenbin 执行）：
   - 现状：PSR-16 无 CAS/原子读改写接口，多进程 get→改→set 丢更新；实测
     8 进程 × 50 次丢更新 76-79%（3 次连跑 76.2/77.5/78.8%，稳定可重复）

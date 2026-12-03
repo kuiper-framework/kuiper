@@ -33,4 +33,4 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 
 ## 文档
 
-[可观测性模块](../docs/modules/otel/)
+[可观测性模块](https://kuiper-framework.github.io/modules/otel/)

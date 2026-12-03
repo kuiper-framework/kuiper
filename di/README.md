@@ -42,4 +42,4 @@ class AppConfiguration
 
 ## 文档
 
-[依赖注入模块](../docs/modules/di/)
+[依赖注入模块](https://kuiper-framework.github.io/modules/di/)
