@@ -222,3 +222,59 @@ CI 配置见 `.github/workflows/test.yml`，矩阵为 **PHP 8.2 / 8.6 × Symfony
 | `ext-redis` | 可选 | cache 的 `redis` Bean（L3 驱动） |
 | `ext-swoole` | 可选 | `SERVER_MODE=swoole` 与协程连接池 |
 | `ext-pdo_mysql` / `ext-pdo_pgsql` / `ext-pdo_sqlite` | 按需 | 对应数据库驱动（CI 装 mysql / pgsql / sqlite） |
+
+## 七、kuiper 子包的传递可达性（按需声明模块）
+
+装某个子包时，哪些模块经传递依赖自动到位、哪些必须显式 `composer require`
+——下表按 0.9.4-RC3 各子包 `composer.json` 逐包核对：
+
+| 已 require | 传递可达的 kuiper 模块 | **必须显式 require** |
+|---|---|---|
+| `kuiper/di` | `helper`、`reflection` | `db`、`otel`、`resilience`、`console`、`web`、`rpc`、`cache`、`event`、`logger`、`runtime`、`serializer`、`swoole` |
+| `kuiper/di` + `kuiper/http-client` | `helper`、`reflection`、`rpc`、`serializer`、`swoole`、`event`、`runtime`、`web`、`logger`、`cache` | `db`、`otel`、`resilience`、`console` |
+| `kuiper/kuiper`（根聚合包） | 全部 16 个子包（经 `replace`） | —（第三方依赖按 16 包 require 并集携带；`predis/predis`、`cuyz/valinor`、`twig/twig` 等 suggest 项除外，另见 [M19 dotenv 移除](./migration-v0.9.4.md#m19-dotenv)） |
+
+::: warning 「传递必然齐全」的旧表述已修正
+早期文档曾有「kuiper 模块经 `kuiper/di` 传递必然齐全 / 依赖图闭环」的说法，
+**经实测不成立**（0.9.3 与 0.9.4-RC3 均如此）：纯 `di` / `di + http-client`
+的依赖树里，`db` / `otel` / `resilience` / `console` **不可达**（下游库实测
+vendor 固定 12 个 kuiper 包）。该论断只在「下游自己 require 了这些模块」的
+树上成立。
+
+判断自己需要显式 require 哪些模块：
+
+```bash
+# 代码里用到哪些 kuiper 命名空间
+grep -rn 'use kuiper\\' src/
+
+# 某个模块是否已在传递树里（无输出 = 必须显式 require）
+composer why kuiper/db
+```
+
+缺声明的后果是**静默**的：模块的配置类 / bean 不注册（没有安装期报错），
+代码运行到注入点才以 `Entry not found` 失败，phpstan 则报 unknown class。
+典型误伤：库项目代码引用 `kuiper\db\...` 的类（如自定义 converter 依赖
+`AttributeConverterRegistry`），但 composer.json 只 require 了 `kuiper/di`
+——db 不在传递树里，相关 bean 不注册，跑起来才炸。
+:::
+
+## 八、静态分析（PHPStan）与可选模块
+
+0.9 推荐的可选模块守卫模式（`#[ConditionalOnClass]`、`$container->has()`）
+意味着代码会引用**未安装模块的类**，phpstan 对这些引用报 unknown class
+（下游库实测：未装 `kuiper/db` 时 8 条存量报错）。两种配套做法：
+
+- **CI 里装齐**（推荐）：库的 CI 用 require-dev 或 `composer require --dev`
+  把用到的可选 kuiper 模块装上（对库项目 `composer.lock` 不入库时天然如此），
+  phpstan 自然 0 报错，无需忽略规则；
+- **最小安装环境下按类名收窄 ignoreErrors**（不要用宽泛的 `#.* not found#`
+  放行一切）：
+
+```neon
+parameters:
+    ignoreErrors:
+        - '#^Class kuiper\\db\\AttributeConverterRegistry not found#'
+```
+
+两法取一即可；把「phpstan 绿」建立在宽泛忽略规则上，会掩盖真实缺声明的
+模块（上一节的静默失效面）。
