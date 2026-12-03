@@ -52,7 +52,10 @@ class EventDispatcherAwareTest extends TestCase
 
     public function testContainerInjectsTheDispatcherIntoAwareBeans(): void
     {
-        $classLoader = require dirname(__DIR__, 2).'/vendor/autoload.php';
+        // 进程已注册的 composer 自动加载器：monorepo 根 bootstrap 或拆包仓
+        // vendor/bin/phpunit 都会加载，双布局兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         $builder = new ContainerBuilder($classLoader, Config::create());
         $builder->addConfiguration(new EventConfiguration());
         $builder->addDefinitions([
@@ -68,7 +71,10 @@ class EventDispatcherAwareTest extends TestCase
 
     public function testInjectedDispatcherIsTheSameInstanceAsTheContainerBinding(): void
     {
-        $classLoader = require dirname(__DIR__, 2).'/vendor/autoload.php';
+        // 进程已注册的 composer 自动加载器：monorepo 根 bootstrap 或拆包仓
+        // vendor/bin/phpunit 都会加载，双布局兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         $builder = new ContainerBuilder($classLoader, Config::create());
         $builder->addConfiguration(new EventConfiguration());
         $builder->addDefinitions([
