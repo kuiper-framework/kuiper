@@ -188,12 +188,22 @@ class Runtime extends SymfonyRuntime
             }
 
             try {
-                // 优先取容器注册的 RequestHandlerInterface（WebConfiguration 的
-                // requestHandler bean 在构造时执行 AttributeProcessor 路由注册），
-                // 按 applicationClass(Slim\App) 直接取会跳过路由注册导致 404
-                $handlerClass = $container->has(RequestHandlerInterface::class)
-                    ? RequestHandlerInterface::class
-                    : $applicationClass;
+                // 入口分发器优先：装了 rpc 包的容器里 MappedRequestHandler 就是
+                // 框架组装的统一入口（/rpc 前缀分发给 JSON-RPC，其余落到 web
+                // handler 兜底）。WebConfiguration 的 requestHandler #[Bean] 按
+                // bean 命名规则占用了 RequestHandlerInterface::class，先取它会把
+                // 请求绕过 MappedRequestHandler 直接交给 web handler，
+                // POST /rpc 全部 404
+                if ($container->has(MappedRequestHandler::class)) {
+                    $handlerClass = MappedRequestHandler::class;
+                } elseif ($container->has(RequestHandlerInterface::class)) {
+                    // 优先取容器注册的 RequestHandlerInterface（WebConfiguration 的
+                    // requestHandler bean 在构造时执行 AttributeProcessor 路由注册），
+                    // 按 applicationClass(Slim\App) 直接取会跳过路由注册导致 404
+                    $handlerClass = RequestHandlerInterface::class;
+                } else {
+                    $handlerClass = $applicationClass;
+                }
                 $handler = $container->get($handlerClass);
                 if (!$handler instanceof RequestHandlerInterface) {
                     throw new \UnexpectedValueException(sprintf('Container entry %s is not a %s', $handlerClass, RequestHandlerInterface::class));
