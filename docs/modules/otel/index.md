@@ -60,6 +60,11 @@ flowchart LR
 trace 上下文按 **W3C Trace Context** 规范传播（`traceparent` 请求头），
 HTTP 入站提取、HTTP/RPC 出站注入，跨服务 span 归属同一条 trace。
 
+::: tip 从 v0.8 升级？
+v0.8 的独立包 `kuiper/metrics` 与 `kuiper/tracing-client` 已由本模块取代，
+配置映射与代码对照见[从 v0.8 迁移](/modules/otel/migration-from-v0.8)。
+:::
+
 ## 快速开始
 
 ### 1. 注册配置类

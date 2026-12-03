@@ -115,6 +115,7 @@ export default withMermaid({
         { text: '概述', link: '/modules/otel/' },
         { text: '配置指南', link: '/modules/otel/configuration' },
         { text: '接入案例：ip-server', link: '/modules/otel/ip-server-example' },
+        { text: '从 v0.8 迁移', link: '/modules/otel/migration-from-v0.8' },
         { text: '测试', link: '/modules/otel/testing' },
       ],
       '/modules/reflection/': [
