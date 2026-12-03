@@ -52,5 +52,8 @@
         "allow-plugins": {
             "symfony/runtime": true
         }
+    },
+    "require-dev": {
+        "guzzlehttp/psr7": "^2.13"
     }
 }
