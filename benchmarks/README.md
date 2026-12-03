@@ -61,6 +61,37 @@ php benchmarks/compare.php --no-run    # 只对比已有 results/*.json，不现
 - 超阈值但幅度在 ±3T 以内标黄（噪声区间，建议复跑确认），超出才判红。
 - 对比进程退出码：有回归为 2，否则 0（便于脚本化使用）。
 
+## 周度趋势 job（bench-weekly，CI，非门禁）
+
+`.github/workflows/bench-weekly.yml` 每周一 05:00 UTC（北京时间 13:00）自动
+跑一轮三路径基准（也支持 workflow_dispatch 手动触发），与本地运行互补：
+
+- **快照入库**：三份结果合并为 `benchmarks/results/<ISO 日期>.json`
+  （`run_all.php --snapshot`，baseline.json 同构）提交回仓
+  （committer 为 github-actions[bot]；`results/.gitignore` 只放行 ISO 日期
+  命名的快照，本地产物仍忽略）。同日重跑覆盖同日文件，无变化跳过提交。
+- **周环比对比**（`trend.php`）：与仓库里已入库的上一份快照对比，超 ±20%
+  的指标在 job log 标红并写入 run 的 step summary。**非门禁**——趋势观察
+  用，回归不 fail；把 workflow 顶层 `env.TREND_GATE` 改为 `'true'` 可切换
+  成门禁模式（回归使 job 转红），默认关。
+- **环境同构**：快照都产自同一 runner 规格（ubuntu-latest + PHP 8.3 +
+  Redis 7 service，无 swoole），周环比可比；与 baseline（本机数据）的
+  对比是另一回事，跨机器数字不可直接比较。
+- **首跑无对比**：仓库里没有更早快照时只入库数据、跳过对比，summary 会
+  说明。schedule 只在默认分支生效（workflow 文件合并进默认分支后定时任务
+  才启动），与 deps-weekly 相同。
+
+本地复现 CI 流程：
+
+```sh
+php benchmarks/run_all.php --snapshot benchmarks/results/$(date -u +%F).json
+php benchmarks/trend.php --current benchmarks/results/<日期>.json \
+  --previous benchmarks/results/<上一日期>.json --threshold 20
+```
+
+`trend.php` 与 `compare.php` 的判定规则共享 `lib/Diff.php`（吞吐跌超阈值 /
+耗时涨超阈值为回归，±3T 内视为噪声区间），两边口径一致。
+
 ## 基线刷新
 
 `benchmarks/baseline.json` 只记录一次「当前性能」快照（含 git HEAD、
