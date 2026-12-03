@@ -146,4 +146,64 @@ class ClassMetadataFactoryCacheTest extends TestCase
 
         $this->assertSame(TestClass::class, $metadata->getClassName());
     }
+
+    // ===== 缓存命中语义（变异测试试点 #30 的幸存变异体修复） =====
+
+    public function testMemoryCacheHitsSkipPersistentCacheRead(): void
+    {
+        // 同一工厂的第二次 create 必须命中内存缓存。每轮 create 的持久缓存
+        // 访问恰为 2 次（readFromCache 读 1 + writeToCache 写 1），
+        // 第二次 create 不得再产生任何持久缓存访问
+        $counting = new CountingCachePool(new ArrayCachePool(new ArrayCache(60, 256)));
+        $factory = new ClassMetadataFactory($this->reflectionDocBlockFactory, $counting);
+
+        $factory->create(TestClass::class);
+        $this->assertSame(2, $counting->getGetItemCalls(), '单次 create：持久缓存读+写各一次');
+
+        $factory->create(TestClass::class);
+        $this->assertSame(2, $counting->getGetItemCalls(), '内存缓存命中时不得再读持久缓存');
+        $this->assertSame(1, $counting->getSaveCalls(), '第二次 create 不得重复写缓存');
+    }
+
+    public function testWarmPersistentCacheIsReadNotRebuilt(): void
+    {
+        // 新工厂实例必须先读持久缓存命中（readFromCache 优先于 buildMetadata，
+        // ?? 交换顺序的变异会让暖缓存读取整个被短路）
+        $counting = new CountingCachePool(new ArrayCachePool(new ArrayCache(60, 256)));
+        (new ClassMetadataFactory($this->reflectionDocBlockFactory, $counting))->create(TestClass::class);
+        $initialCalls = $counting->getGetItemCalls();
+
+        $warm = new ClassMetadataFactory($this->reflectionDocBlockFactory, $counting);
+        $metadata = $warm->create(TestClass::class);
+
+        $this->assertSame($initialCalls + 2, $counting->getGetItemCalls(), '暖缓存必须经由持久缓存读取后再写回');
+        $this->assertInstanceOf(ClassMetadata::class, $metadata);
+        $this->assertCount(2, $metadata->getGetters());
+    }
+
+    public function testClearCacheForClassDeletesPersistentEntry(): void
+    {
+        $arrayCache = new ArrayCache(60, 256);
+        $cache = new ArrayCachePool($arrayCache);
+        $factory = new ClassMetadataFactory($this->reflectionDocBlockFactory, $cache);
+        $factory->create(TestClass::class);
+
+        $cacheKey = (new \ReflectionMethod(ClassMetadataFactory::class, 'getCacheKey'))->invoke($factory, TestClass::class);
+        $factory->clearCache(TestClass::class);
+
+        $this->assertFalse($cache->getItem($cacheKey)->isHit(), 'clearCache(class) 必须删除持久缓存项');
+    }
+
+    public function testClearAllCacheDeletesPersistentEntries(): void
+    {
+        $arrayCache = new ArrayCache(60, 256);
+        $cache = new ArrayCachePool($arrayCache);
+        $factory = new ClassMetadataFactory($this->reflectionDocBlockFactory, $cache);
+        $factory->create(TestClass::class);
+
+        $cacheKey = (new \ReflectionMethod(ClassMetadataFactory::class, 'getCacheKey'))->invoke($factory, TestClass::class);
+        $factory->clearCache();
+
+        $this->assertFalse($cache->getItem($cacheKey)->isHit(), 'clearCache() 必须清空持久缓存');
+    }
 }
