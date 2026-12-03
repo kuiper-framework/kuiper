@@ -108,6 +108,31 @@ jobs:
           KUIPER_TEST_REDIS_HOST: 127.0.0.1
           KUIPER_TEST_REDIS_PORT: '6379'
 
+      # ---- 安全公告扫描（TODO #15）----
+      # 放在 Verify 之后：失败步骤之后的步骤默认跳过，update/verify 失败时
+      # 不会跑 audit（不掩盖真实失败原因），两类信号互不掩盖、各走各的失败路径。
+      # composer audit 无 lock 时扫描已安装 vendor（update 后即最新解析组合）。
+      # 有公告时非零退出 → job 转红 → 下方失败 issue 流程把公告数写进 body；
+      # 公告明细（包/版本/CVE/标题）由默认 table 格式直接打进本步骤日志。
+      - name: Composer audit
+        id: audit
+        run: |
+          set -uo pipefail
+          composer audit --no-interaction | tee "$RUNNER_TEMP/audit.txt"
+          status=${PIPESTATUS[0]}
+          # 默认 table 格式末尾的 summary 句形如：
+          #   2 packages are known to be affected by 3 security vulnerabilities/side effects.
+          # 无公告时为 "No security vulnerability advisories found ..." 且 exit 0
+          count=$(sed -nE 's/.*([0-9]+) security vulnerabilit.*/\1/p' "$RUNNER_TEMP/audit.txt" | tail -1)
+          count=${count:-0}
+          # 红灯但解析不出数字（composer 改了 summary 措辞）时不写误导性的 0
+          if [ "$status" -ne 0 ] && [ "$count" = 0 ]; then
+            count='未知（summary 句解析失败，明细见上方 table 输出）'
+          fi
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          echo "::notice::composer audit 安全公告数：${count}"
+          exit "$status"
+
       # ---- 失败信号：开/更新「依赖升级失败」issue ----
       # 该步骤失败不应掩盖真实失败原因（run 本身已红），故 continue-on-error：
       # 若组织的 workflow 默认权限限制 GITHUB_TOKEN 不能写 issue，巡检仍有效，
@@ -119,6 +144,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REF_NAME: ${{ github.ref_name }}
+          # 公告数来自上方 audit 步骤的 output；update/verify 先失败时 audit
+          # 未执行，output 为空，body 中显示「未执行」
+          AUDIT_COUNT: ${{ steps.audit.outputs.count }}
         run: |
           set -euo pipefail
           # 标题在本步骤与下方「自动关闭」步骤各出现一次，改动需两处同步
@@ -130,8 +158,10 @@ jobs:
           - 失败日期（UTC）：${date}
           - 失败 run：${RUN_URL}
           - 分支：${REF_NAME}
+          - composer audit 安全公告数：${AUDIT_COUNT:-未执行（失败发生在公告扫描之前）}
 
-          \`composer update\` 或 \`just verify\` 失败，通常是第三方依赖发布新版所致。
+          \`composer update\` / \`just verify\` 失败，或 \`composer audit\` 发现安全公告
+          （明细见 run 日志的 Composer audit 步骤），通常是第三方依赖发布新版所致。
           请查看 run 日志定位引入破坏的包，再决定收紧版本约束或适配新版。
           本 issue 由 deps-weekly workflow 自动维护：下一次成功运行会自动关闭。
           EOF
