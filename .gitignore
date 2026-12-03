@@ -12,6 +12,13 @@ node_modules/
 # phpDocumentor 本地生成产物与本地安装副本（见 bin/generate-phpdoc.sh）
 /docs/build/
 /bin/.phpdocumentor/
+# Infection 变异测试中间产物（#30 试点，勿入库）
+/infection.log
+/infection-summary.log
+/.phpunit.cache/
+/infection-tmp/
+# Valinor FileSystemCache 的默认缓存目录（测试运行产物）
+/cache/valinor/
 
 # 全局 ~/.gitignore 中的 `runtime` 会忽略任意层级的 runtime/ 目录，
 # 但本仓库的 runtime/ 是 v0.9 的正式包（psr-4: kuiper\runtime\），必须入库。

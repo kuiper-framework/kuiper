@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 变异测试试点（#30）专用：仅包含 serializer 套件，供 Infection 以
+     `-c phpunit.pilot-serializer.xml` 方式调用，避免全量套件拖慢 initial run -->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+         failOnEmptyTestSuite="true"
+>
+    <testsuites>
+        <testsuite name="serializer">
+            <directory suffix="Test.php">./serializer/tests</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory suffix=".php">serializer/src/</directory>
+        </include>
+    </source>
+</phpunit>
