@@ -41,7 +41,9 @@ class ConcurrencyFactorySelectionTest extends TestCase
         $lock = ConcurrencyFactory::createLock();
 
         if (SwooleHelper::isEnabled()) {
-            $this->assertInstanceOf(SwooleLock::class, $lock);
+            // 协程感知混合锁（死锁修复，原 SwooleLock）：协程内走 Channel
+            // 信号量，非协程内部转发 SwooleLock
+            $this->assertInstanceOf(CoroutineAwareLock::class, $lock);
         } else {
             $this->assertInstanceOf(FallbackLock::class, $lock);
         }
