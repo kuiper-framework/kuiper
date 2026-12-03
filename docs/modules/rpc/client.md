@@ -287,6 +287,19 @@ public function delete(string $id): void;               // void → null
 - 数组元素类型（`Order[]`、`int[]`）
 - 可空类型、联合类型（按顺序尝试）
 
+::: warning DTO 属性类型校验是严格的：null 落到非空类型属性会抛 TypeError
+`Serializer::denormalize` 按属性声明类型赋值：数据里的 `null` 落到声明为
+`string` 等非空类型的属性时，直接抛 PHP `TypeError`
+（`Cannot assign null to property ... of type string`）——请求参数与服务端
+读 DTO 两个方向都是这个行为。
+
+典型场景：存量数据里有 NULL 字段（如 `payload` 列历史上放过 NULL），
+DTO 字段声明为 `string` 时，命中旧行即抛 TypeError。处理方式二选一：
+
+- 先清洗存量数据（NULL → 空串 / 默认值）；
+- 或把 DTO 字段放宽为 `?string`，业务代码自行处理 null。
+:::
+
 ## 7. 错误处理
 
 | 异常 | 场景 |

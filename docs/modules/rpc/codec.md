@@ -53,6 +53,16 @@ interface ResponseCodecInterface
 > v0.9 服务端默认把方法返回值包成单元素数组，客户端 `RpcExecutor` 通过
 > `result[0]` 取值。
 
+::: warning 严格 JSON-RPC 2.0 客户端注意 `result` 的形态差异
+`HttpJsonRpcCodec` 的响应 **`result` 恒为数组**（单返回值包装成单元素数组）——
+kuiper 客户端约定 `result[0]` 取值。严格按 JSON-RPC 2.0 语义解析的第三方客户端
+（期望 `result` 为标量 / 对象本身）会拿到数组而不匹配。
+
+期望「`result` 就是返回值本身」的外部客户端，让它们走
+`TarsHttpJsonRpcCodec`（不带 `@extended` 的请求，服务端返回单值，
+见下一节）——这是 kuiper 的设计权衡：单 codec 内两种形态无法同时满足。
+:::
+
 错误：
 
 ```json
