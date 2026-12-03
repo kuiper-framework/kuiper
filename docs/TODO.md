@@ -11,14 +11,14 @@
 
 ## 未完成
 
-- [ ] #15: **CI 增加 composer audit 安全公告扫描**（2026-12-04 Ye Wenbin 登记）：
+- [x] *CI 增加 composer audit 安全公告扫描**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
   - 现状：grep .github/workflows/*.yml 无任何 audit 步骤，依赖漏洞公告完全
     依赖人工（本轮各次 composer update 都是 worker 手跑 audit 才发现的）。
   - 需求：deps-weekly.yml（已在 v0.9 分支，需同步默认分支才能 cron 生效）
     增加 `composer audit` 步骤；主 CI 加观察式 audit（可先不阻断）。
   - 参考：deps-weekly.yml 已含失败自动开/更新 issue 的模式可复用。
 
-- [ ] #16: **开启 GitHub 仓库安全功能（Dependabot / secret scanning / dependency review）**（2026-12-04 Ye Wenbin 登记）：
+- [x] *开启 GitHub 仓库安全功能（Dependabot / secret scanning / dependency review）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
   - 现状：gh api repos/kuiper-framework/kuiper 实测三项均为 null（未开启）。
   - 需求：开启 vulnerability alerts、secret scanning、dependency review
     （gh api -X PUT repos/kuiper-framework/kuiper/vulnerability-alerts 等，
@@ -43,7 +43,7 @@
     生产配置核查（dev configmap 为 always）。
   - 需求：只读审计产出报告，高危项另行立条目修复。
 
-- [ ] #20: **量化 0.8 线的安全暴露面（0.8 lock 跑 composer audit）**（2026-12-04 Ye Wenbin 登记）：
+- [x] *量化 0.8 线的安全暴露面（0.8 lock 跑 composer audit）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
   - 现状：dev 集群大量服务仍跑 kuiper 0.8.x（audit 报告
     /home/yewenbin/kuiper-dotenv-audit-20261203.md：develop 44 服务全 0.8.x）；
     0.8 依赖的 symfony 6.4 老版本与 0.9.4 收紧的安全下限（6.4.40/6.4.51/7.4.24，
@@ -51,33 +51,33 @@
   - 需求：用 0.8 lock（如 winwin-ip 的 lock）跑 composer audit，输出漏洞清单
     与影响评级，为「0.8 服务升级到 0.9.4」的排期提供数据。
 
-- [ ] #21: **治理记录：SPLIT_TOKEN 权限范围**（2026-12-04 Ye Wenbin 登记）：
+- [x] *治理记录：SPLIT_TOKEN 权限范围**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
   - 现状：Split & Release 使用的 org secret SPLIT_TOKEN 对 kuiper-framework
     全部仓库有 contents:write，作用域较宽。
   - 需求：不必改（既有架构），但在 ci/split-repo/README.md 标注 token 权限
     范围与最小化建议（如后续可按仓单独建 token）。
 
-- [ ] #22: **评估分支保护规则**（2026-12-04 Ye Wenbin 登记）：
+- [x] *评估分支保护规则**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
   - 现状：v0.9 与默认分支无分支保护，tag/release 由维护者直接 push
     （单人维护 + worker 流程下实际风险低）。
   - 需求：评估是否需要保护规则（如禁止 force push、要求 CI 过）；若团队
     扩大再启用，先记录决策即可。
 
-- [ ] #23: **audit-test-gaps 36 条缺陷状态重新盘点**（2026-12-04 Ye Wenbin 登记）：
+- [x] *audit-test-gaps 36 条缺陷状态重新盘点**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
   - 现状：docs/reviews/archive/audit-test-gaps-2026-12-01.md 列 36 条缺陷，
     归档时标注「大部分仍待决策」；12-01 至今的大量修复（两层日志、线兼容、
     死锁修复、零配置寻址、dotenv、skip 治理）可能顺带解决了其中一部分。
   - 需求：只读盘点，逐条对照当前 v0.9.4 代码产出「已修（附 commit）/
     仍开（优先级）/ 已过时」状态表，清出真实的剩余测试债务。
 
-- [ ] #24: **服务器形态端到端测试矩阵（php -S / swoole / frankenphp）**（2026-12-04 Ye Wenbin 登记）：
+- [x] *服务器形态端到端测试矩阵（php -S / swoole / frankenphp）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（35 断言×3 形态全绿，含 swoole POST /rpc 回归断言）：
   - 现状：swoole 模式 POST /rpc 全 404 的 worker 重建缺陷（v0.9.4-RC4 已修，
     见 docs/reviews/fix-swoole-worker-rpc-404.md）只有真实起服务器才能抓到，
     单测/集成测试都覆盖不到 handler 链路差异。
   - 需求：CI 加端到端 job——同一组路由 fixture 分别用 php -S / swoole /
     frankenphp 起服务，断言路由、健康检查、错误页、访问日志行为一致。
 
-- [ ] #25: **跨版本 RPC 互操作矩阵固化（minikube 资产脚本化）**（2026-12-04 Ye Wenbin 登记）：
+- [x] *跨版本 RPC 互操作矩阵固化（minikube 资产脚本化）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（12/12 矩阵+版本一致性 4/4；1011402 透传新语义已按断言）：
   - 现状：v0.8 client × v0.9 server 的 4 组合互操作矩阵已手工验证两轮
     （REPORT.md / REPORT-ZC.md），但流程是手工的，不可重复。
   - 需求：把 client fixture + 双 server + 3 IP 矩阵固化成可重复脚本
@@ -96,23 +96,23 @@
   - 需求：对齐错误报文双向兼容、codec 语义等场景补测试；依赖收敛
     ^0.9.4@RC → ^0.9.4（stable 已发布）。
 
-- [ ] #28: **随机顺序/重复执行测试试点**（2026-12-04 Ye Wenbin 登记）：
+- [x] *随机顺序/重复执行测试试点**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
   - 现状：web 模块注释自认「Application 是静态单例，容器只建一次」——
     测试间共享状态耦合风险高，从未验证过。
   - 需求：先在一个套件（建议 runtime 或 web）跑 --order-by=random --repeat=3
     试点暴露隐性耦合，稳定后加 CI 定期 job（非门禁）。
 
-- [ ] #29: **覆盖率报告 job（PCOV，非门禁）**（2026-12-04 Ye Wenbin 登记）：
+- [x] *覆盖率报告 job（PCOV，非门禁）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
   - 现状：CI 全部 coverage: none，未测路径不可见。
   - 需求：加可选覆盖率 job（PCOV 快）产出报告（artifact 或本地配方），
     用于识别盲区，不做门禁。
 
-- [ ] #30: **变异测试试点（Infection @ serializer 包）**（2026-12-04 Ye Wenbin 登记）：
+- [x] *变异测试试点（Infection @ serializer 包）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
   - 现状：从未做过变异测试，测试有效性（断言行为 vs 仅执行代码）无度量。
   - 需求：serializer 包试点（错误报文兼容刚改过它），产出 mutation score
     与幸存变异体分析，再决定是否推广。
 
-- [ ] #31: **job-queue-server 本地测试环境（docker MySQL）**（2026-12-04 Ye Wenbin 登记）：
+- [x] *job-queue-server 本地测试环境（docker MySQL）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
   - 现状：3 个测试因本地缺 ci schema（DB 表不存在）报错，CI 有 MySQL
     service 不受影响；已确认是环境问题非回归。
   - 需求：本地 docker 起一个 MySQL 并建 ci schema（表结构来自测试 fixture），
@@ -135,7 +135,7 @@
     「决策记录（2026-12-04）」。
 
 
-- [ ] #35: **docs：CHANGELOG [Unreleased] → [0.9.4] 发布节**（2026-12-04 Ye Wenbin 登记）：
+- [x] *docs：CHANGELOG [Unreleased] → [0.9.4] 发布节**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
   - 现状：CHANGELOG.md 的 RC 期条目全在 [Unreleased] 节，v0.9.4 已 tag
     但发布节未归档。
   - 需求：[Unreleased] 改为 [0.9.4] - 2026-12-04；安装指南的 stable 发布
