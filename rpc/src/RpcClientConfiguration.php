@@ -62,8 +62,14 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
                         // 默认用 v0.8 服务协议的 TARS 报文，与 RPC 服务端的默认保持一致；
                         // 需要严格 JSON-RPC 2.0 时设 application.rpc.default.serialization = jsonrpc
                         'serialization' => 'tars',
-                        'host' => 'localhost',
-                        'port' => 8080,
+                        // host 缺省（null）= 零配置寻址：以客户端自己的服务命名空间（ns）
+                        // 作为主机名（v0.8 的 NamespaceAsHost 语义）。ns 同时是 k8s
+                        // headless Service 的名字，由集群 DNS 解析到服务 pod，因此下游
+                        // 无需配置服务地址；需要固定地址时用 default.host 或
+                        // RPC_{NS}_{SERVICE}__HOST 显式覆盖
+                        'host' => null,
+                        // 与 v0.8 时代部署一致（JSONRPC_DEFAULT_PORT=8000）
+                        'port' => 8000,
                         'path' => '/rpc',
                         // 服务发现：默认关闭；type=static 用静态地址表，type=dns 走 DNS 解析。
                         // 必须放在 default 下：createServiceDiscoveryMiddleware 读取的是
@@ -157,7 +163,7 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
             $envOptions
         );
 
-        $endpoint = $this->createEndpoint($config);
+        $endpoint = $this->createEndpoint($config, $rpcClient->getNs());
 
         // 创建 transporter
         $httpClient = new Client($this->createHttpClientOptions($config, $endpoint));
@@ -330,7 +336,7 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
      *
      * @param array<mixed> $config
      */
-    private function createEndpoint(array $config): Endpoint
+    private function createEndpoint(array $config, string $namespace = ''): Endpoint
     {
         $protocol = $config['protocol'] ?? 'http';
         if (!is_string($protocol)) {
@@ -340,13 +346,9 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
             throw new \InvalidArgumentException("Unsupported RPC protocol: {$protocol}. v1 only supports 'http'.");
         }
 
-        $host = $config['host'] ?? 'localhost';
-        if (!is_string($host)) {
-            // 与原 (string) 强转语义一致：标量正常转换，非法配置回退默认值
-            $host = is_scalar($host) ? (string) $host : 'localhost';
-        }
-        $rawPort = $config['port'] ?? 8080;
-        $port = is_numeric($rawPort) ? (int) $rawPort : 8080;
+        $host = $this->resolveHost($config['host'] ?? null, $namespace);
+        $rawPort = $config['port'] ?? 8000;
+        $port = is_numeric($rawPort) ? (int) $rawPort : 8000;
         $path = $config['path'] ?? '/rpc';
         if (!is_string($path)) {
             throw new \InvalidArgumentException('RPC path must be a string, got '.get_debug_type($path));
@@ -360,6 +362,27 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
         $scheme = ($tls || 443 === $port) ? 'https' : 'http';
 
         return new Endpoint($scheme, $host, $port, path: '/'.ltrim($path, '/'));
+    }
+
+    /**
+     * 解析 RPC 客户端的主机名：显式配置优先，未配置时以服务命名空间（ns）兜底.
+     *
+     * 零配置寻址（与 v0.8 的 NamespaceAsHost 语义一致）：ns 既是协议命名空间，
+     * 也是 k8s headless Service 的名字，未配置 host 时用它作主机名，由集群 DNS
+     * 解析到服务 pod IP。ns 为空（接口没写 ns）时没有可用的主机名，回退 localhost。
+     */
+    private function resolveHost(mixed $host, string $namespace): string
+    {
+        if (!is_string($host)) {
+            // 与原 (string) 强转语义一致：标量正常转换，非法配置视为未配置
+            $host = is_scalar($host) ? (string) $host : '';
+        }
+        $host = trim($host);
+        if ('' !== $host) {
+            return $host;
+        }
+
+        return '' !== $namespace ? $namespace : 'localhost';
     }
 
     /**

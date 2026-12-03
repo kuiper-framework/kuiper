@@ -195,8 +195,9 @@ class RpcClientConfigurationTest extends TestCase
         $rpcConfig = $config->get('application.rpc', []);
         $this->assertSame('http', $rpcConfig['default']['protocol']);
         $this->assertSame('tars', $rpcConfig['default']['serialization']);
-        $this->assertSame('localhost', $rpcConfig['default']['host']);
-        $this->assertSame(8080, $rpcConfig['default']['port']);
+        // host 缺省表示「零配置寻址」：以客户端自己的服务命名空间（ns）作为主机名
+        $this->assertNull($rpcConfig['default']['host']);
+        $this->assertSame(8000, $rpcConfig['default']['port']);
         $this->assertSame('/rpc', $rpcConfig['default']['path']);
     }
 
@@ -415,13 +416,13 @@ class RpcClientConfigurationTest extends TestCase
     {
         $this->setEnv('RPC_IPOBJ__TLS', 'true');
         [$request, $codec] = $this->createExecutor(new RpcClient(service: 'IpObj', serialization: 'tars'));
-        $this->assertSame('https://localhost:8080/rpc', (string) $request->getEndpoint());
-        $this->assertSame('https://localhost:8080/rpc', $codec->encodeRequest($request)->getUri());
+        $this->assertSame('https://localhost:8000/rpc', (string) $request->getEndpoint());
+        $this->assertSame('https://localhost:8000/rpc', $codec->encodeRequest($request)->getUri());
 
         // 字符串 "false" 不能被当成真值
         $this->setEnv('RPC_IPOBJ__TLS', 'false');
         [$request] = $this->createExecutor(new RpcClient(service: 'IpObj'));
-        $this->assertSame('http://localhost:8080/rpc', (string) $request->getEndpoint());
+        $this->assertSame('http://localhost:8000/rpc', (string) $request->getEndpoint());
     }
 
     public function testPort443SelectsHttps(): void
@@ -450,6 +451,108 @@ class RpcClientConfigurationTest extends TestCase
         $this->expectExceptionMessage('Unsupported RPC protocol');
 
         $this->createExecutor(new RpcClient(service: 'IpObj'), ['default' => ['protocol' => 'tcp']]);
+    }
+
+    // --- 零配置寻址：未配置 host 时以服务命名空间（ns）作为主机名 ---
+
+    /**
+     * v0.8 的零配置寻址语义：客户端只写 #[RpcClient(ns: 'winwin-corp')]，
+     * 未配置 host/endpoint 时请求发往 ns 主机名（k8s headless Service 同名），
+     * 端口默认 8000（与 v0.8 的 JSONRPC_DEFAULT_PORT 一致）.
+     */
+    public function testHostFallsBackToNamespaceWhenNotConfigured(): void
+    {
+        $endpoint = $this->createEndpointFor(new RpcClient(ns: 'winwin-corp', service: 'CorpObj'));
+
+        $this->assertSame('winwin-corp', $endpoint->getHost());
+        $this->assertSame(8000, $endpoint->getPort());
+        $this->assertSame('/rpc', $endpoint->getPath());
+        $this->assertSame('http://winwin-corp:8000/rpc', (string) $endpoint);
+    }
+
+    /**
+     * ns 兜底要作用到真实请求地址上，而不只是出现在配置数组里.
+     */
+    public function testRequestUriUsesNamespaceHost(): void
+    {
+        [$request, $codec] = $this->createExecutor(new RpcClient(ns: 'winwin-corp', service: 'CorpObj'));
+
+        $this->assertSame('http://winwin-corp:8000/rpc', (string) $request->getEndpoint());
+        $this->assertSame('http://winwin-corp:8000/rpc', $codec->encodeRequest($request)->getUri());
+    }
+
+    public function testConfiguredHostIsNotOverriddenByNamespace(): void
+    {
+        $endpoint = $this->createEndpointFor(
+            new RpcClient(ns: 'winwin-corp', service: 'CorpObj'),
+            '',
+            ['default' => ['host' => '10.9.8.7', 'port' => 18081]]
+        );
+
+        $this->assertSame('10.9.8.7', $endpoint->getHost());
+        $this->assertSame(18081, $endpoint->getPort());
+    }
+
+    public function testServiceConfigHostOverridesNamespaceFallback(): void
+    {
+        $endpoint = $this->createEndpointFor(
+            new RpcClient(ns: 'winwin-corp', service: 'CorpObj'),
+            '',
+            ['services' => [['ns' => 'winwin-corp', 'service' => 'CorpObj', 'version' => '', 'host' => 'svc-host']]]
+        );
+
+        $this->assertSame('svc-host', $endpoint->getHost());
+        $this->assertSame(8000, $endpoint->getPort());
+    }
+
+    public function testEnvHostOverridesNamespaceFallback(): void
+    {
+        $this->setEnv('RPC_WINWIN_CORP_CORPOBJ__HOST', 'env-host');
+
+        $endpoint = $this->createEndpointFor(new RpcClient(ns: 'winwin-corp', service: 'CorpObj'));
+
+        $this->assertSame('env-host', $endpoint->getHost());
+    }
+
+    public function testAttributeEndpointOverridesNamespaceFallback(): void
+    {
+        $endpoint = $this->createEndpointFor(
+            new RpcClient(ns: 'winwin-corp', service: 'CorpObj', endpoint: 'http://attr-host:19090/rpc')
+        );
+
+        $this->assertSame('attr-host', $endpoint->getHost());
+        $this->assertSame(19090, $endpoint->getPort());
+    }
+
+    public function testDefaultPortIsConfigurable(): void
+    {
+        $endpoint = $this->createEndpointFor(
+            new RpcClient(ns: 'winwin-corp', service: 'CorpObj'),
+            '',
+            ['default' => ['port' => 9000]]
+        );
+
+        $this->assertSame('winwin-corp', $endpoint->getHost());
+        $this->assertSame(9000, $endpoint->getPort());
+    }
+
+    public function testEnvPortOverridesDefaultPort(): void
+    {
+        $this->setEnv('RPC_WINWIN_CORP_CORPOBJ__PORT', '9001');
+
+        $endpoint = $this->createEndpointFor(new RpcClient(ns: 'winwin-corp', service: 'CorpObj'));
+
+        $this->assertSame('winwin-corp', $endpoint->getHost());
+        $this->assertSame(9001, $endpoint->getPort());
+    }
+
+    public function testEmptyNamespaceFallsBackToLocalhost(): void
+    {
+        // 接口没写 ns 时没有可用的主机名，回退 localhost（v0.9 之前的默认）
+        $endpoint = $this->createEndpointFor(new RpcClient(service: 'CorpObj'));
+
+        $this->assertSame('localhost', $endpoint->getHost());
+        $this->assertSame(8000, $endpoint->getPort());
     }
 
     // --- 辅助方法 ---
@@ -566,10 +669,14 @@ class RpcClientConfigurationTest extends TestCase
 
     /**
      * 走完整的配置解析，得到最终生效的服务地址.
+     *
+     * @param array<string, mixed> $rpcConfig `application.rpc` 下的配置
      */
-    private function createEndpointFor(RpcClient $rpcClient, string $interfaceName = ''): Endpoint
+    private function createEndpointFor(RpcClient $rpcClient, string $interfaceName = '', array $rpcConfig = []): Endpoint
     {
-        $this->configuration->setConfig(Config::create());
+        $this->configuration->setConfig(Config::create(
+            [] === $rpcConfig ? [] : ['application' => ['rpc' => $rpcConfig]]
+        ));
         $this->configuration->getDefinitions();
         $container = new class implements ContainerInterface {
             public function get(string $id): mixed
