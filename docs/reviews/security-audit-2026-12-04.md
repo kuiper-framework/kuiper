@@ -114,7 +114,23 @@
 
 - 报告：`docs/reviews/security-audit-2026-12-04.md`（本文件）
 - rpc 文档补充：`docs/modules/rpc/server.md`（安全边界小节）、`docs/modules/rpc/middleware.md`（掩码与日志 params 语义小节）
-- Part B（Actions SHA pinning）改动与 SHA 对照表见同日后续提交
+- Part B（Actions SHA pinning）：`.github/workflows/` 5 个 workflow 的全部 13 处远程 uses 改为 commit SHA pinning（SHA 对照表见下节），workflow 语义不变
+
+## Part B：Actions SHA 对照表
+
+查询方式：`git ls-remote https://github.com/<owner>/<repo>.git 'refs/tags/<major>'`（annotated tag 取 peeled `^{}` 指向的 commit），均为 2026-12-04 各 major tag 当前指向。
+
+| Action | 之前 | SHA（pin 后） | 版本 | 出现位置 |
+|---|---|---|---|---|
+| `actions/checkout` | `@v4` | `11d5960a326750d5838078e36cf38b85af677262` | v4 | test ×2、coverage、deps-weekly、split-release、docs-deploy |
+| `shivammathur/setup-php` | `@v2` | `eb7c497e18156a6bbabfef1d3a82760b9eda3962` | v2（2.40.0，annotated tag 取 peeled commit） | test ×2、coverage、deps-weekly |
+| `actions/upload-artifact` | `@v4` | `ea165f8d65b6e75b540449e92b4886f43607fa02` | v4 | coverage |
+| `actions/setup-node` | `@v4` | `49933ea5288caeca8642d1e84afbd3f7d6820020` | v4 | docs-deploy |
+| `extractions/setup-just` | `@v2` | `dd310ad5a97d8e7b41793f8ef055398d51ad4de6` | v2（2.0.0） | deps-weekly |
+
+- `uses: ./.github/workflows/coverage.yml`（deps-weekly 的可复用 workflow 引用）属仓库内引用，按惯例不 pin；
+- 验证：actionlint 1.7.12 对 5 个 workflow 校验通过（0 错误 0 警告）；
+- 升级方式：后续升级时改 SHA 并同步更新行尾注释的版本号。
 
 ## 未修事项清单（建议另立条目）
 
