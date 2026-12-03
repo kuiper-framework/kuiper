@@ -107,6 +107,10 @@ class ChannelTest extends TestCase
 
     /**
      * 在协程内执行回调（Channel 的 push/pop 只能在协程上下文中调用）.
+     *
+     * Swoole 禁区：协程内不能再嵌套 Coroutine\run()（Fatal Unable to call
+     * Event::wait()）。协程形态（tests/run-with-coroutine.php）下整个
+     * PHPUnit 已在协程内，直接执行回调；仅普通形态新起协程。
      */
     private function inCoroutine(callable $callback): mixed
     {
@@ -114,13 +118,20 @@ class ChannelTest extends TestCase
             $this->markTestSkipped('Swoole extension is not loaded');
         }
 
-        $result = null;
-        \Swoole\Coroutine\run(static function () use ($callback, &$result): void {
+        $run = static function () use ($callback, &$result): void {
             $channel = new Channel(2);
             $result = $callback($channel);
             // 及时释放，避免协程结束时仍有未消费的 channel 引用
             unset($channel);
-        });
+        };
+
+        if (Coroutine::isEnabled()) {
+            $run();
+
+            return $result;
+        }
+
+        \Swoole\Coroutine\run($run);
 
         return $result;
     }

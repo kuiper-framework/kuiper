@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\swoole\concurrency;
 
+use kuiper\swoole\coroutine\Coroutine;
 use PHPUnit\Framework\TestCase;
 
 class LockTest extends TestCase
@@ -281,13 +282,30 @@ class LockTest extends TestCase
             $this->markTestSkipped('Swoole\\Lock::trylock() is not available in this Swoole version');
         }
 
-        \Swoole\Coroutine\run(function () {
+        // Swoole 禁区：协程内不能再嵌套 Coroutine\run()（Fatal Unable to call
+        // Event::wait()）。协程形态下整个 PHPUnit 已在协程内，直接执行回调
+        $this->runInCoroutine(function () {
             $lock = new SwooleLock();
 
             $this->assertTrue($lock->lock());
             $this->assertTrue($lock->unlock());
             $this->assertTrue($lock->trylock());
         });
+    }
+
+    /**
+     * 协程内执行回调：协程形态（tests/run-with-coroutine.php）下已在协程内，
+     * 直接执行；仅普通形态新起协程.
+     */
+    private function runInCoroutine(callable $callback): void
+    {
+        if (Coroutine::isEnabled()) {
+            $callback();
+
+            return;
+        }
+
+        \Swoole\Coroutine\run($callback);
     }
 
     /**
