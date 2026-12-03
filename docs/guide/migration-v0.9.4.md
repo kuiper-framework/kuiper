@@ -195,6 +195,17 @@ RC 版没有稳定性承诺，`composer update` 在 `prefer-stable: true` 下也
 内部就是转发到 `PoolExecutor::withConnection()`）。框架内部生成的连接代理
 （`ConnectionProxyGenerator`）已全部切换到新写法，无需用户干预。
 
+**`withConnection()` 的语义（适配时值得用测试固定）**：
+
+| 情形 | 行为 |
+|---|---|
+| 回调正常返回 | `release()` 归还连接，随后返回回调结果 |
+| 回调抛 `\Throwable` | `discard()` **永久丢弃**该连接后**原样重抛**异常 |
+
+丢弃不是 bug：长驻 worker 靠这个语义自愈已经损坏的连接（异常连接回到池里
+会污染下一次借出）。适配到新入口时，建议补一条测试固定「成功 release /
+异常 discard 并重抛」两件事（下游 job-queue 的 `JobQueuePoolTest` 即如此）。
+
 #### M12 `swoole` 的 `ChannelInterface` 新增 `waitingConsumers(): int` {#m12}
 
 | 项 | 内容 |
@@ -917,6 +928,40 @@ IP 限流键可被完全伪造（全站共用一个限流桶，或定向绕过�
 **用户要做什么**：核对代理链的实际可信层数，多于一层就把
 `trusted_proxy_hops` 调大；收到宽网段告警就收窄 `trusted_proxies`。
 配置语义详见 [web 中间件文档](/modules/web/middleware#可信代理跳数-trusted-proxy-hops)。
+
+#### M39 `rpc` 的客户端代理生成修复：带默认值 / variadic / 联合返回类型的接口恢复可用 {#m39}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `51a6eed7`（参数默认值 / variadic / 联合返回类型丢失）、`cd198602`（代理类名掺入接口全限定名摘要，避免同名接口冲突） |
+| 变更 | v0.9.3 的 `kuiper\rpc\client\ProxyGenerator` 手工构造 `ParameterGenerator`，丢失了接口签名的细节：① `?string $x = null` 的默认值（生成成必填参数）；② `string ...$parts` 的 variadic（生成成普通数组参数）；③ `: int\|string` 的联合返回类型（被整体省略）。生成的代理与接口签名不兼容，`eval()` 直接 Fatal（`Declaration of ... must be compatible`）。RC1 起保留完整签名，代理类名同时掺入接口 FQCN 摘要 |
+
+**影响用户**：接口带默认值参数 / variadic 参数 / 联合返回类型，且用 `#[RpcClient]`
+生成客户端代理的项目。v0.9.3 下这类接口**完全不可用**（生成即 Fatal），
+下游可能曾为绕开它改过接口签名。
+
+**用户要做什么**：无需改动；若此前为绕开 Fatal 删过默认值或改过签名，可以
+恢复原样。验证：对该接口调一次带默认参数的方法。
+
+#### M40 `swoole` 的连接代理生成修复：`?static` 可空性、`self`/`parent` 解析与不可代理类的提前校验 {#m40}
+
+| 项 | 内容 |
+|---|---|
+| 依据 | 提交 `5cfbe2ce`（`self`/`parent` 解析为声明类名）、`365f3437`（保留 `?static` 的可空性）、`0bdb3b0c`（生成期提前校验抽象类 / final 构造析构）；生成器版本号 `GENERATOR_VERSION` 由 `3` 升为 `7`（`swoole/src/pool/ConnectionProxyGenerator.php:25`） |
+| 变更 | v0.9.3 的连接代理生成器：① `?static` 返回类型被退化成 `static`（返回 `null` 时运行期 `TypeError`）；② `self` / `parent` 不解析为声明该方法的类的 FQCN；③ 抽象类、final 类、含 final 构造 / 析构的目标类会生成出**编译期致命错误**（`E_COMPILE_ERROR`，不可 try/catch）的坏代理；④ 落盘代理的文件名掺入生成器版本号，版本号变化即触发重新生成 |
+
+**影响用户**：自实现 `ConnectionInterface`（或任何走 `ConnectionProxyGenerator::create()`
+的连接类）且签名含 `?static` / `self` / `parent` 的项目；以及把连接代理落盘
+（`writeProxiesToFile` 路径）的项目。
+
+**用户要做什么**：
+
+- 升级到 RC1+ 后，落盘的旧代理文件会因生成器版本号变化**自动重新生成**，
+  无需手动清理代理缓存目录；
+- 此前因 `?static` 退化为 `static` 而在运行期遇到 `TypeError` 的场景应已消失；
+- 目标类若命中不可代理清单，错误会提前到**生成期**（`InvalidArgumentException`）
+  而不是运行期的编译期 fatal——清单与校验时机见
+  [连接代理文档](/modules/swoole/connection-pool#哪些类不可被代理)。
 
 ### 1.6 其它已核实的 API 收紧 {#others}
 
