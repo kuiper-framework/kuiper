@@ -28,6 +28,9 @@ class SingleConnectionPoolConcurrencyTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // 本类验证的并发语义（双检锁、ID 独立性、老化替换）依赖子协程与
+        // 时序让出：非协程环境下 take() 是同步路径，不存在并发窗口，用例
+        // 断言不成立——仅在协程形态（tests/run-with-coroutine.php）运行
         if (!Coroutine::isEnabled()) {
             $this->markTestSkipped('Coroutine is not enabled');
         }
