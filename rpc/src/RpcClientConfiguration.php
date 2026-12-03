@@ -22,6 +22,7 @@ use kuiper\otel\TelemetryMetrics;
 use kuiper\reflection\ReflectionDocBlockFactoryInterface;
 use kuiper\rpc\attribute\RpcClient;
 use kuiper\rpc\client\DefaultRpcRequestHandler;
+use kuiper\rpc\client\middleware\NamespaceAsHost;
 use kuiper\rpc\client\middleware\ServiceDiscovery;
 use kuiper\rpc\client\ProxyGenerator;
 use kuiper\rpc\client\RpcExecutorFactory;
@@ -245,6 +246,11 @@ class RpcClientConfiguration implements DefinitionConfiguration, ConfigAwareInte
         if (null !== $serviceDiscovery) {
             $middlewares[] = $serviceDiscovery;
         }
+        // 零配置寻址的运行时兜底：endpoint 的 host 为空时用服务命名空间补齐。
+        // 框架自建客户端的 host 已在 createEndpoint() 里解析好（ns 兜底），
+        // 中间件这里是 no-op；挂上它保证手工装配 RpcExecutorFactory、或自定义
+        // 中间件替换 endpoint 的场景仍然零配置可用
+        $middlewares[] = new NamespaceAsHost();
         $configured = $config['middlewares'] ?? [];
         $configured = is_array($configured) ? $configured : [];
         foreach ($configured as $middleware) {

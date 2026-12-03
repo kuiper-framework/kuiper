@@ -6,6 +6,7 @@ namespace kuiper\rpc\tests;
 
 use kuiper\helper\Config;
 use kuiper\rpc\attribute\RpcClient;
+use kuiper\rpc\client\middleware\NamespaceAsHost;
 use kuiper\rpc\client\middleware\ServiceDiscovery;
 use kuiper\rpc\client\RpcExecutorFactory;
 use kuiper\rpc\codec\CodecRegistry;
@@ -553,6 +554,16 @@ class RpcClientConfigurationTest extends TestCase
 
         $this->assertSame('localhost', $endpoint->getHost());
         $this->assertSame(8000, $endpoint->getPort());
+    }
+
+    public function testNamespaceAsHostMiddlewareIsWired(): void
+    {
+        // 运行时兜底中间件默认挂到客户端链上：endpoint host 为空时用命名空间补齐
+        $factory = $this->createExecutorFactory(new RpcClient(ns: 'winwin-corp', service: 'CorpObj'));
+
+        $classNames = array_map('get_class', $this->getMiddlewares($factory));
+
+        $this->assertContains(NamespaceAsHost::class, $classNames);
     }
 
     // --- 辅助方法 ---

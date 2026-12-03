@@ -42,6 +42,22 @@ final class Endpoint
         return new self($this->protocol, $this->host, $this->port, $this->connectTimeout, $this->receiveTimeout, $this->options, $path);
     }
 
+    /**
+     * 换主机名（零配置寻址时用服务命名空间补齐空 host）.
+     */
+    public function withHost(string $host): self
+    {
+        return new self($this->protocol, $host, $this->port, $this->connectTimeout, $this->receiveTimeout, $this->options, $this->path);
+    }
+
+    /**
+     * 换端口.
+     */
+    public function withPort(int $port): self
+    {
+        return new self($this->protocol, $this->host, $port, $this->connectTimeout, $this->receiveTimeout, $this->options, $this->path);
+    }
+
     public function getProtocol(): string
     {
         return $this->protocol;
