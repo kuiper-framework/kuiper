@@ -142,7 +142,7 @@ final class Stats
             'date' => date(DATE_ATOM),
             'php_version' => PHP_VERSION,
             'swoole_version' => phpversion('swoole') ?: null,
-            'redis_version' => phpversion('redis') ?: null,
+            'ext_redis_version' => phpversion('redis') ?: null,
             'os' => php_uname('s').' '.php_uname('r'),
             'cpu' => $cpu,
             'git_head' => trim((string) shell_exec('git rev-parse HEAD 2>/dev/null')) ?: null,

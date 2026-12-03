@@ -108,6 +108,20 @@ composer-check:
 # 发布前校验：静态检查 + 风格检查 + composer 同步校验 + 全量测试
 verify: lint cs composer-check test
 
+# ---------------------------------------------------------------- 性能基准
+
+# 跑性能基准（默认全部三条路径；可选 proxy|di|cache 单路径），结果写 benchmarks/results/
+bench path='':
+    php benchmarks/run_all.php {{path}}
+
+# 跑基准并与 benchmarks/baseline.json 对比（偏差超 ±THRESHOLD% 标红，退出码 2 表示有回归）
+bench-compare path='' threshold='20':
+    php benchmarks/compare.php {{ if path == '' { '' } else { '--path ' + path } }} --threshold {{threshold}}
+
+# 跑全部基准并刷新 baseline.json 基线快照（有意重新记录基线时使用）
+bench-write-baseline:
+    php benchmarks/run_all.php --write-baseline
+
 # ---------------------------------------------------------------- 文档
 
 # 本地起 VitePress 文档站
