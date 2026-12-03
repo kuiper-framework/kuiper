@@ -30,6 +30,36 @@ v0.9.4-RC1 是 **RC（非稳定）** 版本。`0.9.4-RC1` **满足 `^0.9`**
 non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migration-v0.9.4.md#upgrade)）。
 :::
 
+## 按模块导航
+
+43 条变更横跨 16 个子包。下表按模块列出条目号，点击跳转到该条目在
+[v0.9.4-RC1 预览版说明](./migration-v0.9.4.md)中的详述；跨模块条目
+（M19 / M22 / M42）在相关模块下分别列出。各模块无编号的 API 收紧
+（`@deprecated` 标注、异常层级变更等）不设条目号，汇总见
+[1.6 其它已核实的 API 收紧](./migration-v0.9.4.md#others)与
+文末[按模块速查](#六、按模块速查)。
+
+| 模块 | 条目 |
+|---|---|
+| `cache` | [M13](./migration-v0.9.4.md#m13)、[M20](./migration-v0.9.4.md#m20)、[M22](./migration-v0.9.4.md#m22)（predis 改可选）、[M34](./migration-v0.9.4.md#m34)、[M36](./migration-v0.9.4.md#m36)、[M37](./migration-v0.9.4.md#m37)、[额外项](./migration-v0.9.4.md#x1)（`allowed_classes`）、[M19](./migration-v0.9.4.md#m19)（对 `kuiper/di` 的约束抬升）；`SwooleTableCache` 访问器弃用（无编号） |
+| `db` | [M1](./migration-v0.9.4.md#m1)、[M2](./migration-v0.9.4.md#m2)、[M3](./migration-v0.9.4.md#m3)、[M4](./migration-v0.9.4.md#m4)、[M5](./migration-v0.9.4.md#m5)、[M6](./migration-v0.9.4.md#m6)、[M7](./migration-v0.9.4.md#m7)、[M18](./migration-v0.9.4.md#m18)、[M19](./migration-v0.9.4.md#m19)（aura/sqlquery 7.x）、[M25](./migration-v0.9.4.md#m25)、[M26](./migration-v0.9.4.md#m26)、[M27](./migration-v0.9.4.md#m27)、[M28](./migration-v0.9.4.md#m28)、[M35](./migration-v0.9.4.md#m35)；`ErrorCode`/`SqlState` final、db 异常标记接口、`isRetryableError()` 弃用（无编号） |
+| `di` | [M10](./migration-v0.9.4.md#m10)、[M15](./migration-v0.9.4.md#m15)、[M33](./migration-v0.9.4.md#m33)；`ComponentTrait` 废弃（无编号） |
+| `web` | [M8](./migration-v0.9.4.md#m8)、[M14](./migration-v0.9.4.md#m14)、[M23](./migration-v0.9.4.md#m23)、[M38](./migration-v0.9.4.md#m38) |
+| `rpc` | [M9](./migration-v0.9.4.md#m9)、[M24](./migration-v0.9.4.md#m24)、[M31](./migration-v0.9.4.md#m31)、[M39](./migration-v0.9.4.md#m39)、[M41](./migration-v0.9.4.md#m41)、[M42](./migration-v0.9.4.md#m42)（错误报文格式）、[M43](./migration-v0.9.4.md#m43)；零引用 SPI 弃用（无编号） |
+| `otel` | 无编号：`Telemetry` 5 个方法弃用（见 [1.6 节](./migration-v0.9.4.md#others)） |
+| `swoole` | [M11](./migration-v0.9.4.md#m11)、[M12](./migration-v0.9.4.md#m12)、[M32](./migration-v0.9.4.md#m32)、[M40](./migration-v0.9.4.md#m40) |
+| `runtime` | [M19](./migration-v0.9.4.md#m19)（`symfony/dotenv` 硬依赖；`symfony/*` 整体版本下限） |
+| `serializer` | [M22](./migration-v0.9.4.md#m22)（valinor 改可选）、[M30](./migration-v0.9.4.md#m30)、[M42](./migration-v0.9.4.md#m42)（`ExceptionNormalizer` 实现） |
+| `logger` | 无变更 |
+| `helper` | [M16](./migration-v0.9.4.md#m16)、[M17](./migration-v0.9.4.md#m17) |
+| `event` | 无接口变更（仅 `symfony/event-dispatcher` 约束收紧，见 [M19](./migration-v0.9.4.md#m19)） |
+| `http-client` | 无接口变更 |
+| `console` | 无接口变更（仅 `symfony/console` 约束收紧，见 [M19](./migration-v0.9.4.md#m19)） |
+| `resilience` | [M29](./migration-v0.9.4.md#m29)；`maxWaitDurationInHalfOpenState` 废弃（无编号） |
+| `reflection` | 无编号：`ReflectionException` 基类变更（见 [1.6 节](./migration-v0.9.4.md#others)） |
+
+> 全局条目（不归属单一模块）：[M21](./migration-v0.9.4.md#m21)——PHP 版本下限统一为 `^8.2`。
+
 ## 影响面速查
 
 | 维度 | 结论 |
