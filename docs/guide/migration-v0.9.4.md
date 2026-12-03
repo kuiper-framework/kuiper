@@ -1022,7 +1022,55 @@ composer config prefer-stable true
 正式版发布后 `@RC` 会被收敛掉，届时 `minimum-stability` 可改回 `stable`。
 :::
 
-### 3.3 安装后自检
+### 3.3 RC 期的稳定性与锁文件实操
+
+上面两条规则落到实际工程里，还有三类容易踩的坑（均来自四个下游项目
+0.9.4-RC3 升级实测）：
+
+::: warning 部分包带 `@RC`、其余保持 `^0.9`：装出来的是混装树
+`@RC` flag 只在根 require 生效，于是「root 只把部分 kuiper 包写成 `@RC`、
+其余保持 `^0.9`」会按根项目 `minimum-stability` 的取值走出两条岔路：
+
+- `minimum-stability=stable`：带 flag 的包锁 RC，其余按 `^0.9` 落 0.9.3（stable）；
+  但子包之间互相依赖已统一抬到 `^0.9.4@RC`（flag 在非 root require 不生效，
+  按 `^0.9.4` 过滤）——被任何子包约束到的包必须 ≥ 0.9.4-RC（无 stable 可选），
+  composer 会**直接解析失败**（上一节 warning 讲的情形）；
+- `minimum-stability=dev`（不少项目 RC 期这样配置）+ `prefer-stable: true`：
+  根依赖里不写 flag 的包按 prefer-stable 选中 **0.9.3 stable**，被子包约束
+  `^0.9.4@RC` 抬高的包落 RC——composer **不报错，装出 0.9.3 与 RC3 的混装树**
+  （下游升级实测：复核时发现部分包 0.9.3 残留在 RC3 树里，运行期行为不可预期）。
+
+实践规则：**RC 期间不要用部分 `@RC` flag 拼「刚好够用」的依赖树**，
+统一放开稳定性并靠 prefer-stable 收敛：
+
+```bash
+composer config minimum-stability rc
+composer config prefer-stable true
+# 自检：输出里不应再出现 0.9.3
+composer show | grep kuiper/
+```
+:::
+
+**库项目（`composer.lock` 不入库）的 RC 期取舍**：
+
+- 无 lock 时 `composer install` 不可用，CI 必须改用 `composer update`；
+- lock 不入库意味着「依赖树由每次安装的时点决定」——库作者本地验证的版本组合
+  与 CI / 下游实际拿到的可能不同。RC 期收紧 kuiper 约束（如 `^0.9.4@RC`、
+  php `^8.2`）时，**先本地 `composer update` 并跑全量测试，再提交约束**；
+  只改约束不重新安装，等于没验证过新约束解析出的树；
+- CI 建议加一步版本核对，把解析结果钉在日志里便于事后比对：
+
+```bash
+composer show | grep kuiper/   # 期望全部为 0.9.4-RC*
+```
+
+**用分支约束装开发版时的命名陷阱**：composer 把 `v0.9` 这类带 `v` 前缀的
+版本分支解析成 **`0.9.x-dev`**，而不是 `dev-v0.9`。约束写成
+`"kuiper/rpc": "dev-v0.9"` 会静默解析失败（不存在这个版本别名）。直接写
+`0.9.x-dev`，或在被引用的仓库 `composer.json` 里加
+`"branch-alias": {"dev-v0.9": "0.9.x-dev"}`（下游经 path 仓引入 v0.9 分支时实测踩到）。
+
+### 3.4 安装后自检
 
 ```bash
 # 版本核对：确认各 kuiper 包都落在 RC1
