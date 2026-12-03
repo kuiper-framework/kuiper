@@ -7,6 +7,9 @@ name: CI
 on:
   push:
   pull_request:
+  # 拆包仓分支更新经由 SPLIT_TOKEN/GITHUB_TOKEN 推送时不触发 workflow
+  # （GitHub 防递归约定），需要重跑时用 workflow_dispatch 手动触发
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
