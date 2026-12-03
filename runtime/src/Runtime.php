@@ -139,35 +139,60 @@ class Runtime extends SymfonyRuntime
 
         $projectDir = $options['project_dir'];
 
-        if (\is_array($options['dotenv_extra_paths'] ?? null) && $options['dotenv_extra_paths']) {
-            $options['dotenv_extra_paths'] = array_values(array_filter(
+        $extraPaths = \is_array($options['dotenv_extra_paths'] ?? null)
+            ? array_values(array_filter(
                 $options['dotenv_extra_paths'],
                 static fn (string $path): bool => is_file($projectDir.'/'.$path)
-            ));
-        }
+            ))
+            : [];
 
         $mainPath = $projectDir.'/'.($options['dotenv_path'] ?? '.env');
         if (is_file($mainPath) || is_file($mainPath.'.dist') || is_file($mainPath.'.local.php')) {
+            // 主 .env 存在：交给父类加载。但 dotenv_extra_paths 是 symfony/runtime
+            // 7.x 起才有的选项——6.4 静默忽略未知选项，旧版需要自行加载存留的
+            // extra paths（与 project_dir_var 的旧版补齐模式一致）
+            if (self::isLegacySymfonyRuntime() && $extraPaths) {
+                self::loadDotenvFiles($options, $projectDir, $extraPaths);
+                unset($options['dotenv_extra_paths']);
+            }
+
             return $options;
         }
 
-        $extraPaths = \is_array($options['dotenv_extra_paths'] ?? null) ? $options['dotenv_extra_paths'] : [];
         if ($extraPaths) {
-            $dotenv = (new Dotenv($options['env_var_name'] ?? 'APP_ENV', $options['debug_var_name'] ?? 'APP_DEBUG'))
-                ->setProdEnvs((array) ($options['prod_envs'] ?? ['prod']))
-                ->usePutenv($options['use_putenv'] ?? false);
-
-            if ($options['dotenv_overload'] ?? false) {
-                $dotenv->overload(...$extraPaths);
-            } else {
-                $dotenv->load(...$extraPaths);
-            }
+            self::loadDotenvFiles($options, $projectDir, $extraPaths);
         }
 
         $options['disable_dotenv'] = true;
         unset($options['dotenv_extra_paths']);
 
         return $options;
+    }
+
+    /**
+     * 自行加载 dotenv 文件（旧版 runtime 的 extra_paths 补齐、主文件缺失时的兜底）.
+     *
+     * @param array<string, mixed> $options
+     * @param list<string>         $paths   已确认存在的文件路径（相对 project_dir）
+     */
+    private static function loadDotenvFiles(array $options, string $projectDir, array $paths): void
+    {
+        $envVarName = \is_string($options['env_var_name'] ?? null) ? $options['env_var_name'] : 'APP_ENV';
+        $debugVarName = \is_string($options['debug_var_name'] ?? null) ? $options['debug_var_name'] : 'APP_DEBUG';
+        $dotenv = (new Dotenv($envVarName, $debugVarName))
+            ->setProdEnvs(\is_array($options['prod_envs'] ?? null) ? $options['prod_envs'] : ['prod'])
+            ->usePutenv(true === ($options['use_putenv'] ?? false));
+
+        $absolute = array_map(
+            static fn (string $path): string => rtrim($projectDir, '/').'/'.$path,
+            $paths
+        );
+
+        if ($options['dotenv_overload'] ?? false) {
+            $dotenv->overload(...$absolute);
+        } else {
+            $dotenv->load(...$absolute);
+        }
     }
 
     /**
