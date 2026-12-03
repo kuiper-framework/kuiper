@@ -13,7 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\helper;
 
-use kuiper\TestCase;
+use PHPUnit\Framework\TestCase;
 
 class ComposerJsonTest extends TestCase
 {
@@ -97,8 +97,9 @@ class ComposerJsonTest extends TestCase
 
     public function testDetectInCurrentDirectory(): void
     {
-        // 在项目根目录运行测试
-        $path = ComposerJson::detect(__DIR__.'/../../');
+        // 从测试所在目录向上探测 composer.json：
+        // monorepo 布局命中 helper/composer.json，拆包仓布局命中仓根 composer.json
+        $path = ComposerJson::detect(__DIR__);
 
         $this->assertStringContainsString('composer.json', $path);
         $this->assertFileExists($path);

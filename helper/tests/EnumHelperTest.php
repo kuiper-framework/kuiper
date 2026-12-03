@@ -13,7 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\helper;
 
-use kuiper\TestCase;
+use PHPUnit\Framework\TestCase;
 
 // 测试枚举定义在类外部
 enum Status: int
