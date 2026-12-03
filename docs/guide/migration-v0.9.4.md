@@ -547,7 +547,8 @@ RC1 的取值判定（v0.9.2 / v0.9.3 与此一致）：
 | `aura/sqlquery` | `^3.0` | `^3.0 \|\| ^7.0` | `f7b4f47f` |
 | `kuiper/cache` 对 `kuiper/di` 的约束 | `^0.9` | `^0.9.4@RC`（正式版 `0.9.4` 同样满足） | `c9d8d81e` |
 | 全部子包对兄弟包 `kuiper/*` 的约束 | `^0.9` | `^0.9.4@RC`（统一抬高，含 require-dev） | v0.9.4 后续 RC（本次批次） |
-| **根包 `kuiper/kuiper` 的 `symfony/dotenv`** | `require`（随根包传递给下游） | **`require-dev`（不再传递）** | `909a53aa` |
+| **根包 `kuiper/kuiper` 的 `symfony/dotenv`** | `require`（随根包传递给下游） | **`require-dev`（不再由根包直接传递）** | `909a53aa` |
+| **`kuiper/runtime` 的 `symfony/dotenv`** | 无声明 | **`require` 硬依赖**（`^6.4 \|\| ^7.4`，兜住 `.env` 静默失效） | 当前分支 |
 
 **symfony 收紧的动机（安全）**：
 
@@ -578,8 +579,22 @@ composer 会明确拒绝缺接口的旧版本（解析失败并报错，而不�
 | 项 | 内容 |
 |---|---|
 | 依据 | 提交 `909a53aa`（根包 `require` 改为 16 包第三方依赖的并集，`symfony/dotenv` 移入 `require-dev`） |
-| 变更 | v0.9.3 的**根包** `kuiper/kuiper` 在 `require` 里携带 `symfony/dotenv`（`^7.3`），装根包即自动获得；RC 起移入 `require-dev`，**不再传递给下游**。子包（`kuiper/runtime` 等）本就不 require `symfony/dotenv`，不受影响 |
+| 变更 | v0.9.3 的**根包** `kuiper/kuiper` 在 `require` 里携带 `symfony/dotenv`（`^7.3`），装根包即自动获得；RC 起移入 `require-dev`，不再由**根包直接**传递 |
 | 失败形态 | **静默失效**：symfony/runtime 的 `SymfonyRuntime` 只在检测到 `symfony/dotenv` 已安装时才进入 `.env` 加载分支；未安装时该分支被整体跳过（`Symfony\Component\Runtime\Internal\MissingDotenv` 占位类使 `class_exists(Dotenv::class)` 为假），**不抛异常、不给提示**——下游 `composer update` 后 `.env` 里的变量一个都读不到，应用静默回落到各配置项的默认值 |
+
+**后续修正（0.9.4 同批次）**：`kuiper/runtime` 自身已把 `symfony/dotenv`
+（`^6.4 || ^7.4`）提为 **`require` 硬依赖**，根包 `require` 同步声明。因此：
+
+- **使用 `kuiper\runtime\Runtime` 引导的应用**（`vendor/autoload_runtime.php`
+  入口、`public/index.php` 返回闭包的模式）无需再自行 `composer require symfony/dotenv`
+  ——`composer install --no-dev` 的生产镜像也会装到 dotenv，`.env` 默认加载；
+- **未用 Runtime 引导的应用**（如 0.8 风格直接由 `kuiper\swoole\Application`
+  引导、或自行 `require vendor/autoload.php` 后手工 new 容器）仍**需要自行声明**
+  `symfony/dotenv`——这类应用不经过 `SymfonyRuntime::__construct`，框架不再
+  替它们加载 `.env`。
+
+下面“用户要做什么”一节按**未用 Runtime 引导**的场景保留；用 Runtime 引导的应用
+升级到 0.9.4 后可据此删掉自己多余的 `symfony/dotenv` 声明（保留也无害）。
 
 **影响用户**：通过 `composer require kuiper/kuiper` 安装根包、且靠 `.env` 提供环境变量
 （数据库地址、日志路径、OTel 开关等）的项目。用 `vlucas/phpdotenv` 自行加载的
@@ -600,7 +615,27 @@ composer require "symfony/dotenv:^6.4 || ^7.4"
 [v0.8 → v0.9 迁移说明](./migration-v0.9)的「`.env` 加载」一节讲的是
 「v0.8 手工调 `vlucas/phpdotenv` → v0.9 由 symfony/runtime 自动加载」；
 那一节默认 dotenv 已被框架携带。本条补的是 **v0.9.3 → v0.9.4** 这一跳：
-自动加载机制仍在，但 dotenv 不再由框架传递，需要应用自己声明。
+自动加载机制仍在，dotenv 的传递方式中途变过一次（根包 require → require-dev），
+最终由 **`kuiper/runtime` 硬依赖** 兜住——用 Runtime 引导无需再声明，
+未用 Runtime 引导仍需自行声明。
+:::
+
+::: warning 混版（runtime 7.x + dotenv 6.4 等）是否可用
+`kuiper/runtime` 的约束 `^6.4 || ^7.4` 与 `symfony/runtime` 对齐，symfony/runtime
+自身对 `symfony/dotenv` 只有 `conflict: <6.4`（即 6.4 及以上任意版本可共存）。
+**两种混版实测均正常**（PHP 8.2.35，`runtime/tests` 63 项全绿，含新增的 .env
+加载用例）：
+
+| runtime | dotenv | 解析结果 | 运行时 .env 加载 |
+|---|---|---|---|
+| 6.4.41 | 6.4.45 | ✅ | ✅ |
+| 7.4.24 | 7.4.18 | ✅ | ✅ |
+| 7.4.24 | 6.4.45（混版） | ✅ | ✅ |
+| 6.4.41 | 7.4.18（混版） | ✅ | ✅ |
+
+`SymfonyRuntime` 7.x 调用的 `Dotenv::bootEnv()` / `setProdEnvs()` / `usePutenv()`
+在 6.4 中均已存在，混版不会导致 `.env` 加载失败；CI 仍统一用 `--with` 把六个
+symfony 组件钉到同一版本线，避免其它未验证的 API 差异。
 :::
 
 **其余约束（symfony 收紧 / aura 放宽）的用户要做什么**：
@@ -1364,8 +1399,11 @@ vendor/bin/phpstan analyse
   *验证*：`grep -rn "OTEL_INSTRUMENTATION_DB_ENABLED" .env* deploy/ 2>/dev/null`
   确认取值；打开 DB 埋点后确认 span 正常上报。
 - [ ] **M19** 升级 `symfony/*` 到 `>= 6.4.51` 或 `>= 7.4.24`；依赖 `.env` 的项目
-  显式 `composer require "symfony/dotenv:^6.4 || ^7.4"`（根包不再传递携带，
-  见 [M19 dotenv 移除](#m19-dotenv)）。
+  显式 `composer require "symfony/dotenv:^6.4 || ^7.4"`——**用 `kuiper\runtime\Runtime`
+  引导的应用从 0.9.4 起可省去这一步**（`kuiper/runtime` 已是硬依赖，
+  `composer install --no-dev` 生产镜像也会加载 `.env`）；未用 Runtime 引导
+  （如 `kuiper\swoole\Application` 直连）的应用仍需自行声明。
+  见 [M19 dotenv](#m19-dotenv)。
   *验证*：`composer show symfony/runtime symfony/serializer | grep -E "^versions"`；
   `composer audit` 无 security advisory；`composer show symfony/dotenv` 有输出，
   启动后 `$_ENV` 里能读到 `.env` 的键。

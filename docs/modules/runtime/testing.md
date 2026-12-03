@@ -8,7 +8,7 @@ runtime 是应用入口，单测它通常意味着三类断言：
 - **Runner 选择**: 不同应用类型与 `SERVER_MODE` 组合下选中的 runner 是否正确
 - **生命周期事件**: 请求开始 / 结束事件是否按语义分发
 
-框架自身的测试（`runtime/tests/`）覆盖了这三维：`RuntimeTest` / `RuntimeOptionsTest` / `RuntimeRunnerTest` / `RuntimeContainerTest` / `AutoConfigurationLoaderTest` / `MappedRequestHandlerTest` / `RequestLifecycleTest`。业务项目一般只测**应用自己的 handler**，把 runtime 当作已验证的装配层。
+框架自身的测试（`runtime/tests/`）覆盖了这三维：`RuntimeTest` / `RuntimeOptionsTest` / `RuntimeRunnerTest` / `RuntimeContainerTest` / `AutoConfigurationLoaderTest` / `MappedRequestHandlerTest` / `RequestLifecycleTest` / `RuntimeDotenvTest`（后者用临时工程目录 + `.env` 验证默认加载、`disable_dotenv` 与 `dotenv_path`，并断言 composer.json 的硬依赖契约）。业务项目一般只测**应用自己的 handler**，把 runtime 当作已验证的装配层。
 
 ## 构造 Runtime 实例
 

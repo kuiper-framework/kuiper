@@ -12,6 +12,18 @@
 
 ### Added
 
+- **runtime**：`symfony/dotenv`（`^6.4 || ^7.4`）提为 `kuiper/runtime` 的 **`require`
+  硬依赖**（根包 `composer.json` 的 `require` 同步声明）。此前 dotenv 仅由根包
+  `require-dev` 携带，`composer install --no-dev` 的生产镜像装不到它，而
+  `SymfonyRuntime` 在 `class_exists(Dotenv::class)` 为假时**静默跳过** `.env`
+  加载——entrypoint / chart 聚合出的配置静默失效、应用回落到默认值，无异常可依
+  （ip-server 在 minikube helm 部署中实际踩到，参考其 `73f83a0`）。
+  修复后用 `kuiper\runtime\Runtime` 引导的应用 `.env` 默认加载，
+  无需再自行声明；未用 Runtime 引导（如 `kuiper\swoole\Application` 直连）的应用
+  仍需自行声明。混版已验证：runtime 6.4/7.4 与 dotenv 6.4/7.4 四种组合
+  （含 7.4 + 6.4 混版）解析均成功、`.env` 均正常加载。新增
+  `runtime/tests/RuntimeDotenvTest.php` 锁住行为与 composer.json 契约。
+  见 [M19 dotenv](docs/guide/migration-v0.9.4.md#m19-dotenv)
 - **rpc**：RPC 语义层访问日志（`kuiper\rpc\server\middleware\AccessLog`）**默认启用**，
   记录每次 RPC 调用的业务成败（成功 / 业务失败 / 异常）到专用通道
   `rpc-access.log`（默认 `{application.logging.path}/rpc-access.log`），补上传输层

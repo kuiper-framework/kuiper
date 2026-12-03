@@ -19,6 +19,35 @@ runtime 的配置有两层：**环境变量**（在 Symfony Runtime 的 dotenv �
 
 其他 runtime 默认键：`application.base_path`（= `project_dir`）、`application.logging.path`（`LOGGING_PATH` 环境变量，默认 `<project_dir>/logs`，详见[日志配置](/modules/logger/configuration)）。
 
+## `.env` 加载
+
+`symfony/dotenv` 是 `kuiper/runtime` 的**硬依赖**，`Runtime` 构造时默认读取
+`<project_dir>/.env`（父类 `SymfonyRuntime` 的行为），`composer install --no-dev`
+的生产镜像同样生效。要点：
+
+- **默认加载**：`.env` 里定义的键写入 `$_ENV` / `$_SERVER`，随后由
+  `kuiper\helper\env()` 读取；`APP_ENV` / `APP_DEBUG` 也可由 `.env` 提供。
+- **关闭 / 调整**（runtime 选项，透传给 `SymfonyRuntime`）：
+
+| 选项 | 默认 | 说明 |
+|---|---|---|
+| `disable_dotenv` | `false` | `true` 时**跳过** `.env`（测试或配置全部来自命令行/环境时用） |
+| `dotenv_path` | `.env` | 换 `.env` 文件名（相对 `project_dir`） |
+| `dotenv_extra_paths` | 无 | 追加加载的文件列表（相对 `project_dir`） |
+| `dotenv_overload` | `false` | `true` 时用 `.env` **覆盖**已存在的环境变量（默认相反：已存在的变量优先） |
+| `use_putenv` | `false` | `true` 时写回 `putenv()`（不推荐，有全局副作用） |
+
+- **未用 Runtime 引导的应用**（如 `kuiper\swoole\Application` 直连、自行
+  `require vendor/autoload.php` 后手工建容器）不经过 `SymfonyRuntime::__construct`，
+  框架不会替它们加载 `.env`——这类应用需自行声明 `symfony/dotenv` 并调用加载逻辑。
+
+::: warning 为什么以前会「静默失效」
+`SymfonyRuntime` 只在 `class_exists(Dotenv::class)` 为真时才加载 `.env`；未安装时
+用内部 `MissingDotenv` 占位类**静默跳过**，不抛异常也不给提示。dotenv 曾经只在
+根包 `require-dev` 里，`--no-dev` 生产镜像装不到它。0.9.4 起由 `kuiper/runtime`
+硬依赖兜住，此问题不再出现；历史原因见 [M19 dotenv](/guide/migration-v0.9.4#m19-dotenv)。
+:::
+
 ## 运行模式
 
 | 环境变量 | 默认值 | 说明 |

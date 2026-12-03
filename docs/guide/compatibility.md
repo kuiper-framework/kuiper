@@ -44,7 +44,7 @@
 | 组件 | 约束 | 所在 |
 |---|---|---|
 | `symfony/runtime` | `^6.4 \|\| ^7.4` | `require` |
-| `symfony/dotenv` | `^6.4 \|\| ^7.4` | `require` |
+| `symfony/dotenv` | `^6.4 \|\| ^7.4` | `require`（**`kuiper/runtime` 硬依赖**，`.env` 默认加载；根包 require 同步覆盖。混版说明见 [M19 dotenv](./migration-v0.9.4.md#m19-dotenv)） |
 | `symfony/event-dispatcher` | `^6.4 \|\| ^7.4` | `require` |
 | `symfony/console` | `^6.4 \|\| ^7.4` | `require`（`kuiper/console` 子包）、`require-dev`（根包） |
 | `symfony/serializer` | `^6.4 \|\| ^7.4` | `require-dev`（根包） |
@@ -232,7 +232,7 @@ CI 配置见 `.github/workflows/test.yml`，矩阵为 **PHP 8.2 / 8.6 × Symfony
 |---|---|---|
 | `kuiper/di` | `helper`、`reflection` | `db`、`otel`、`resilience`、`console`、`web`、`rpc`、`cache`、`event`、`logger`、`runtime`、`serializer`、`swoole` |
 | `kuiper/di` + `kuiper/http-client` | `helper`、`reflection`、`rpc`、`serializer`、`swoole`、`event`、`runtime`、`web`、`logger`、`cache` | `db`、`otel`、`resilience`、`console` |
-| `kuiper/kuiper`（根聚合包） | 全部 16 个子包（经 `replace`） | —（第三方依赖按 16 包 require 并集携带；`predis/predis`、`cuyz/valinor`、`twig/twig` 等 suggest 项除外，另见 [M19 dotenv 移除](./migration-v0.9.4.md#m19-dotenv)） |
+| `kuiper/kuiper`（根聚合包） | 全部 16 个子包（经 `replace`） | —（第三方依赖按 16 包 require 并集携带；`predis/predis`、`cuyz/valinor`、`twig/twig` 等 suggest 项除外。`symfony/dotenv` 经 `kuiper/runtime` 硬依赖传递、`.env` 默认加载，见 [M19 dotenv](./migration-v0.9.4.md#m19-dotenv)） |
 
 ::: warning 「传递必然齐全」的旧表述已修正
 早期文档曾有「kuiper 模块经 `kuiper/di` 传递必然齐全 / 依赖图闭环」的说法，
