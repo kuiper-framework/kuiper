@@ -1179,7 +1179,9 @@ Symfony Dotenv 会**回退加载 `.env.dist`**——这条显式 endpoint 会静
 ### 3.1 前置条件
 
 - [ ] PHP 升级到 **8.2+**（见 M21；8.1 已停止安全支持）
-- [ ] 确认所有 `symfony/*` 依赖已升级到 **≥ 6.4.51 或 ≥ 7.4.24**（见 M19）
+- [ ] 确认所有 `symfony/*` 依赖已升级到 **≥ 6.4.51 或 ≥ 7.4.24**
+  （整体下限由 symfony/serializer 决定；symfony/runtime 自身自 6.4.40 / 7.4.12
+  起即安全，见 M19）
 - [ ] 备份 `composer.json` 与 `composer.lock`：
   ```bash
   cp composer.json composer.json.bak
@@ -1404,7 +1406,9 @@ vendor/bin/phpstan analyse
   （v0.9.2 起即生效，v0.9.3 用户不受影响；从 v0.9.0 / v0.9.1 升上来才需要处理）。
   *验证*：`grep -rn "OTEL_INSTRUMENTATION_DB_ENABLED" .env* deploy/ 2>/dev/null`
   确认取值；打开 DB 埋点后确认 span 正常上报。
-- [ ] **M19** 升级 `symfony/*` 到 `>= 6.4.51` 或 `>= 7.4.24`；依赖 `.env` 的项目
+- [ ] **M19** 升级 `symfony/*` 到 `>= 6.4.51` 或 `>= 7.4.24`
+  （整体下限由 symfony/serializer 决定；symfony/runtime 自身自 6.4.40 / 7.4.12
+  起即安全）；依赖 `.env` 的项目
   显式 `composer require "symfony/dotenv:^6.4 || ^7.4"`——**用 `kuiper\runtime\Runtime`
   引导的应用从 0.9.4 起可省去这一步**（`kuiper/runtime` 已是硬依赖，
   `composer install --no-dev` 生产镜像也会加载 `.env`）；未用 Runtime 引导
