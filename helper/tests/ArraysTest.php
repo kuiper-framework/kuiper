@@ -13,7 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\helper;
 
-use kuiper\TestCase;
+use PHPUnit\Framework\TestCase;
 
 class ArraysTest extends TestCase
 {

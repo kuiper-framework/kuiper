@@ -43,6 +43,9 @@
     "suggest": {
         "kuiper/otel": "启用 OpenTelemetry 的 RPC 客户端/服务端埋点（需配合 OTEL_ENABLED=true）"
     },
+    "require-dev": {
+        "kuiper/otel": "^0.9.4"
+    },
     "autoload": {
         "psr-4": {
             "kuiper\\rpc\\": "src/"
@@ -59,6 +62,11 @@
                 "kuiper\\rpc\\RpcClientConfiguration",
                 "kuiper\\rpc\\RpcServerConfiguration"
             ]
+        }
+    },
+    "config": {
+        "allow-plugins": {
+            "symfony/runtime": true
         }
     }
 }

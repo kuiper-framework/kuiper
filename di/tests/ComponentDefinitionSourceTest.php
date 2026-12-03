@@ -294,7 +294,11 @@ class ComponentDefinitionSourceTest extends TestCase
         $classMetadata = $this->createClassMetadata('kuiper\di\tests\TestStaticComponent9');
         ComponentCollection::register(new ComponentEntity(new Component(), $classMetadata));
 
-        $classLoader = require dirname(__DIR__, 2).'/vendor/autoload.php';
+        // 优先取进程已注册的 composer 自动加载器（monorepo 根 bootstrap 或
+        // 拆包仓 vendor/bin/phpunit 都会加载），不手工拼接 vendor 路径，
+        // monorepo 与拆包仓布局双兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         $builder = new ContainerBuilder($classLoader, \kuiper\helper\Config::create([]));
         // 真实装配路径都会配置组件扫描：扫描器以全局集合为初始集合，
         // 静态登记的组件随之进入主容器

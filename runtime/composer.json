@@ -47,5 +47,15 @@
         "psr-4": {
             "kuiper\\runtime\\": "tests/"
         }
+    },
+    "config": {
+        "allow-plugins": {
+            "symfony/runtime": true
+        }
+    },
+    "require-dev": {
+        "kuiper/web": "^0.9.4",
+        "guzzlehttp/psr7": "^2.13",
+        "symfony/console": "^6.4 || ^7.4"
     }
 }

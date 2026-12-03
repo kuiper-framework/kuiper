@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace kuiper\web\test;
 
-use kuiper\TestCase;
+use PHPUnit\Framework\TestCase;
 use kuiper\web\security\UserIdentity;
 use kuiper\web\session\SessionInterface;
 use Laminas\Diactoros\ServerRequest;

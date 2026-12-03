@@ -238,7 +238,11 @@ class CacheableAttributeTest extends TestCase
     {
         $logger ??= new RecordingLogger();
         $redis ??= new FakeRedis();
-        $classLoader = require dirname(__DIR__, 2).'/vendor/autoload.php';
+        // 优先取进程已注册的 composer 自动加载器（monorepo 根 bootstrap 或
+        // 拆包仓 vendor/bin/phpunit 都会加载），不手工拼接 vendor 路径，
+        // monorepo 与拆包仓布局双兼容
+        $loaders = ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         self::assertInstanceOf(ClassLoader::class, $classLoader);
 
         $builder = new ContainerBuilder($classLoader, Config::create([

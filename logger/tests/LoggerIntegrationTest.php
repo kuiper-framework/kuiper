@@ -58,7 +58,10 @@ class LoggerIntegrationTest extends TestCase
         ]);
 
         // 构建容器
-        $classLoader = require __DIR__.'/../../vendor/autoload.php';
+        // 进程已注册的 composer 自动加载器：monorepo 根 bootstrap 或拆包仓
+        // vendor/bin/phpunit 都会加载，双布局兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         $builder = new ContainerBuilder($classLoader, $config);
         $builder->addConfiguration(new LoggerConfiguration());
 
@@ -91,7 +94,10 @@ class LoggerIntegrationTest extends TestCase
         ]);
 
         // 构建容器
-        $classLoader = require __DIR__.'/../../vendor/autoload.php';
+        // 进程已注册的 composer 自动加载器：monorepo 根 bootstrap 或拆包仓
+        // vendor/bin/phpunit 都会加载，双布局兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         $builder = new ContainerBuilder($classLoader, $config);
         $builder->addConfiguration(new LoggerConfiguration());
 
@@ -133,7 +139,10 @@ class LoggerIntegrationTest extends TestCase
         ]);
 
         // 构建容器
-        $classLoader = require __DIR__.'/../../vendor/autoload.php';
+        // 进程已注册的 composer 自动加载器：monorepo 根 bootstrap 或拆包仓
+        // vendor/bin/phpunit 都会加载，双布局兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         $builder = new ContainerBuilder($classLoader, $config);
         $builder->addConfiguration(new LoggerConfiguration());
 
@@ -180,7 +189,10 @@ class LoggerIntegrationTest extends TestCase
         ]);
 
         // 构建容器
-        $classLoader = require __DIR__.'/../../vendor/autoload.php';
+        // 进程已注册的 composer 自动加载器：monorepo 根 bootstrap 或拆包仓
+        // vendor/bin/phpunit 都会加载，双布局兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         $builder = new ContainerBuilder($classLoader, $config);
         $builder->addConfiguration(new LoggerConfiguration());
 
@@ -229,7 +241,10 @@ class LoggerIntegrationTest extends TestCase
         ]);
 
         // 构建容器
-        $classLoader = require __DIR__.'/../../vendor/autoload.php';
+        // 进程已注册的 composer 自动加载器：monorepo 根 bootstrap 或拆包仓
+        // vendor/bin/phpunit 都会加载，双布局兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         $builder = new ContainerBuilder($classLoader, $config);
         $builder->addConfiguration(new LoggerConfiguration());
 
@@ -280,7 +295,10 @@ class LoggerIntegrationTest extends TestCase
         ]);
 
         // 构建容器
-        $classLoader = require __DIR__.'/../../vendor/autoload.php';
+        // 进程已注册的 composer 自动加载器：monorepo 根 bootstrap 或拆包仓
+        // vendor/bin/phpunit 都会加载，双布局兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         $builder = new ContainerBuilder($classLoader, $config);
         $builder->addConfiguration(new LoggerConfiguration());
 
@@ -330,7 +348,10 @@ class LoggerIntegrationTest extends TestCase
         ]);
 
         // 构建容器
-        $classLoader = require __DIR__.'/../../vendor/autoload.php';
+        // 进程已注册的 composer 自动加载器：monorepo 根 bootstrap 或拆包仓
+        // vendor/bin/phpunit 都会加载，双布局兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         $builder = new ContainerBuilder($classLoader, $config);
         $builder->addConfiguration(new LoggerConfiguration());
 
@@ -388,7 +409,10 @@ class LoggerIntegrationTest extends TestCase
         ]);
 
         // 构建容器
-        $classLoader = require __DIR__.'/../../vendor/autoload.php';
+        // 进程已注册的 composer 自动加载器：monorepo 根 bootstrap 或拆包仓
+        // vendor/bin/phpunit 都会加载，双布局兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         $builder = new ContainerBuilder($classLoader, $config);
         $builder->addConfiguration(new LoggerConfiguration());
 
@@ -431,7 +455,10 @@ class LoggerIntegrationTest extends TestCase
         ]);
 
         // 构建容器
-        $classLoader = require __DIR__.'/../../vendor/autoload.php';
+        // 进程已注册的 composer 自动加载器：monorepo 根 bootstrap 或拆包仓
+        // vendor/bin/phpunit 都会加载，双布局兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         $builder = new ContainerBuilder($classLoader, $config);
         $builder->addConfiguration(new LoggerConfiguration());
 
@@ -473,7 +500,10 @@ class LoggerIntegrationTest extends TestCase
         ]);
 
         // 构建容器
-        $classLoader = require __DIR__.'/../../vendor/autoload.php';
+        // 进程已注册的 composer 自动加载器：monorepo 根 bootstrap 或拆包仓
+        // vendor/bin/phpunit 都会加载，双布局兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         $builder = new ContainerBuilder($classLoader, $config);
         $builder->addConfiguration(new LoggerConfiguration());
 

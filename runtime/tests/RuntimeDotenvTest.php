@@ -235,7 +235,12 @@ class RuntimeDotenvTest extends TestCase
         $this->assertArrayHasKey('symfony/dotenv', $composer['require'], 'kuiper/runtime 的 require 必须声明 symfony/dotenv');
         $this->assertSame('^6.4 || ^7.4', $composer['require']['symfony/dotenv']);
 
-        $root = json_decode(file_get_contents(dirname(__DIR__, 2).'/composer.json'), true, 512, JSON_THROW_ON_ERROR);
-        $this->assertArrayHasKey('symfony/dotenv', $root['require'], '根 composer.json 的 require 必须覆盖子包并集');
+        // 根 composer.json 只在 monorepo 布局存在（拆包仓没有「根包」概念）：
+        // 有则守卫根包 require 覆盖子包并集，无则跳过
+        $rootComposerJson = dirname(__DIR__, 2).'/composer.json';
+        if (is_file($rootComposerJson)) {
+            $root = json_decode(file_get_contents($rootComposerJson), true, 512, JSON_THROW_ON_ERROR);
+            $this->assertArrayHasKey('symfony/dotenv', $root['require'], '根 composer.json 的 require 必须覆盖子包并集');
+        }
     }
 }

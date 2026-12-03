@@ -3,7 +3,7 @@
 namespace kuiper\di;
 
 use Composer\Autoload\ClassLoader;
-use kuiper\TestCase;
+use PHPUnit\Framework\TestCase;
 use kuiper\helper\Config;
 
 use kuiper\di\fixtures\Bar;
