@@ -102,6 +102,10 @@
 **验证**：Symfony 6.4.51/6.4.41 与 7.1.10/7.1.7 双版本下 `console/tests`+`runtime/tests` 与
 全量套件均 0 失败；7.4.24（原生 invokable 路径）下 console/runtime 亦全绿。CI 的 7.1 列已转正。
 
+> 版本串号勘误（2026-12-03 补注，历史结论不变）：上文「6.4.51」为当时文档笔误——`symfony/runtime`
+> 6.4 线实际最高版本为 **v6.4.41**（packagist），6.4.51 不在该包中；实际验证用的是
+> 6.4.41。修正见 [`compatibility.md`](../guide/compatibility.md#已知安全公告与不可用版本)。
+
 > 补充：`symfony/console` 与 `symfony/runtime` 的 **7.0.x 在当前依赖树下无法安装**——
 > `roave/security-advisories` 与 `symfony/runtime < 7.1.7` 冲突（安全公告阻断），composer 直接拒绝解析。
 > 此前观察到的「7.0.8 全绿」来自更早的本地 vendor（早于该公告更新），不是一次全新解析的结果。
