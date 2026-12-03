@@ -102,7 +102,10 @@ just publish v0.9.5        # verify → git tag → 拆分推送 → 拆包仓�
 - 文档单一来源是本仓 `docs/`（VitePress），与代码同仓同 PR；推 `v0.9` 后
   `Deploy Docs` workflow 发布到 kuiper-framework.github.io；
 - 改动行为请同步更新 `docs/modules/<包>/` 对应页面；
-- 本地预览：`just docs-dev`；构建校验：`just docs-build`。
+- 本地预览：`just docs-dev`；构建校验：`just docs-build`；
+- 类/方法级 API 参考可本地生成（`bin/generate-phpdoc.sh`，产物不进 git），
+  配置与状态见
+  [phpDocumentor 落地说明](docs/reviews/api-docs-phpdocumentor-2026-12-04.md)。
 
 ## AI worker 协作约定
 
