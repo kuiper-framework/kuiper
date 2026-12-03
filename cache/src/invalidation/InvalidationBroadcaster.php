@@ -30,9 +30,9 @@ class InvalidationBroadcaster
     private $logger;
 
     /**
-     * @param \Redis                      $redis   发布用的 Redis 连接（独立于数据读写连接）
-     * @param string                      $channel 失效消息通道，多应用共享 Redis 时按应用区分
-     * @param callable(string): void|null $logger  可选日志函数（level, message）
+     * @param \Redis                              $redis   发布用的 Redis 连接（独立于数据读写连接）
+     * @param string                              $channel 失效消息通道，多应用共享 Redis 时按应用区分
+     * @param callable(string, string): void|null $logger  可选日志函数（level, message）
      */
     public function __construct(\Redis $redis, string $channel = 'kuiper-cache:invalidate', ?callable $logger = null)
     {
