@@ -60,5 +60,10 @@
                 "kuiper\\rpc\\RpcServerConfiguration"
             ]
         }
+    },
+    "config": {
+        "allow-plugins": {
+            "symfony/runtime": true
+        }
     }
 }
