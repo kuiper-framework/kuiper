@@ -86,9 +86,10 @@ class CacheImplementationConfigTest extends TestCase
         $configuration->setConfig($config);
         $configuration->getDefinitions();
 
-        // redis 层被挂载（cacheItemPool 按 isset(application.cache.redis) 判断）
+        // redis 层被挂载（cacheItemPool 按 application.cache.redis.enabled 判断）
         $redisOptions = $config->get('application.cache.redis');
         $this->assertIsArray($redisOptions);
+        $this->assertTrue($redisOptions['enabled']);
         // 手工配置的白名单仍在
         $this->assertSame(['App\Dto\*'], $redisOptions['allowed_classes']);
     }
@@ -110,7 +111,7 @@ class CacheImplementationConfigTest extends TestCase
         $configuration->setConfig($config);
         $configuration->getDefinitions();
 
-        $this->assertSame([], $config->get('application.cache.redis'));
+        $this->assertSame(['enabled' => true], $config->get('application.cache.redis'));
     }
 
     /**
@@ -131,6 +132,27 @@ class CacheImplementationConfigTest extends TestCase
         $configuration->setConfig($config);
         $configuration->getDefinitions();
 
-        $this->assertSame([], $config->get('application.cache.redis'));
+        $this->assertSame(['enabled' => true], $config->get('application.cache.redis'));
+    }
+
+    /**
+     * 用户显式 enabled=false 是明确的关闭意图：简写不得推翻.
+     */
+    public function testRedisShorthandRespectsExplicitEnabledFalse(): void
+    {
+        $config = Config::create([
+            'application' => [
+                'cache' => [
+                    'implementation' => 'redis',
+                    'redis' => ['enabled' => false],
+                ],
+            ],
+        ]);
+
+        $configuration = new CacheConfiguration();
+        $configuration->setConfig($config);
+        $configuration->getDefinitions();
+
+        $this->assertFalse($config->get('application.cache.redis.enabled'));
     }
 }

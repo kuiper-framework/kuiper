@@ -48,9 +48,9 @@ return [
                 // 注意：ttl 选项当前不会被 FileDriver 消费
             ],
 
-            // Redis 缓存（L3）：true 或数组（可为空数组）表示挂载 Redis 驱动，
+            // Redis 缓存（L3）：enabled 子键控制是否挂载 Redis 驱动；
             // null 或不配置表示不启用；连接信息见下方 application.redis
-            // 'redis' => [],
+            // 'redis' => ['enabled' => true],
         ],
 
         // Redis 配置（用于 Redis 缓存驱动）
@@ -348,7 +348,7 @@ public function cacheItemPool(ContainerInterface $container): CacheItemPoolInter
 
     // 3. Redis 缓存 (L3)：Redis 是信任边界，默认禁止反序列化出任意类
     //    （allowed_classes 白名单 ∪ 扫描到的 #[Cacheable] 类名）
-    if (isset($options['redis'])) {
+    if (($options['redis']['enabled'] ?? true)) {
         $redisDriver = new RedisDriver([
             'redis' => $container->get(\Redis::class),
             'prefix' => $options['namespace'] ?? '',
@@ -392,7 +392,7 @@ public function simpleCache(CacheItemPoolInterface $cacheItemPool): CacheInterfa
 ```bash
 # 启用的缓存驱动（逗号分隔：memory,file,redis），等价于开启对应的 CACHE_*_ENABLED。
 # 简写里的 redis 只负责「确保挂载」：已显式配置过 application.cache.redis
-# （allowed_classes 白名单等）时原样保留，未配置时才挂载空数组
+# （allowed_classes 白名单等）时原样保留；用户显式写了 enabled=false 时简写不推翻
 export CACHE_IMPLEMENTATION="redis"
 
 # 缓存命名空间
@@ -435,6 +435,9 @@ export CACHE_FILE_DIR="/var/cache/kuiper"
 
 ```bash
 # 是否启用 Redis 缓存（L3）
+# 显式设置时优先于 application.cache.redis 节点的显式配置：
+# CACHE_REDIS_ENABLED=false 能关掉已显式配置的节点；
+# 未设置时保持旧语义——显式配置了节点即挂载（可再用 enabled=false 显式关闭）
 export CACHE_REDIS_ENABLED="true"
 
 # Redis 主机

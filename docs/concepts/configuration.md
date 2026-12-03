@@ -980,7 +980,8 @@ return [
                 // 这里显式跟随环境变量，是否开启由 .env 决定
                 'enabled' => 'true' === env('CACHE_MEMORY_ENABLED'),
             ],
-            // 挂载 Redis 驱动需要 CACHE_REDIS_ENABLED=true（或下面显式写 []）
+            // 挂载 Redis 驱动需要 CACHE_REDIS_ENABLED=true（或显式写 enabled=true；
+            // 显式 enabled=false 优先于环境变量，可强制关闭）
             'redis' => null,
         ],
     ],

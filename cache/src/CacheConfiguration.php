@@ -44,6 +44,11 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
 
     public function getDefinitions(): array
     {
+        // 用户原始的 redis 节点必须在 mergeWhenAbsent 之前捕获：合并之后框架默认值
+        // 会把 enabled 子键填进用户节点，两者再也无法区分（见 applyRedisEnabledPolicy）
+        $userRedis = $this->config->get('application.cache.redis');
+        $userRedis = is_array($userRedis) ? $userRedis : null;
+
         $this->config->mergeWhenAbsent([
             'application' => [
                 'cache' => [
@@ -66,9 +71,11 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
                         'enabled' => 'true' === env('CACHE_METADATA_ENABLED', 'true'),
                         'dir' => env('CACHE_METADATA_FILE_DIR', sys_get_temp_dir().'/kuiper-metadata-cache-'.(getmyuid() ?: 'anon')),
                     ],
-                    // Redis 缓存驱动（L3）：与 memory/file 一样可以通过环境变量启用；
+                    // Redis 缓存驱动（L3）：与 memory/file 一样通过 enabled 子键控制挂载；
                     // null 表示不挂载 Redis 驱动（连接信息见 application.redis）
-                    'redis' => 'true' === env('CACHE_REDIS_ENABLED', 'false') ? [] : null,
+                    'redis' => [
+                        'enabled' => 'true' === env('CACHE_REDIS_ENABLED', 'false'),
+                    ],
                 ],
                 'redis' => [
                     'host' => env('REDIS_HOST', 'localhost'),
@@ -79,10 +86,47 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
             ],
         ]);
 
+        // Redis 挂载语义归一化（显式 enabled > 环境变量 > 节点存在性）
+        $this->applyRedisEnabledPolicy($userRedis);
+
         // implementation 既可以来自环境变量默认值，也可以由应用配置显式指定
         $this->applyImplementation($this->config->getString('application.cache.implementation', ''));
 
         return [];
+    }
+
+    /**
+     * 归一化 Redis 驱动的挂载语义。
+     *
+     * mergeWhenAbsent 只在节点缺失时写默认值：用户一旦显式配置了
+     * application.cache.redis（例如 allowed_classes 白名单），环境变量开关就被跳过，
+     * CACHE_REDIS_ENABLED=false 关不掉已挂载的 Redis L3 驱动。这里按固定优先级归一化：
+     *
+     * 1. 用户显式写的 enabled 子键（最明确的意图）
+     * 2. CACHE_REDIS_ENABLED 显式设置的值
+     * 3. 节点存在性（旧行为：显式配置节点即挂载，环境变量未设置时保持不变）
+     *
+     * @param array<mixed, mixed>|null $userRedis 用户原始配置（mergeWhenAbsent 之前捕获）
+     */
+    private function applyRedisEnabledPolicy(?array $userRedis): void
+    {
+        $envValue = env('CACHE_REDIS_ENABLED');
+        $envEnabled = null === $envValue ? null : ('true' === $envValue);
+        $userEnabled = null;
+        if (null !== $userRedis && array_key_exists('enabled', $userRedis)) {
+            $userEnabled = $this->config->getBool('application.cache.redis.enabled');
+        }
+
+        $enabled = $userEnabled ?? $envEnabled ?? (null !== $userRedis);
+
+        if (null === $userRedis) {
+            $this->config->set('application.cache.redis', $enabled ? ['enabled' => true] : null);
+
+            return;
+        }
+
+        $userRedis['enabled'] = $enabled;
+        $this->config->set('application.cache.redis', $userRedis);
     }
 
     /**
@@ -103,8 +147,19 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
         foreach (explode(',', $implementation) as $driver) {
             $driver = trim($driver);
             if ('redis' === $driver) {
-                if (!$this->config->has('application.cache.redis')) {
-                    $this->config->set('application.cache.redis', []);
+                // 简写只负责「确保挂载」，不覆盖配置：已经显式配置过
+                // application.cache.redis（allowed_classes 白名单等子键）时原样保留，
+                // 否则用户手工配的白名单会被整块清空，与通配白名单、
+                // #[Cacheable] 自动收集的语义直接冲突（配了白名单又用简写，白名单凭空消失）。
+                // 用户显式 enabled=false 时尊重关闭意图（明确配置优先于简写）。
+                $redis = $this->config->get('application.cache.redis');
+                $explicitlyDisabled = is_array($redis)
+                    && array_key_exists('enabled', $redis)
+                    && false === $redis['enabled'];
+                if (!$explicitlyDisabled) {
+                    $redis = is_array($redis) ? $redis : [];
+                    $redis['enabled'] = true;
+                    $this->config->set('application.cache.redis', $redis);
                 }
             } elseif ('file' === $driver || 'memory' === $driver) {
                 $this->config->set('application.cache.'.$driver.'.enabled', true);
@@ -265,8 +320,9 @@ class CacheConfiguration implements DefinitionConfiguration, ConfigAwareInterfac
             }
         }
 
-        // 3. Redis 缓存 (L3)
-        if (isset($options['redis'])) {
+        // 3. Redis 缓存 (L3)：enabled 子键控制挂载（未归一化的手工容器按节点存在即挂载）
+        $redisOptions = $options['redis'] ?? null;
+        if (is_array($redisOptions) && ($redisOptions['enabled'] ?? true)) {
             $redis = $container->get(\Redis::class);
             $redisOptions = $options['redis'];
             // Redis 是信任边界，默认禁止反序列化出任意类（白名单需显式
