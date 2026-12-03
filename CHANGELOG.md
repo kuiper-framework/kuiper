@@ -10,7 +10,22 @@
 
 ## [Unreleased]
 
-暂无。
+### Added
+
+- **web**：新增 `application.web.access_log_include_rpc` 配置（环境变量
+  `WEB_ACCESS_LOG_INCLUDE_RPC`，默认 `true`），控制 RPC HTTP 请求
+  （`POST /rpc`）是否计入访问日志
+
+### Fixed
+
+- **rpc**：修复 RPC HTTP 请求不写入访问日志的问题——`POST /rpc` 经
+  `MappedRequestHandler` 按 `rpc_path` 前缀分发后绕过 Slim 中间件栈
+  （web 的 `AccessLog` 挂在那里），运维侧在 access.log 里看不到任何 RPC
+  流量（0.9.4-RC4 下游冒烟反馈）。修复后 RPC 请求与 web 请求写入同一个
+  access.log、同一种 CLF 格式，请求行里的路径（`/rpc`）天然区分；
+  `application.web.access_log_include_rpc=false` 可关闭。
+  注意 JSON-RPC 业务错误在 HTTP 层仍返回 200，RPC 成败需另看
+  `kuiper\rpc\server\middleware\AccessLog`（默认不启用）
 
 ## [v0.9.4-RC1] - 2026-12-02（预览版，未正式发布）
 

@@ -113,6 +113,8 @@ return [
         'web' => [
             // 访问日志（默认开启，自动注入 kuiper\web\middleware\AccessLog）
             'access_log_enabled' => env('WEB_ACCESS_LOG_ENABLED', true),
+            // RPC HTTP 请求（POST /rpc）也计入访问日志（默认开启）
+            'access_log_include_rpc' => env('WEB_ACCESS_LOG_INCLUDE_RPC', true),
             // 视图引擎（默认 twig，需安装 twig/twig 才生效）
             'view' => [
                 'engine' => env('WEB_VIEW_ENGINE', 'twig'),
@@ -232,6 +234,10 @@ return [
         'web' => [
             // 访问日志：开启后自动注入 kuiper\web\middleware\AccessLog（默认开启）
             'access_log_enabled' => env('WEB_ACCESS_LOG_ENABLED', true),
+            // RPC HTTP 请求（POST /rpc）也计入访问日志（默认开启；
+            // 关闭后 access.log 只记 web 请求，RPC 流量需另配
+            // kuiper\rpc\server\middleware\AccessLog 才可见）
+            'access_log_include_rpc' => env('WEB_ACCESS_LOG_INCLUDE_RPC', true),
 
             // 全局中间件：扁平数组，键为优先级（数值小的先执行）或字符串 id
             'middleware' => [
