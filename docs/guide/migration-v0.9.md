@@ -321,6 +321,8 @@ codec 配置只接受 `tars`（v0.9 曾提供 `v08` / `legacy-v08` 别名，已�
 | `kuiper\jsonrpc\attribute\JsonRpcClient` | 由 `kuiper\rpc\attribute\RpcClient` 取代；注意 v0.8 的 `ComponentCollection` 按**精确类名**扫描，客户端接口必须用 tars-generator v0.9 重新生成（v0.7 生成的 `#[JsonRpcClient]` 在 v0.9 不可用） |
 | `kuiper\jsonrpc\core\BinaryString` | 由 `kuiper\serializer\BinaryString` 取代（取值方法从 `__toString()` 变为 `getData()`） |
 | `kuiper\jsonrpc\config\JsonRpcClientConfiguration`、`JsonRpcServerConfiguration` | 由 `kuiper\rpc\RpcClientConfiguration` / `RpcServerConfiguration` 取代（容器配置类名变化，`container.php` 需同步） |
+| `kuiper\swoole\task\*`（`AbstractTask`、`Queue`、`QueueInterface`、`DispatcherInterface`、`ProcessorInterface`、`CallbackProcessor`）、`kuiper\swoole\server\workers\Task` / `TaskWorker`、`kuiper\swoole\attribute\TaskProcessor`、`kuiper\swoole\event\TaskEvent`、`WorkerStartEvent` 及其监听器 | v0.9 **整体移除** task 体系与 task worker 进程；后台 / 定时任务不再由框架承载，迁移路径见[第六节「后台与定时任务」](#background-tasks) |
+| `kuiper\metrics\*`（`Metrics`、`MetricsConfiguration`、Prometheus / Statsd exporter）、`kuiper\tracing\*`（以及依赖的 `kuiper/tracing-client` 外部包） | v0.8 单体时代的指标 / 链路组件，v0.9 **不再提供**（随附的 `kuiper/metrics` 包已从仓库删除），功能由 `kuiper/otel` 承接（OTel traces + metrics 统一出口）。旧 `container.php` 里引用 `MetricsConfiguration` 等类会**启动即 fatal**（类不存在），见[第八节必做项](#八-迁移动作清单) |
 | `kuiper\di\attribute\Controller` | 由 `kuiper\web\attribute\Controller` 取代（控制器 use 语句需同步） |
 | `kuiper\web\AbstractController` | 由 `kuiper\web\controller\AbstractController` 取代（控制器 use 语句需同步） |
 
@@ -401,6 +403,37 @@ symfony/runtime 的 `bootEnv()` 会读取 `project_dir/.env`，文件缺失直�
 命令行入口对照：v0.8 的 `kuiper\di\attribute\Command` + `configure()/execute()` 写法，
 换成 v0.9 的 Symfony `#[AsCommand]` + `__invoke()`，由 `kuiper\console\ConsoleApplicationConfiguration`
 扫描注册到 Symfony Console（v0.8 没有独立的 console 组件，命令与服务器共用一个入口）。
+
+### 后台与定时任务：v0.8 的 swoole task 体系已移除 {#background-tasks}
+
+v0.8 的 `kuiper\swoole\Application::run()` 带一整套后台任务设施：task 队列
+（`kuiper\swoole\task\*`）、独立 task worker 进程（`server\workers\Task` /
+`TaskWorker`）、`WorkerStartEvent`（task 调度常挂在这里）。v0.9 **全部移除**，
+且官方 runtime 没有等价物：
+
+- `SERVER_MODE` 三种 runner 都只处理 HTTP 请求生命周期；
+- `SwooleHttpRunner` 是 `final` 的，且**没有** onWorkerStart 之类的启动钩子
+  或自定义事件可挂——常驻定时任务**无法在官方 runtime 内实现**。
+
+迁移路径（按改动量从小到大）：
+
+1. **独立进程 / CronJob**：定时任务拆成独立进程（systemd timer、k8s CronJob、
+   `crontab`），任务逻辑照搬。最适合「每天跑一次」类任务；
+2. **自管 Swoole HTTP 服务器**：需要与 HTTP 服务同进程的定时任务（如秒级
+   轮询队列），自己创建 `Swoole\Http\Server` 并用 `Swoole\Timer::tick` 承接
+   调度。容器装配复刻 Runtime 流程（`AutoConfigurationLoader` 聚合
+   installed.json + `container.php` + `config.php`）；多 worker 下注意只在
+   worker 0 注册 tick（或加分布式锁），避免重复执行（下游 job-queue-server
+   的 `RetryJob` 即按此路径迁移）；
+3. **消息队列消费者独立进程**：v0.8 若用 task 队列做异步处理，改成独立
+   消费进程（pcntl worker 或队列自带 worker），HTTP 进程只负责投递。
+
+::: warning swoole 模式的已知缺陷
+v0.9 系列（含 0.9.4-RC3）在 `SERVER_MODE=swoole` 下存在 **`POST /rpc` 全 404**
+的已知缺陷（worker 重建时绕过入口 handler，修复随 v0.9.4 正式版合入），
+详见 [RPC 服务端文档](/modules/rpc/server#已知缺陷swoole-模式下-post-rpc-全-404v094-系列含-094rc3)。
+纯 RPC 服务升级后请先用 curl 自查。
+:::
 
 ## 七、依赖按组件安装
 
@@ -520,20 +553,29 @@ symfony/dotenv 默认不覆盖已存在的变量）与 **`tests/.env`**；
    （`allowed_classes` 默认从 `true` 收紧为 `false`），把涉及的类或命名空间
    前缀列入 `application.cache.redis.allowed_classes` 白名单；纯标量 / 数组
    缓存不受影响，见第二节。
+11. **清理 `container.php` 里引用已删除组件的配置类**：v0.8 由 component-installer
+    生成的 configuration 清单里若有 `MetricsConfiguration`、`TracingConfiguration`
+    等 v0.9 已删除的类，升级后启动即 **fatal（类不存在）**。v0.9 的组件装配改为
+    运行时聚合（`AutoConfigurationLoader` 读 `installed.json`），`container.php`
+    可以只保留自己的 `component_scan`——**先清空 configuration 列表再启动**，
+    是升级后第一个要跑通的动作。
+12. v0.8 跑在 `kuiper\swoole\Application` 的 **task 队列 / 定时任务**：
+    v0.9 已移除整套 task 体系，且官方 runtime 无启动钩子，按
+    [「后台与定时任务」](#background-tasks) 的三条路径之一迁移。
 
 **可选**（有兼容实现，不改也能跑）
 
-11. 客户端契约不必用 tars-generator 0.9 重新生成：v0.9 的客户端扫描支持 `RpcClient` 的子类，
+13. 客户端契约不必用 tars-generator 0.9 重新生成：v0.9 的客户端扫描支持 `RpcClient` 的子类，
    项目里加一个 3 行的 `JsonRpcClient` 兼容 attribute 即可继续用 0.7 生成的代码
    （见第四节）。
-12. `container.php` 里的 `JsonRpcClientConfiguration` / `JsonRpcServerConfiguration`
+14. `container.php` 里的 `JsonRpcClientConfiguration` / `JsonRpcServerConfiguration`
    可以保留——写成继承 `RpcClientConfiguration` / `RpcServerConfiguration` 的同名 shim 即可。
-13. 客户端地址环境变量 `JSONRPC_CLIENT_*__*` 仍然生效，不必改成 `RPC_{NS}_{SERVICE}__*`。
-14. 命令类可以保留 v0.8 的 `kuiper\di\attribute\Command` + `configure()`/`execute()` 写法。
-15. 自定义 RPC 中间件、`#[RpcClient]` 的 attribute 读取（含位置传参，顺序与 v0.8 一致；
+15. 客户端地址环境变量 `JSONRPC_CLIENT_*__*` 仍然生效，不必改成 `RPC_{NS}_{SERVICE}__*`。
+16. 命令类可以保留 v0.8 的 `kuiper\di\attribute\Command` + `configure()`/`execute()` 写法。
+17. 自定义 RPC 中间件、`#[RpcClient]` 的 attribute 读取（含位置传参，顺序与 v0.8 一致；
     `getEndpoint()` / `getProtocol()` / `getNamespace()`）、`serve()` 的子类覆写都不需要改。
 
 **升级后建议**
 
-16. 执行 `composer update`，并用 `COMPONENT_SCAN_CACHE_TYPE=file` 跑一次冷/热两次启动，
+18. 执行 `composer update`，并用 `COMPONENT_SCAN_CACHE_TYPE=file` 跑一次冷/热两次启动，
     确认组件扫描缓存路径正常。
