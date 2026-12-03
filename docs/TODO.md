@@ -184,6 +184,16 @@
     job-queue-server 同版同 bug）。
   - 需求：resolveErrorCode 对非 int code 容错（保留可判别信息或按
     字符串透传），补 PDOException 路径回归测试。
+- [ ] #44: **swoole：SwooleHttpRunner 的 enable_coroutine 默认值与挂死可见性**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：0.9 的 SwooleHttpRunner 里 `enable_coroutine` 默认 false
+    （`SWOOLE_ENABLE_COROUTINE` 未设时），onRequest 在 worker 同步执行；
+    下游用协程客户端（Swoole\Coroutine\PostgreSQL 等）+ 连接池时
+    直接挂死 worker（请求超时、无任何日志）——common-services 迁移
+    hologres-server 实测定位（裸 server 对照实验，挂起链
+    SingleConnectionPool → CoroutineAwareLock → PG::connect）。
+  - 需求：评估默认值是否回归 true（swoole HTTP server 自身默认 true、
+    0.8 Application 行为需核实），并在协程客户端被非协程上下文调用时
+    给出显式告警日志；文档补 SWOOLE_ENABLE_COROUTINE 说明。
 
 ## 已完成
 - [x] #17: **添加 SECURITY.md 漏洞报告政策**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
