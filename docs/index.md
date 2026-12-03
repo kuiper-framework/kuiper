@@ -34,6 +34,12 @@ features:
     details: 连接池、协程支持，高性能异步操作
 ---
 
+::: info 📌 当前文档对应 v0.9.4（stable）
+v0.9.4 已于 2026-12-04 发布；v0.10 开发中，开发期文档改动会随下次发版上站。
+[v0.8 及更早版本文档](https://github.com/wenbinye/kuiper/tree/v0.8/docs)
+已归档只读（原 kuiper.wiki 在线站已下线）。
+:::
+
 ## 为什么选择 Kuiper？
 
 - **PHP 8.2+**: 使用最新 PHP 特性，包括属性、只读属性、联合类型
@@ -60,9 +66,10 @@ php -S localhost:8000 -t public vendor/autoload_runtime.php
 文档的**单一来源是 kuiper-framework/kuiper 仓库的 `docs/`**（与代码同仓、同 PR，不会漂移）。
 
 - 改文档 → 在 `docs/` 下编辑并提交；
-- 推送 `v0.9` / `develop` / `main` 时，`Sync Docs` workflow 自动把 `docs/` 同步到
-  [kuiper-framework.github.io](https://github.com/kuiper-framework/kuiper-framework.github.io)，
-  该仓库的 `Deploy Docs` workflow 随即构建并部署 GitHub Pages；
+- 推送 `v0.9` 且改动涉及 `docs/` 时，`Deploy Docs` workflow 在本仓构建 VitePress
+  站点，并把产物推送到
+  [kuiper-framework.github.io](https://github.com/kuiper-framework/kuiper-framework.github.io)
+  的 main 分支（该仓 Pages 以分支模式直接发布，推送即上线）；
 - 线上站点：https://kuiper-framework.github.io/
 
 约定：

@@ -248,7 +248,7 @@ export default withMermaid({
 
     // 编辑链接
     editLink: {
-      pattern: 'https://github.com/kuiper-framework/kuiper/edit/main/docs/:path',
+      pattern: 'https://github.com/kuiper-framework/kuiper/edit/v0.9/docs/:path',
       text: '在 GitHub 上编辑此页'
     },
 

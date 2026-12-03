@@ -276,7 +276,9 @@ never list them by hand.
 
 ## Documentation
 
-The full documentation lives at **[kuiper-framework.github.io](https://kuiper-framework.github.io/)**:
+The full documentation lives at **[kuiper-framework.github.io](https://kuiper-framework.github.io/)**.
+Current documentation covers **v0.9.4** (stable, released 2026-12-04);
+v0.10 is in development:
 
 - [Getting started](https://kuiper-framework.github.io/guide/getting-started)
 - [Migration from v0.8](https://kuiper-framework.github.io/guide/migration-v0.9)
