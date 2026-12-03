@@ -177,6 +177,13 @@
     （common-services 迁移程序 image-server 实测发现）。
   - 需求：在 runner/HttpServerConfiguration 层补 package_max_length
     配置透传，并在迁移文档标注下游部署侧过渡方案。
+- [ ] #43: **rpc：TarsHttpJsonRpcCodec::resolveErrorCode 对 PDOException 抛 TypeError**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：0.9.4 的 resolveErrorCode 期望 int 错误码，PDOException 的
+    SQLSTATE 是 string code → TypeError，错误退化为 Internal error，
+    错误码透传语义受损（common-services 迁移 metric-server 实测发现；
+    job-queue-server 同版同 bug）。
+  - 需求：resolveErrorCode 对非 int code 容错（保留可判别信息或按
+    字符串透传），补 PDOException 路径回归测试。
 
 ## 已完成
 - [x] #17: **添加 SECURITY.md 漏洞报告政策**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
