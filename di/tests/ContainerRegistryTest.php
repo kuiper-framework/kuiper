@@ -4,7 +4,7 @@ namespace kuiper\di;
 
 use Composer\Autoload\ClassLoader;
 use kuiper\helper\Config;
-use kuiper\TestCase;
+use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 
 class ContainerRegistryTest extends TestCase

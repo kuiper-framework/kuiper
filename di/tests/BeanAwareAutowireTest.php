@@ -3,7 +3,7 @@
 namespace kuiper\di;
 
 use kuiper\di\fixtures\BeanAwareFoo;
-use kuiper\TestCase;
+use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -13,7 +13,11 @@ class BeanAwareAutowireTest extends TestCase
 {
     public function testAutowire()
     {
-        $classLoader = require __DIR__.'/../../vendor/autoload.php';
+        // 优先取进程已注册的 composer 自动加载器（monorepo 根 bootstrap 或
+        // 拆包仓 vendor/bin/phpunit 都会加载），不手工拼接 vendor 路径，
+        // monorepo 与拆包仓布局双兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $classLoader = reset($loaders);
         $config = $this->createMock(ConfigInterface::class);
         $builder = new ContainerBuilder($classLoader, $config);
         $builder->addBeanAwareInjection(BeanAwareInjection::create(LoggerAwareInterface::class));

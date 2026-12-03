@@ -5,7 +5,7 @@ namespace kuiper\di\test;
 use DI\Attribute\Inject;
 use kuiper\di\fixtures\PhpDiBar;
 use kuiper\di\fixtures\PhpDiFoo;
-use kuiper\TestCase;
+use PHPUnit\Framework\TestCase;
 use DI\ContainerBuilder as DIContainerBuilder;
 use Psr\Container\ContainerInterface;
 use function DI\factory;
