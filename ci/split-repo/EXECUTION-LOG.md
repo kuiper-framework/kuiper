@@ -77,3 +77,34 @@ owner 已批准「逐项完成」中的第一批 3 仓（均为 v0.9 现代结�
 2. otel：补 require-dev 声明（或守卫化用例）后随 split 发布；
 3. runtime：composer.json 加 allow-plugins 后随 split 发布（其测试本身
    未暴露其他问题——本地模拟因 install 被拦未能跑到测试阶段）。
+
+## 2026-12-04 收尾：依赖缺口已在 monorepo 包 composer.json 修复（本分支）
+
+修复位置按 owner 指示落在 monorepo 的包 composer.json（随 Split & Release
+发布生效，不直接改拆包仓）。逐轮模拟验证（clone 拆包仓 v0.9 → 覆盖 monorepo
+包目录 composer.json/src/tests → composer install → phpunit tests）暴露的
+缺口逐轮补齐：
+
+| 包 | commit | 修复 | 模拟结果 |
+|----|--------|------|---------|
+| console | （Part 1 路径修复已覆盖） | 无需 composer.json 改动 | ✅ 14 tests OK |
+| otel | 1355da45 | require-dev 补 kuiper/rpc、kuiper/cache、kuiper/runtime、guzzlehttp/psr7、guzzlehttp/promises、nyholm/psr7 | 第二轮暴露 require-dev 引入 kuiper/rpc→kuiper/runtime→symfony/runtime 插件被拦 |
+| otel | 0c1764cf | config.allow-plugins 补 symfony/runtime | ✅ 102 tests OK（2 skip） |
+| runtime | f2de16ed | config.allow-plugins 补 symfony/runtime（install 首拦根因） | 放行后第三轮暴露测试依赖缺口 |
+| runtime | 2700ef8e | require-dev 补 guzzlehttp/psr7 | 消 7 例（MappedRequestHandler 等） |
+| runtime | c131cdaa | require-dev 补 kuiper/web、symfony/console | ✅ 69 tests OK（1 skip） |
+| rpc | f2de16ed | config.allow-plugins 补 symfony/runtime（传递依赖同拦） | install 放行后第四轮暴露 otel 测试缺口 |
+| rpc | 0cdcf5c3 | require-dev 补 kuiper/otel（同时解 InMemoryExporter 缺类与 setUp-skip 后 tearDown 访问未初始化属性） | ✅ 434 tests OK |
+
+monorepo 侧全量验证：php8.4 `vendor/bin/phpunit` 4133 tests 全绿
+（与基线一致，composer.json 改动无回归）。
+
+要点记录：
+- `config.allow-plugins` 声明只在依赖树实际含插件包时必需；16 包中仅
+  runtime 直接 require 插件，其余（otel/rpc）均为 require-dev/传递依赖
+  引入。console 依赖树无插件，无需声明。
+- suggest 可选项（kuiper/otel 之于 rpc、guzzlehttp/promises 之于 otel）
+  在测试真引用时必须进 require-dev，否则拆包仓测试 guard-skip 分支或
+  行为断言（otel 中间件挂载探测 interface_exists）与 monorepo 不一致。
+- push 后由 Split & Release 同步三仓 v0.9 并自动触发其 ci.yml；最终绿
+  由 owner 在 push 后确认。
