@@ -25,13 +25,13 @@
     需 owner 在 GitHub 设置层面确认授权）。
 
 
-- [ ] #18: **第三方 GitHub Actions 改 SHA pinning**（2026-12-04 Ye Wenbin 登记）：
+- [x] *第三方 GitHub Actions 改 SHA pinning**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（13 处 uses 全部 pin 至 SHA，actionlint 零告警）：
   - 现状：全部 workflows 用 tag 引用（actions/checkout@v4、setup-node@v4、
     extractions/setup-just@v2、shivammathur/setup-php@v2），action 仓库被攻破时自动中毒。
   - 需求：改 commit SHA pinning + 注释保留版本号；配合 Dependabot（#16 开启后）
     可自动升级 SHA。权衡：维护成本略增。
 
-- [ ] #19: **框架全面安全审计**（2026-12-04 Ye Wenbin 登记）：
+- [x] *框架全面安全审计**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（审计报告 docs/reviews/security-audit-2026-12-04.md：无高危，中危 2 项已文档化）：
   - 现状（已核实的点）：会话 HttpOnly 默认 true 已核；RPC 错误报文不泄漏
     file/line 已核；cache 序列化 allowed_classes 默认 false 已核；客户端
     log_params 默认关已核。未核的面：web 会话 secure/SameSite 属性、
@@ -90,7 +90,7 @@
   - 需求：先修 8 包路径假设（分批，console/otel/runtime 三个 v0.9 仓先行），
     再分批 apply 拆包仓 CI（apply 需 owner 批准后执行）。
 
-- [ ] #27: **jsonrpc v0.9 测试补强**（2026-12-04 Ye Wenbin 登记）：
+- [x] *jsonrpc v0.9 测试补强**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（jsonrpc v0.9 19/71 全绿，合入本地 v0.9 分支）：
   - 现状：kuiper-framework/jsonrpc v0.9 分支仅 10 tests——它承载 0.8/0.9
     线兼容（错误报文兼容、@extended 回显）的关键职责。
   - 需求：对齐错误报文双向兼容、codec 语义等场景补测试；依赖收敛
