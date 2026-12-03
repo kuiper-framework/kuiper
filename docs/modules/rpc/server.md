@@ -262,6 +262,27 @@ web + RPC 共存且需要 HTTP 健康检查时，用 web 层的能力：
 框架不在 `MappedRequestHandler` 里把健康路径抢占给 RPC 分支——那样会
 覆盖 web 应用自定义的健康检查路由与响应内容。
 
+### RPC 请求的访问日志
+
+`POST /rpc` 的 JSON-RPC 请求会写入 web 的访问日志
+（`application.web.log_file`，默认 `{application.logging.path}/access.log`），
+与 web 请求同一个文件、同一种 CLF 格式，请求行里的路径天然区分：
+
+```text
+127.0.0.1 - - [03/Dec/2026:03:07:25 +0000] "POST 127.0.0.1:9801/rpc HTTP/1.1" 200 89 "" "" "-" rt=0.49 {"query":""} {"pid":1072023}
+```
+
+- 开关：`application.web.access_log_include_rpc`（环境变量
+  `WEB_ACCESS_LOG_INCLUDE_RPC`，默认 `true`）；关闭后 access.log 只记 web 请求；
+- 总开关：`application.web.access_log_enabled` 关闭时，web 与 RPC 请求都不记录；
+- 只记录真正进入 JSON-RPC 处理的 `POST` 请求；RPC 端点自身的 404 / 405
+  （方法不对、路径不在 `paths` 内）不记录；
+- **RPC 的成败不在 HTTP 层**：JSON-RPC 业务错误仍返回 HTTP 200，需要区分成败
+  请启用 `kuiper\rpc\server\middleware\AccessLog`（见
+  [服务端中间件](./middleware#内置服务端中间件)）。
+
+详见 [web 中间件文档的访问日志章节](../web/middleware#accesslog-访问日志中间件)。
+
 ### FrankenPHP
 
 ```text

@@ -47,8 +47,10 @@ use kuiper\rpc\server\RpcServerResponseFactoryInterface;
 use kuiper\rpc\server\RpcServerRpcRequestHandler;
 use kuiper\rpc\server\ServiceRegistryInterface;
 use kuiper\runtime\MappedRequestHandler;
+use kuiper\runtime\MiddlewareRequestHandler;
 use kuiper\serializer\NormalizerInterface;
 use kuiper\web\HttpMessageFactoryConfiguration;
+use kuiper\web\middleware\AccessLog as WebAccessLog;
 use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Server\RequestHandlerInterface;
@@ -255,6 +257,7 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
     }
 
     public function createHttpApplication(
+        ContainerInterface $container,
         JsonRpcHttpRequestHandler $requestHandler,
         ResponseFactoryInterface $responseFactory,
     ): JsonRpcHttpApplication {
@@ -265,10 +268,45 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
         }
 
         return new JsonRpcHttpApplication(
-            $requestHandler,
+            $this->wrapWithAccessLog($container, $requestHandler),
             $responseFactory,
             $paths
         );
+    }
+
+    /**
+     * 把 JSON-RPC HTTP 请求接入 web 访问日志.
+     *
+     * POST /rpc 本质是 HTTP 请求，但经 MappedRequestHandler 按 rpc_path 前缀
+     * 分发后不经过 Slim 中间件栈，挂载在 web 链上的 AccessLog 看不到它们——
+     * 运维在 access.log 里看不到 RPC 流量（0.9.4-RC4 下游冒烟反馈）。
+     *
+     * application.web.access_log_include_rpc 开启时（默认 true），复用 web 的
+     * AccessLog bean（同 logger、同 CLF 格式、同采样率）包装 JSON-RPC 请求
+     * 处理器，与 web 请求写入同一个 access.log，`POST .../rpc` 的路径天然区分。
+     *
+     * - 包装在内层 JsonRpcHttpRequestHandler 上：JsonRpcHttpApplication 的
+     *   健康检查路径（/health、/status.html）不经过包装层，不产生探针噪音，
+     *   与 web 侧 HealthyStatus 短路后再过 AccessLog 的行为一致；
+     * - JSON-RPC 业务错误在 HTTP 层仍是 200（协议标准），access.log 不表达
+     *   RPC 成败；需要成败语义时挂 RPC 层的 server\middleware\AccessLog；
+     * - web 组件未装配（容器无 AccessLog bean）时静默跳过，不影响纯 RPC 部署。
+     */
+    private function wrapWithAccessLog(ContainerInterface $container, RequestHandlerInterface $handler): RequestHandlerInterface
+    {
+        if (!$this->config->getBool('application.web.access_log_enabled', true)
+            || !$this->config->getBool('application.web.access_log_include_rpc', true)) {
+            return $handler;
+        }
+        if (!$container->has(WebAccessLog::class)) {
+            return $handler;
+        }
+        $accessLog = $container->get(WebAccessLog::class);
+        if (!$accessLog instanceof WebAccessLog) {
+            return $handler;
+        }
+
+        return new MiddlewareRequestHandler($accessLog, $handler);
     }
 
     /**

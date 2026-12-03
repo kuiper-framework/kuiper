@@ -26,6 +26,94 @@
 
 ## 内置中间件
 
+### AccessLog 访问日志中间件
+
+`kuiper\web\middleware\AccessLog` 按 **CLF（Common Log Format）** 风格把每个请求
+写成一行访问日志：
+
+```text
+127.0.0.1 - - [03/Dec/2026:03:07:25 +0000] "GET 127.0.0.1:9801/ HTTP/1.1" 200 27 "" "" "-" rt=1.6 {"query":""} {"pid":1072023}
+```
+
+日志文件默认落在 `{application.logging.path}/access.log`，行格式可用
+`application.web.log_sample_rate` 之外的自定义 formatter 覆盖（见下文「自定义
+formatter」）。
+
+#### 相关配置
+
+| 配置键 | 环境变量 | 默认值 | 说明 |
+|---|---|---|---|
+| `application.web.access_log_enabled` | `WEB_ACCESS_LOG_ENABLED` | `true` | 访问日志总开关，关闭后 web 与 RPC 请求都不记录 |
+| `application.web.access_log_include_rpc` | `WEB_ACCESS_LOG_INCLUDE_RPC` | `true` | RPC HTTP 请求（`POST /rpc`）是否计入访问日志 |
+| `application.web.log_file` | `WEB_LOG_FILE` | `{application.logging.path}/access.log` | 访问日志文件路径 |
+| `application.web.log_sample_rate` | `WEB_LOG_SAMPLE_RATE` | `1.0` | 采样率，取值 `(0, 1]`，`1` 表示全部记录 |
+| `application.web.log_post_body` | `WEB_LOG_POST_BODY` | `false` | 是否记录请求体（仅 web 表单/JSON 请求有意义） |
+
+#### RPC 请求也计入访问日志
+
+装了 `kuiper/rpc` 的应用里，`POST /rpc` 的 JSON-RPC 请求同样写入访问日志，
+与 web 请求**同一个文件、同一种格式**——运维不需要为 RPC 单独配置一套日志：
+
+```text
+127.0.0.1 - - [03/Dec/2026:03:07:25 +0000] "POST 127.0.0.1:9801/rpc HTTP/1.1" 200 89 "" "" "-" rt=0.49 {"query":""} {"pid":1072023}
+```
+
+::: tip 为什么路径就能区分
+CLF 格式的请求行本身就带路径（`POST .../rpc`），web 请求与 RPC 请求天然可分；
+协议（`HTTP/1.1`）、状态码与耗时（`rt=`，毫秒）用的是同一套字段，不需要第二种格式。
+:::
+
+::: warning RPC 的成败看 RPC 层日志
+JSON-RPC 的业务错误在 HTTP 层仍返回 **200**（协议规定：错误信息在响应体的
+`error` 字段里），因此访问日志里的 `200` **不代表 RPC 调用成功**。需要区分
+RPC 成败时，请启用 RPC 层的访问日志中间件
+`kuiper\rpc\server\middleware\AccessLog`（记录服务名、方法、耗时与成功标志），
+两层日志互补：
+
+| 日志 | 层次 | 内容 |
+|---|---|---|
+| `application.web.log_file` | HTTP 传输层 | 路径、状态码、耗时、来源 IP（RPC 与 web 混在一起） |
+| `kuiper\rpc\server\middleware\AccessLog` | RPC 调用层 | 服务名、方法名、耗时、成功/失败 |
+
+两处都是**独立**的：RPC 中间件默认不启用，需要在
+`application.rpc.server.middlewares` 里显式配置（见
+[RPC 服务端中间件文档](../rpc/middleware#内置服务端中间件)）。
+:::
+
+::: tip 什么时候关掉 RPC 记录
+RPC 流量远大于 web 流量时（如内部服务间调用 QPS 很高），把
+`application.web.access_log_include_rpc` 设为 `false`，
+或用 `application.web.log_sample_rate` 采样，避免访问日志膨胀。
+:::
+
+::: warning 开启 log_post_body 时注意 RPC 参数
+`application.web.log_post_body` 开启后请求体会被记录，**RPC 请求也不例外**——
+记下来的是 JSON-RPC 报文原文（含业务参数）。若参数含敏感信息，请关闭该开关
+或改用 RPC 层的 `kuiper\rpc\server\middleware\SensitiveDataMaskingMiddleware`。
+:::
+
+::: tip 哪些 RPC 请求会被记录
+记录的是**真正进入 JSON-RPC 处理**的请求：
+
+- `POST /rpc`（命中 `application.rpc.server.paths` 的路径）——记录；
+- RPC 端点自身的 404 / 405（方法不对、路径不在 `paths` 内）——**不记录**，
+  它们由 RPC 应用直接拒绝，未进入 JSON-RPC 处理；
+- 纯 RPC 部署（入口是 `JsonRpcHttpApplication`）下的健康检查路径
+  （`/`、`/status.html`、`/health`）——**不记录**，避免探针流量刷屏。
+  web + RPC 共存时这些路径按前缀规则落 web 层，由 web 自己的访问日志记录。
+:::
+
+#### 自定义 formatter
+
+`AccessLog` 通过容器里的 `LogFormatterInterface` bean 输出日志行，默认实现是
+CLF 风格的 `kuiper\web\logging\TextFormatter`。在 `container.php` 里覆盖该 bean
+即可换成结构化 JSON（`kuiper\web\logging\JsonFormatter`）等自定义实现。
+
+::: warning
+覆盖 `LogFormatterInterface` 会同时影响 web 请求与 RPC 请求的访问日志行
+（两者共用同一个 formatter 与日志文件）。
+:::
+
 ### CsrfToken 中间件
 
 CSRF（跨站请求伪造）保护中间件：
