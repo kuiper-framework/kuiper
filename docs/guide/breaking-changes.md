@@ -9,6 +9,12 @@
 - 版本兼容矩阵见 [版本兼容矩阵](./compatibility.md)；
 - v0.8 → v0.9 的变更见 [v0.8 → v0.9 迁移说明](./migration-v0.9.md)。
 
+::: tip 版本口径
+本页标题与表格沿用初版 v0.9.4-RC1 的措辞，**条目集合已按 v0.9.4-RC3 核对**
+（下游 support / job-queue / job-queue-server / ip-server 四个项目的升级
+实测即以 RC3 为准）。
+:::
+
 ::: tip 为什么这里不叫「破坏性变更」
 **0.9 系列尚未正式发布**——v0.9.0 ~ v0.9.3 都是 dev 快照，packagist 上 16 个子包
 只有 9 个提供了 v0.9.3，根包 `kuiper/kuiper` 从未发布过。因此下面这些条目

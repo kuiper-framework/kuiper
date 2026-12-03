@@ -20,6 +20,13 @@ packagist 上 16 个子包只有 9 个提供了 v0.9.3，根包 `kuiper/kuiper` 
 > 本次的变更总索引见 [变更索引（相对 v0.9.3 dev 快照）](./breaking-changes.md)，
 > 版本兼容矩阵见 [版本兼容矩阵](./compatibility.md)。
 
+::: tip 版本口径：标题写 RC1，条目已按 RC3 核对
+本页初版撰写于 v0.9.4-RC1，标题与表格里的「v0.9.4-RC1」列沿用初版措辞；
+**条目集合已按 v0.9.4-RC3 逐条核对**（RC1 → RC3 之间的变更并入对应条目，
+如 M19 的「v0.9.4 后续 RC（本次批次）」行）。下游实测（support / job-queue /
+job-queue-server / ip-server 四个项目）即以 RC3 为准。
+:::
+
 ## 零、版本号与安装形态
 
 ### 为什么是 v0.9.4-RC1 而不是 v0.10.0-RC1
