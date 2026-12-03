@@ -68,21 +68,7 @@ class ExceptionNormalizer implements NormalizerInterface
             throw new UnexpectedValueException('Bad exception data: '.json_encode($data));
         }
 
-        // 解码 base64 并解析 JSON
-        $decoded = base64_decode($data, true);
-        if (false === $decoded) {
-            throw new UnexpectedValueException('Failed to decode base64 data');
-        }
-
-        try {
-            $exceptionData = json_decode($decoded, true, 512, JSON_THROW_ON_ERROR);
-        } catch (\JsonException $e) {
-            throw new UnexpectedValueException('Invalid exception data format: '.$e->getMessage(), 0, $e);
-        }
-
-        if (!is_array($exceptionData)) {
-            throw new UnexpectedValueException('Invalid exception data format');
-        }
+        $exceptionData = $this->decodePayload($data);
 
         // 验证数据结构
         if (!isset($exceptionData['class'])) {
@@ -106,6 +92,63 @@ class ExceptionNormalizer implements NormalizerInterface
         }
 
         throw new UnexpectedValueException("Cannot convert $exceptionClass to $className");
+    }
+
+    /**
+     * 解码异常 payload，兼容 v0.9 的 base64(json) 与 v0.8 的 base64(php serialize).
+     *
+     * v0.8 的 ExceptionNormalizer 产出 base64(serialize(数组))，v0.9 改为
+     * base64(json)。滚动升级期 v0.9 客户端会收到 v0.8 服务端的错误报文：
+     * 只认 json 会让原始 class/message/code 全丢（报告 §6.3，v0.9 侧零容忍）。
+     *
+     * 解析次序保持 v0.9 现路径优先——先 json，失败后才回退 serialize，
+     * 两者都失败才抛错。encode 侧仍固定输出 base64(json)，格式不回退。
+     *
+     * @return array<mixed>
+     */
+    private function decodePayload(string $data): array
+    {
+        $decoded = base64_decode($data, true);
+        if (false === $decoded) {
+            throw new UnexpectedValueException('Failed to decode base64 data');
+        }
+
+        // 1. v0.9 路径：base64(json)
+        try {
+            $exceptionData = json_decode($decoded, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $jsonException) {
+            // 2. 向后兼容：v0.8 路径 base64(serialize)。unserialize 对坏数据会打
+            //    Notice/E_WARNING，这里用错误处理器把告警吞掉，是否成功只看返回值。
+            $exceptionData = $this->tryUnserialize($decoded);
+            if (!is_array($exceptionData)) {
+                throw new UnexpectedValueException('Invalid exception data format: '.$jsonException->getMessage(), 0, $jsonException);
+            }
+        }
+
+        if (!is_array($exceptionData)) {
+            throw new UnexpectedValueException('Invalid exception data format');
+        }
+
+        return $exceptionData;
+    }
+
+    /**
+     * 尝试按 v0.8 的 php serialize 解析，失败返回 null（不抛出、不留下 Notice）.
+     *
+     * 只允许还原数组/标量：异常 payload 本身就是数组，`allowed_classes => false`
+     * 可避免 v0.8 报文被构造成任意对象（反序列化攻击面）。
+     */
+    private function tryUnserialize(string $data): mixed
+    {
+        // unserialize 对不可解析的数据会触发 E_NOTICE/E_WARNING，且返回值是 false。
+        // 拒绝所有对象实例化（报文内容来自远端服务），不影响数组 payload 的还原。
+        set_error_handler(static fn (): bool => true);
+
+        try {
+            return unserialize($data, ['allowed_classes' => false]);
+        } finally {
+            restore_error_handler();
+        }
     }
 
     /**
