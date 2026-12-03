@@ -49,4 +49,4 @@ class UserRepository extends AbstractCrudRepository
 
 ## 文档
 
-[数据库模块](../docs/modules/db/)
+[数据库模块](https://kuiper-framework.github.io/modules/db/)

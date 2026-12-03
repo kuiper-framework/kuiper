@@ -41,4 +41,4 @@ class HelloController extends AbstractController
 
 ## 文档
 
-[Web 模块](../docs/modules/web/)
+[Web 模块](https://kuiper-framework.github.io/modules/web/)

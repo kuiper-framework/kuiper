@@ -40,4 +40,4 @@ final class OrderService
 
 ## 文档
 
-[RPC 模块](../docs/modules/rpc/)
+[RPC 模块](https://kuiper-framework.github.io/modules/rpc/)

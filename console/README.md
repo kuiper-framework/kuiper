@@ -42,4 +42,4 @@ php bin/app.php app:hello kuiper
 
 ## 文档
 
-[命令行模块](../docs/modules/console/)
+[命令行模块](https://kuiper-framework.github.io/modules/console/)

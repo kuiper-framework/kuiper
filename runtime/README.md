@@ -38,4 +38,4 @@ SERVER_MODE=swoole php public/index.php
 
 ## 文档
 
-[运行时模块](../docs/modules/runtime/)
+[运行时模块](https://kuiper-framework.github.io/modules/runtime/)

@@ -1,3 +1,3 @@
 # Kuiper Swoole
 
-[文档](../docs/modules/swoole/)
+[文档](https://kuiper-framework.github.io/modules/swoole/)
