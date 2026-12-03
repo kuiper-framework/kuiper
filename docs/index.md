@@ -83,3 +83,5 @@ php -S localhost:8000 -t public vendor/autoload_runtime.php
 - [v0.9 迁移说明](/guide/migration-v0.9) - 从 v0.8 升级的破坏性变更与迁移动作
 - [核心概念](/concepts/dependency-injection) - 理解框架核心原理
 - [模块文档](/modules/di/) - 各模块详细使用指南
+- [v0.8 及更早版本文档](https://github.com/wenbinye/kuiper/tree/v0.8/docs) -
+  旧版文档已归档到旧仓（只读维护）；原 kuiper.wiki 在线站已下线
