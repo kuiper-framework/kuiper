@@ -43,20 +43,56 @@ class CoroutineTest extends TestCase
         Coroutine::clearContext();
     }
 
+    /**
+     * WhenDisabled 系列用例验证的是「未启用协程」分支（isEnabled() 为 false 时
+     * 的 fallback 行为：静态上下文、register_shutdown_function 等）。协程形态
+     * （tests/run-with-coroutine.php）下整个 PHPUnit 跑在 Coroutine\run() 内，
+     * 扩展必启用，isEnabled() 恒为 true，该分支不可达——若不跳过，断言会
+     * 语义反转。这类用例只在普通形态（协程未启用）运行，其协程侧行为由
+     * *InCoroutine 系列用例在两种形态下覆盖。
+     */
+    private function skipInCoroutineForm(): void
+    {
+        if (Coroutine::isEnabled()) {
+            $this->markTestSkipped('协程形态下「未启用协程」分支不可达，本用例仅在普通形态运行');
+        }
+    }
+
+    /**
+     * Swoole 禁区：协程内不能再嵌套 Coroutine\run()（Fatal Unable to call
+     * Event::wait()）。协程形态下直接执行回调；普通形态才新起协程。
+     */
+    private function runInCoroutine(callable $callback): void
+    {
+        if (Coroutine::isEnabled()) {
+            $callback();
+
+            return;
+        }
+
+        \Swoole\Coroutine\run($callback);
+    }
+
     public function testIsEnabledWhenDisabled(): void
     {
+        $this->skipInCoroutineForm();
+
         // By default, coroutine is disabled
         $this->assertFalse(Coroutine::isEnabled());
     }
 
     public function testGetCoroutineIdWhenDisabled(): void
     {
+        $this->skipInCoroutineForm();
+
         // When disabled, should return NOT_COROUTINE_ID (0)
         $this->assertEquals(0, Coroutine::getCoroutineId());
     }
 
     public function testGetContextWhenDisabled(): void
     {
+        $this->skipInCoroutineForm();
+
         $context = Coroutine::getContext();
 
         $this->assertInstanceOf(\ArrayObject::class, $context);
@@ -65,6 +101,8 @@ class CoroutineTest extends TestCase
 
     public function testGetContextPersistsWhenDisabled(): void
     {
+        $this->skipInCoroutineForm();
+
         $context1 = Coroutine::getContext();
         $context1['test'] = 'value';
 
@@ -76,6 +114,8 @@ class CoroutineTest extends TestCase
 
     public function testClearContextWhenDisabled(): void
     {
+        $this->skipInCoroutineForm();
+
         $context = Coroutine::getContext();
         $context['test'] = 'value';
 
@@ -89,6 +129,8 @@ class CoroutineTest extends TestCase
 
     public function testDeferWhenDisabled(): void
     {
+        $this->skipInCoroutineForm();
+
         $executed = false;
 
         Coroutine::defer(function () use (&$executed) {
@@ -102,6 +144,8 @@ class CoroutineTest extends TestCase
 
     public function testSetHookFlags(): void
     {
+        $this->skipInCoroutineForm();
+
         // This should not throw
         Coroutine::setHookFlags(SWOOLE_HOOK_ALL);
 
@@ -142,7 +186,7 @@ class CoroutineTest extends TestCase
     public function testIsEnabledInCoroutine(): void
     {
         // Test in actual coroutine context
-        \Swoole\Coroutine\run(function () {
+        $this->runInCoroutine(function () {
             Coroutine::enable();
             $this->assertTrue(Coroutine::isEnabled());
             $this->assertGreaterThan(0, Coroutine::getCoroutineId());
@@ -154,7 +198,7 @@ class CoroutineTest extends TestCase
      */
     public function testGetContextInCoroutine(): void
     {
-        \Swoole\Coroutine\run(function () {
+        $this->runInCoroutine(function () {
             Coroutine::enable();
 
             $context = Coroutine::getContext();
@@ -169,7 +213,7 @@ class CoroutineTest extends TestCase
      */
     public function testDeferInCoroutine(): void
     {
-        \Swoole\Coroutine\run(function () {
+        $this->runInCoroutine(function () {
             Coroutine::enable();
 
             $executed = false;
@@ -191,7 +235,7 @@ class CoroutineTest extends TestCase
      */
     public function testClearContextInCoroutine(): void
     {
-        \Swoole\Coroutine\run(function () {
+        $this->runInCoroutine(function () {
             Coroutine::enable();
 
             $context = Coroutine::getContext();
