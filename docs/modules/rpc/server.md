@@ -194,7 +194,9 @@ return function (ContainerInterface $container) {
 - 或者让探针指向 rpc_path 前缀内的路径（如 `/rpc/health` 并不存在时，改用
   应用自己挂在 web 层或其它前缀下的健康检查端点）。
 
-::: warning 已知缺陷：swoole 模式下 `POST /rpc` 全 404（v0.9 系列，含 0.9.4-RC3）
+#### 已知缺陷：swoole 模式下 `POST /rpc` 全 404 {#swoole-rpc-404}
+
+::: warning
 `SERVER_MODE=swoole` 时，runtime 在 worker 启动时重建容器并重新解析入口
 handler（`kuiper\runtime\Runtime::createApplicationFactory()`），该过程**优先
 取容器里注册的 `RequestHandlerInterface` 条目**，可能绕过入口的
@@ -213,7 +215,7 @@ handler（`kuiper\runtime\Runtime::createApplicationFactory()`），该过程**�
 - **自查**：swoole 模式下部署后立刻 `curl -X POST http://<host>:<port>/rpc`
   一次，确认不是 404。
 
-详见 [Swoole 集成文档的兼容性提示](./swoole-integration#兼容性提示)。
+详见 [Swoole 集成文档的已知缺陷条目](./swoole-integration#已知缺陷-swoole-模式下-post-rpc-全-404-v0-9-系列-含-0-9-4-rc3)。
 :::
 
 ### 手动注册路由（Slim 等）

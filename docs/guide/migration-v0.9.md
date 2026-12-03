@@ -322,7 +322,7 @@ codec 配置只接受 `tars`（v0.9 曾提供 `v08` / `legacy-v08` 别名，已�
 | `kuiper\jsonrpc\core\BinaryString` | 由 `kuiper\serializer\BinaryString` 取代（取值方法从 `__toString()` 变为 `getData()`） |
 | `kuiper\jsonrpc\config\JsonRpcClientConfiguration`、`JsonRpcServerConfiguration` | 由 `kuiper\rpc\RpcClientConfiguration` / `RpcServerConfiguration` 取代（容器配置类名变化，`container.php` 需同步） |
 | `kuiper\swoole\task\*`（`AbstractTask`、`Queue`、`QueueInterface`、`DispatcherInterface`、`ProcessorInterface`、`CallbackProcessor`）、`kuiper\swoole\server\workers\Task` / `TaskWorker`、`kuiper\swoole\attribute\TaskProcessor`、`kuiper\swoole\event\TaskEvent`、`WorkerStartEvent` 及其监听器 | v0.9 **整体移除** task 体系与 task worker 进程；后台 / 定时任务不再由框架承载，迁移路径见[第六节「后台与定时任务」](#background-tasks) |
-| `kuiper\metrics\*`（`Metrics`、`MetricsConfiguration`、Prometheus / Statsd exporter）、`kuiper\tracing\*`（以及依赖的 `kuiper/tracing-client` 外部包） | v0.8 单体时代的指标 / 链路组件，v0.9 **不再提供**（随附的 `kuiper/metrics` 包已从仓库删除），功能由 `kuiper/otel` 承接（OTel traces + metrics 统一出口）。旧 `container.php` 里引用 `MetricsConfiguration` 等类会**启动即 fatal**（类不存在），见[第八节必做项](#八-迁移动作清单) |
+| `kuiper\metrics\*`（`Metrics`、`MetricsConfiguration`、Prometheus / Statsd exporter）、`kuiper\tracing\*`（以及依赖的 `kuiper/tracing-client` 外部包） | v0.8 单体时代的指标 / 链路组件，v0.9 **不再提供**（随附的 `kuiper/metrics` 包已从仓库删除），功能由 `kuiper/otel` 承接（OTel traces + metrics 统一出口）。旧 `container.php` 里引用 `MetricsConfiguration` 等类会**启动即 fatal**（类不存在），见[第八节必做项](#八、迁移动作清单) |
 | `kuiper\di\attribute\Controller` | 由 `kuiper\web\attribute\Controller` 取代（控制器 use 语句需同步） |
 | `kuiper\web\AbstractController` | 由 `kuiper\web\controller\AbstractController` 取代（控制器 use 语句需同步） |
 
@@ -431,7 +431,7 @@ v0.8 的 `kuiper\swoole\Application::run()` 带一整套后台任务设施：tas
 ::: warning swoole 模式的已知缺陷
 v0.9 系列（含 0.9.4-RC3）在 `SERVER_MODE=swoole` 下存在 **`POST /rpc` 全 404**
 的已知缺陷（worker 重建时绕过入口 handler，修复随 v0.9.4 正式版合入），
-详见 [RPC 服务端文档](/modules/rpc/server#已知缺陷swoole-模式下-post-rpc-全-404v094-系列含-094rc3)。
+详见 [RPC 服务端文档](/modules/rpc/server#swoole-rpc-404)。
 纯 RPC 服务升级后请先用 curl 自查。
 :::
 

@@ -205,4 +205,4 @@ swoole 模式下，runtime 在每个 worker 的 `onWorkerStart` 重建容器时
   `/health` / `/status.html` 响应只对 rpc_path 前缀内的请求可达（纯 RPC
   服务默认前缀 `/rpc`，`GET /health` 必 404）——设 `rpc_path=/` 可让
   `/health` 与 `/rpc` 同时可用，见
-  [服务端文档](./server#健康检查路径与-rpc_path-的关系)。
+  [服务端文档](./server#健康检查路径与-rpc-path-的关系)。

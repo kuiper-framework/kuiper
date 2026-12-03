@@ -187,7 +187,7 @@ if (Telemetry::isEnabled()) {
 `Telemetry` 门面方法的 docblock（连同大量 v0.9.x 时代的下游代码注释）声称
 「OpenTelemetry SDK 是可选依赖，未启用时相关类甚至不在 vendor 里」。
 **0.9.4 起 `open-telemetry/*`（api / context / sdk / exporter-otlp / sem-conv）
-是 `kuiper/otel` 的 `require` 硬依赖**（见[版本兼容矩阵](/guide/compatibility#四-主要依赖版本区间)）。
+是 `kuiper/otel` 的 `require` 硬依赖**（见[版本兼容矩阵](/guide/compatibility#四、主要依赖版本区间)）。
 这组「不透明 object 句柄」门面 API 存在的唯一理由（避免业务库引用不在 vendor
 里的 SDK 类型）已经不成立，因此：
 
