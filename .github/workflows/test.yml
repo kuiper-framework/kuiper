@@ -182,6 +182,9 @@ jobs:
       # Coroutine\run 会 fatal）；otel 包（RedisBeanInstrumentationTest 在协程形态暴露
       # PoolFactoryInterface 缺 DI 绑定，普通形态绿，与协程 hook 无关）。
       - name: Coroutine tests (PHPUnit inside Swoole coroutine)
+        # 协程 runner 本身要求 swoole 扩展（SwooleHelper::requireSwoole fatal）；
+        # 8.6 列不装扩展，守卫路径由上面 unit/integration 步覆盖，跳过本步
+        if: contains(matrix.extensions, 'swoole')
         run: |
           php tests/run-with-coroutine.php --no-coverage --testsuite integration
           php tests/run-with-coroutine.php --no-coverage logger/tests resilience/tests cache/tests rpc/tests
