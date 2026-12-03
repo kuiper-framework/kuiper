@@ -809,9 +809,12 @@ class ConnectionProxyGeneratorTest extends TestCase
         }
         // 用 PHP_BINARY 而非写死的 "php"：矩阵里 8.4 列用 php8.4 跑 PHPUnit，
         // 子进程必须同版本，否则验证的是另一个 PHP 的行为
+        // autoload 路径取宿主进程已注册的 composer loader（monorepo 根或拆包
+        // 仓根各自的 vendor），不手工拼接层级，双布局兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
         exec(
             escapeshellarg(\PHP_BINARY).' '.escapeshellarg($script).' '
-            .escapeshellarg(dirname(__DIR__, 3).'/vendor/autoload.php').' '
+            .escapeshellarg(array_key_first($loaders).'/autoload.php').' '
             .escapeshellarg($cacheDir).' '
             .escapeshellarg($fixtureClass).' '
             .escapeshellarg($connectionClass ?? '')
