@@ -172,6 +172,33 @@ return function (ContainerInterface $container) {
 ],
 ```
 
+### 安全边界：挂载即暴露全部方法，认证非默认
+
+::: warning 部署前必读
+**`/rpc` 端点挂载后即暴露服务注册表里的全部 RPC 方法**，框架层面
+**没有任何默认认证**——服务端中间件链默认只含 `AccessLog`（见
+[中间件文档](/modules/rpc/middleware#内置服务端中间件)），
+`AuthenticationMiddleware` 等认证中间件需要**显式挂载**。
+:::
+
+这意味着二选一（或组合）：
+
+- **网关层认证**：把 `/rpc` 端点置于内网/服务网格内，由网关（APISIX、
+  Istio 等）统一做认证与鉴权，kuiper 应用信任网关传递的身份；
+- **应用层认证**：在 `application.rpc.server.middlewares` 里显式挂载
+  `AuthenticationMiddleware`（JWT）或自定义认证中间件，
+  配置方式见[中间件文档](/modules/rpc/middleware#内置服务端中间件)。
+
+两点配套注意：
+
+1. **未配置 secret 时拒绝所有请求**：挂载了 `AuthenticationMiddleware`
+   但 `secret` 为空（如环境变量缺失）时，所有请求都会被拒绝
+   （fail-closed），不会静默放行；
+2. **路径收敛**：默认任意 `POST` 路径都会进入 JSON-RPC 处理
+   （兼容旧客户端），生产建议通过 `application.rpc.server.paths`
+   收敛到明确路径，避免网关按路径前缀做的访问控制被绕过
+   （例如网关只拦截 `/rpc` 而应用对 `/foo` 的 POST 同样会执行 RPC 方法）。
+
 ### 健康检查路径与 `rpc_path` 的关系
 
 `JsonRpcHttpApplication` 自身能响应三条健康检查路径：`/`、`/status.html`、

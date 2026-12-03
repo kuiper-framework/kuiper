@@ -280,6 +280,50 @@ return [
 ];
 ```
 
+#### SensitiveDataMaskingMiddleware：脱敏覆盖面与日志 params 的组合语义
+
+::: tip 结论先行
+**v0.9 的默认配置下，RPC 请求参数（params）不会进入任何日志**——
+客户端与服务端的 `AccessLog` 都只记录服务名、方法名、耗时与成败，
+不记录参数（旧版 swoole 分支的 `JSONRPC_CLIENT_LOG_PARAMS` 开关在
+v0.9 已不存在，客户端日志结构上不含 params 字段）。
+`SensitiveDataMaskingMiddleware` 是**显式挂载**的增强：挂载后它自己
+会输出一条带 params 的 `RPC Request` 日志，此时由它负责脱敏。
+:::
+
+敏感数据入日志的两层防线与各自的覆盖面：
+
+**第一层（默认生效）：访问日志不含 params。**
+
+- 客户端 `kuiper\rpc\client\middleware\AccessLog`：记录 endpoint、
+  service、method、耗时、成败（失败时含 error message），**无 params 字段**；
+- 服务端 `kuiper\rpc\server\middleware\AccessLog`：记录 service、
+  method、耗时、成败、失败原因，**无 params 字段**；
+- 传输层（web 的 AccessLog）只记 HTTP 状态与耗时，同样不记请求体
+  （`WEB_LOG_POST_BODY` 默认关闭，且只作用于 web 请求，RPC 走独立通道）。
+
+**第二层（显式挂载后生效）：`SensitiveDataMaskingMiddleware` 按
+字段名脱敏。** 覆盖面与限制：
+
+- 覆盖：嵌套数组递归；字段名子串匹配且做了 camelCase 归一化
+  （`accessToken` 与 `access_token` 等价）；默认词表含
+  `password` / `passwd` / `secret` / `token` / `apiKey` /
+  `access_token` / `refresh_token` / `private_key` / `credit_card` /
+  `ssn` 等 16 项，可用 `sensitiveFields` 参数替换；
+- 限制一：**只匹配字段名**。敏感数据放在非敏感键下（如 `data`、
+  `body`、`memo`）不会被掩码；
+- 限制二：**只掩字符串值**。数字/布尔值即使键名命中也原样输出；
+- 限制三：JSON-RPC **位置参数**（数字键数组）整体不参与键名匹配；
+- 传给下游业务方法的仍是原始请求（旧版把脱敏值传给业务的缺陷已修复）。
+
+因此「两者是否足以防止敏感数据入日志」的答案是：**默认配置足以**
+（params 根本不落日志）；若为了排障把带 params 的日志打开
+（挂载 `SensitiveDataMaskingMiddleware`，或自定义中间件输出 params），
+需要注意上述三个限制——自定义日志里输出 params 时不经过该中间件，
+需自行调用其脱敏逻辑或避免输出整包 params。
+
+#### 其它内置中间件的挂载方式
+
 其它内置中间件需要显式挂载，挂载方式与自定义中间件一致，写类名即可：
 
 ```php
