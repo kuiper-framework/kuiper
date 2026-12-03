@@ -1,0 +1,169 @@
+name: Deps Weekly
+
+# 定期依赖升级巡检（issue #13 条目 205）。
+#
+# 背景：仓库不提交 composer.lock（owner 既有决策），主 CI 每次 composer update
+# 解析最新依赖——第三方发新版会让主 CI 突然变红，且无法区分「代码问题」与
+# 「依赖升级引入的破坏」。本 workflow 把这类信号从主 CI 的偶发失败中剥离：
+#
+#   - 每周一定时跑 composer update + just verify，失败时本 run 即为红灯；
+#   - 失败时自动在本仓开/更新「依赖升级失败」issue（附 run 链接）；
+#   - 下次成功运行自动关闭该 issue，实现自动消警。
+#
+# 注意：schedule 触发只读取默认分支上的 workflow 文件——本文件需合并进
+# 默认分支后定时任务才会生效（手动 workflow_dispatch 在任意分支可用）。
+
+on:
+  schedule:
+    # 每周一 UTC 03:00（北京时间周一 11:00）
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+# 同一时刻只跑一个巡检，重跑/手动触发不打架
+concurrency:
+  group: deps-weekly
+  cancel-in-progress: false
+
+jobs:
+  deps:
+    name: composer update + just verify
+    runs-on: ubuntu-latest
+    # 与主 CI 相同的三个 service：依赖升级对 db/cache 集成测试的破坏也要探测；
+    # 无 service 时这批用例自动 skip，探测面会漏掉集成层
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: kuiper_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: kuiper_test
+          POSTGRES_DB: kuiper_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d kuiper_test"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          # 单版本 8.4：巡检目的是探测「最新依赖是否破坏」，全版本兼容性
+          # 由主 CI 矩阵覆盖，这里不重复。8.4 在 swoole 支持线（php >=8.2 <8.6）
+          # 内，后续如需加装扩展可直接用。
+          # 扩展清单与主 CI 主矩阵一致；不装 swoole——Swoole 相关用例由
+          # SwooleHelper 守卫自动 skip（扩展编译波动不该污染依赖巡检信号，
+          # swoole 自身的版本回归仍由主 CI swoole job 覆盖）。
+          php-version: '8.4'
+          extensions: redis, pcntl, posix, sqlite, pdo_pgsql
+          coverage: none
+
+      # ubuntu-latest 不保证预装 just，显式安装（版本钉 v2 保证行为稳定）
+      - name: Setup just
+        uses: extractions/setup-just@v2
+        with:
+          just-version: '1.40.0'
+
+      # verify 内含 composer-json-fixer --check / phpstan / php-cs-fixer /
+      # phpunit（unit + integration），不需要单独跑清单校验
+      - name: Update dependencies
+        run: composer update --prefer-dist --no-interaction --no-progress
+
+      - name: Verify
+        run: just verify
+        env:
+          # 集成测试凭据与主 CI 一致（service 已就绪，用例真实执行）
+          KUIPER_TEST_MYSQL_DSN: 'mysql:dbname=kuiper_test;host=127.0.0.1;port=3306;charset=utf8mb4'
+          KUIPER_TEST_MYSQL_USER: root
+          KUIPER_TEST_MYSQL_PASS: root
+          KUIPER_TEST_PGSQL_DSN: 'pgsql:dbname=kuiper_test;host=127.0.0.1;port=5432'
+          KUIPER_TEST_PGSQL_USER: postgres
+          KUIPER_TEST_PGSQL_PASS: kuiper_test
+          KUIPER_TEST_REDIS_HOST: 127.0.0.1
+          KUIPER_TEST_REDIS_PORT: '6379'
+
+      # ---- 失败信号：开/更新「依赖升级失败」issue ----
+      # 该步骤失败不应掩盖真实失败原因（run 本身已红），故 continue-on-error：
+      # 若组织的 workflow 默认权限限制 GITHUB_TOKEN 不能写 issue，巡检仍有效，
+      # 只是少一条 issue 记录。
+      - name: Open or update failure issue
+        if: failure()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # 标题在本步骤与下方「自动关闭」步骤各出现一次，改动需两处同步
+          title='依赖升级失败（deps-weekly）'
+          date=$(date -u +%Y-%m-%d)
+          body=$(cat <<EOF
+          ## deps-weekly 依赖升级失败
+
+          - 失败日期（UTC）：${date}
+          - 失败 run：${RUN_URL}
+          - 分支：${REF_NAME}
+
+          \`composer update\` 或 \`just verify\` 失败，通常是第三方依赖发布新版所致。
+          请查看 run 日志定位引入破坏的包，再决定收紧版本约束或适配新版。
+          本 issue 由 deps-weekly workflow 自动维护：下一次成功运行会自动关闭。
+          EOF
+          )
+          number=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq '.[] | select(.title == "依赖升级失败（deps-weekly）") | .number' | head -1 || true)
+          if [ -n "$number" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$number" \
+              -f title="$title" -f body="$body" --jq '.number'
+            echo "已更新既有失败 issue #$number"
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues" \
+              -f title="$title" -f body="$body" --jq '.number'
+            echo "已新建失败 issue"
+          fi
+
+      # ---- 成功消警：关闭历史失败 issue ----
+      - name: Close previous failure issues
+        if: success()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          numbers=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq '.[] | select(.title == "依赖升级失败（deps-weekly）") | .number' || true)
+          if [ -z "$numbers" ]; then
+            echo "无待关闭的失败 issue"
+            exit 0
+          fi
+          echo "$numbers" | while read -r n; do
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$n" \
+              -f state=closed -f state_reason=completed --jq '.number'
+            echo "已自动关闭失败 issue #$n"
+          done
