@@ -128,12 +128,15 @@
   - 需求：（可选）每周跑 just bench 写 results/ 并保留历史，观察趋势；
     非门禁。低优先。
 
-- [ ] #33: **composer.lock 提交政策的决策与落地**（2026-12-04 Ye Wenbin 登记）：
+- [x] #33: **composer.lock 提交政策的决策与落地**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
   - 现状：lock 被 gitignore、CI 每次 update 到最新（第三方发版可让 CI
     突然红）；deps-weekly 已落地；「提交 lock」方案的完整取舍分析已写
     （docs/reviews/ci-dependency-strategy-2026-12-03.md）。
-  - 需求：owner 依据报告决策（提交 lock + composer install vs 维持现状），
-    决策后落地。
+  - 决策（2026-12-04）：**维持现状**——lock 不入库 + CI update +
+    deps-weekly 兜底。理由（追新是框架核心价值/锁定掩盖上游破坏/
+    deps-weekly 已兜底定期升级/提交 lock 维护成本大于收益）与重评
+    触发条件见 docs/reviews/ci-dependency-strategy-2026-12-03.md
+    「决策记录（2026-12-04）」。
 
 - [ ] #34: **docs：拆包仓 README 链接改文档站绝对 URL**（2026-12-04 Ye Wenbin 登记）：
   - 现状：16 个拆包仓 README 的 `../docs/modules/<name>/` 相对链接在
