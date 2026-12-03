@@ -50,6 +50,29 @@
 - 写入方式：GitHub Contents API（PUT `.github/workflows/ci.yml`），提交到各仓**默认分支**
   （workflow 只有在默认分支上定义，push/PR 触发才会生效）。
 
+### SPLIT_TOKEN 权限范围（TODO #21 治理记录，2026-12-04）
+
+Split & Release（`.github/workflows/split-release.yml`）使用的 org secret
+`SPLIT_TOKEN` 当前是 **org 级 PAT，对 `kuiper-framework` 全部仓库（monorepo +
+16 个拆包仓，含 legacy 老仓）拥有 contents:write**，作用域显著宽于单次发布所需。
+
+- **为什么宽**：一个 token 服务 split.sh 的逐仓跨仓 push；org secret 全仓共享，
+  无法在 secret 层面按仓收窄。
+- **风险敞口**：token 泄露 = 全部仓库的历史分支 / tag 可被改写、强推。
+  现有缓解：workflow 内已 `add-mask` 防日志泄露（Configure git auth 步骤），
+  但 token 本体权限未收窄。
+- **最小化建议**（不改既有发布架构，下次 token 轮换 / 团队扩大时执行）：
+  1. 换 **fine-grained PAT**：Repository access 限定 `kuiper-framework` org
+     并显式勾选拆包仓清单（不给 all repositories），Permissions 仅
+     Contents: Read and write，设置过期时间（如 90 天）并纳入轮换节奏；
+  2. 「每仓单独建 token」需把 split-release 改造为逐仓 secret 映射（一个 run
+     推 16 仓要传 16 个 token），复杂度高，仅当 org 级 fine-grained 方案
+     不可用时再考虑；
+  3. 纵深防御：各拆包仓启用分支保护（禁 force push、保护 tag），即使 token
+     泄露也无法改写已发布历史——与 TODO #22（分支保护评估）联动。
+- 本目录 `apply.sh` 的执行身份与 SPLIT_TOKEN 无关（见上方「所需权限」），
+  同样建议使用限定仓库清单的 fine-grained PAT，而非 org 全域 token。
+
 ## 执行建议（owner 批准后的操作步骤）
 
 1. **第一批：v0.9 线仓**（默认分支已是 v0.9：console、otel、runtime）

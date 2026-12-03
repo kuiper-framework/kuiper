@@ -92,6 +92,22 @@ jobs:
             --with="symfony/cache:${{ matrix.symfony }}" \
             --prefer-dist --no-interaction --no-progress
 
+      # ---- 依赖安全公告扫描（观察式，TODO #15）----
+      # 仓库不提交 composer.lock（决策记录见 docs/reviews/ci-dependency-strategy-2026-12-03.md），
+      # --locked 需要 lock 文件（本仓没有），这里对 update 后已安装的 vendor 扫描。
+      # 观察式（continue-on-error）：公告明细进 job log 与 GitHub Annotations，
+      # 不阻断构建。理由：公告 ≠ 构建破坏——追新策略下公告常来自间接依赖，
+      # 修复路径（收紧约束/等上游发版）需人工决策，直接 exit 1 会让主 CI 长期红
+      # 而噪声化；每周 deps-weekly 已把公告作为固定信号写进失败 issue 跟踪。
+      # 未来收紧选项：公告基线清零后去掉 continue-on-error，或加
+      # --ignore-severity=low,medium 只对 high/critical 公告阻断。
+      # 仅在单列跑：同一解析组合公告结果相同，8 列重复扫描只是噪声放大；
+      # 选 8.4 / 7.4.*（最新支持线，与 deps-weekly 巡检画像一致）。
+      - name: Composer audit (advisory, non-blocking)
+        if: matrix.php == '8.4' && matrix.symfony == '7.4.*'
+        continue-on-error: true
+        run: composer audit --no-interaction
+
       - name: Unit tests
         run: vendor/bin/phpunit --testsuite unit --no-coverage
 
