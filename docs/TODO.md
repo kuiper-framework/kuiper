@@ -162,6 +162,21 @@
     文档维护小节过时的 Sync Docs 描述修正、editLink 404 修复、
     README 版本行）。
 
+- [ ] #41: **otel：协程形态 CI 纳入（PoolFactoryInterface 缺 DI 绑定）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：test.yml 协程步五包（logger/resilience/cache/rpc/swoole）之外，
+    otel 包未纳入——RedisBeanInstrumentationTest 在协程形态暴露
+    PoolFactoryInterface 无 DI 绑定（普通形态绿，与协程 hook 无关），
+    workflow 注释标注「另列议题」。
+  - 需求：补 DI 绑定（或协程形态的 PoolFactory 装配路径）后把 otel 纳入
+    协程步，去掉「另列议题」注释。
+
+- [ ] #42: **swoole：SwooleHttpRunner 暴露 package_max_length 配置面**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：0.9 的 SwooleHttpRunner 无 package_max_length 配置项，
+    swoole 默认 2MB 请求体上限（0.8 时期 20MB）；下游有大请求体
+    （如 image-server 图片上传）的服务迁移到 0.9 会被断连
+    （common-services 迁移程序 image-server 实测发现）。
+  - 需求：在 runner/HttpServerConfiguration 层补 package_max_length
+    配置透传，并在迁移文档标注下游部署侧过渡方案。
 
 ## 已完成
 - [x] #17: **添加 SECURITY.md 漏洞报告政策**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
