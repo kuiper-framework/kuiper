@@ -25,4 +25,13 @@ final class AccessLogField
     public const TOTAL_DURATION_MS = 'total_duration_ms';
 
     public const SUCCESS = 'success';
+
+    /** 失败原因（异常/错误对象的 message） */
+    public const ERROR = 'error';
+
+    /** 失败原因类型（异常/错误对象的类名） */
+    public const ERROR_TYPE = 'error_type';
+
+    /** JSON-RPC 错误码（仅服务端协议级错误有值，如 -32601 方法不存在） */
+    public const ERROR_CODE = 'error_code';
 }

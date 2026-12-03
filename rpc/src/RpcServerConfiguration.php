@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\rpc;
 
+use DI\Attribute\Inject;
+
 use function DI\autowire;
 use function DI\factory;
 
@@ -25,7 +27,10 @@ use kuiper\helper\ConfigAwareInterface;
 use kuiper\helper\ConfigAwareTrait;
 
 use function kuiper\helper\env;
+use function kuiper\helper\env_bool;
 
+use kuiper\logger\LoggerConfiguration;
+use kuiper\logger\LoggerFactoryInterface;
 use kuiper\otel\Telemetry;
 use kuiper\otel\TelemetryMetrics;
 use kuiper\reflection\ReflectionDocBlockFactoryInterface;
@@ -35,12 +40,14 @@ use kuiper\rpc\codec\HttpJsonRpcCodec;
 use kuiper\rpc\codec\TarsHttpJsonRpcCodec;
 use kuiper\rpc\codec\TcpJsonRpcCodec;
 use kuiper\rpc\message\ServiceLocatorImpl;
+use kuiper\rpc\middleware\MiddlewareInterface;
 use kuiper\rpc\otel\RpcTraceSupport;
 use kuiper\rpc\otel\TraceRpcServer;
 use kuiper\rpc\server\DefaultRpcServerResponseFactory;
 use kuiper\rpc\server\InMemoryServiceRegistry;
 use kuiper\rpc\server\JsonRpcHttpApplication;
 use kuiper\rpc\server\JsonRpcHttpRequestHandler;
+use kuiper\rpc\server\middleware\AccessLog;
 use kuiper\rpc\server\RpcArgumentResolver;
 use kuiper\rpc\server\RpcServer;
 use kuiper\rpc\server\RpcServerResponseFactoryInterface;
@@ -68,12 +75,28 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
         $this->config->mergeWhenAbsent([
             'application' => [
                 'rpc' => [
+                    // RPC 语义层访问日志（业务成败可见性）：默认启用，可关。
+                    // 与传输层 web access.log 的分工（字段、通道、采样建议）见
+                    // docs/modules/rpc/server.md 的「RPC 访问日志」章节
+                    'access_log_enabled' => env_bool('RPC_ACCESS_LOG_ENABLED', true),
+                    'access_log_file' => env('RPC_ACCESS_LOG_FILE', '{application.logging.path}/rpc-access.log'),
+                    'log_sample_rate' => (float) env('RPC_LOG_SAMPLE_RATE', '1.0'),
                     'server' => [
                         'path' => env('RPC_SERVER_PATH', '/rpc'),
                         // 默认用 v0.8 服务协议的 TARS 报文（kuiper v0.8 的 JSON-RPC 服务端就是这个格式），
                         // 旧部署不新增任何环境变量即可保持兼容；需要严格 JSON-RPC 2.0 时设 RPC_SERVER_CODEC=default
                         'codec' => env('RPC_SERVER_CODEC', 'tars'),
                         'services' => [],
+                    ],
+                ],
+                // 专用日志通道：RPC 访问日志单独成文件，运维可单独采集与关停
+                // （与 web 的 AccessLogLogger 同构——web 记传输层，rpc 记业务成败）
+                'logging' => [
+                    'loggers' => [
+                        'RpcAccessLogLogger' => LoggerConfiguration::createAccessLogger('{application.rpc.access_log_file}'),
+                    ],
+                    'logger' => [
+                        AccessLog::class => 'RpcAccessLogLogger',
                     ],
                 ],
             ],
@@ -203,16 +226,63 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
         if (null === $middlewares) {
             $middlewares = $this->config->get('application.rpc.server.middleware', []);
         }
-        foreach ((array) $middlewares as $middleware) {
-            $resolved = $middleware instanceof middleware\MiddlewareInterface
-                ? $middleware
-                : (is_string($middleware) ? $container->get($middleware) : null);
-            if ($resolved instanceof middleware\MiddlewareInterface) {
-                $handler->addMiddleware($resolved);
+        $resolvedMiddlewares = $this->resolveMiddlewares((array) $middlewares, $container);
+
+        // RPC 语义层访问日志默认启用：挂在链首（最外层），保证每一次进入 RPC
+        // 处理链的调用都留痕——外层只有框架自己，用户中间件（限流、鉴权等）
+        // 抛出的异常也会先经过这里。挂在链内会让外层中间件抛出的异常绕过日志。
+        // 用户已在配置里显式挂载 AccessLog 时不重复挂载。
+        if ($this->config->getBool('application.rpc.access_log_enabled', true)
+            && !$this->containsMiddleware($resolvedMiddlewares, AccessLog::class)) {
+            $accessLog = $container->get(AccessLog::class);
+            if (!$accessLog instanceof MiddlewareInterface) {
+                throw new \InvalidArgumentException(\sprintf('服务 %s 不是合法的 RPC 中间件', AccessLog::class));
             }
+            array_unshift($resolvedMiddlewares, $accessLog);
+        }
+        foreach ($resolvedMiddlewares as $resolved) {
+            $handler->addMiddleware($resolved);
         }
 
         return new RpcServer($codecRegistry, $handler);
+    }
+
+    /**
+     * 把配置里的中间件解析为实例：类名字符串从容器取，非中间件值静默跳过.
+     *
+     * @param array<mixed> $middlewares
+     *
+     * @return array<MiddlewareInterface>
+     */
+    private function resolveMiddlewares(array $middlewares, ContainerInterface $container): array
+    {
+        $resolvedMiddlewares = [];
+        foreach ($middlewares as $middleware) {
+            $resolved = $middleware instanceof MiddlewareInterface
+                ? $middleware
+                : (is_string($middleware) ? $container->get($middleware) : null);
+            if ($resolved instanceof MiddlewareInterface) {
+                $resolvedMiddlewares[] = $resolved;
+            }
+        }
+
+        return $resolvedMiddlewares;
+    }
+
+    /**
+     * 检查已解析的中间件链里是否已有指定类的实例（避免默认挂载与用户配置重复）.
+     *
+     * @param array<mixed> $middlewares
+     */
+    private function containsMiddleware(array $middlewares, string $middlewareClass): bool
+    {
+        foreach ($middlewares as $middleware) {
+            if ($middleware instanceof $middlewareClass) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -289,7 +359,9 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
      *   健康检查路径（/health、/status.html）不经过包装层，不产生探针噪音，
      *   与 web 侧 HealthyStatus 短路后再过 AccessLog 的行为一致；
      * - JSON-RPC 业务错误在 HTTP 层仍是 200（协议标准），access.log 不表达
-     *   RPC 成败；需要成败语义时挂 RPC 层的 server\middleware\AccessLog；
+     *   RPC 成败；成败语义由 RPC 语义层访问日志（server\middleware\AccessLog，
+     *   默认启用，写独立的 rpc-access.log）提供，两层分工见
+     *   docs/modules/rpc/server.md 的「RPC 访问日志」章节；
      * - web 组件未装配（容器无 AccessLog bean）时静默跳过，不影响纯 RPC 部署。
      */
     private function wrapWithAccessLog(ContainerInterface $container, RequestHandlerInterface $handler): RequestHandlerInterface
@@ -307,6 +379,33 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
         }
 
         return new MiddlewareRequestHandler($accessLog, $handler);
+    }
+
+    /**
+     * RPC 语义层访问日志中间件.
+     *
+     * 记录每次 RPC 调用的业务成败（成功 / 业务失败 / 异常），与传输层的
+     * web access.log 分工：web 记「请求到达 + HTTP 状态」，这里记
+     * 「这次调用业务上成没成」，失败时附带失败原因类型（error_type）。
+     *
+     * 日志走专用通道 RpcAccessLogLogger（默认 {application.logging.path}/rpc-access.log），
+     * 运维可单独采集与关停；采样率由 application.rpc.log_sample_rate 控制，
+     * 失败请求不参与采样（保证告警信号不被采样丢弃）。
+     */
+    #[Bean]
+    public function rpcServerAccessLog(
+        LoggerFactoryInterface $loggerFactory,
+        #[Inject('application.rpc.log_sample_rate')]
+        float $sampleRate,
+    ): AccessLog {
+        if ($sampleRate < 0.0 || $sampleRate > 1.0) {
+            throw new \InvalidArgumentException(\sprintf('配置项 application.rpc.log_sample_rate 必须在 0.0 到 1.0 之间，当前值: %f', $sampleRate));
+        }
+
+        $accessLog = new AccessLog(null, $sampleRate);
+        $accessLog->setLogger($loggerFactory->create(AccessLog::class));
+
+        return $accessLog;
     }
 
     /**

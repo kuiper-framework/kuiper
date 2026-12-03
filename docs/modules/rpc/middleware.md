@@ -219,11 +219,14 @@ $handler->addMiddleware(new LoggingMiddleware());
 
 ### 执行语义
 
-- 业务异常**不会**穿过中间件：`RpcServerRpcRequestHandler::handle()` 在中间件链外层
-  `catch (\Throwable)`，统一转为错误响应（默认 `-32603`）后沿链返回
+- 业务异常**不会**穿过中间件：业务方法抛出的异常在最终处理环节被转成错误响应
+  （`serve()` 内 `catch (\Throwable)`，默认 `-32603`）后沿链返回
 - 中间件看到的是**带 error 的响应对象**（可据此上报），拿不到异常本身；
   原异常经 `previous` 保留
 - 服务不存在、方法不存在、参数错误等协议级错误同样走这条路径（`-32600`/`-32602`）
+- **中间件自身抛出的异常**（如限流、鉴权中间件）会穿出中间件链，由
+  `handle()` 兜底转成错误响应；挂在最外层的 `AccessLog` 会先记一条
+  error 级日志（`error_type` 标明异常类）再继续上抛
 
 ### 内置服务端中间件
 
@@ -231,13 +234,47 @@ $handler->addMiddleware(new LoggingMiddleware());
 
 | 中间件 | 作用 | 构造参数 |
 |---|---|---|
-| `AccessLog` | 记录服务名、方法、耗时与结果（PSR-3 logger） | 无 |
+| `AccessLog` | 记录服务名、方法、耗时与业务成败（PSR-3 logger）；**默认已挂载**，见下 | `requestFilter`、`sampleRate` |
 | `Error` | 把异常转换为 JSON-RPC 错误响应 | 无（自动注入 `RpcServerResponseFactoryInterface`） |
 | `AuthenticationMiddleware` | 校验 JWT（HS256/HS384/HS512），通过后把 payload 写入 `auth.payload` attribute | `secret`、`algorithm`、`leeway`、`tokenAttributes` |
 | `RateLimitMiddleware` | 令牌桶限流，超限抛 `RateLimitExceededException`（带 `retryAfter`） | `rate`、`burst`、`clientIdentifier`、`cleanupInterval`、`clientIpAttributes` |
 | `SensitiveDataMaskingMiddleware` | 日志中的敏感字段脱敏（`password`、`token`、`secret` 等） | `sensitiveFields`、`maskValue` |
 
-挂载方式与自定义中间件一致，写类名即可：
+#### AccessLog（默认启用）
+
+`AccessLog` 由 `RpcServerConfiguration` **默认挂到服务端中间件链最外层**，
+每次 RPC 调用写一行日志到专用通道 `rpc-access.log`，记录业务成败
+（成功 / 业务失败 / 异常）。字段、配置项与两层日志分工见
+[RPC 服务端文档的访问日志章节](/modules/rpc/server#rpc-语义层访问日志-业务成败)。
+
+- 开关：`application.rpc.access_log_enabled`（环境变量 `RPC_ACCESS_LOG_ENABLED`，
+  默认 `true`）；关闭后不挂载中间件、不写该文件；
+- 采样：`application.rpc.log_sample_rate`（默认 `1.0`），**只采样成功请求**，
+  失败请求始终记录；
+- 需要自定义过滤回调或采样率时，在 `application.rpc.server.middlewares` 里
+  显式挂载自己的实例（此时不会再自动挂载一次）：
+
+```php
+use kuiper\rpc\server\middleware\AccessLog;
+
+return [
+    'application' => [
+        'rpc' => [
+            'server' => [
+                'middlewares' => [
+                    // 只记录特定服务，且成功请求 10% 采样
+                    new AccessLog(
+                        requestFilter: static fn ($request, $response): bool => 'OrderService' === $request->getRpcMethod()->getServiceLocator()->getName(),
+                        sampleRate: 0.1,
+                    ),
+                ],
+            ],
+        ],
+    ],
+];
+```
+
+其它内置中间件需要显式挂载，挂载方式与自定义中间件一致，写类名即可：
 
 ```php
 'application' => [
