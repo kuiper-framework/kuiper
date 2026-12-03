@@ -67,6 +67,116 @@
   - 需求：评估是否需要保护规则（如禁止 force push、要求 CI 过）；若团队
     扩大再启用，先记录决策即可。
 
+- [ ] #23: **audit-test-gaps 36 条缺陷状态重新盘点**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：docs/reviews/archive/audit-test-gaps-2026-12-01.md 列 36 条缺陷，
+    归档时标注「大部分仍待决策」；12-01 至今的大量修复（两层日志、线兼容、
+    死锁修复、零配置寻址、dotenv、skip 治理）可能顺带解决了其中一部分。
+  - 需求：只读盘点，逐条对照当前 v0.9.4 代码产出「已修（附 commit）/
+    仍开（优先级）/ 已过时」状态表，清出真实的剩余测试债务。
+
+- [ ] #24: **服务器形态端到端测试矩阵（php -S / swoole / frankenphp）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：swoole 模式 POST /rpc 全 404 的 worker 重建缺陷（v0.9.4-RC4 已修，
+    见 docs/reviews/fix-swoole-worker-rpc-404.md）只有真实起服务器才能抓到，
+    单测/集成测试都覆盖不到 handler 链路差异。
+  - 需求：CI 加端到端 job——同一组路由 fixture 分别用 php -S / swoole /
+    frankenphp 起服务，断言路由、健康检查、错误页、访问日志行为一致。
+
+- [ ] #25: **跨版本 RPC 互操作矩阵固化（minikube 资产脚本化）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：v0.8 client × v0.9 server 的 4 组合互操作矩阵已手工验证两轮
+    （REPORT.md / REPORT-ZC.md），但流程是手工的，不可重复。
+  - 需求：把 client fixture + 双 server + 3 IP 矩阵固化成可重复脚本
+    （与 #24 的端到端 job 可合并设计），防止未来协议层破坏。
+
+- [ ] #26: **拆包仓测试路径假设修复 + 拆包仓 CI apply 分批执行**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：8/16 包的测试用 dirname(__DIR__, 2) 指向根 vendor（monorepo 路径
+    假设），拆包仓独立跑必红；ci/split-repo/apply.sh 模板已就绪未执行
+    （13 包默认分支仍是 v0.6 旧结构默认隔离）。
+  - 需求：先修 8 包路径假设（分批，console/otel/runtime 三个 v0.9 仓先行），
+    再分批 apply 拆包仓 CI（apply 需 owner 批准后执行）。
+
+- [ ] #27: **jsonrpc v0.9 测试补强**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：kuiper-framework/jsonrpc v0.9 分支仅 10 tests——它承载 0.8/0.9
+    线兼容（错误报文兼容、@extended 回显）的关键职责。
+  - 需求：对齐错误报文双向兼容、codec 语义等场景补测试；依赖收敛
+    ^0.9.4@RC → ^0.9.4（stable 已发布）。
+
+- [ ] #28: **随机顺序/重复执行测试试点**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：web 模块注释自认「Application 是静态单例，容器只建一次」——
+    测试间共享状态耦合风险高，从未验证过。
+  - 需求：先在一个套件（建议 runtime 或 web）跑 --order-by=random --repeat=3
+    试点暴露隐性耦合，稳定后加 CI 定期 job（非门禁）。
+
+- [ ] #29: **覆盖率报告 job（PCOV，非门禁）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：CI 全部 coverage: none，未测路径不可见。
+  - 需求：加可选覆盖率 job（PCOV 快）产出报告（artifact 或本地配方），
+    用于识别盲区，不做门禁。
+
+- [ ] #30: **变异测试试点（Infection @ serializer 包）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：从未做过变异测试，测试有效性（断言行为 vs 仅执行代码）无度量。
+  - 需求：serializer 包试点（错误报文兼容刚改过它），产出 mutation score
+    与幸存变异体分析，再决定是否推广。
+
+- [ ] #31: **job-queue-server 本地测试环境（docker MySQL）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：3 个测试因本地缺 ci schema（DB 表不存在）报错，CI 有 MySQL
+    service 不受影响；已确认是环境问题非回归。
+  - 需求：本地 docker 起一个 MySQL 并建 ci schema（表结构来自测试 fixture），
+    或把 dbunit 初始化并入 composer test 前置。
+
+- [ ] #32: **benchmark 定期趋势 job（可选）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：benchmarks/ 基线与 just bench / compare 已就绪（条目 204），
+    但无定期趋势记录。
+  - 需求：（可选）每周跑 just bench 写 results/ 并保留历史，观察趋势；
+    非门禁。低优先。
+
+- [ ] #33: **composer.lock 提交政策的决策与落地**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：lock 被 gitignore、CI 每次 update 到最新（第三方发版可让 CI
+    突然红）；deps-weekly 已落地；「提交 lock」方案的完整取舍分析已写
+    （docs/reviews/ci-dependency-strategy-2026-12-03.md）。
+  - 需求：owner 依据报告决策（提交 lock + composer install vs 维持现状），
+    决策后落地。
+
+- [ ] #34: **docs：拆包仓 README 链接改文档站绝对 URL**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：16 个拆包仓 README 的 `../docs/modules/<name>/` 相对链接在
+    拆包仓 404（拆包子树无 docs/ 目录，已实测确认）。
+  - 需求：改为文档站绝对链接（kuiper-framework.github.io/modules/<name>/），
+    monorepo 改完随下次 Split & Release 同步到拆包仓。
+
+- [ ] #35: **docs：CHANGELOG [Unreleased] → [0.9.4] 发布节**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：CHANGELOG.md 的 RC 期条目全在 [Unreleased] 节，v0.9.4 已 tag
+    但发布节未归档。
+  - 需求：[Unreleased] 改为 [0.9.4] - 2026-12-04；安装指南的 stable 发布
+    指引与 migration 的 tip 同步核对一遍。
+
+- [ ] #36: **docs：可观测性迁移指南（kuiper/metrics + tracing-client → otel）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：0.8 的 kuiper/metrics、tracing-client 在 0.9 由内置 otel 取代
+    （拆包 org 仍留 0.8 版本仓）；otel 的 Telemetry 迁移对照表已有雏形
+    （docs/modules/otel/configuration.md）。
+  - 需求：扩展为完整迁移指南（admin-center 这类 0.8 依赖 tracing-client
+    的服务升级时的实际路径）。
+
+- [ ] #37: **docs：CONTRIBUTING.md / 开发者文档汇总**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：开发流程散在 CLAUDE.md、Justfile、各 review 报告：本地环境、
+    just 命令、分支约定、拆包机制、发版流程（helm/chart 依赖、
+    k8s-config-* 配置）、基准怎么跑——无一处完整记载。
+  - 需求：汇总成 CONTRIBUTING.md（含 AI worker 协作约定）。
+
+- [ ] #38: **docs：API 参考文档（phpDocumentor）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：站点无类/方法级 API 参考。
+  - 需求：phpDocumentor 生成静态 API docs 部署到站点 /api/ 路径
+    （与 Deploy Docs 流程整合），工程投入需 owner 判断。
+
+- [ ] #39: **docs：文档站版本化策略评估**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：Deploy Docs 每次 push v0.9 全量覆盖站点——0.10 开发期文档
+    变更会直接覆盖 stable 文档。
+  - 需求：评估 stable/dev 分离（版本选择器）或冻结窗口约定，
+    在 0.10 开发开始前定下来。
+
+- [ ] #40: **docs：0.8 旧文档去向**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：dev 一大堆 kuiper 0.8 服务，0.8 无任何文档可看（旧文档在已
+    archive 的 wenbinye/kuiper 仓）。
+  - 需求：评估 0.8 文档归档到站点 /legacy/ 路径，或至少站首页加
+    「0.8 文档在旧仓」指引。低成本。
+
 ## 已完成
 - [x] #14: **cache 原子 RMW / compare-and-set 扩展方法；附带 TTL jitter 备注**（2026-12-02 Ye Wenbin 登记；2026-12-02，Ye Wenbin 执行）：
   - 现状：PSR-16 无 CAS/原子读改写接口，多进程 get→改→set 丢更新；实测
