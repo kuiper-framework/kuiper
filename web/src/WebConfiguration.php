@@ -183,7 +183,7 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
                     // 路径 /rpc 天然区分。仅在 access_log_enabled 为 true 时生效。
                     // JSON-RPC 业务错误在 HTTP 层仍是 200（协议标准），access.log 不
                     // 表达 RPC 成败，成败语义由 rpc 组件的 server\middleware\AccessLog
-                    // （opt-in）提供；RpcServerConfiguration 读取本键装配
+                    // （默认启用，写独立的 rpc-access.log）提供；RpcServerConfiguration 读取本键装配
                     'access_log_include_rpc' => env_bool('WEB_ACCESS_LOG_INCLUDE_RPC', true),
                     'error' => [
                         'display' => env_bool('WEB_ERROR_DISPLAY'),

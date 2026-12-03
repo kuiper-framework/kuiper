@@ -25,6 +25,7 @@
         "kuiper/di": "^0.9.4@RC",
         "kuiper/event": "^0.9.4@RC",
         "kuiper/helper": "^0.9.4@RC",
+        "kuiper/logger": "^0.9.4@RC",
         "kuiper/reflection": "^0.9.4@RC",
         "kuiper/runtime": "^0.9.4@RC",
         "kuiper/serializer": "^0.9.4@RC",
