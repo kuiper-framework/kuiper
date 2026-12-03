@@ -183,16 +183,12 @@ class SingleConnectionPoolConcurrencyTest extends TestCase
 
     public function testConcurrentAccessWithMutex(): void
     {
-        // 产品缺陷（另列议题）：SingleConnectionPool 的互斥用线程级 SwooleLock
-        // （ConcurrencyFactory::createLock 在有扩展时返回 SwooleLock），协程内
-        // 持锁期间一旦让出（本用例工厂里的 sleep 0.01），其他协程的 lock()
-        // 会冻结整个 worker 线程而非切换协程——任何 Swoole 版本下都死锁
-        // （Swoole 6.3.0 实测挂死；6.2.x 被上游 segfault 守卫先一步跳过，
-        // 从未暴露）。协程内的互斥应改用 Swoole\Atomic/Channel 方案，
-        // 修复前本用例只能跳过。
-        if (Coroutine::isEnabled()) {
-            $this->markTestSkipped('SingleConnectionPool uses thread-level SwooleLock: holding it across a coroutine yield deadlocks the worker (product defect, tracked separately)');
-        }
+        // 死锁修复回归：池互斥锁已由线程级 SwooleLock 换为协程感知的
+        // CoroutineAwareLock（ConcurrencyFactory::createLock）——协程内
+        // 持锁期间工厂 sleep 让出后，其他协程的 lock() 挂起等待（Channel
+        // 信号量）而非冻结 worker 线程，持锁协程完成后按 FIFO 唤醒等待者。
+        // 本用例在旧实现下任何 Swoole 版本都挂死（修复前实测 6.3.0 挂死、
+        // 6.2.x 被上方 segfault 守卫先一步跳过）。
 
         // 并发统计用 Swoole\Atomic：Swoole\Lock 是线程级原语，协程里 lock()
         // 会阻塞整个 worker——在协程内跨 sleep 持锁必然死锁（实测挂死）
@@ -235,5 +231,49 @@ class SingleConnectionPoolConcurrencyTest extends TestCase
 
         // 最大并发数应该为 1 (互斥锁生效)
         $this->assertEquals(1, $maxConcurrent->get(), 'Mutex should prevent concurrent connection creation');
+    }
+
+    public function testConcurrentTakeAndDiscardContention(): void
+    {
+        // 多协程同时「取→用→还（discard）」争用同一池：修复后取还路径
+        // 跨建连 IO 让出点并发交错，不得死锁、不得抛异常中断协程
+        $factoryCalls = new \Swoole\Atomic(0);
+        $completed = new \Swoole\Atomic(0);
+
+        $factory = function ($id) use ($factoryCalls) {
+            $factoryCalls->add(1);
+            // 建连 IO 让出点：其他协程此时可能正在取/还路径上
+            \Swoole\Coroutine::sleep(0.01);
+
+            $conn = new \stdClass();
+            $conn->id = $id;
+
+            return $conn;
+        };
+
+        $config = new PoolConfig();
+        $pool = new SingleConnectionPool('test', $factory, $config);
+
+        for ($i = 0; $i < 8; ++$i) {
+            \Swoole\Coroutine::create(function () use ($pool, $completed) {
+                for ($j = 0; $j < 3; ++$j) {
+                    $conn = $pool->take();
+                    \Swoole\Coroutine::sleep(0.005); // 模拟使用中的 IO
+                    // 偶数轮 discard（坏连接归还，迫使下次 take 重建）
+                    if (0 === $j % 2) {
+                        $pool->discard($conn);
+                    }
+                }
+                $completed->add(1);
+            });
+        }
+
+        // 8 协程 × 3 轮 × (建连 0.01 + 使用 0.005) 交错，串行上界 0.36s，
+        // 等待余量充足；死锁时本 sleep 与全进程一起冻结（CI 超时暴露）
+        \Swoole\Coroutine::sleep(2.0);
+
+        $this->assertSame(8, $completed->get(), '所有争用协程应完成（无死锁、无异常中断）');
+        $this->assertGreaterThanOrEqual(1, $factoryCalls->get(), '至少建连一次');
+        $this->assertLessThanOrEqual(24, $factoryCalls->get(), '建连次数不超过 take 总次数');
     }
 }
