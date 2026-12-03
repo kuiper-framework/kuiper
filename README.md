@@ -293,6 +293,10 @@ generated with `composer docs:api`.
 
 ## Contributing
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development guide —
+local environment, `just` commands, branching convention, split-repo & release
+flow, testing conventions, and AI worker collaboration rules.
+
 ```bash
 composer install
 composer test        # PHPStan level 9 + PHPUnit
