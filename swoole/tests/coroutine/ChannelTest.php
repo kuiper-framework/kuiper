@@ -114,9 +114,7 @@ class ChannelTest extends TestCase
      */
     private function inCoroutine(callable $callback): mixed
     {
-        if (!extension_loaded('swoole')) {
-            $this->markTestSkipped('Swoole extension is not loaded');
-        }
+        // 扩展存在性已由类级 #[RequiresPhpExtension] 守卫声明，此处无需重复检测
 
         $run = static function () use ($callback, &$result): void {
             $channel = new Channel(2);
