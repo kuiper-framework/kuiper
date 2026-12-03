@@ -54,6 +54,8 @@
         }
     },
     "require-dev": {
-        "guzzlehttp/psr7": "^2.13"
+        "kuiper/web": "^0.9.4",
+        "guzzlehttp/psr7": "^2.13",
+        "symfony/console": "^6.4 || ^7.4"
     }
 }
