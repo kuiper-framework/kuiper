@@ -119,7 +119,8 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 |---|---|---|---|---|---|
 | M18 | `OTEL_INSTRUMENTATION_DB_ENABLED` | v0.9.0 / v0.9.1：无该开关（db 包尚无埋点） | 必须严格等于 `'true'`（**v0.9.2 起即如此**，v0.9.3 → RC1 无变化） | `ea503994` | [M18](./migration-v0.9.4.md#m18) |
 | M19 | `symfony/dotenv`、`event-dispatcher`、`runtime` | `^7.3` | `^6.4 \|\| ^7.4` | `b90e802b` | [M19](./migration-v0.9.4.md#m19) |
-| M19 | **根包 `kuiper/kuiper` 的 `symfony/dotenv`** | `require`（随根包传递给下游） | `require-dev`（**不再传递**：`.env` 静默失效，需显式安装） | `909a53aa` | [M19 dotenv 移除](./migration-v0.9.4.md#m19-dotenv) |
+| M19 | **根包 `kuiper/kuiper` 的 `symfony/dotenv`** | `require`（随根包传递给下游） | `require-dev`（不再由根包直接传递；但同批次 `kuiper/runtime` 已提为 **硬依赖**，用 Runtime 引导的应用 `.env` 仍默认加载） | `909a53aa` | [M19 dotenv](./migration-v0.9.4.md#m19-dotenv) |
+| M19 | **`kuiper/runtime` 的 `symfony/dotenv`** | 无声明（依赖根包携带 / 应用自行安装） | **`require` 硬依赖** `^6.4 \|\| ^7.4`（兜住 `.env` 静默失效；根包 require 同步覆盖） | 当前分支 | [M19 dotenv](./migration-v0.9.4.md#m19-dotenv) |
 | M19 | `symfony/console`、`serializer`、`cache`（require-dev） | `*` / `^6.0` | `^6.4 \|\| ^7.4` | `b90e802b`、`4a7bd750` | [M19](./migration-v0.9.4.md#m19) |
 | M19 | `aura/sqlquery` | `^3.0` | `^3.0 \|\| ^7.0`（7.x 需 PHP ^8.4） | `f7b4f47f` | [M19](./migration-v0.9.4.md#m19) |
 | M21 | PHP 版本下限 | `>=8.1` / `^8.1` | `^8.2` | 见 M21 说明 | [M21](./migration-v0.9.4.md#m21) |
@@ -174,4 +175,4 @@ non-stable，试用时仍需显式写版本号安装（见[安装步骤](./migra
 | `resilience` | M29、`maxWaitDurationInHalfOpenState` 配置项弃用 |
 | `serializer` | M30、M42（`ExceptionNormalizer` 兼容 v0.8 serialize 报文） |
 | `console` / `event` / `http-client` | 无接口变更（仅 `symfony/console` 约束收紧） |
-| `runtime` | M19 dotenv 移除（根包不再传递携带 `symfony/dotenv`，`.env` 静默失效需显式安装） |
+| `runtime` | M19 dotenv：根包不再直接传递 `symfony/dotenv`，改由 `kuiper/runtime` 硬依赖兜住（`.env` 默认加载；未用 Runtime 引导的应用仍需自行声明） |

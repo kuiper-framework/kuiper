@@ -39,6 +39,15 @@ use Symfony\Component\Runtime\SymfonyRuntime;
  * Supports console applications, PSR-15 HTTP handlers (php-fpm / php -S)
  * and FrankenPHP worker mode.
  *
+ * `.env` 默认加载：symfony/dotenv 是 kuiper/runtime 的硬依赖（不再是
+ * require-dev），构造时由父类 SymfonyRuntime 读取 `<project_dir>/.env`。
+ * 关闭方式（测试或配置全部来自命令行/环境时）：
+ *  - `disable_dotenv: true` —— 跳过 .env；
+ *  - `dotenv_path: 'config.env'` —— 换 .env 文件名；
+ *  - `dotenv_extra_paths` / `dotenv_overload` / `use_putenv` —— 追加文件、覆盖已存在的
+ *    变量、写回 putenv()（都不推荐用于生产）。
+ * `APP_ENV` / `APP_DEBUG` 由 .env 提供时以 .env 为准（`dotenv_overload` 才反过来）。
+ *
  * @author Tobias Nyholm <tobias.nyholm@gmail.com>
  */
 class Runtime extends SymfonyRuntime
