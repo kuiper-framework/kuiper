@@ -45,7 +45,11 @@ final class TempProject
             'extra' => $options['extra'] ?? ['kuiper' => []],
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
-        $autoload = dirname(__DIR__, 3).'/vendor/autoload.php';
+        // 复用宿主测试进程已注册的 composer 自动加载器（vendor 目录由
+        // loader 注册表给出）：monorepo 布局是 <root>/vendor，拆包仓布局
+        // 是 <split-root>/vendor，不手工拼接层级，双布局兼容
+        $loaders = \Composer\Autoload\ClassLoader::getRegisteredLoaders();
+        $autoload = array_key_first($loaders).'/autoload.php';
         file_put_contents(
             $dir.'/vendor/autoload.php',
             "<?php\n\nreturn require '".$autoload."';\n"
