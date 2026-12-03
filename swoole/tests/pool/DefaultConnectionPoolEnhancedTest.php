@@ -250,11 +250,12 @@ class DefaultConnectionPoolEnhancedTest extends TestCase
      */
     public function testGetWaitingCoroutines(): void
     {
-        if (\kuiper\swoole\coroutine\Coroutine::isEnabled()) {
-            // Swoole 6.2.3 上游 bug：Channel 跨协程阻塞唤醒后进程退出清理
-            // segfault（见 testGetAverageWaitTime 注释）。本用例协程侧需要
-            // 起子协程阻塞等待 take，同踩该路径，协程形态跳过待上游修复
-            $this->markTestSkipped('Swoole 6.2.3 exits with segfault after cross-coroutine Channel wakeup (upstream bug)');
+        if (\kuiper\swoole\coroutine\Coroutine::isEnabled()
+            && version_compare(\SWOOLE_VERSION, '6.2.6', '<')) {
+            // Swoole 6.2.x < 6.2.6 上游 bug：Channel 跨协程阻塞唤醒后进程
+            // 退出清理 segfault（见 testGetAverageWaitTime 注释）。本用例协程
+            // 侧需要起子协程阻塞等待 take，同踩该路径——版本条件本身即收窄
+            $this->markTestSkipped('Swoole < 6.2.6 exits with segfault after cross-coroutine Channel wakeup (upstream bug)');
         }
 
         $factory = function ($id) {
@@ -304,14 +305,16 @@ class DefaultConnectionPoolEnhancedTest extends TestCase
      */
     public function testGetAverageWaitTime(): void
     {
-        if (\kuiper\swoole\coroutine\Coroutine::isEnabled()) {
-            // Swoole 6.2.3 上游 bug：Channel 一旦发生「跨协程阻塞唤醒」，
-            // 进程退出清理必 segfault（最小复现仅两协程 + 裸 Channel：A 阻塞
-            // pop、B push 唤醒，run() 正常结束后 exit 段错误）。本用例协程侧
-            // 意图正是覆盖等待协程阻塞唤醒后的 wait-time 统计，绕不开该路径，
-            // 协程形态只能跳过，待上游修复后移除本守卫。
+        if (\kuiper\swoole\coroutine\Coroutine::isEnabled()
+            && version_compare(\SWOOLE_VERSION, '6.2.6', '<')) {
+            // Swoole 6.2.x < 6.2.6 上游 bug：Channel 一旦发生「跨协程阻塞
+            // 唤醒」，进程退出清理必 segfault（最小复现仅两协程 + 裸 Channel：
+            // A 阻塞 pop、B push 唤醒，run() 正常结束后 exit 段错误，本机
+            // SWOOLE_VERSION=6.2.3 实测）。本用例协程侧意图正是覆盖等待协程
+            // 阻塞唤醒后的 wait-time 统计，绕不开该路径，仅 < 6.2.6 跳过——
+            // 版本条件本身即收窄。
             // （非协程形态继续在下方覆盖统计接口路径）
-            $this->markTestSkipped('Swoole 6.2.3 exits with segfault after cross-coroutine Channel wakeup (upstream bug)');
+            $this->markTestSkipped('Swoole < 6.2.6 exits with segfault after cross-coroutine Channel wakeup (upstream bug)');
         }
 
         $factory = function ($id) {
