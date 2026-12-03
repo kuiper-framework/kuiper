@@ -1308,6 +1308,9 @@ vendor/bin/phpstan analyse
 - [ ] 把 `Arrays::toMap()` 的调用清零（计划在确认无外部使用者后移除）。
 - [ ] 把 `ComponentScanner::register()` 的调用清零（无等价公开扩展点）。
 - [ ] 复核 `catch (\RuntimeException)` 的覆盖面：db 与 reflection 的异常层级已变化。
+- [ ] 用 swoole 模式部署的服务：确认 `POST /rpc` 可达（v0.9 系列的已知缺陷——
+  worker 重建时绕过入口 handler，修复随 v0.9.4 正式版合入，详见
+  [RPC 服务端文档](/modules/rpc/server#已知缺陷swoole-模式下-post-rpc-全-404v094 系列含-094rc3)）。
 - [ ] 复核 `kuiper\otel\Telemetry` 上已废弃的 5 个方法（deprecated 门面与 SDK API
   的逐条对照见 [otel 配置指南](/modules/otel/configuration#telemetry-门面方法迁移对照-deprecated)）、
   `ComponentTrait`、`Connection::isRetryableError()` 的调用点。
