@@ -203,6 +203,15 @@
     admin-support 冒烟实测复现，下游以显式 priority=0 绕开。
   - 需求：恢复 0.8 顺序语义（同 priority class 级先执行）或明确文档
     化新语义；补同 priority 组合的顺序回归测试。
+- [ ] #46: **serializer：CompositeType（union 类型）校验不回退**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：0.9 的 CompositeType 循环按宽松 isValid 选中首个 subtype
+    （如 int）后交给严格 validator，失败即抛 TypeException 且**不回退**
+    尝试其余 subtype（如 bool）——int|bool 这类 union 实际不可用，
+    放宽 setter 签名、调整声明顺序均无效；下游只能业务层归一化
+    （common-services 迁移 ad-server 实测：DB 存量布尔值抛
+    "Value does not match type int"）。
+  - 需求：union 分支校验失败时回退其余 subtype（或放宽 composite
+    校验），补 union 类型回归测试。
 
 ## 已完成
 - [x] #17: **添加 SECURITY.md 漏洞报告政策**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
