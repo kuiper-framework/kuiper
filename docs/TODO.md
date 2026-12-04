@@ -247,6 +247,21 @@
     三形态矩阵可在 ubuntu runner 上跑，frankenphp/caddy 与 interop 的
     minikube 多 IP 资产成本高，可按需保留人工触发），防止协议层与
     server-mode 行为回归。
+- [ ] #50: **di：组件扫描重建 attribute 时 X::class 常量退化为含 '::class' 的字面量**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：0.9 组件扫描的静态分析重建 attribute 参数时，`X::class`
+    常量变成字符串 "X::class"（含 '::class' 字面量），导致 handlers
+    表等按类名解析的机制**静默失效**（不报错、行为缺失）——
+    common-services 迁移 district-server 实测。
+  - 需求：静态分析阶段把 ::class 常量还原为真实 FQCN；对无法解析的
+    attribute 参数给出显式告警而非静默失效；补回归测试。
+
+- [ ] #51: **web：未认证 401 默认转 302 跳 /login（API 场景语义变化）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：0.9 kuiper/web 对未认证请求默认 302 跳 /login，而 /login
+    路由通常不存在（API 形态服务），与 0.8 的 401 行为不一致——
+    common-services 迁移 district-server 实测，需自建 #[ErrorHandler]
+    才能保持 401。
+  - 需求：评估 401→302 是否应可配置（或按 web/api 形态区分），
+    并在迁移文档写明 API 形态服务的适配方式。
 
 ## 已完成
 - [x] #47: **otel：logs 信号——monolog OtelLogHandler + OTLP 导出**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
