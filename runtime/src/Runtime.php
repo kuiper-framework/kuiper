@@ -518,7 +518,7 @@ class Runtime extends SymfonyRuntime
         $previousComponentCollection = ComponentCollection::getInstance();
         $previousContainer = ContainerRegistry::get();
         try {
-            $loggerBuilder = new ContainerBuilder($classLoader, $config);
+            $loggerBuilder = new ContainerBuilder($classLoader, $this->createScanLoggerConfig($config));
             $loggerBuilder->addConfiguration(new LoggerConfiguration());
             $tempContainer = $loggerBuilder->build();
             $logger = $tempContainer->get(LoggerInterface::class);
@@ -533,6 +533,47 @@ class Runtime extends SymfonyRuntime
             ComponentCollection::setInstance($previousComponentCollection);
             ContainerRegistry::set($previousContainer);
         }
+    }
+
+    /**
+     * 临时容器用的 logger 配置副本：剥掉 'otel' handler.
+     *
+     * 'otel' handler 的实现类（kuiper\otel\log\OtelLogHandler）由 kuiper/otel
+     * 的 OtelConfiguration 提供 Bean（依赖 LoggerProviderInterface），而临时容器
+     * 只装 LoggerConfiguration，解析该 handler 会失败 → 临时容器构建失败 →
+     * error_log 每次启动刷一条 stderr（TODO #52）。component-scan 日志是启动期
+     * 调试输出，不需要镜像到 OTel logs，剥掉该 handler 让临时 logger 退化为
+     * 文件/控制台输出即可；真实容器有完整的自动装配，用户配置的错误仍会在
+     * 真实容器构建时如实报错。
+     *
+     * runtime 包不依赖 otel 包，这里只按配置形状过滤：'type' => 'otel' 条目
+     * （root logger 显式声明）与 application.otel.logs.enabled（自动挂载开关，
+     * 约定见 LoggerConfiguration 的 handler 装配）。
+     *
+     * 注意不能用 clone：Config 的嵌套节点是共享的子 Config 对象，clone 后
+     * set 会穿透到原配置；toArray() + Config::create() 重建才真正隔离。
+     */
+    private function createScanLoggerConfig(Config $config): Config
+    {
+        $scanConfig = Config::create($config->toArray());
+
+        // 自动挂载路径：application.otel.logs.enabled 打开时 logger 自动挂 otel handler
+        $scanConfig->set('application.otel.logs.enabled', false);
+
+        // 显式挂载路径：root logger 的 handlers 里声明 ['type' => 'otel']
+        $handlers = $scanConfig->get('application.logging.loggers.root.handlers', []);
+        if (is_array($handlers)) {
+            $kept = [];
+            foreach ($handlers as $handlerConfig) {
+                if (is_array($handlerConfig) && 'otel' === ($handlerConfig['type'] ?? null)) {
+                    continue;
+                }
+                $kept[] = $handlerConfig;
+            }
+            $scanConfig->set('application.logging.loggers.root.handlers', $kept);
+        }
+
+        return $scanConfig;
     }
 
     /**
