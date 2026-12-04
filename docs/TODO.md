@@ -301,6 +301,13 @@
     implements ViewAwareInterface（对齐 0.8 行为），或至少在缺视图时给出
     可读错误而非运行期 500；并把「自定义基类需实现 ViewAwareInterface」
     写进 v0.8→v0.9 迁移指南。
+- [ ] #57: **db：update() 的主键卫语句使唯一键更新失效**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：0.9 的 AbstractCrudRepository::update() 生成的 SQL 带主键卫语句
+    （WHERE pk = 旧值），当业务用**唯一键做业务标识变更**（如把某行的
+    unique_key 从 A 改为 B）时，卫语句按旧唯一键定位 → 更新 0 行静默失败
+    ——common-services 迁移 spider 实测（0.8 无卫语句可更新）。
+  - 需求：update() 支持显式指定定位键（主键/唯一键/复合），卫语句仅按
+    主键生成；或提供 updateByUniqueKey()；补唯一键更新回归测试。
 
 ## 已完成
 - [x] #53: **otel：logs.enabled 开启而 otel.enabled 关闭时真实容器 logger 装配失败**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
