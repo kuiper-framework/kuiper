@@ -15,6 +15,9 @@ namespace kuiper\otel;
 
 use OpenTelemetry\API\Common\Time\SystemClock;
 use OpenTelemetry\SDK\Common\Attribute\Attributes;
+use OpenTelemetry\SDK\Logs\LoggerProvider;
+use OpenTelemetry\SDK\Logs\LoggerProviderInterface;
+use OpenTelemetry\SDK\Logs\Processor\BatchLogRecordProcessor;
 use OpenTelemetry\SDK\Metrics\MeterProvider;
 use OpenTelemetry\SDK\Metrics\MeterProviderInterface;
 use OpenTelemetry\SDK\Metrics\MetricReader\ExportingReader;
@@ -29,7 +32,7 @@ use OpenTelemetry\SDK\Trace\TracerProviderInterface;
 /**
  * OTel SDK Provider 构建器.
  *
- * 集中维护 TracerProvider / MeterProvider / Resource 的装配逻辑，
+ * 集中维护 TracerProvider / MeterProvider / LoggerProvider / Resource 的装配逻辑，
  * 构建失败时抛出可读异常，不做静默降级。
  */
 final class ProviderFactory
@@ -70,6 +73,30 @@ final class ProviderFactory
         }
 
         return new MetricPipeline($provider, $reader);
+    }
+
+    /**
+     * 构建 LoggerProvider（logs 信号）.
+     *
+     * 批量处理器的队列大小、导出批次与调度间隔沿用 SDK 默认值，
+     * 由 Telemetry 的 flush/shutdown 触发实际导出（PHP 没有常驻定时线程）。
+     */
+    public function createLoggerProvider(TelemetryOptions $options, ResourceInfo $resource): LoggerProviderInterface
+    {
+        $exporterFactory = new OtlpExporterFactory($options);
+        try {
+            $processor = new BatchLogRecordProcessor(
+                $exporterFactory->createLogsExporter(),
+                SystemClock::create(),
+            );
+
+            return LoggerProvider::builder()
+                ->addLogRecordProcessor($processor)
+                ->setResource($resource)
+                ->build();
+        } catch (\Throwable $e) {
+            throw new OtelException('创建 LoggerProvider 失败: '.$e->getMessage(), 0, $e);
+        }
     }
 
     public function createTracerProvider(

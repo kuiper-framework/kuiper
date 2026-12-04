@@ -19,6 +19,7 @@ use OpenTelemetry\API\Trace\NoopTracer;
 use OpenTelemetry\API\Trace\SpanKind;
 use OpenTelemetry\API\Trace\TracerInterface;
 use OpenTelemetry\Context\Propagation\TextMapPropagatorInterface;
+use OpenTelemetry\SDK\Logs\LoggerProviderInterface;
 use OpenTelemetry\SDK\Metrics\MeterProviderInterface;
 use OpenTelemetry\SDK\Trace\TracerProviderInterface;
 
@@ -45,6 +46,8 @@ final class Telemetry
         private readonly TextMapPropagatorInterface $propagator,
         private readonly bool $tracesEnabled = true,
         private readonly bool $metricsEnabled = true,
+        private readonly ?LoggerProviderInterface $loggerProvider = null,
+        private readonly bool $logsEnabled = false,
     ) {
     }
 
@@ -84,6 +87,19 @@ final class Telemetry
     public function isMetricsEnabled(): bool
     {
         return $this->enabled && $this->metricsEnabled;
+    }
+
+    public function isLogsEnabled(): bool
+    {
+        return $this->enabled && $this->logsEnabled;
+    }
+
+    /**
+     * logs 信号的 LoggerProvider（未启用 logs 时为 null）.
+     */
+    public function getLoggerProvider(): ?LoggerProviderInterface
+    {
+        return $this->loggerProvider;
     }
 
     public function getMetricScheduler(): ?MetricScheduler
@@ -333,15 +349,31 @@ final class Telemetry
     }
 
     /**
-     * 冲刷 span 与指标（用于常驻进程中的一次请求结束后立即上报）.
+     * 冲刷缓冲的 logs（批量处理器队列里的 LogRecord）.
      */
-    public function flush(): bool
+    public function flushLogs(): bool
     {
-        return $this->flushTraces() && $this->flushMetrics();
+        if (null === $this->loggerProvider) {
+            return true;
+        }
+
+        try {
+            return $this->loggerProvider->forceFlush();
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /**
-     * 强制冲刷 trace 并导出剩余指标，之后 Provider 不再可用.
+     * 冲刷 span、指标与日志（用于常驻进程中的一次请求结束后立即上报）.
+     */
+    public function flush(): bool
+    {
+        return $this->flushTraces() && $this->flushMetrics() && $this->flushLogs();
+    }
+
+    /**
+     * 强制冲刷 trace/logs 并导出剩余指标，之后 Provider 不再可用.
      */
     public function shutdown(): bool
     {
@@ -353,6 +385,9 @@ final class Telemetry
             $success = false;
         }
         if (null !== $this->meterProvider && !$this->meterProvider->shutdown()) {
+            $success = false;
+        }
+        if (null !== $this->loggerProvider && !$this->loggerProvider->shutdown()) {
             $success = false;
         }
 

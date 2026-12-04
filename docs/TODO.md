@@ -212,19 +212,7 @@
     "Value does not match type int"）。
   - 需求：union 分支校验失败时回退其余 subtype（或放宽 composite
     校验），补 union 类型回归测试。
-- [ ] #47: **otel：logs 信号——monolog OtelLogHandler + OTLP 导出**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：kuiper/otel 覆盖 traces/metrics，缺 logs 信号；依赖面已具备
-    （sdk ^1.18 自带 Logs 信号：LoggerProvider/BatchLogRecordProcessor/
-    PsrSeverityMapper；exporter-otlp ^1.6 自带 LogsExporter/LogsConverter），
-    kuiper/logger 本为 monolog ^3.0 底座，handler 以 class+constructor
-    配置装配，OtlpExporterFactory 已有 Transport 抽象（Signals 分支）。
-  - 需求：otel 包加 OtelLogHandler（monolog → OTel LogRecord，含
-    span context 关联、export 失败吞异常、默认 warning+ 可配）与 logs
-    provider 装配（BatchProcessor + shutdown flush，复用 application.otel.*
-    端点）；logger 包注册 'otel' handler 类型；协程 Transport（kuiper/swoole
-    协程 HTTP 客户端）列为二期。
-  - 验证：handler 单测（severity 映射/context 注入/export 异常不抛）+
-    logger 装配测试 + 全量单测/phpstan。
+
 - [ ] #48: **rpc：RpcArgumentResolver 不反序列化标量/enum 参数（0.8 兼容回归）**（2026-12-04 Ye Wenbin 登记）：
   - 现状：0.8 服务端对每个参数调 denormalize（enum 参数的枚举名字符串
     可还原）；0.9 的 RpcArgumentResolver 只对数组值 denormalize，
@@ -237,6 +225,31 @@
     （login-center-server 有现成实现可提炼）。
 
 ## 已完成
+- [x] #47: **otel：logs 信号——monolog OtelLogHandler + OTLP 导出**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
+  - 现状：kuiper/otel 覆盖 traces/metrics，缺 logs 信号；依赖面已具备
+    （sdk ^1.18 自带 Logs 信号：LoggerProvider/BatchLogRecordProcessor/
+    PsrSeverityMapper；exporter-otlp ^1.6 自带 LogsExporter/LogsConverter），
+    kuiper/logger 本为 monolog ^3.0 底座，handler 以 class+constructor
+    配置装配，OtlpExporterFactory 已有 Transport 抽象（Signals 分支）。
+  - 实现：otel 包新增 `log\OtelLogHandler`（monolog → OTel LogRecord：级别
+    映射复用 SDK 的 PsrSeverityMapper，body=格式化消息，attributes=
+    log.channel/log.context/log.extra 摘要，当前 span 挂 Context 由 SDK
+    导出为 trace_id/span_id/trace_flags，导出异常一律吞掉，默认 warning）；
+    OtlpExporterFactory 增 createLogsExporter()（端点自动补 /v1/logs）；
+    ProviderFactory 增 createLoggerProvider()（BatchLogRecordProcessor，
+    SDK 默认批量与调度参数）；Telemetry 持有 logs provider，flush() 与
+    shutdown() 一并冲刷；新增 application.otel.logs.enabled/level 配置
+    （环境变量 OTEL_LOGS_ENABLED / OTEL_LOGS_LEVEL）。
+    logger 包新增 root logger 的 'otel' handler 类型：按类名字符串装配、
+    容器实例化——handler 类放 otel 包，避免 logger（L1）反向依赖 otel（L4）
+    破坏包依赖分层（kuiper/otel 在 logger 包只是 suggest）。
+  - 验证：handler 单测 16 例（severity 映射、attributes/context 注入、
+    export 异常不抛、level 过滤、协程守卫用例）+ logs provider 与
+    flush/shutdown 链路单测 + logger 装配单测；otel/logger/di 三包全量
+    单测通过（134/173/127），phpstan 无告警，composer-json-fixer --check
+    通过。
+  - 遗留：协程 Transport（改用 kuiper/swoole 的协程 HTTP 客户端）与协程内
+    OTel Context 隔离列为二期，已记入 docs/modules/otel/configuration.md。
 - [x] #17: **添加 SECURITY.md 漏洞报告政策**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
   - 现状：仓库根无 SECURITY.md，无漏洞报告渠道说明。
   - 需求：补 SECURITY.md（报告渠道、响应流程、支持版本矩阵

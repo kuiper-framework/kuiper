@@ -15,10 +15,12 @@ namespace kuiper\otel;
 
 use OpenTelemetry\API\Signals;
 use OpenTelemetry\Contrib\Otlp\ContentTypes;
+use OpenTelemetry\Contrib\Otlp\LogsExporter;
 use OpenTelemetry\Contrib\Otlp\MetricExporter;
 use OpenTelemetry\Contrib\Otlp\OtlpHttpTransportFactory;
 use OpenTelemetry\Contrib\Otlp\SpanExporter;
 use OpenTelemetry\SDK\Common\Export\TransportInterface;
+use OpenTelemetry\SDK\Logs\LogRecordExporterInterface;
 use OpenTelemetry\SDK\Metrics\PushMetricExporterInterface;
 use OpenTelemetry\SDK\Metrics\TemporalityPreference;
 use OpenTelemetry\SDK\Trace\SpanExporterInterface;
@@ -26,7 +28,7 @@ use OpenTelemetry\SDK\Trace\SpanExporterInterface;
 /**
  * OTLP/HTTP(protobuf) 导出器工厂.
  *
- * 通过 PSR-18 客户端（优先发现 Guzzle）把 span/metric 推到 OpenTelemetry
+ * 通过 PSR-18 客户端（优先发现 Guzzle）把 span/metric/log 推到 OpenTelemetry
  * Collector，不依赖 ext-grpc。
  */
 final class OtlpExporterFactory
@@ -44,6 +46,11 @@ final class OtlpExporterFactory
     {
         // VictoriaMetrics 不支持 delta 语义，固定用 cumulative
         return new MetricExporter($this->createTransport(Signals::METRICS), TemporalityPreference::cumulative());
+    }
+
+    public function createLogsExporter(): LogRecordExporterInterface
+    {
+        return new LogsExporter($this->createTransport(Signals::LOGS));
     }
 
     /**
@@ -69,8 +76,8 @@ final class OtlpExporterFactory
 
     /**
      * 按信号推导导出地址：
-     * - endpoint 未带路径时补上信号默认路径（`/v1/traces`、`/v1/metrics`）；
-     * - endpoint 带的路径以信号路径结尾（`/v1/traces`、`/v1/metrics`）时，
+     * - endpoint 未带路径时补上信号默认路径（`/v1/traces`、`/v1/metrics`、`/v1/logs`）；
+     * - endpoint 带的路径以信号路径结尾（`/v1/traces`、`/v1/metrics`、`/v1/logs`）时，
      *   按当前信号替换该段，避免 metrics 复用 traces 的地址；
      * - 其它显式路径（用户自定义的网关路径）原样使用.
      */
@@ -80,6 +87,7 @@ final class OtlpExporterFactory
         $signalPath = match ($signal) {
             Signals::TRACE => 'v1/traces',
             Signals::METRICS => 'v1/metrics',
+            Signals::LOGS => 'v1/logs',
             default => throw new OtelException(sprintf('不支持的 OTLP 信号: %s', $signal)),
         };
         $path = parse_url($endpoint, PHP_URL_PATH);
@@ -88,7 +96,7 @@ final class OtlpExporterFactory
         }
 
         $trimmed = rtrim($path, '/');
-        foreach (['/v1/traces', '/v1/metrics'] as $knownSignalPath) {
+        foreach (['/v1/traces', '/v1/metrics', '/v1/logs'] as $knownSignalPath) {
             if (str_ends_with($trimmed, $knownSignalPath)) {
                 $replaced = substr($trimmed, 0, -strlen($knownSignalPath)).'/'.$signalPath;
 
