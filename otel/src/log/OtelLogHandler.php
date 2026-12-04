@@ -33,6 +33,10 @@ use OpenTelemetry\SDK\Logs\PsrSeverityMapperInterface;
  * - trace 关联不写成普通 attribute，而是把当前 OTel Context 挂到 LogRecord 上，
  *   SDK 在导出时据此填充日志的一级字段 trace_id / span_id / trace_flags
  *   （logs data model 的约定，见 LogsConverter）；
+ * - 异常（monolog 约定放在 context['exception']）经 ExceptionAttributeMapper
+ *   映射为 OTel 稳定语义约定的 exception.type / exception.message /
+ *   exception.stacktrace 属性，让分析方能按异常类名、消息检索
+ *   （容器 stdout 里的多行堆栈做不到这点）；
  * - 导出失败一律吞掉：可观测性不得破坏业务日志，失败只丢弃这条日志。
  */
 final class OtelLogHandler extends AbstractProcessingHandler
@@ -93,18 +97,28 @@ final class OtelLogHandler extends AbstractProcessingHandler
     }
 
     /**
-     * 日志属性：channel 与 context/extra 的 JSON 摘要.
+     * 日志属性：channel、context/extra 的 JSON 摘要与异常的 semconv 结构化属性.
      *
      * context/extra 是业务自定义结构，直接展开成 attribute 会造成高基数与
      * 嵌套结构问题，统一压成 JSON 字符串。
+     *
+     * monolog 约定异常放在 context['exception']（\Throwable 实例）：识别到后
+     * 提升为 exception.* 结构化属性，并从 JSON 摘要中剔除该键——exception.*
+     * 优先于 context 摘要，避免同一异常在属性里出现两份（双份堆栈）。
      *
      * @return array<string, string>
      */
     private function attributes(LogRecord $record): array
     {
         $attributes = ['log.channel' => $record->channel];
-        if ([] !== $record->context) {
-            $attributes['log.context'] = self::summarize($record->context);
+        $context = $record->context;
+        $exception = $context['exception'] ?? null;
+        if ($exception instanceof \Throwable) {
+            unset($context['exception']);
+            $attributes += ExceptionAttributeMapper::attributes($exception);
+        }
+        if ([] !== $context) {
+            $attributes['log.context'] = self::summarize($context);
         }
         if ([] !== $record->extra) {
             $attributes['log.extra'] = self::summarize($record->extra);

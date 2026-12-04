@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\otel\tests;
 
+use kuiper\otel\log\ExceptionAttributeMapper;
 use kuiper\otel\log\OtelLogHandler;
 use kuiper\otel\RunsInCoroutine;
 use Monolog\Level;
@@ -115,6 +116,165 @@ class OtelLogHandlerTest extends TestCase
         $attributes = $this->exporter->getStorage()[0]->getAttributes()->toArray();
         $this->assertArrayNotHasKey('log.context', $attributes);
         $this->assertArrayNotHasKey('log.extra', $attributes);
+    }
+
+    /**
+     * context['exception']（monolog 约定的 Throwable）映射为 OTel semconv 的
+     * exception.type / exception.message / exception.stacktrace 结构化属性.
+     */
+    public function testExceptionContextBecomesSemconvAttributes(): void
+    {
+        $handler = new OtelLogHandler($this->provider);
+        // 在独立函数里抛出（真实场景中异常都产生于调用链深处），
+        // 堆栈文本里才会包含抛出位置的文件与行号
+        $exception = self::throwRuntimeException('boom message');
+
+        $handler->handle($this->record(Level::Error, '订单创建失败', ['exception' => $exception]));
+        $this->provider->forceFlush();
+
+        $attributes = $this->exporter->getStorage()[0]->getAttributes()->toArray();
+        $this->assertSame(\RuntimeException::class, $attributes['exception.type']);
+        $this->assertSame('boom message', $attributes['exception.message']);
+        // getTraceAsString 的完整多行堆栈放进单属性值（不拆行、不换格式）
+        $this->assertSame($exception->getTraceAsString(), $attributes['exception.stacktrace']);
+        $this->assertStringContainsString('OtelLogHandlerTest.php', $attributes['exception.stacktrace']);
+    }
+
+    /**
+     * 识别到 exception 后，log.context 的 JSON 摘要不再包含 exception 键
+     * （exception.* 属性优先，避免双份堆栈）.
+     */
+    public function testExceptionIsRemovedFromLogContextSummary(): void
+    {
+        $handler = new OtelLogHandler($this->provider);
+
+        $handler->handle($this->record(Level::Error, '订单创建失败', [
+            'exception' => new \RuntimeException('boom'),
+            'order_id' => 42,
+        ]));
+        $this->provider->forceFlush();
+
+        $attributes = $this->exporter->getStorage()[0]->getAttributes()->toArray();
+        $this->assertSame('{"order_id":42}', $attributes['log.context']);
+        $this->assertSame(\RuntimeException::class, $attributes['exception.type']);
+    }
+
+    /**
+     * context 里只有 exception 时，剔除后不再产生空壳的 log.context 属性.
+     */
+    public function testContextWithOnlyExceptionOmitsLogContext(): void
+    {
+        $handler = new OtelLogHandler($this->provider);
+
+        $handler->handle($this->record(Level::Error, '订单创建失败', [
+            'exception' => new \RuntimeException('boom'),
+        ]));
+        $this->provider->forceFlush();
+
+        $attributes = $this->exporter->getStorage()[0]->getAttributes()->toArray();
+        $this->assertArrayNotHasKey('log.context', $attributes);
+        $this->assertArrayHasKey('exception.type', $attributes);
+    }
+
+    /**
+     * 没有 exception 时不应出现任何 exception.* 属性；context['exception']
+     * 不是 Throwable（写错类型）时保持原样进 JSON 摘要.
+     */
+    public function testNonThrowableExceptionValueStaysInContextSummary(): void
+    {
+        $handler = new OtelLogHandler($this->provider);
+
+        $handler->handle($this->record(Level::Error, 'message', ['exception' => 'not-a-throwable']));
+        $this->provider->forceFlush();
+
+        $attributes = $this->exporter->getStorage()[0]->getAttributes()->toArray();
+        $this->assertArrayNotHasKey('exception.type', $attributes);
+        $this->assertArrayNotHasKey('exception.message', $attributes);
+        $this->assertArrayNotHasKey('exception.stacktrace', $attributes);
+        $this->assertSame('{"exception":"not-a-throwable"}', $attributes['log.context']);
+    }
+
+    /**
+     * previous 异常链展开为序号属性 exception.previous.<N>.{type,message,stacktrace}.
+     */
+    public function testPreviousChainIsRecordedWithIndexedAttributes(): void
+    {
+        $handler = new OtelLogHandler($this->provider);
+        $root = new \RuntimeException('root cause');
+        $middle = new \LogicException('middle failure', 0, $root);
+        $exception = new \DomainException('top failure', 0, $middle);
+
+        $handler->handle($this->record(Level::Error, 'wrapped', ['exception' => $exception]));
+        $this->provider->forceFlush();
+
+        $attributes = $this->exporter->getStorage()[0]->getAttributes()->toArray();
+        $this->assertSame(\DomainException::class, $attributes['exception.type']);
+        $this->assertSame(\LogicException::class, $attributes['exception.previous.0.type']);
+        $this->assertSame('middle failure', $attributes['exception.previous.0.message']);
+        $this->assertSame(\RuntimeException::class, $attributes['exception.previous.1.type']);
+        $this->assertSame('root cause', $attributes['exception.previous.1.message']);
+        $this->assertSame($root->getTraceAsString(), $attributes['exception.previous.1.stacktrace']);
+        // 链到根为止
+        $this->assertArrayNotHasKey('exception.previous.2.type', $attributes);
+    }
+
+    /**
+     * previous 链超过深度上限（5 级）时截断：只保留最内 5 级.
+     */
+    public function testPreviousChainBeyondDepthLimitIsDropped(): void
+    {
+        $handler = new OtelLogHandler($this->provider);
+        $exception = new \RuntimeException('level-0');
+        for ($i = 1; $i <= 7; ++$i) {
+            $exception = new \LogicException("level-$i", 0, $exception);
+        }
+
+        $handler->handle($this->record(Level::Error, 'deep chain', ['exception' => $exception]));
+        $this->provider->forceFlush();
+
+        $attributes = $this->exporter->getStorage()[0]->getAttributes()->toArray();
+        // exception.type 是最外层，previous.<N> 从它的直接 cause 开始
+        $this->assertSame(\LogicException::class, $attributes['exception.type']);
+        $this->assertSame('level-6', $attributes['exception.previous.0.message']);
+        $this->assertSame('level-2', $attributes['exception.previous.4.message']);
+        $this->assertArrayNotHasKey('exception.previous.5.type', $attributes);
+        $this->assertArrayNotHasKey('exception.previous.6.type', $attributes);
+    }
+
+    /**
+     * 超长异常消息按 8KB 截断并追加 ...[truncated] 标记（堆栈截断的
+     * 字节边界与 UTF-8 完整性由 ExceptionAttributeMapperTest 单独验证，
+     * 造真实超长堆栈需要深递归，在 xdebug 下会撞嵌套深度限制）.
+     */
+    public function testLongExceptionMessageIsTruncated(): void
+    {
+        $handler = new OtelLogHandler($this->provider);
+        $exception = self::throwRuntimeException(str_repeat('订单失败：', 2000)); // 30000 字节
+
+        $handler->handle($this->record(Level::Error, 'long', ['exception' => $exception]));
+        $this->provider->forceFlush();
+
+        $attributes = $this->exporter->getStorage()[0]->getAttributes()->toArray();
+        $this->assertLessThanOrEqual(ExceptionAttributeMapper::MAX_ATTRIBUTE_BYTES, \strlen($attributes['exception.message']));
+        $this->assertStringEndsWith('...[truncated]', $attributes['exception.message']);
+        $this->assertTrue(mb_check_encoding($attributes['exception.message'], 'UTF-8'));
+    }
+
+    /**
+     * 异常属性不影响 severity 映射：带 exception 的 error 仍是 SeverityNumber 17.
+     */
+    public function testSeverityMappingIsUnaffectedByException(): void
+    {
+        $handler = new OtelLogHandler($this->provider);
+
+        $handler->handle($this->record(Level::Error, '订单创建失败', [
+            'exception' => new \RuntimeException('boom'),
+        ]));
+        $this->provider->forceFlush();
+
+        $record = $this->exporter->getStorage()[0];
+        $this->assertSame(17, $record->getSeverityNumber());
+        $this->assertSame('ERROR', $record->getSeverityText());
     }
 
     public function testTimestampIsExportedInNanoseconds(): void
@@ -259,5 +419,17 @@ class OtelLogHandlerTest extends TestCase
             $context,
             $extra
         );
+    }
+
+    /**
+     * 在独立函数里抛出异常：堆栈文本才会包含抛出位置的调用帧.
+     */
+    private static function throwRuntimeException(string $message): \RuntimeException
+    {
+        try {
+            throw new \RuntimeException($message);
+        } catch (\RuntimeException $exception) {
+            return $exception;
+        }
     }
 }
