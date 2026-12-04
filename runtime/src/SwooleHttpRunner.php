@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 declare(strict_types=1);
 
 namespace kuiper\runtime;
@@ -7,7 +16,10 @@ namespace kuiper\runtime;
 use function kuiper\helper\describe_error;
 use function kuiper\helper\env;
 
+use kuiper\runtime\event\WorkerStartEvent;
+use kuiper\runtime\event\WorkerStopEvent;
 use Nyholm\Psr7Server\ServerRequestCreator;
+use Psr\Container\ContainerInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
@@ -27,6 +39,9 @@ use Symfony\Component\Runtime\RunnerInterface;
  *
  * 每个 worker 进程在 onWorkerStart 时构建独立的应用容器，避免 fork 后
  * 共享数据库/Redis 连接导致的协议错乱。
+ *
+ * 服务器扩展点（{@see SwooleServerExtension}，由 Runtime 从容器探测注入）
+ * 用于给 server 增加可选能力（如 task worker）；未注入时行为与改造前完全一致。
  */
 final class SwooleHttpRunner implements RunnerInterface
 {
@@ -38,13 +53,21 @@ final class SwooleHttpRunner implements RunnerInterface
     public const RUNTIME_SWOOLE = 'swoole';
 
     /**
-     * @param \Closure(): array{0: RequestHandlerInterface, 1: ServerRequestCreator, 2: ?EventDispatcherInterface} $applicationFactory
-     *                                                                                                                                 在 worker 进程内构建 handler、请求工厂与事件分发器
+     * @param \Closure(): array{0: RequestHandlerInterface, 1: ServerRequestCreator, 2: ?EventDispatcherInterface, 3: ContainerInterface} $applicationFactory
+     *                                                                                                                                                        在 worker 进程内构建 handler、请求工厂、事件分发器与容器
+     * @param SwooleServerExtension|null                                                                                                  $serverExtension    服务器扩展点（如 task worker）；null 表示无扩展
      */
     public function __construct(
         private readonly \Closure $applicationFactory,
+        private readonly ?SwooleServerExtension $serverExtension = null,
     ) {
     }
+
+    /**
+     * 当前 worker 进程的应用容器（onWorkerStart 构建后赋值）；
+     * 扩展点的 onTask 回调经容器访问器取用.
+     */
+    private ?ContainerInterface $workerContainer = null;
 
     public function run(): int
     {
@@ -60,21 +83,57 @@ final class SwooleHttpRunner implements RunnerInterface
         );
 
         $coroutineEnabled = 'true' === env('SWOOLE_ENABLE_COROUTINE', 'false');
-        $server->set([
+        $settings = [
             'worker_num' => (int) env('SWOOLE_WORKER_NUM', '4'),
             'enable_coroutine' => $coroutineEnabled,
             'max_request' => (int) env('SWOOLE_MAX_REQUEST', '0'),
             'log_level' => (int) env('SWOOLE_LOG_LEVEL', '4'),
-        ]);
+        ];
+        // 扩展点的附加设置（如 task_worker_num）后并入：扩展点只在
+        // 显式启用（SWOOLE_TASK_WORKER_NUM>0）时存在，默认 0 时与现状一致
+        if (null !== $this->serverExtension) {
+            $settings += $this->serverExtension->getServerSettings();
+        }
+        $server->set($settings);
 
         $handler = null;
         $requestCreator = null;
         $dispatcher = null;
+        // 闭包形式的容器访问器：扩展点 configure() 在 start 前调用，
+        // 此时容器尚未构建，靠实例属性延迟绑定（各 worker 进程独立赋值）
+        $containerAccessor = fn (): ContainerInterface => $this->workerContainer
+            ?? throw new \LogicException('Worker container is not initialized yet');
 
-        $server->on('workerStart', function () use (&$handler, &$requestCreator, &$dispatcher): void {
+        $server->on('workerStart', function (SwooleHttpServer $server, int $workerId) use (&$handler, &$requestCreator, &$dispatcher): void {
             // 事件分发器与 handler 必须来自同一个容器（容器里的 Telemetry 是单例）
-            [$handler, $requestCreator, $dispatcher] = ($this->applicationFactory)();
+            [$handler, $requestCreator, $dispatcher, $container] = ($this->applicationFactory)();
+            $this->workerContainer = $container;
+
+            // task worker 的 workerId 从 worker_num 起连续编号（含于 setting）
+            $workerNum = (int) ($server->setting['worker_num'] ?? env('SWOOLE_WORKER_NUM', '4'));
+            $isTaskWorker = $workerId >= $workerNum;
+
+            if (null !== $this->serverExtension) {
+                // 先于 WorkerStartEvent：事件监听器依赖的登记（如 server 实例）先就绪
+                $this->serverExtension->onWorkerStart($server, $workerId, $isTaskWorker);
+            }
+
+            $this->dispatchWorkerStart($dispatcher, $workerId, $isTaskWorker);
+            // workerStop 时本进程闭包捕获的 $dispatcher 已就绪，直接闭包分发
+            $server->on('workerStop', function () use ($dispatcher, $workerId, $isTaskWorker): void {
+                if (null === $dispatcher) {
+                    return;
+                }
+                try {
+                    $dispatcher->dispatch(new WorkerStopEvent($workerId, $isTaskWorker));
+                } catch (\Throwable $e) {
+                    error_log('[kuiper\runtime] dispatch WorkerStopEvent failed: '.describe_error($e));
+                }
+            });
         });
+        if (null !== $this->serverExtension) {
+            $this->serverExtension->configure($server, $containerAccessor);
+        }
 
         $server->on('request', function (SwooleRequest $request, SwooleResponse $response) use (&$handler, &$requestCreator, &$dispatcher, $coroutineEnabled): void {
             if (null === $handler || null === $requestCreator) {
@@ -130,6 +189,22 @@ final class SwooleHttpRunner implements RunnerInterface
         $server->start();
 
         return 0;
+    }
+
+    /**
+     * 分发 worker 启动事件（task worker 也分发，listener 按 isTaskWorker 区分）.
+     */
+    private function dispatchWorkerStart(?EventDispatcherInterface $dispatcher, int $workerId, bool $isTaskWorker): void
+    {
+        if (null === $dispatcher) {
+            return;
+        }
+
+        try {
+            $dispatcher->dispatch(new WorkerStartEvent($workerId, $isTaskWorker));
+        } catch (\Throwable $e) {
+            error_log('[kuiper\runtime] dispatch WorkerStartEvent failed: '.describe_error($e));
+        }
     }
 
     /**

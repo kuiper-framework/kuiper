@@ -1,5 +1,14 @@
 <?php
 
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 declare(strict_types=1);
 
 namespace kuiper\runtime;
@@ -232,7 +241,9 @@ class Runtime extends SymfonyRuntime
 
             if (self::MODE_SWOOLE === $mode) {
                 // 事件分发器由 worker 内的 applicationFactory 一并提供（必须与 handler 同容器）
-                return new SwooleHttpRunner($this->createApplicationFactory($application));
+                // 服务器扩展点（如 task worker）从主进程容器探测：组件可选安装，
+                // runtime 不硬依赖（未安装/未启用时 runner 行为与不探测完全一致）
+                return new SwooleHttpRunner($this->createApplicationFactory($application), $this->findSwooleServerExtension());
             }
 
             // 先判断运行模式：环境不对时直接说明原因，
@@ -278,7 +289,7 @@ class Runtime extends SymfonyRuntime
      * 如果该 handler 只是工厂方法 new 出来的对象、容器里没有对应定义，
      * 则退回使用主进程已经创建好的实例（fork 副本），保证至少可运行。
      *
-     * @return \Closure(): array{0: RequestHandlerInterface, 1: ServerRequestCreator, 2: ?PsrEventDispatcher}
+     * @return \Closure(): array{0: RequestHandlerInterface, 1: ServerRequestCreator, 2: ?PsrEventDispatcher, 3: ContainerInterface}
      */
     private function createApplicationFactory(RequestHandlerInterface $application): \Closure
     {
@@ -290,7 +301,7 @@ class Runtime extends SymfonyRuntime
 
             // 匿名类无法按类名重建，只能使用 fork 副本
             if (str_contains($applicationClass, '@anonymous')) {
-                return [$application, $this->createServerRequestCreator($container), $this->createEventDispatcherFrom($container)];
+                return [$application, $this->createServerRequestCreator($container), $this->createEventDispatcherFrom($container), $container];
             }
 
             try {
@@ -324,13 +335,36 @@ class Runtime extends SymfonyRuntime
                 }
                 error_log('swoole worker fallback to forked handler: '.describe_error($e));
 
-                return [$application, $this->createServerRequestCreator($this->getContainer()), $this->createEventDispatcher()];
+                return [$application, $this->createServerRequestCreator($this->getContainer()), $this->createEventDispatcher(), $this->getContainer()];
             }
 
             // 事件分发器必须来自同一个容器：容器里的 Telemetry 是单例，
             // 另一个容器的分发器会 flush 到空的 Provider 上
-            return [$handler, $this->createServerRequestCreator($container), $this->createEventDispatcherFrom($container)];
+            return [$handler, $this->createServerRequestCreator($container), $this->createEventDispatcherFrom($container), $container];
         };
+    }
+
+    /**
+     * 从主进程容器探测服务器扩展点（如 task worker，见 SwooleServerExtension）.
+     *
+     * 入口闭包在 getRunner 之前已执行，主进程容器必然已构建，本方法只是
+     * 复用已构建的容器做一次 has() 探测；探测失败不影响现状行为
+     * （不装扩展点组件时 runner 与改造前完全一致）.
+     */
+    private function findSwooleServerExtension(): ?SwooleServerExtension
+    {
+        try {
+            $container = $this->getContainer();
+            if ($container->has(SwooleServerExtension::class)) {
+                $extension = $container->get(SwooleServerExtension::class);
+
+                return $extension instanceof SwooleServerExtension ? $extension : null;
+            }
+        } catch (\Throwable $e) {
+            error_log('[kuiper\runtime] probe SwooleServerExtension failed: '.describe_error($e));
+        }
+
+        return null;
     }
 
     /**
