@@ -262,6 +262,18 @@
     才能保持 401。
   - 需求：评估 401→302 是否应可配置（或按 web/api 形态区分），
     并在迁移文档写明 API 形态服务的适配方式。
+- [ ] #54: **web：会话解码 allowed_classes=false 导致业务身份对象被丢弃（全员被登出）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：kuiper/web 会话解码用 unserialize(allowed_classes:false)——安全
+    加固（防会话 payload 触发任意类 __destruct/__wakeup）。旧格式里直存
+    的身份对象会变 __PHP_Incomplete_Class，框架按键丢弃 + warning
+    「用户需重新登录」（web/src/session/CacheStoreSession.php:255-312）。
+    业务侧后果：**所有已登录用户被判未登录**（common-services 迁移
+    admin-center 实测：签发方切 0.9 后老会话全部失效）。
+  - 需求：提供受控的会话对象白名单配置（allowed_classes 白名单，仅显式
+    列出业务身份类，默认仍为 false 保持加固）；或在迁移文档给出明确路径
+    （业务改存数组 + 自定义 SessionStorage 工厂还原对象，admin-center 的
+    IdentitySessionStorage 是现成范例）；并把该 warning 升级为可观测信号
+    （避免静默全员登出）。
 
 ## 已完成
 - [x] #53: **otel：logs.enabled 开启而 otel.enabled 关闭时真实容器 logger 装配失败**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
