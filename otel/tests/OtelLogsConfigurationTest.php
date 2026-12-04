@@ -82,6 +82,7 @@ class OtelLogsConfigurationTest extends TestCase
 
     public function testLogsConfigurationIsReadFromEnvironment(): void
     {
+        $_ENV['OTEL_SERVICE_NAME'] = 'demo';
         $_ENV['OTEL_LOGS_ENABLED'] = 'true';
         $_ENV['OTEL_LOGS_LEVEL'] = 'error';
 
@@ -131,17 +132,24 @@ class OtelLogsConfigurationTest extends TestCase
     }
 
     /**
-     * OTel 总开关关闭时：logs 相关 Bean 都不注册.
+     * logs 信号独立于总开关（TODO #53）：只开 logs.enabled 时 Provider 与
+     * OtelLogHandler 两个 Bean 也要装配，容器可正常解析 logger.
      */
-    public function testLogsBeansAreNotRegisteredWhenOtelDisabled(): void
+    public function testLogsBeansAreWiredWithoutMasterSwitch(): void
     {
         $container = $this->createContainer([
+            'OTEL_SERVICE_NAME' => 'demo',
             'OTEL_LOGS_ENABLED' => 'true',
         ]);
 
-        // Bean 未注册时 PHP-DI 会尝试自动装配，因接口无法实例化而失败
-        $this->expectException(\DI\Definition\Exception\InvalidDefinition::class);
-        $container->get(OtelLogHandler::class);
+        $this->assertInstanceOf(LoggerProviderInterface::class, $container->get(LoggerProviderInterface::class));
+        $this->assertInstanceOf(OtelLogHandler::class, $container->get(OtelLogHandler::class));
+
+        $telemetry = $container->get(Telemetry::class);
+        $this->assertFalse($telemetry->isStarted());
+        $this->assertFalse($telemetry->isTracingEnabled());
+        $this->assertTrue($telemetry->isLogsEnabled());
+        $this->assertNotNull($telemetry->getLoggerProvider());
     }
 
     /**

@@ -59,8 +59,19 @@ final class TelemetryOptions
         $enabled = self::boolValue($config['enabled'] ?? null, false);
         $serviceName = self::stringValue($config['service_name'] ?? null);
 
-        if ($enabled && null === $serviceName) {
-            throw new OtelException('启用 OTel 必须配置 service_name（环境变量 OTEL_SERVICE_NAME）');
+        // logs 信号先解析：service_name 的必填判定覆盖任一开启的信号
+        // （logs 独立于总开关，见 isAnySignalEnabled()）
+        $logs = self::section($config, 'logs');
+        $logsEnabled = self::boolValue($logs['enabled'] ?? null, false);
+        $logsLevel = self::parseLevel(self::stringValue($logs['level'] ?? null) ?? 'warning');
+
+        if (null === $serviceName) {
+            if ($enabled) {
+                throw new OtelException('启用 OTel 必须配置 service_name（环境变量 OTEL_SERVICE_NAME）');
+            }
+            if ($logsEnabled) {
+                throw new OtelException('启用 OTel logs（application.otel.logs.enabled）必须配置 service_name（环境变量 OTEL_SERVICE_NAME）');
+            }
         }
 
         $exporter = self::section($config, 'exporter');
@@ -85,10 +96,6 @@ final class TelemetryOptions
         if ($exportIntervalMs <= 0) {
             throw new OtelException(sprintf('指标导出间隔 export_interval_ms 必须大于 0，当前值: %d（环境变量 OTEL_METRIC_EXPORT_INTERVAL_MS）', $exportIntervalMs));
         }
-
-        $logs = self::section($config, 'logs');
-        $logsEnabled = self::boolValue($logs['enabled'] ?? null, false);
-        $logsLevel = self::parseLevel(self::stringValue($logs['level'] ?? null) ?? 'warning');
 
         $instrumentation = self::section($config, 'instrumentation');
 
@@ -173,6 +180,18 @@ final class TelemetryOptions
     public function isLogsEnabled(): bool
     {
         return $this->logsEnabled;
+    }
+
+    /**
+     * 任一 OTel 信号处于开启状态.
+     *
+     * 总开关开启时 traces/metrics 信号生效（各自开关再细分）；logs 信号
+     * 独立于总开关，`application.otel.logs.enabled` 打开即开启。traces/metrics
+     * 的原始开关默认为 true，只在总开关开启时有意义，因此不能纳入本判定。
+     */
+    public function isAnySignalEnabled(): bool
+    {
+        return $this->enabled || $this->logsEnabled;
     }
 
     /**

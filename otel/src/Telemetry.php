@@ -36,6 +36,7 @@ final class Telemetry
     private static ?self $instance = null;
 
     /**
+     * @param bool                       $enabled    总开关（traces/metrics 信号）是否开启；logs 信号独立于总开关
      * @param TextMapPropagatorInterface $propagator W3C tracecontext 传播器
      */
     public function __construct(
@@ -65,9 +66,11 @@ final class Telemetry
     }
 
     /**
-     * OTel 是否启用（读进程级静态实例）.
+     * 总开关（traces/metrics 信号）是否启用（读进程级静态实例）.
      *
-     * 仅供无法注入实例的遗留调用方使用；新代码请用注入实例的 isStarted().
+     * logs 信号独立于总开关（isLogsEnabled()），关闭总开关只导出日志时
+     * 本方法返回 false。仅供无法注入实例的遗留调用方使用；新代码请用注入
+     * 实例的 isStarted().
      */
     public static function isEnabled(): bool
     {
@@ -89,9 +92,15 @@ final class Telemetry
         return $this->enabled && $this->metricsEnabled;
     }
 
+    /**
+     * logs 信号是否开启.
+     *
+     * logs 独立于总开关：只开 `application.otel.logs.enabled` 时也为 true
+     * （此时 traces/metrics 信号关闭，见 isTracingEnabled/isMetricsEnabled）。
+     */
     public function isLogsEnabled(): bool
     {
-        return $this->enabled && $this->logsEnabled;
+        return $this->logsEnabled;
     }
 
     /**
