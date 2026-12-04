@@ -225,6 +225,16 @@
     协程 HTTP 客户端）列为二期。
   - 验证：handler 单测（severity 映射/context 注入/export 异常不抛）+
     logger 装配测试 + 全量单测/phpstan。
+- [ ] #48: **rpc：RpcArgumentResolver 不反序列化标量/enum 参数（0.8 兼容回归）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：0.8 服务端对每个参数调 denormalize（enum 参数的枚举名字符串
+    可还原）；0.9 的 RpcArgumentResolver 只对数组值 denormalize，
+    enum 字符串原样透传到 validator → -32602 "string given"——0.8
+    调用方全部失败（tars-gen 0.7 生成的 servant 普遍带 enum 参数，
+    common-services 迁移 login-center-server 实测，AuthType/AuthScope）。
+  - 需求：RpcArgumentResolver 按方法签名对字符串参数做 enum 还原
+    （先枚举名后 backing value，位置/命名参数），对齐 0.8 语义；
+    下游可先以 EnumArgumentMiddleware 兼容层过渡
+    （login-center-server 有现成实现可提炼）。
 
 ## 已完成
 - [x] #17: **添加 SECURITY.md 漏洞报告政策**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
