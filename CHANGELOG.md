@@ -8,6 +8,23 @@
 本项目是 monorepo，按组件独立发包（`kuiper/web`、`kuiper/db`、`kuiper/rpc` 等）。
 版本号对**所有子包统一**；各子包的 changelog 以本文件为准。
 
+## [0.9.5-RC1] - 2026-12-05（预发布）
+
+### 新增
+- otel logs 信号：`kuiper\otel\log\OtelLogHandler`（Monolog → OTel LogRecord，OTLP `/v1/logs` 导出，BatchProcessor + shutdown flush）；配置 `application.otel.logs.enabled/level`（`OTEL_LOGS_ENABLED`/`OTEL_LOGS_LEVEL`），logger 支持 `'otel'` handler 类型
+- 异常结构化上报：`exception.type` / `exception.message` / `exception.stacktrace`（semconv），previous 链 5 级展开，单属性 8KB 截断（`ExceptionAttributeMapper`）
+- 信号开关解耦：`otel.logs.enabled` 独立于 `otel.enabled`，只开 logs 不再启动失败；组合矩阵测试覆盖
+
+### 修复
+- runtime：component-scan 临时容器剥 otel handler，消除启用 otel logs 后每次启动的 stderr 噪音（#52）
+- otel 配置组合：logs-only 时真实容器 get(LoggerInterface) 抛裸 InvalidDefinition 改为可读报错（#53）
+- 拆包仓 CI：11 个红仓补 require-dev 跨组件依赖与 config.allow-plugins，otel 包自备协程 trait（依赖方不再依赖 autoload-dev 下发的 trait）
+- 文档站快照式发布（docs-deploy 改为 tag 触发）与 benchmark 周度趋势 job（bench-weekly，非门禁）
+
+### 变更
+- GitHub Actions 全部远程 uses 改 commit SHA pinning（#18）
+- docs-deploy 触发从 push v0.9 改为 tag（`v*`）触发；热修通道 workflow_dispatch
+
 ## [0.9.4] - 2026-12-04（正式版）
 
 首个稳定版（v0.9.4-RC1 ~ RC5 五轮预发布后转正）。
