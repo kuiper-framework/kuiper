@@ -36,6 +36,11 @@
         "psr/log": "^3.0",
         "webmozart/assert": "^1.12 || ^2.0"
     },
+    "require-dev": {
+        "kuiper/otel": "^0.9.4",
+        "open-telemetry/api": "^1.11",
+        "open-telemetry/sdk": "^1.18"
+    },
     "suggest": {
         "ext-swoole": "启用 Swoole 协程连接池（SwooleConnectionPool）时需要，缺失时按 #[ConditionalOnClass] 降级为 SingleConnectionPool",
         "kuiper/otel": "启用 OpenTelemetry 的数据库查询埋点（需配合 OTEL_ENABLED=true）",
