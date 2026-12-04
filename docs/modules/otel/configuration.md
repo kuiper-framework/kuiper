@@ -30,6 +30,10 @@ return [
                 'enabled' => true,
                 'export_interval_ms' => 60000,
             ],
+            'logs' => [
+                'enabled' => true,
+                'level' => 'warning',
+            ],
             'instrumentation' => [
                 'db' => true,
                 'redis' => true,
@@ -57,6 +61,8 @@ return [
 | `OTEL_SAMPLER_ARG` | `...traces.sampler_arg` | `1.0` | 采样率 0.0~1.0（`ParentBased` + `TraceIdRatioBased`） |
 | `OTEL_METRICS_ENABLED` | `...metrics.enabled` | `true` | 是否采集 metrics；关闭后 meter 为 Noop |
 | `OTEL_METRIC_EXPORT_INTERVAL_MS` | `...metrics.export_interval_ms` | `60000` | 指标导出间隔（毫秒，惰性节流） |
+| `OTEL_LOGS_ENABLED` | `...logs.enabled` | `false` | 是否启用 logs 信号（见下文「Logs 信号」）；默认关闭避免无谓的 OTLP 流量 |
+| `OTEL_LOGS_LEVEL` | `...logs.level` | `warning` | 进 OTel 的最低日志级别（Monolog 级别名，大小写不敏感）；非法值直接抛配置异常 |
 | `OTEL_INSTRUMENTATION_DB_ENABLED` | `...instrumentation.db` | `true` | 数据库埋点 |
 | `OTEL_INSTRUMENTATION_REDIS_ENABLED` | `...instrumentation.redis` | `true` | Redis 埋点（`\Redis` Bean 自动换为 `TracingRedis`） |
 | `OTEL_INSTRUMENTATION_HTTP_SERVER_ENABLED` | `...instrumentation.http_server` | `true` | HTTP 入站埋点 |
@@ -82,24 +88,107 @@ return [
 
 `OtelConfiguration` 会在启用时自动完成埋点挂载，应用代码无需改动：
 
-`kuiper/otel` 自身负责挂载 4 处：
+`kuiper/otel` 自身负责挂载 5 处：
 
 1. `kuiper\otel\middleware\TraceWebRequest` 插入 `application.web.middleware` 最前（最外层）；
 2. `kuiper\otel\middleware\TraceGuzzleRequest` 追加到 `application.http_client.default.middleware`；
 3. `kuiper\otel\redis\TracingRedis` 替换 `\Redis` Bean 的连接；
-4. `kuiper\otel\event\FlushTelemetryOnRequest` 追加到 `application.listeners`（请求结束自动冲刷）。
+4. `kuiper\otel\event\FlushTelemetryOnRequest` 追加到 `application.listeners`（请求结束自动冲刷）；
+5. logs 信号开启时，把 `OtelLogHandler` 挂到 root logger（见下文「Logs 信号」）。
 
 其余埋点由**被观测的包自己装配**（它们与埋点类同包，`kuiper/otel` 未安装时整段 Bean 不注册）：
 
 - `kuiper/rpc`：`TraceRpcClient` 追加到 `application.rpc.default.middlewares`；
   `TraceRpcServer` **插入最前**到 `application.rpc.server.middleware`（代码用 `array_unshift`）；
-- `kuiper/db`：`TraceDbQuery` 追加到 `application.listeners`（监听 `StatementQueriedEvent`）。
+- `kuiper/db`：`TraceDbQuery` 追加到 `application.listeners`（监听 `StatementQueriedEvent`）；
+- `kuiper/logger`：识别 root logger 的 `'otel'` handler 类型（见下文「Logs 信号」）。
 
 ### 请求结束时自动冲刷
 
 `Telemetry` Bean 创建时会注册 `register_shutdown_function`，
-请求/进程结束时自动 flush 缓冲的 span 与剩余指标，不需要业务代码手动调用。
+请求/进程结束时自动 flush 缓冲的 span、剩余指标与待导出的日志，
+不需要业务代码手动调用。
 长驻进程（Swoole/FrankenPHP worker）在进程退出时冲刷。
+
+## Logs 信号（日志导出）
+
+logs 信号把 Monolog 日志转成 OTel LogRecord 并用 OTLP 导出到 Collector，
+业务代码照旧写 `$logger->info(...)`，不需要改任何调用方式。
+
+### 开启
+
+```bash
+OTEL_ENABLED=true
+OTEL_SERVICE_NAME=ip-server
+OTEL_LOGS_ENABLED=true
+OTEL_LOGS_LEVEL=warning      # 进 OTel 的最低级别，默认 warning
+```
+
+`application.otel.logs.enabled` 打开后：
+
+- `kuiper/otel` 装配 `LoggerProvider`（`BatchLogRecordProcessor` + OTLP 导出器，
+  批量与调度参数用 SDK 默认值），并把 `OtelLogHandler` 挂到 root logger；
+- root logger 的 handler 级别取 `application.otel.logs.level`（Monolog 级别名，
+  大小写不敏感；非法值在启动时抛配置异常，不会静默落回默认）。
+
+> 布尔配置项请写真布尔值（`true` / `false`）：配置文件里的 `'true'` 字符串
+> 不会被当成开启（与 `application.otel.enabled` 等既有开关的判定方式一致）。
+
+也可以在 root logger 的 handlers 里显式声明 `'otel'` 类型（等价于上面的自动挂载）：
+
+```php
+'application' => [
+    'logging' => [
+        'loggers' => [
+            'root' => [
+                'handlers' => [
+                    ['type' => 'otel'],
+                ],
+            ],
+        ],
+    ],
+],
+```
+
+### 端点与资源
+
+- **端点复用** `application.otel.exporter.endpoint`：未带路径时自动补 `/v1/logs`，
+  带了 `/v1/traces`、`/v1/metrics` 等信号路径时按信号替换末段；自定义路径原样使用。
+- **资源复用** traces/metrics 的同一份 `ResourceInfo`（`service.name`、
+  `service.version` 等属性一致）。
+- **headers / timeout** 同样取 `application.otel.exporter.*`。
+
+### 日志内容
+
+| 内容 | 来源 |
+|------|------|
+| severityNumber / severityText | Monolog 级别经 SDK 的 PSR-3 映射表换算（如 `warning` → 13） |
+| body | handler 链上游格式化后的消息（去掉行尾换行） |
+| `log.channel` | Monolog 的 channel |
+| `log.context` / `log.extra` | 日志上下文与 extra 的 JSON 摘要（为空时不写入该属性） |
+| trace_id / span_id / trace_flags | 当前 OTel Context 里的 span（挂在日志的一级字段上，不是普通属性） |
+
+### 失败处理
+
+- handler 内的任何异常（导出通道故障、Provider 已关闭等）都会被吞掉，
+  **可观测性不会破坏业务日志**；
+- 冲刷失败（`Telemetry::flushLogs()`）只返回 `false`，不抛异常；
+- PHP 没有常驻定时线程，批量处理器不会自动导出：日志在请求结束
+  （`FlushTelemetryOnRequest`）或进程退出时随 span、指标一起导出。
+
+### 包依赖方向
+
+handler 实现（`kuiper\otel\log\OtelLogHandler`）放在 `kuiper/otel` 包：
+`otel → monolog` 是自底向上的依赖，而 `logger`（L1）反向依赖 `otel`（L4）
+会破坏仓库的包依赖分层。因此 `kuiper/logger` 只按**类名字符串**装配 handler，
+由容器实例化——`kuiper/logger` 的 `composer.json` 里 `kuiper/otel` 只是 `suggest`，
+不装 `kuiper/otel` 时 logs 功能不可用（启用会明确报错提示安装）。
+
+### 二期计划
+
+- 协程 Transport：当前导出走 SDK 的同步 HTTP 客户端（Swoole 协程下会阻塞 worker），
+  改用 `kuiper/swoole` 的协程 HTTP 客户端属二期工作；
+- 协程内的 OTel Context 隔离（当前 Context 是进程级的，协程间可能串）。
 
 ## 自定义客户端/服务如何接入埋点
 
