@@ -2,7 +2,7 @@
 
 > 本文档由脚本自动生成，请勿手动编辑
 
-Kuiper 框架使用 PHP 8 Attribute（属性）进行声明式配置，本文档按包列出全部 52 个可用属性及其构造参数。
+Kuiper 框架使用 PHP 8 Attribute（属性）进行声明式配置，本文档按包列出全部 53 个可用属性及其构造参数。
 
 ## 目录
 
@@ -13,6 +13,7 @@ Kuiper 框架使用 PHP 8 Attribute（属性）进行声明式配置，本文档
 - [序列化](#序列化)（2 个）
 - [事件](#事件)（2 个）
 - [HTTP 客户端](#http-客户端)（10 个）
+- [后台任务](#后台任务)（1 个）
 
 ## 依赖注入
 
@@ -683,7 +684,7 @@ class ExampleEntity
 
 | 参数 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
-| `$type` | `string` | `'AUTO'` |  |
+| `$type` | `string` | `self::AUTO` |  |
 
 **用法**:
 
@@ -1230,5 +1231,30 @@ class ExampleService
     public function handle(): void
     {
     }
+}
+```
+
+## 后台任务
+
+### TaskProcessor
+
+**命名空间**: `kuiper\task\attribute`
+
+标注任务类对应的处理器（处理器 bean 的类名）.
+
+**可用位置**: class
+
+| 参数 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `$name` | `string` | — | 处理器的容器 id（处理器类名或显式 bean 名） |
+
+**用法**:
+
+```php
+use kuiper\task\attribute\TaskProcessor;
+
+#[TaskProcessor(name: '...')]
+class ExampleService
+{
 }
 ```

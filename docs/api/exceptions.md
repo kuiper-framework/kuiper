@@ -2,7 +2,7 @@
 
 > 本文档由脚本自动生成，请勿手动编辑
 
-本文档按包列出 Kuiper 框架中的全部 48 个异常类型、继承层次及用途说明。
+本文档按包列出 Kuiper 框架中的全部 52 个异常类型、继承层次及用途说明。
 
 ## 异常层次结构
 
@@ -13,6 +13,7 @@
 ├── SessionNotStartException
 └── ViewException
 \RuntimeException
+├── MissingPsr17ImplementationException
 └── WebRequestException
     ├── RedirectException
     └── UnauthorizedException
@@ -25,15 +26,15 @@
 ### 数据库
 
 ```text
-\Exception
-└── MetaModelException
 \RuntimeException
 ├── ConfigurationException
-└── DataAccessException
-    ├── NonTransientDataAccessException
-    │   ├── DataIntegrityViolationException
-    │   └── ExecutionFailException
-    └── TransientDataAccessException
+├── DataAccessException
+│   ├── NonTransientDataAccessException
+│   │   ├── DataIntegrityViolationException
+│   │   └── ExecutionFailException
+│   └── TransientDataAccessException
+│       └── DeadlockException
+└── MetaModelException
 ```
 
 ### RPC
@@ -86,12 +87,14 @@
 ├── IllegalStateTransitionException
 ├── MaxRetriesExceededException
 └── ResultWasFailureException
+\RuntimeException
+└── RedisBackendException
 ```
 
 ### 反射
 
 ```text
-\Exception
+\RuntimeException
 └── ReflectionException
     ├── ClassNotFoundException
     ├── FileNotFoundException
@@ -111,6 +114,13 @@
 └── PoolInitializationException
 ```
 
+### 后台任务
+
+```text
+\RuntimeException
+└── TaskProcessorNotFoundException
+```
+
 ### HTTP 客户端
 
 ```text
@@ -124,6 +134,7 @@
 |--------|------|------|
 | `kuiper\web\exception\HttpCsrfTokenException` | `\Slim\Exception\HttpBadRequestException` |  |
 | `kuiper\web\exception\HttpRateLimitExceededException` | `\Slim\Exception\HttpException` | HTTP 速率限制超出异常. |
+| `kuiper\web\exception\MissingPsr17ImplementationException` | `\RuntimeException` | 未检测到任何 PSR-17 实现（psr/http-factory 的工厂接口没有可实例化的实现包）。 |
 | `kuiper\web\exception\RedirectException` | `WebRequestException` |  |
 | `kuiper\web\exception\SessionNotStartException` | `\Exception` |  |
 | `kuiper\web\exception\UnauthorizedException` | `WebRequestException` |  |
@@ -137,8 +148,9 @@
 | `kuiper\db\exception\ConfigurationException` | `\RuntimeException` |  |
 | `kuiper\db\exception\DataAccessException (abstract)` | `\RuntimeException` |  |
 | `kuiper\db\exception\DataIntegrityViolationException` | `NonTransientDataAccessException` |  |
+| `kuiper\db\exception\DeadlockException` | `TransientDataAccessException` |  |
 | `kuiper\db\exception\ExecutionFailException` | `NonTransientDataAccessException` |  |
-| `kuiper\db\exception\MetaModelException` | `\Exception` |  |
+| `kuiper\db\exception\MetaModelException` | `\RuntimeException` |  |
 | `kuiper\db\exception\NonTransientDataAccessException (abstract)` | `DataAccessException` |  |
 | `kuiper\db\exception\TransientDataAccessException (abstract)` | `DataAccessException` |  |
 
@@ -161,7 +173,7 @@
 
 | 异常类 | 父类 | 说明 |
 |--------|------|------|
-| `kuiper\cache\stash\InvalidArgumentException` | `\InvalidArgumentException` |  |
+| `kuiper\cache\stash\InvalidArgumentException` | `\InvalidArgumentException` | 缓存键非法的异常. |
 
 ## 序列化异常
 
@@ -187,6 +199,7 @@
 | `kuiper\resilience\circuitbreaker\exception\CallNotPermittedException` | `\Exception` | 熔断器拒绝调用时抛出的异常. |
 | `kuiper\resilience\circuitbreaker\exception\IllegalStateTransitionException` | `\Exception` | 熔断器状态非法转换时抛出的异常. |
 | `kuiper\resilience\circuitbreaker\exception\ResultWasFailureException` | `\Exception` | 调用正常返回，但返回结果被配置的谓词判定为失败. |
+| `kuiper\resilience\core\RedisBackendException` | `\RuntimeException` | Redis 后端异常. |
 | `kuiper\resilience\retry\exception\MaxRetriesExceededException` | `\Exception` | 重试次数达到上限仍未成功时抛出. |
 
 ## 反射异常
@@ -196,7 +209,7 @@
 | `kuiper\reflection\exception\ClassNotFoundException` | `ReflectionException` |  |
 | `kuiper\reflection\exception\FileNotFoundException` | `ReflectionException` |  |
 | `kuiper\reflection\exception\InvalidTokenException` | `ReflectionException` |  |
-| `kuiper\reflection\exception\ReflectionException` | `\Exception` |  |
+| `kuiper\reflection\exception\ReflectionException` | `\RuntimeException` | 反射相关异常的基类. |
 | `kuiper\reflection\exception\SyntaxErrorException` | `ReflectionException` |  |
 | `kuiper\reflection\exception\TokenStoppedException` | `ReflectionException` |  |
 
@@ -209,6 +222,12 @@
 | `kuiper\swoole\exception\PoolException` | `\RuntimeException` | Base exception for pool-related errors. |
 | `kuiper\swoole\exception\PoolInitializationException` | `\RuntimeException` | Exception thrown when pool initialization fails. |
 | `kuiper\swoole\exception\PoolTimeoutException` | `PoolException` | Exception thrown when connection pool timeout occurs. |
+
+## 后台任务异常
+
+| 异常类 | 父类 | 说明 |
+|--------|------|------|
+| `kuiper\task\exception\TaskProcessorNotFoundException` | `\RuntimeException` | 找不到任务对应的处理器（put() 投递时立即抛出，避免任务进队列后无人消费）. |
 
 ## HTTP 客户端异常
 

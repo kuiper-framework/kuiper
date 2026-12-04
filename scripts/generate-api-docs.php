@@ -20,12 +20,12 @@ require $root.'/vendor/autoload.php';
 // 扫描顺序即文档中包分组的顺序（固定，保证输出稳定）
 const SCAN_PACKAGES = [
     'di', 'web', 'db', 'rpc', 'cache', 'serializer', 'logger', 'otel',
-    'resilience', 'reflection', 'swoole', 'runtime', 'event', 'helper',
+    'resilience', 'reflection', 'swoole', 'runtime', 'task', 'event', 'helper',
     'http-client', 'console',
 ];
 
 // 属性文档按业务分组，顺序与需求约定一致
-const ATTRIBUTE_PACKAGE_ORDER = ['di', 'web', 'db', 'rpc', 'serializer', 'event', 'http-client'];
+const ATTRIBUTE_PACKAGE_ORDER = ['di', 'web', 'db', 'rpc', 'serializer', 'event', 'http-client', 'task'];
 
 const PACKAGE_LABELS = [
     'di' => '依赖注入',
@@ -40,6 +40,7 @@ const PACKAGE_LABELS = [
     'reflection' => '反射',
     'swoole' => 'Swoole',
     'runtime' => '运行时',
+    'task' => '后台任务',
     'event' => '事件',
     'helper' => '工具',
     'http-client' => 'HTTP 客户端',

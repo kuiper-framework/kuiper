@@ -2,7 +2,7 @@
 
 > 本文档由脚本自动生成，请勿手动编辑
 
-本文档按包列出 Kuiper 框架中的全部 128 个公共接口及其自身声明的方法签名（不含继承自父接口的方法）。
+本文档按包列出 Kuiper 框架中的全部 141 个公共接口及其自身声明的方法签名（不含继承自父接口的方法）。
 
 # 依赖注入
 
@@ -65,6 +65,16 @@ Creates php-di definitions.
 **命名空间**: `kuiper\di`
 
 标记该组件属性只承载元数据，不对应可实例化的类.
+
+### 方法
+
+该接口未声明自己的方法。
+
+## PureMetadataComponentInterface
+
+**命名空间**: `kuiper\di`
+
+标记该组件属性是纯元数据：即使标注在可实例化的具体类上，该类也不应注册为 bean 定义.
 
 ### 方法
 
@@ -712,7 +722,7 @@ void release(kuiper\db\ConnectionInterface $connection)
 object insert(object $entity)
 ```
 
-Saves the entity.
+Inserts the entity.
 
 #### batchInsert()
 
@@ -924,6 +934,14 @@ string timeToString(DateTimeInterface $time)
 
 Formats time string.
 
+#### dateToString()
+
+```text
+string dateToString(DateTimeInterface $time)
+```
+
+Formats date string（仅日期部分，如 'Y-m-d'）.
+
 ## PdoInterface
 
 **命名空间**: `kuiper\db`
@@ -1007,7 +1025,7 @@ Prepares an SQL statement for execution.
 #### query()
 
 ```text
-PDOStatement|false query($statement, $mode = PDO::ATTR_DEFAULT_FETCH_MODE, ...$fetch_mode_args)
+PDOStatement|false query($statement, $mode = null, ...$fetch_mode_args)
 ```
 
 Queries the database and returns a PDOStatement.
@@ -1097,6 +1115,30 @@ Interface StatementInterface.
 ```
 
 获取最后插入记录的自增 ID.
+
+#### getStatement()
+
+```text
+string getStatement()
+```
+
+获取生成的 SQL 语句.
+
+#### getBindValues()
+
+```text
+array getBindValues()
+```
+
+获取 SQL 绑定参数：键形态取决于占位符——位置占位符（"?"）为整数下标，
+
+#### getStartTime()
+
+```text
+float getStartTime()
+```
+
+获取语句创建时间（微秒时间戳），用于慢查询统计.
 
 #### tableAlias()
 
@@ -1594,19 +1636,13 @@ kuiper\db\sharding\StrategyInterface getTableStrategy(string $table)
 
 Gets the table sharding strategy.
 
-## ConnectionFactoryInterface
-
-**命名空间**: `kuiper\db\sharding`
-
-### 方法
-
-#### create()
+#### getConnectionPool()
 
 ```text
-kuiper\db\ConnectionInterface create(int $connectionId)
+kuiper\db\ConnectionPoolInterface getConnectionPool(int $connectionId)
 ```
 
-Creates the connection.
+Gets the connection pool by sharding database id（getDb() 返回的编号）.
 
 ## StatementInterface
 
@@ -1666,6 +1702,28 @@ int getDb(array $fields)
 
 Gets the connection id.
 
+#### getFields()
+
+```text
+array getFields()
+```
+
+Gets the field names used by the sharding rules.
+
+## FieldAwareRuleInterface
+
+**命名空间**: `kuiper\db\sharding\rule`
+
+### 方法
+
+#### getField()
+
+```text
+string getField()
+```
+
+Gets the sharding field name.
+
 ## RuleInterface
 
 **命名空间**: `kuiper\db\sharding\rule`
@@ -1705,7 +1763,7 @@ kuiper\rpc\message\RpcResponseInterface handle(kuiper\rpc\message\RpcRequestInte
 #### generate()
 
 ```text
-mixed generate(string $interfaceName, array $context = [])
+kuiper\swoole\pool\GeneratedClass generate(string $interfaceName)
 ```
 
 ## RequestHandlerInterface
@@ -2348,6 +2406,30 @@ array getMetadata()
 
 # 缓存
 
+## LocalInvalidationInterface
+
+**命名空间**: `kuiper\cache\invalidation`
+
+支持「仅失效进程本地数据」的缓存实现.
+
+### 方法
+
+#### invalidateLocal()
+
+```text
+void invalidateLocal(string $key)
+```
+
+失效本进程内的单个键（不含共享层）.
+
+#### clearLocal()
+
+```text
+void clearLocal()
+```
+
+清空本进程内的全部本地条目（不含共享层）.
+
 ## CacheConstants
 
 **命名空间**: `kuiper\cache\stash`
@@ -2380,6 +2462,14 @@ bool storeData(string $key, mixed $data, int $expiration)
 
 Takes in data from the exposed Stash class and stored it for later retrieval.
 
+#### delete()
+
+```text
+bool delete(string $key)
+```
+
+精确删除单个键（不做键树/前缀级联）.
+
 #### clear()
 
 ```text
@@ -2395,6 +2485,22 @@ bool purge()
 ```
 
 Remove any expired code from the cache. For some drivers this can just return true, as their underlying engines
+
+## StashItemInterface
+
+**命名空间**: `kuiper\cache\stash`
+
+可持久化的缓存条目接口（PSR-6 CacheItemInterface + save()）.
+
+### 方法
+
+#### save()
+
+```text
+bool save()
+```
+
+将条目写入底层驱动.
 
 # 序列化
 
@@ -2473,8 +2579,6 @@ Creates logger for the class.
 ## TelemetryFlushable
 
 **命名空间**: `kuiper\otel`
-
-标记"这是一个适合冲刷 telemetry 的边界".
 
 ### 方法
 
@@ -2685,7 +2789,7 @@ void releasePermission()
 #### onError()
 
 ```text
-void onError(int $duration, Exception $exception)
+void onError(int $duration, Throwable $exception)
 ```
 
 记录一次失败调用.
@@ -2745,6 +2849,22 @@ int getOpenAt(string $name)
 ```
 
 读取指定熔断器进入 OPEN 状态的时间戳（毫秒），未处于 OPEN 状态时返回 0.
+
+#### getAttempts()
+
+```text
+int getAttempts(string $name)
+```
+
+读取指定熔断器当前累计的尝试次数.
+
+#### setAttempts()
+
+```text
+void setAttempts(string $name, int $attempts)
+```
+
+写入指定熔断器当前累计的尝试次数.
 
 #### clear()
 
@@ -2825,6 +2945,14 @@ int decrement(int $value = 1)
 ```
 
 自减并返回自减后的值.
+
+#### tryConsume()
+
+```text
+bool tryConsume(int $n = 1)
+```
+
+原子地消费配额：当前值 >= $n 时减去 $n 并返回 true，否则不变并返回 false.
 
 ## CounterFactory
 
@@ -3398,6 +3526,16 @@ bool equals(kuiper\reflection\ReflectionTypeInterface $other)
 
 Checks if the type is equal to another type.
 
+## StatelessTypeFilterInterface
+
+**命名空间**: `kuiper\reflection`
+
+标记接口：类型过滤器不持有实例状态.
+
+### 方法
+
+该接口未声明自己的方法。
+
 ## TypeFilterInterface
 
 **命名空间**: `kuiper\reflection`
@@ -3559,6 +3697,14 @@ pop(?float $timeout = null)
 ```text
 int size()
 ```
+
+#### waitingConsumers()
+
+```text
+int waitingConsumers()
+```
+
+正在等待从通道取数据的消费者数量.
 
 ## PoolExceptionInterface
 
@@ -3810,6 +3956,144 @@ array getStatistics()
 
 Gets all statistics as an array.
 
+# 运行时
+
+## SwooleServerExtension
+
+**命名空间**: `kuiper\runtime`
+
+SwooleHttpRunner 的服务器扩展点.
+
+### 方法
+
+#### getServerSettings()
+
+```text
+array getServerSettings()
+```
+
+返回并入 Swoole\Server->set() 的附加配置.
+
+#### configure()
+
+```text
+void configure(object $server, Closure $containerAccessor)
+```
+
+在 server->start() 前注册 Swoole 事件回调.
+
+#### onWorkerStart()
+
+```text
+void onWorkerStart(object $server, int $workerId, bool $taskWorker)
+```
+
+每个进程（worker / task worker）onWorkerStart、应用容器构建完成后调用.
+
+## TelemetryFlushable
+
+**命名空间**: `kuiper\runtime\event`
+
+### 方法
+
+该接口未声明自己的方法。
+
+# 后台任务
+
+## DispatcherInterface
+
+**命名空间**: `kuiper\task`
+
+任务分发接口：在 task worker 进程内把 TaskEvent 分发给对应处理器.
+
+### 方法
+
+#### dispatch()
+
+```text
+void dispatch(kuiper\task\TaskEvent $event)
+```
+
+Dispatch task to processor.
+
+## ProcessorInterface
+
+**命名空间**: `kuiper\task`
+
+任务处理器：在 task worker 进程内消费任务.
+
+### 方法
+
+#### process()
+
+```text
+process(kuiper\task\TaskInterface $task)
+```
+
+Processes the task.
+
+## QueueInterface
+
+**命名空间**: `kuiper\task`
+
+任务投递接口：把任务放入 Swoole task 队列.
+
+### 方法
+
+#### put()
+
+```text
+int put(kuiper\task\TaskInterface $task, int $workerId = -1, ?callable $onFinish = null)
+```
+
+Puts task to job queue.
+
+## TaskEventAwareInterface
+
+**命名空间**: `kuiper\task`
+
+任务事件的载体：分发前由框架注入到任务对象上，任务对象由此获取 taskId / 来源 worker / Swoole Server.
+
+### 方法
+
+#### setTaskEvent()
+
+```text
+void setTaskEvent(kuiper\task\TaskEvent $event)
+```
+
+## TaskInterface
+
+**命名空间**: `kuiper\task`
+
+后台任务对象契约.
+
+### 方法
+
+#### getServer()
+
+```text
+Swoole\Server getServer()
+```
+
+所属的 Swoole Server 实例（task worker 进程内可用）.
+
+#### getTaskId()
+
+```text
+int getTaskId()
+```
+
+Swoole 分配的任务 ID.
+
+#### getFromWorkerId()
+
+```text
+int getFromWorkerId()
+```
+
+投递任务来源的 worker 进程 ID.
+
 # 事件
 
 ## AsyncEventDispatcherInterface
@@ -3899,6 +4183,32 @@ array getSubscribedEvents()
 ```
 
 Returns the event name this event listener wants to listen to.
+
+## NamedEventDispatcherInterface
+
+**命名空间**: `kuiper\event`
+
+支持「自定义事件名」的分发器.
+
+### 方法
+
+#### dispatchNamed()
+
+```text
+object dispatchNamed(object $event, string $eventName)
+```
+
+按指定的事件名分发事件.
+
+## TelemetryFlushable
+
+**命名空间**: `kuiper\event`
+
+标记"这是一个适合冲刷 telemetry 的边界".
+
+### 方法
+
+该接口未声明自己的方法。
 
 # 工具
 
