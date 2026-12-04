@@ -263,7 +263,8 @@
   - 需求：评估 401→302 是否应可配置（或按 web/api 形态区分），
     并在迁移文档写明 API 形态服务的适配方式。
 
-- [ ] #53: **otel：logs.enabled 开启而 otel.enabled 关闭时真实容器 logger 装配失败**（2026-12-04 Ye Wenbin 登记；#52 修复时实测发现）：
+## 已完成
+- [x] #53: **otel：logs.enabled 开启而 otel.enabled 关闭时真实容器 logger 装配失败**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
   - 现状：LoggerConfiguration 只看 application.otel.logs.enabled 就自动挂
     'otel' handler；但 OtelConfiguration::loggerProvider 的 bean 条件是
     otel.enabled 与 otel.logs.enabled 双开——只开 logs.enabled 时
@@ -272,8 +273,26 @@
     （monorepo 自动装配 + installed.json 场景实测复现）。
   - 需求：对齐两处判定（logger 挂载条件或 loggerProvider 条件二选一
     放宽/收紧），配置不一致时给出明确报错信息；补回归测试。
-
-## 已完成
+  - 实现（信号开关解耦，方案 A）：logs 信号独立于总开关——loggerProvider /
+    otelLogHandler 两个 Bean 的条件只认 application.otel.logs.enabled（去掉
+    otel.enabled 条件）；Telemetry 只在 logs-only 组合下创建 LoggerProvider
+    （traces/metrics 不产生流量，isStarted() 仍为 false，isLogsEnabled()
+    单独判 logs）；flushTelemetryOnRequest Bean 去条件（监听器仍只在有信号
+    开启时挂 application.listeners，全关零开销）。任一信号开启即要求
+    service_name（logs-only 缺省抛可读 OtelException）。logger 侧显式声明
+    `['type' => 'otel']` 对齐为同一开关：只声明不开开关改为启动期可读报错
+    （该组合此前同样是裸 InvalidDefinition，无存量可用配置受影响）。
+    traces/metrics 既有语义不变（总开关关闭时其单独开关不生效）。
+  - 测试：新增 otel/tests/OtelSignalCombinationTest.php 组合矩阵（双开/仅
+    logs/仅 traces/全关，真实容器 LoggerConfiguration + OtelConfiguration
+    断言 get(LoggerInterface)、handler 挂载、Provider/Metrics Bean 与
+    Telemetry 标志）；logger/tests/LoggerOtelHandlerTest.php 补显式声明
+    不一致报错用例。otel 154 / logger 174 / runtime 72 单测全绿，phpstan
+    level 9、composer-json-fixer --check、php-cs-fixer 通过。
+  - 文档：docs/modules/otel/configuration.md 新增「信号开关组合」章节
+    （矩阵表 + 组合规则 + 仅 logs 示例），OTEL_ENABLED / OTEL_LOGS_ENABLED /
+    OTEL_SERVICE_NAME 行更新；docs/modules/otel/index.md 导语与冲刷监听器
+    描述同步（原「只做 metrics + trace、不接入 OTel logs」的表述已过时）。
 - [x] #52: **runtime：启用 otel logs 后 component-scan 临时容器构建失败刷 stderr 噪音**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
   - 现状：Runtime::createComponentScanLogger() 的临时容器只装
     LoggerConfiguration；logger 配置含 'otel' handler 时

@@ -40,7 +40,9 @@ use OpenTelemetry\SDK\Logs\LoggerProviderInterface;
  *
  * 从环境变量读取默认值合并到 `application.otel`，并按需把埋点挂到
  * web 中间件链、HTTP 客户端中间件链、RPC 中间件链和数据库事件上。
- * 未设置 `OTEL_ENABLED=true` 时所有 Bean 都不生效，零开销。
+ * 总开关 `application.otel.enabled` 控制 traces/metrics 信号与全部埋点；
+ * logs 信号独立于总开关，`application.otel.logs.enabled` 单独开启即可
+ * 导出日志。两个开关都关闭时所有 Bean 都不生效，零开销。
  */
 #[Configuration]
 #[ConditionalOnClass(TraceContextPropagator::class)]
@@ -106,31 +108,40 @@ class OtelConfiguration implements DefinitionConfiguration, ConfigAwareInterface
 
     /**
      * 按配置把埋点挂到中间件链/redis 连接/监听器上（写回 application.* 配置）.
+     *
+     * traces/metrics 的埋点挂在总开关下；logs 信号独立于总开关，但同样需要
+     * 请求结束时的冲刷监听器（批量处理器在 PHP 里不会自动导出）。
      */
     private function mountInstrumentation(TelemetryOptions $options): void
     {
-        if (!$options->isEnabled()) {
+        if (!$options->isAnySignalEnabled()) {
             return;
         }
-        if ($options->isHttpServerEnabled()) {
-            $this->prependWebMiddleware(TraceWebRequest::class);
+        if ($options->isEnabled()) {
+            if ($options->isHttpServerEnabled()) {
+                $this->prependWebMiddleware(TraceWebRequest::class);
+            }
+            // guzzlehttp/promises 是可选依赖（suggest）：TraceGuzzleRequest 是 Guzzle handler
+            // 中间件，只应在 Guzzle 存在时挂进 http_client 中间件链，否则配置里会留下一个
+            // 无法执行的类名（虽然链本身也只有装了 guzzle 才会被消费）。
+            // PromiseInterface 是接口，须用 interface_exists() 探测
+            if ($options->isHttpClientEnabled() && interface_exists(PromiseInterface::class)) {
+                $this->pushHttpClientMiddleware(TraceGuzzleRequest::class);
+            }
+            if ($options->isRedisEnabled()) {
+                $this->enableRedisTracing();
+            }
         }
-        // guzzlehttp/promises 是可选依赖（suggest）：TraceGuzzleRequest 是 Guzzle handler
-        // 中间件，只应在 Guzzle 存在时挂进 http_client 中间件链，否则配置里会留下一个
-        // 无法执行的类名（虽然链本身也只有装了 guzzle 才会被消费）。
-        // PromiseInterface 是接口，须用 interface_exists() 探测
-        if ($options->isHttpClientEnabled() && interface_exists(PromiseInterface::class)) {
-            $this->pushHttpClientMiddleware(TraceGuzzleRequest::class);
-        }
-        if ($options->isRedisEnabled()) {
-            $this->enableRedisTracing();
-        }
-        // 请求生命周期事件：请求结束时冲刷 span 与指标
+        // 请求生命周期事件：请求结束时冲刷 span、指标与日志
         $this->appendListener(FlushTelemetryOnRequest::class);
     }
 
     /**
      * OTel 运行时：构建 Provider、设置静态实例，并在进程结束时冲刷.
+     *
+     * 总开关只控制 traces/metrics 信号的 Provider；logs 信号独立于总开关
+     * （application.otel.logs.enabled 单独开启时仅创建 LoggerProvider，
+     * traces/metrics 不产生任何 OTLP 流量）。
      *
      * @param array<mixed>|null $config `application.otel` 配置节
      */
@@ -139,7 +150,7 @@ class OtelConfiguration implements DefinitionConfiguration, ConfigAwareInterface
     {
         $options = TelemetryOptions::fromConfig(is_array($config) ? $config : []);
         $propagator = TraceContextPropagator::getInstance();
-        if (!$options->isEnabled()) {
+        if (!$options->isAnySignalEnabled()) {
             $telemetry = new Telemetry(false, null, null, null, $propagator, false, false);
             Telemetry::setInstance($telemetry);
 
@@ -148,33 +159,36 @@ class OtelConfiguration implements DefinitionConfiguration, ConfigAwareInterface
 
         $providerFactory = new ProviderFactory();
         $resource = $providerFactory->createResource($options);
+        $tracerProvider = null;
         $meterProvider = null;
         $metricScheduler = null;
-        if ($options->isMetricsEnabled()) {
-            $pipeline = $providerFactory->createMeterPipeline($options, $resource);
-            $meterProvider = $pipeline->meterProvider;
-            $metricScheduler = new MetricScheduler($pipeline->metricReader, $options->getMetricExportIntervalMs());
+        if ($options->isEnabled()) {
+            if ($options->isMetricsEnabled()) {
+                $pipeline = $providerFactory->createMeterPipeline($options, $resource);
+                $meterProvider = $pipeline->meterProvider;
+                $metricScheduler = new MetricScheduler($pipeline->metricReader, $options->getMetricExportIntervalMs());
+            }
+            $tracerProvider = $providerFactory->createTracerProvider($options, $resource, $meterProvider);
         }
-        $tracerProvider = $providerFactory->createTracerProvider($options, $resource, $meterProvider);
         $loggerProvider = null;
         if ($options->isLogsEnabled()) {
             $loggerProvider = $providerFactory->createLoggerProvider($options, $resource);
         }
 
         $telemetry = new Telemetry(
-            true,
+            $options->isEnabled(),
             $tracerProvider,
             $meterProvider,
             $metricScheduler,
             $propagator,
-            $options->isTracesEnabled(),
-            $options->isMetricsEnabled(),
+            $options->isEnabled() && $options->isTracesEnabled(),
+            $options->isEnabled() && $options->isMetricsEnabled(),
             $loggerProvider,
             $options->isLogsEnabled()
         );
         Telemetry::setInstance($telemetry);
 
-        // 请求/进程结束时冲刷缓冲的 span 与指标
+        // 请求/进程结束时冲刷缓冲的 span、指标与日志
         register_shutdown_function(static function () use ($telemetry): void {
             $telemetry->shutdown();
         });
@@ -193,9 +207,13 @@ class OtelConfiguration implements DefinitionConfiguration, ConfigAwareInterface
      * logs 信号的 LoggerProvider（批量处理器 + OTLP 导出）.
      *
      * Provider 由 Telemetry 持有，冲刷（请求结束/进程退出）统一走 Telemetry::flush()。
+     *
+     * 装配条件只认 logs 信号：logs 独立于总开关，只开
+     * `application.otel.logs.enabled` 时 Provider 也要就位——否则
+     * kuiper/logger 自动挂载的 'otel' handler 解析不到 Provider，
+     * get(LoggerInterface) 会抛 InvalidDefinition（TODO #53）。
      */
     #[Bean]
-    #[ConditionalOnProperty('application.otel.enabled', hasValue: true)]
     #[ConditionalOnProperty('application.otel.logs.enabled', hasValue: true)]
     public function loggerProvider(Telemetry $telemetry): LoggerProviderInterface
     {
@@ -216,7 +234,6 @@ class OtelConfiguration implements DefinitionConfiguration, ConfigAwareInterface
      * @param array<mixed>|null $config `application.otel` 配置节
      */
     #[Bean]
-    #[ConditionalOnProperty('application.otel.enabled', hasValue: true)]
     #[ConditionalOnProperty('application.otel.logs.enabled', hasValue: true)]
     public function otelLogHandler(
         LoggerProviderInterface $loggerProvider,
@@ -229,10 +246,13 @@ class OtelConfiguration implements DefinitionConfiguration, ConfigAwareInterface
     }
 
     /**
-     * 请求结束时冲刷 span 与指标（常驻进程里 PHP 没有定时线程，不冲刷数据会滞留到进程退出）.
+     * 请求结束时冲刷 span、指标与日志（常驻进程里 PHP 没有定时线程，不冲刷数据会滞留到进程退出）.
+     *
+     * Bean 不带条件：logs 信号独立于总开关，只导出日志时也要有冲刷监听器。
+     * 监听器本身只在有信号开启时才被挂到 application.listeners（见
+     * mountInstrumentation），两个开关都关时该 Bean 不会被实例化，零开销。
      */
     #[Bean]
-    #[ConditionalOnProperty('application.otel.enabled', hasValue: true)]
     public function flushTelemetryOnRequest(Telemetry $telemetry): FlushTelemetryOnRequest
     {
         return new FlushTelemetryOnRequest($telemetry);

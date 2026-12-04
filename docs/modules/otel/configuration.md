@@ -50,8 +50,8 @@ return [
 
 | 环境变量 | 对应配置 | 默认值 | 说明 |
 |---------|---------|--------|------|
-| `OTEL_ENABLED` | `application.otel.enabled` | `false` | 总开关。关闭时所有 OTel Bean 不注册、零开销 |
-| `OTEL_SERVICE_NAME` | `...service_name` | 无 | 服务名；**启用时必填**，缺省直接抛异常 |
+| `OTEL_ENABLED` | `application.otel.enabled` | `false` | 总开关，控制 traces/metrics 信号与全部埋点挂载。关闭时这两个信号关闭（logs 信号不受影响，见「信号开关组合」） |
+| `OTEL_SERVICE_NAME` | `...service_name` | 无 | 服务名；**任一信号开启时必填**（总开关或 logs 任一开启），缺省直接抛异常 |
 | `OTEL_SERVICE_VERSION` | `...service_version` | 无 | 服务版本（写入 `service.version` 资源属性） |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `...exporter.endpoint` | `http://127.0.0.1:4318` | OTLP HTTP 端点；未带路径时自动补 `/v1/traces`、`/v1/metrics` |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `...exporter.protocol` | `http/protobuf` | 仅支持 `http/protobuf`；配置成 `grpc` 等直接抛异常 |
@@ -61,7 +61,7 @@ return [
 | `OTEL_SAMPLER_ARG` | `...traces.sampler_arg` | `1.0` | 采样率 0.0~1.0（`ParentBased` + `TraceIdRatioBased`） |
 | `OTEL_METRICS_ENABLED` | `...metrics.enabled` | `true` | 是否采集 metrics；关闭后 meter 为 Noop |
 | `OTEL_METRIC_EXPORT_INTERVAL_MS` | `...metrics.export_interval_ms` | `60000` | 指标导出间隔（毫秒，惰性节流） |
-| `OTEL_LOGS_ENABLED` | `...logs.enabled` | `false` | 是否启用 logs 信号（见下文「Logs 信号」）；默认关闭避免无谓的 OTLP 流量 |
+| `OTEL_LOGS_ENABLED` | `...logs.enabled` | `false` | 是否启用 logs 信号（见下文「Logs 信号」）；独立于总开关（见「信号开关组合」），默认关闭避免无谓的 OTLP 流量 |
 | `OTEL_LOGS_LEVEL` | `...logs.level` | `warning` | 进 OTel 的最低日志级别（Monolog 级别名，大小写不敏感）；非法值直接抛配置异常 |
 | `OTEL_INSTRUMENTATION_DB_ENABLED` | `...instrumentation.db` | `true` | 数据库埋点 |
 | `OTEL_INSTRUMENTATION_REDIS_ENABLED` | `...instrumentation.redis` | `true` | Redis 埋点（`\Redis` Bean 自动换为 `TracingRedis`） |
@@ -110,6 +110,39 @@ return [
 不需要业务代码手动调用。
 长驻进程（Swoole/FrankenPHP worker）在进程退出时冲刷。
 
+## 信号开关组合
+
+logs 信号**独立于总开关**：`application.otel.logs.enabled` 单独开启即可把日志
+导出到 Collector，不隐含开启 traces/metrics；总开关 `application.otel.enabled`
+控制 traces/metrics 信号与全部埋点挂载（中间件、Redis 连接、事件监听器）。
+
+| `application.otel.enabled` | `application.otel.logs.enabled` | traces | metrics | logs | 说明 |
+|---|---|---|---|---|---|
+| `true` | `true` | 采集 | 采集 | 导出 | 完整可观测性（推荐） |
+| `false` | `true` | 关闭 | 关闭 | 导出 | 只导出日志，不产生 trace/metric 流量 |
+| `true` | `false` | 采集 | 采集 | 关闭 | 只采集 trace/metric |
+| `false` | `false` | 关闭 | 关闭 | 关闭 | OTel 完全关闭，零开销 |
+
+组合规则：
+
+- **任一信号开启都必须配置 `service_name`**（`OTEL_SERVICE_NAME`），缺省在启动期
+  抛可读的配置异常（`启用 OTel logs（application.otel.logs.enabled）必须配置
+  service_name`）；
+- 总开关关闭时，traces/metrics 的单独开关（`OTEL_TRACES_ENABLED` /
+  `OTEL_METRICS_ENABLED`）不生效——它们只在总开关开启时有意义；
+- 只开 logs 信号时，root logger 仍会自动挂上 `OtelLogHandler`（日志照常写文件/
+  控制台，同时镜像到 OTel），但不会挂任何 trace 埋点（HTTP 入站/出站、Redis）；
+- 只开 logs 信号时 `Telemetry::isStarted()` 仍为 `false`（总开关关闭），
+  `Telemetry::isLogsEnabled()` 为 `true`——判断 logs 是否生效请用后者；
+- root logger 里显式声明 `['type' => 'otel']` 是自动挂载的显式写法，
+  同样要求 `application.otel.logs.enabled=true`；只声明不开开关会在启动期给出
+  可读报错，不会再抛裸 `InvalidDefinition`。
+
+> 历史上 `logs.enabled=true` 而 `enabled=false` 会让容器启动失败
+> （logger 自动挂载的 handler 解析不到 `LoggerProvider` Bean，
+> `get(LoggerInterface)` 抛 `InvalidDefinition`）。现在两个开关解耦，
+> 该组合按上表第二行正常工作。
+
 ## Logs 信号（日志导出）
 
 logs 信号把 Monolog 日志转成 OTel LogRecord 并用 OTLP 导出到 Collector，
@@ -124,6 +157,15 @@ OTEL_LOGS_ENABLED=true
 OTEL_LOGS_LEVEL=warning      # 进 OTel 的最低级别，默认 warning
 ```
 
+只导出日志、不采集 trace/metric 时**不必**开总开关（logs 信号独立于总开关，
+见「信号开关组合」）：
+
+```bash
+OTEL_ENABLED=false           # 或不设置
+OTEL_SERVICE_NAME=ip-server
+OTEL_LOGS_ENABLED=true
+```
+
 `application.otel.logs.enabled` 打开后：
 
 - `kuiper/otel` 装配 `LoggerProvider`（`BatchLogRecordProcessor` + OTLP 导出器，
@@ -134,7 +176,8 @@ OTEL_LOGS_LEVEL=warning      # 进 OTel 的最低级别，默认 warning
 > 布尔配置项请写真布尔值（`true` / `false`）：配置文件里的 `'true'` 字符串
 > 不会被当成开启（与 `application.otel.enabled` 等既有开关的判定方式一致）。
 
-也可以在 root logger 的 handlers 里显式声明 `'otel'` 类型（等价于上面的自动挂载）：
+也可以在 root logger 的 handlers 里显式声明 `'otel'` 类型（自动挂载的显式写法，
+同样要求 `application.otel.logs.enabled=true`）：
 
 ```php
 'application' => [

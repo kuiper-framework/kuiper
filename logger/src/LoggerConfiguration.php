@@ -164,9 +164,12 @@ class LoggerConfiguration implements DefinitionConfiguration, ConfigAwareInterfa
     /**
      * OTel logs handler 的装配.
      *
-     * 两种开启方式：
-     * - 显式：root logger 配置的 handlers 数组里声明 `['type' => 'otel']`；
-     * - 自动：`application.otel.logs.enabled` 打开（由 kuiper/otel 写入配置）时挂载。
+     * 开关只有一个：`application.otel.logs.enabled`（由 kuiper/otel 合并到
+     * 配置）。root logger 配置的 handlers 数组里显式声明 `['type' => 'otel']`
+     * 是自动挂载的显式写法，同样要求该开关打开——kuiper/otel 只在这个
+     * 开关下装配 Provider 与 handler Bean，声明了 handler 而不开开关，
+     * 容器解析 OtelLogHandler 时会抛裸 InvalidDefinition（TODO #53），
+     * 这里提前给出可读报错。
      *
      * handler 定义是类名字符串，由 LoggerFactory 交给容器实例化
      * （kuiper/otel 注册的 Bean 带上了 provider 与级别）——logger 包
@@ -194,11 +197,15 @@ class LoggerConfiguration implements DefinitionConfiguration, ConfigAwareInterfa
             }
             $explicit = true;
         }
-        if (!$explicit && !$this->isOtelLogsEnabled()) {
+        $logsEnabled = $this->isOtelLogsEnabled();
+        if (!$explicit && !$logsEnabled) {
             return [];
         }
         if (!class_exists(self::OTEL_HANDLER_CLASS)) {
             throw new \InvalidArgumentException('日志 handler 类型 "otel" 需要安装 kuiper/otel 包');
+        }
+        if (!$logsEnabled) {
+            throw new \InvalidArgumentException('显式声明 otel 日志 handler 需要开启 application.otel.logs.enabled（OTEL_LOGS_ENABLED=true）');
         }
 
         return [['handler' => self::OTEL_HANDLER_CLASS]];
