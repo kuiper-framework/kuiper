@@ -289,6 +289,18 @@
     提供可覆写点/编码策略配置；② 错误路径的 HTTP 状态码语义（保持
     5xx 以适配现有 5xx 告警，还是统一 200 并同步告警规则）；
     补双栈兼容回归测试。
+- [ ] #56: **web：视图注入只对实现 ViewAwareInterface 的组件生效，缺实现时静默 500**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：kuiper/web 的 WebConfiguration::getDefinitions 只对实现了
+    ViewAwareInterface 的组件注入视图（BeanAwareInjection），而框架自带的
+    web\controller\AbstractController 仅 implements ControllerInterface——下游
+    自定义基类若未 implements ViewAwareInterface，视图**静默不注入**，
+    render()/$this->view 在运行时抛错（HTTP 500，common-services 迁移
+    weixin-platform 实测：winwin/support 0.9 的 AbstractController 即缺该
+    接口，GET /open-platform/auth 由 200 变 500）。
+  - 需求：评估 web\controller\AbstractController 是否应默认
+    implements ViewAwareInterface（对齐 0.8 行为），或至少在缺视图时给出
+    可读错误而非运行期 500；并把「自定义基类需实现 ViewAwareInterface」
+    写进 v0.8→v0.9 迁移指南。
 
 ## 已完成
 - [x] #53: **otel：logs.enabled 开启而 otel.enabled 关闭时真实容器 logger 装配失败**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
