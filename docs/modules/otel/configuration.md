@@ -166,7 +166,57 @@ OTEL_LOGS_LEVEL=warning      # 进 OTel 的最低级别，默认 warning
 | body | handler 链上游格式化后的消息（去掉行尾换行） |
 | `log.channel` | Monolog 的 channel |
 | `log.context` / `log.extra` | 日志上下文与 extra 的 JSON 摘要（为空时不写入该属性） |
+| `exception.type` / `exception.message` / `exception.stacktrace` | `context['exception']`（Throwable）映射的 semconv 结构化属性，见下文「异常日志」 |
 | trace_id / span_id / trace_flags | 当前 OTel Context 里的 span（挂在日志的一级字段上，不是普通属性） |
+
+### 异常日志
+
+业务 `try/catch` 后按 monolog 约定把异常放进 context（`$logger->error('...', ['exception' => $e])`）时，
+`OtelLogHandler` 会把异常提升为 OTel 稳定语义约定（semconv）的结构化属性——**同一条 OTLP 记录**
+同时携带格式化的 body 与可检索的异常字段：
+
+| 属性 | 内容 |
+|------|------|
+| `exception.type` | 异常的动态类型（完全限定类名，`get_class($e)`） |
+| `exception.message` | `$e->getMessage()` |
+| `exception.stacktrace` | `$e->getTraceAsString()`，完整多行字符串（单属性值允许多行） |
+| `exception.previous.<N>.type` / `.message` / `.stacktrace` | previous 异常链按深度展开，N 从 0 起（直接 cause 为 0），最多 5 级 |
+
+分析方可以按 `exception.type` / `exception.message` 直接做检索与聚合（如
+`exception.type="App\\Exception\\OrderNotFound"`），不再依赖堆栈文本匹配。
+
+**与 fluent-bit 多行切分的对比**：容器 stdout 里的异常堆栈是紧随日志行的多行文本，
+fluent-bit 侧需要 multiline parser 按正则识别堆栈续行并合并成单条——识别失败时堆栈
+被拆成多条互不关联的记录，异常类名/消息混在正文里无法作为独立字段过滤。异常日志改走
+OTel logger 后，堆栈作为 `exception.stacktrace` 属性随单条记录直采，不经过 stdout
+多行合并这一步，结构化字段天然可用。
+
+**截断策略**：
+
+- 单属性值上限 **8KB**（`ExceptionAttributeMapper::MAX_ATTRIBUTE_BYTES`）：OTel SDK 默认不限制
+  属性值长度，超长堆栈会把 OTLP 报文撑到后端缓冲上限（Collector/Loki 等常见单条上限
+  在 8KB~64KB），导出前先行截断保证单条记录大小可控；
+- 截断按字节计（`mb_strcut`，UTF-8 多字节字符不会截半），末尾追加 `...[truncated]`
+  标记，分析方据此识别非完整堆栈；
+- previous 链最多展开 **5 级**（`ExceptionAttributeMapper::MAX_PREVIOUS_DEPTH`），超出部分丢弃（链超长通常是
+  异常包装循环的代码缺陷，5 级足够定位根因）；
+- **body 不做截断**（保持 handler 链格式化后的完整消息）；`exception.type` 是类名、
+  不需要截断。
+
+**取舍与注意**：
+
+- semconv 没有为异常链定义标准属性，`exception.previous.<N>.*` 是自造键（保持
+  `exception.*` 命名空间）；备选方案是把链以 "Caused by" 风格并入 stacktrace 文本，
+  那会丢掉链上异常的结构化检索能力，故选序号属性，代价是属性数量随链深增长（已封顶）；
+- 识别到 `context['exception']` 后该键会从 `log.context` 的 JSON 摘要中剔除
+  （exception.* 属性优先），同一份异常不会在属性里出现两份；`context['exception']`
+  不是 Throwable（写错类型）时不做识别，原样留在摘要里；
+- `exception.message` 按语义约定提示可能包含敏感信息（原样携带异常消息），
+  采集侧注意脱敏策略；
+- body、severity 映射与「失败处理」的异常吞掉语义不受异常属性影响。
+
+实现见 [`otel/src/log/ExceptionAttributeMapper.php`](https://github.com/kuiper-framework/kuiper/blob/v0.9/otel/src/log/ExceptionAttributeMapper.php)
+与 [`otel/src/log/OtelLogHandler.php`](https://github.com/kuiper-framework/kuiper/blob/v0.9/otel/src/log/OtelLogHandler.php)。
 
 ### 失败处理
 
