@@ -262,6 +262,16 @@
     才能保持 401。
   - 需求：评估 401→302 是否应可配置（或按 web/api 形态区分），
     并在迁移文档写明 API 形态服务的适配方式。
+- [ ] #52: **runtime：启用 otel logs 后 component-scan 临时容器构建失败刷 stderr 噪音**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：Runtime::createComponentScanLogger() 的临时容器只装
+    LoggerConfiguration；logger 配置含 'otel' handler 时
+    OtelLogHandler 构造依赖 OtelConfiguration 的 bean，临时容器没有
+    → 构建失败 → error_log('Cannot create component scan logger: …')
+    每次启动刷一条 stderr（功能降级为 null 不受阻，ip-server-client
+    otel 演示实测）。代码注释已自认「彻底修复需 LoggerConfiguration
+    提供不依赖容器的静态工厂」。
+  - 需求：临时容器按需补装 OtelConfiguration（class_exists 判定）或
+    logger 的 handler 装配对构造失败降级跳过，消除噪音；补回归测试。
 
 ## 已完成
 - [x] #47: **otel：logs 信号——monolog OtelLogHandler + OTLP 导出**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
