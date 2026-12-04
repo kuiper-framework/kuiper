@@ -51,7 +51,36 @@ class LoggerOtelHandlerTest extends TestCase
         $this->assertSame([], $this->createRootHandlers($configuration, $this->loggingConfig()));
     }
 
+    /**
+     * 显式声明 ['type' => 'otel'] 等价于自动挂载：同样以
+     * application.otel.logs.enabled 为开关（kuiper/otel 只在该开关下
+     * 装配 Provider 与 handler Bean）.
+     */
     public function testExplicitOtelHandlerTypeIsMounted(): void
+    {
+        $this->requireOtelLogHandler();
+        $loggingConfig = $this->loggingConfig([
+            'handlers' => [['type' => 'otel']],
+        ]);
+        $configuration = $this->createConfiguration([
+            'application' => [
+                'otel' => ['logs' => ['enabled' => true]],
+                'logging' => ['loggers' => ['root' => $loggingConfig['loggers']['root']]],
+            ],
+        ]);
+
+        $this->assertSame(
+            [['handler' => LoggerConfiguration::OTEL_HANDLER_CLASS]],
+            $this->createRootHandlers($configuration, $loggingConfig)
+        );
+    }
+
+    /**
+     * 显式声明 handler 而不开 logs 开关：两处判定不一致，启动期给出
+     * 可读报错（否则容器在解析 OtelLogHandler 时抛裸 InvalidDefinition，
+     * TODO #53）.
+     */
+    public function testExplicitOtelHandlerWithoutLogsEnabledIsRejected(): void
     {
         $this->requireOtelLogHandler();
         $loggingConfig = $this->loggingConfig([
@@ -63,10 +92,9 @@ class LoggerOtelHandlerTest extends TestCase
             ],
         ]);
 
-        $this->assertSame(
-            [['handler' => LoggerConfiguration::OTEL_HANDLER_CLASS]],
-            $this->createRootHandlers($configuration, $loggingConfig)
-        );
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('显式声明 otel 日志 handler 需要开启 application.otel.logs.enabled');
+        $this->createRootHandlers($configuration, $loggingConfig);
     }
 
     /**
