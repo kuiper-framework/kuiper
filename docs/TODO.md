@@ -262,18 +262,49 @@
     才能保持 401。
   - 需求：评估 401→302 是否应可配置（或按 web/api 形态区分），
     并在迁移文档写明 API 形态服务的适配方式。
-- [ ] #52: **runtime：启用 otel logs 后 component-scan 临时容器构建失败刷 stderr 噪音**（2026-12-04 Ye Wenbin 登记）：
+
+- [ ] #53: **otel：logs.enabled 开启而 otel.enabled 关闭时真实容器 logger 装配失败**（2026-12-04 Ye Wenbin 登记；#52 修复时实测发现）：
+  - 现状：LoggerConfiguration 只看 application.otel.logs.enabled 就自动挂
+    'otel' handler；但 OtelConfiguration::loggerProvider 的 bean 条件是
+    otel.enabled 与 otel.logs.enabled 双开——只开 logs.enabled 时
+    OtelLogHandler 解析 LoggerProviderInterface 失败，真实容器
+    get(LoggerInterface) 抛 InvalidDefinition，应用启动失败
+    （monorepo 自动装配 + installed.json 场景实测复现）。
+  - 需求：对齐两处判定（logger 挂载条件或 loggerProvider 条件二选一
+    放宽/收紧），配置不一致时给出明确报错信息；补回归测试。
+
+## 已完成
+- [x] #52: **runtime：启用 otel logs 后 component-scan 临时容器构建失败刷 stderr 噪音**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
   - 现状：Runtime::createComponentScanLogger() 的临时容器只装
     LoggerConfiguration；logger 配置含 'otel' handler 时
     OtelLogHandler 构造依赖 OtelConfiguration 的 bean，临时容器没有
     → 构建失败 → error_log('Cannot create component scan logger: …')
     每次启动刷一条 stderr（功能降级为 null 不受阻，ip-server-client
-    otel 演示实测）。代码注释已自认「彻底修复需 LoggerConfiguration
-    提供不依赖容器的静态工厂」。
-  - 需求：临时容器按需补装 OtelConfiguration（class_exists 判定）或
-    logger 的 handler 装配对构造失败降级跳过，消除噪音；补回归测试。
-
-## 已完成
+    otel 演示实测）。
+  - 实现：临时容器改用剥离 otel handler 的配置副本（新增
+    Runtime::createScanLoggerConfig()）：application.otel.logs.enabled
+    置 false + root logger handlers 过滤 'type' => 'otel' 条目，
+    component-scan 日志（启动期调试输出）退化为文件/控制台，无需镜像
+    到 OTel；runtime 不依赖 otel 包，只按配置形状过滤。Config::clone
+    会共享嵌套子 Config 对象（set 穿透原配置），故用 toArray() +
+    Config::create() 重建隔离副本。真实容器有完整自动装配，用户配置
+    错误仍会在真实容器构建时如实报错。
+  - 取舍：未采用「临时容器补装 OtelConfiguration」——会给临时容器引入
+    完整 otel 栈构建（临时 LoggerProvider/Exporter 与真实容器双实例、
+    flush 生命周期纠缠），且 runtime 拆包仓需类引用防御；未采用
+    「logger handler 装配失败降级跳过」——静默丢弃显式配置的 handler
+    违反「配置错误必须暴露」原则，影响正常装配路径。长期方案
+    （LoggerConfiguration 提供不依赖容器的静态工厂，涉及 logger 包公共
+    API）保留原注释，建议单独立项。
+  - 验证：新增 runtime/tests/ComponentScanLoggerTest（显式 'otel'
+    handler、otel.logs.enabled 自动挂载、无 otel 场景三例，ini
+    error_log 捕获断言无 stderr，撤修复反证用例有效）；端到端验证
+    真实容器（otel 双开）root logger 仍完整挂载 OtelLogHandler；
+    runtime 72 / logger 173 / otel 149 全量单测通过（跳过项均为
+    环境相关）；phpstan level 9 无告警，composer-json-fixer --check、
+    php-cs-fixer 通过。
+  - 顺带发现：otel.enabled 与 otel.logs.enabled 配置不一致时真实容器
+    logger 装配失败，已登记 #53。
 - [x] #47: **otel：logs 信号——monolog OtelLogHandler + OTLP 导出**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
   - 现状：kuiper/otel 覆盖 traces/metrics，缺 logs 信号；依赖面已具备
     （sdk ^1.18 自带 Logs 信号：LoggerProvider/BatchLogRecordProcessor/
