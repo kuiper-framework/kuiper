@@ -274,6 +274,21 @@
     （业务改存数组 + 自定义 SessionStorage 工厂还原对象，admin-center 的
     IdentitySessionStorage 是现成范例）；并把该 warning 升级为可观测信号
     （避免静默全员登出）。
+- [ ] #55: **rpc：错误响应的 error.data 编码格式变化与 HTTP 状态码语义**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：0.9 的 TarsHttpJsonRpcCodec::encodeException 产出
+    base64(json{class,message,code})，而 0.8 客户端按
+    base64(php-serialize) 解码——0.8 客户端解码失败后降级抛
+    ServerException(code,message)，**码与消息不变但多一条 unserialize
+    warning**，且「按 data 重建异常」的调用方拿不到原异常类型；该方法
+    是 private，业务侧无法覆写（强改需把框架逻辑复制进业务仓）。
+    另：0.9 错误路径的 HTTP 状态码从 0.8 的 500/400 变为 **200**
+    ——0.8 客户端不检查状态码，但 APISIX/监控的 5xx 告警规则会失效。
+    （common-services 迁移 pay-gateway 逐字节实测发现，成功路径与
+    资金/订单状态用例均逐字节一致，差异仅落在错误路径。）
+  - 需求：评估 ① error.data 是否提供 0.8 兼容编码（php-serialize）或
+    提供可覆写点/编码策略配置；② 错误路径的 HTTP 状态码语义（保持
+    5xx 以适配现有 5xx 告警，还是统一 200 并同步告警规则）；
+    补双栈兼容回归测试。
 
 ## 已完成
 - [x] #53: **otel：logs.enabled 开启而 otel.enabled 关闭时真实容器 logger 装配失败**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
