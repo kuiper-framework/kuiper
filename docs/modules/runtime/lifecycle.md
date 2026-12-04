@@ -115,6 +115,15 @@ Swoole HTTP 服务器。要点：
 - 每个 `request` 事件：非协程模式下备份 PHP 超全局变量并填充 `$_SERVER` / `$_GET` / `$_POST` / `$_FILES` / `$_COOKIE`（**协程模式不填充**——多个请求交错执行，改写超全局变量会互相污染），构造 PSR-7 请求后走统一的生命周期
 - 响应写出按 PSR-7 响应逐段执行（`status()` / `header()` / `end()`）
 - **异常路径与 php 模式不同**：分发 `RequestFinished`（响应为 null）后，记 error_log 并直接输出 `500 Internal Server Error`，异常不再向外抛
+- **进程级生命周期事件**：每个 worker（含 task worker，`SWOOLE_TASK_WORKER_NUM>0` 时由
+  [kuiper/task](/modules/task/) 创建）在 `onWorkerStart`（容器构建后）分发
+  `kuiper\runtime\event\WorkerStartEvent`，在 `onWorkerStop` 分发
+  `WorkerStopEvent`；两者携带 `getWorkerId()` 与 `isTaskWorker()`。定时
+  调度（`Swoole\Timer::tick`）应挂在 `WorkerStartEvent` 上且仅在
+  task worker 启动，避免多 worker 重复执行
+- 服务器扩展点 `kuiper\runtime\SwooleServerExtension`：组件可通过容器
+  注册该接口的 bean 给 server 增加能力（task worker 即经此接入），
+  runtime 不硬依赖任何扩展组件
 - 配置项见[配置指南](configuration)的 SWOOLE_* 表
 
 ### FrankenPhpWorkerRunner（frankenphp 模式）

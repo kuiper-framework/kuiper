@@ -25,6 +25,7 @@ export default withMermaid({
         { text: '日志', link: '/modules/logger/' },
         { text: '反射', link: '/modules/reflection/' },
         { text: 'Swoole', link: '/modules/swoole/' },
+        { text: '后台任务', link: '/modules/task/' },
         { text: '可观测性 (OTel)', link: '/modules/otel/' },
         { text: '弹性组件 (Resilience)', link: '/modules/resilience/' },
         { text: '数据库', link: '/modules/db/' },
@@ -176,6 +177,9 @@ export default withMermaid({
         { text: '请求映射', link: '/modules/http-client/request-mapping' },
         { text: '错误处理', link: '/modules/http-client/error-handling' },
         { text: '测试', link: '/modules/http-client/testing' },
+      ],
+      '/modules/task/': [
+        { text: '概述', link: '/modules/task/' },
       ],
       '/modules/runtime/': [
         { text: '概述', link: '/modules/runtime/' },
