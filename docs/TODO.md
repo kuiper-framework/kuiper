@@ -194,6 +194,15 @@
   - 需求：评估默认值是否回归 true（swoole HTTP server 自身默认 true、
     0.8 Application 行为需核实），并在协程客户端被非协程上下文调用时
     给出显式告警日志；文档补 SWOOLE_ENABLE_COROUTINE 说明。
+- [ ] #45: **web：同 priority 中间件执行顺序回归（0.9 与 0.8 相反）**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：0.9 的中间件收集序 method 级在前、排序后 array_reverse 再
+    add（Slim 后进先出），同 priority 时 method 级 #[PreAuthorize] 会先
+    于 class 级 #[Jwt] 执行——PreAuthorize 依赖 Jwt 设置的
+    SecurityContext 身份，先执行则 JWT 校验永不运行、API 一律 401
+    （0.8 无 reverse、class 级先执行）。common-services 迁移
+    admin-support 冒烟实测复现，下游以显式 priority=0 绕开。
+  - 需求：恢复 0.8 顺序语义（同 priority class 级先执行）或明确文档
+    化新语义；补同 priority 组合的顺序回归测试。
 
 ## 已完成
 - [x] #17: **添加 SECURITY.md 漏洞报告政策**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
