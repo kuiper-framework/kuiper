@@ -83,12 +83,27 @@
   - 需求：把 client fixture + 双 server + 3 IP 矩阵固化成可重复脚本
     （与 #24 的端到端 job 可合并设计），防止未来协议层破坏。
 
-- [ ] #26: **拆包仓测试路径假设修复 + 拆包仓 CI apply 分批执行**（2026-12-04 Ye Wenbin 登记）：
+- [x] #26: **拆包仓测试路径假设修复 + 拆包仓 CI apply 分批执行**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
   - 现状：8/16 包的测试用 dirname(__DIR__, 2) 指向根 vendor（monorepo 路径
     假设），拆包仓独立跑必红；ci/split-repo/apply.sh 模板已就绪未执行
     （13 包默认分支仍是 v0.6 旧结构默认隔离）。
   - 需求：先修 8 包路径假设（分批，console/otel/runtime 三个 v0.9 仓先行），
     再分批 apply 拆包仓 CI（apply 需 owner 批准后执行）。
+  - 执行：路径假设修复扩至 10 包（统一 ClassLoader::getRegisteredLoaders()
+    + 补 TestCase 导入缺口）；拆包仓 CI 改为**包内 .github/workflows/ci.yml**
+    随 Split & Release 分发（apply 外挂方案会被子树推送抹除）——需
+    SPLIT_TOKEN 具 workflow scope，owner 重新生成 token 后恢复（4f004ccc）。
+    首跑暴露 11 个红仓（拆包后各包测试的跨包/工具依赖未在 require-dev
+    声明、config.allow-plugins 缺失、跨包 trait 在 autoload-dev 不可下发），
+    12 个 commit 修复（9 包补 require-dev、4 包补 allow-plugins、otel 包
+    自备协程 trait、logger 用例加版本感知守卫）。
+  - 结果：**16/16 拆包仓独立 CI 全绿**（di/event/helper/http-client/logger/
+    rpc/runtime/serializer/swoole/web/console/cache/resilience/otel/db/
+    reflection 各自 success），主仓 CI 与 Split & Release 同批 success。
+  - 遗留：① logger 的 otel handler 用例在 kuiper/otel 含 logs 信号的版本
+    发布前 skip（发布后自动恢复）；② di/reflection 因跨组件契约用例而
+    require-dev 变重——是否把契约用例上移 monorepo 根 tests/ 留 owner 定；
+    ③ swoole 仓 89 个恒 skip 用例需模板层加装扩展的 job（未改 workflow）。
 
 - [x] *jsonrpc v0.9 测试补强**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（jsonrpc v0.9 19/71 全绿，合入本地 v0.9 分支）：
   - 现状：kuiper-framework/jsonrpc v0.9 分支仅 10 tests——它承载 0.8/0.9
