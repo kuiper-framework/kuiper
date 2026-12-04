@@ -119,17 +119,20 @@ final class SwooleHttpRunner implements RunnerInterface
             }
 
             $this->dispatchWorkerStart($dispatcher, $workerId, $isTaskWorker);
-            // workerStop 时本进程闭包捕获的 $dispatcher 已就绪，直接闭包分发
-            $server->on('workerStop', function () use ($dispatcher, $workerId, $isTaskWorker): void {
-                if (null === $dispatcher) {
-                    return;
-                }
-                try {
-                    $dispatcher->dispatch(new WorkerStopEvent($workerId, $isTaskWorker));
-                } catch (\Throwable $e) {
-                    error_log('[kuiper\runtime] dispatch WorkerStopEvent failed: '.describe_error($e));
-                }
-            });
+        });
+
+        // workerStop 必须在 start() 前注册（server running 后 Swoole 拒绝
+        // 注册回调）；workerId 与 task worker 判定从回调参数取
+        $server->on('workerStop', function (SwooleHttpServer $server, int $workerId) use (&$dispatcher): void {
+            if (null === $dispatcher) {
+                return;
+            }
+            $workerNum = (int) ($server->setting['worker_num'] ?? env('SWOOLE_WORKER_NUM', '4'));
+            try {
+                $dispatcher->dispatch(new WorkerStopEvent($workerId, $workerId >= $workerNum));
+            } catch (\Throwable $e) {
+                error_log('[kuiper\runtime] dispatch WorkerStopEvent failed: '.describe_error($e));
+            }
         });
         if (null !== $this->serverExtension) {
             $this->serverExtension->configure($server, $containerAccessor);
