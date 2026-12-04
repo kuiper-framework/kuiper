@@ -41,6 +41,11 @@
             "kuiper\\resilience\\": "tests/"
         }
     },
+    "config": {
+        "allow-plugins": {
+            "symfony/runtime": true
+        }
+    },
     "extra": {
         "kuiper": {
             "configuration": [
