@@ -31,6 +31,9 @@
         "psr/container": "^2.0",
         "psr/log": "^3.0"
     },
+    "suggest": {
+        "kuiper/otel": "启用 OTel 日志导出（root logger 的 'otel' handler 类型）"
+    },
     "autoload": {
         "psr-4": {
             "kuiper\\logger\\": "src/"

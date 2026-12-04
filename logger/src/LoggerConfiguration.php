@@ -43,6 +43,21 @@ class LoggerConfiguration implements DefinitionConfiguration, ConfigAwareInterfa
     use ContainerBuilderAwareTrait;
     use ConfigAwareTrait;
 
+    /**
+     * OTel logs handler 的类名.
+     *
+     * handler 实现放在 kuiper/otel 包：otel → monolog 是自底向上的依赖，
+     * logger（L1）反向依赖 otel（L4）会破坏包依赖分层并可能形成环。
+     * logger 包因此只按类名从容器取实例（容器实例化，logger 不引用该类）。
+     */
+    public const OTEL_HANDLER_CLASS = 'kuiper\otel\log\OtelLogHandler';
+
+    /** 根 logger 配置里声明 handler 类型的键 */
+    private const HANDLER_TYPE_KEY = 'type';
+
+    /** 支持的 handler 类型：otel（把日志镜像到 OTel logs 信号） */
+    private const HANDLER_TYPE_OTEL = 'otel';
+
     public function getDefinitions(): array
     {
         if (null === $this->containerBuilder) {
@@ -137,12 +152,64 @@ class LoggerConfiguration implements DefinitionConfiguration, ConfigAwareInterfa
                 );
             }
         }
+        $handlers = array_merge($handlers, $this->createOtelHandlers($rootLoggerConfig));
 
         return [
             'name' => $name,
             'handlers' => $handlers,
             'processors' => $rootLoggerConfig['processors'] ?? [],
         ];
+    }
+
+    /**
+     * OTel logs handler 的装配.
+     *
+     * 两种开启方式：
+     * - 显式：root logger 配置的 handlers 数组里声明 `['type' => 'otel']`；
+     * - 自动：`application.otel.logs.enabled` 打开（由 kuiper/otel 写入配置）时挂载。
+     *
+     * handler 定义是类名字符串，由 LoggerFactory 交给容器实例化
+     * （kuiper/otel 注册的 Bean 带上了 provider 与级别）——logger 包
+     * 不引用 otel 的类，依赖方向见 OTEL_HANDLER_CLASS 注释。
+     *
+     * @param array<mixed> $rootLoggerConfig
+     *
+     * @return array<mixed> handler 定义列表
+     */
+    private function createOtelHandlers(array $rootLoggerConfig): array
+    {
+        $configured = $rootLoggerConfig['handlers'] ?? [];
+        if (!is_array($configured)) {
+            $configured = [];
+        }
+        $explicit = false;
+        foreach ($configured as $handlerConfig) {
+            if (!is_array($handlerConfig) || !isset($handlerConfig[self::HANDLER_TYPE_KEY])) {
+                continue;
+            }
+            $type = $handlerConfig[self::HANDLER_TYPE_KEY];
+            if (self::HANDLER_TYPE_OTEL !== $type) {
+                $typeText = is_scalar($type) ? (string) $type : get_debug_type($type);
+                throw new \InvalidArgumentException(sprintf('不支持的日志 handler 类型: %s', $typeText));
+            }
+            $explicit = true;
+        }
+        if (!$explicit && !$this->isOtelLogsEnabled()) {
+            return [];
+        }
+        if (!class_exists(self::OTEL_HANDLER_CLASS)) {
+            throw new \InvalidArgumentException('日志 handler 类型 "otel" 需要安装 kuiper/otel 包');
+        }
+
+        return [['handler' => self::OTEL_HANDLER_CLASS]];
+    }
+
+    /**
+     * OTel logs 信号是否打开（配置由 kuiper/otel 合并到 application.otel）.
+     */
+    private function isOtelLogsEnabled(): bool
+    {
+        return isset($this->config) && true === $this->config->get('application.otel.logs.enabled');
     }
 
     /**
