@@ -308,6 +308,17 @@
     ——common-services 迁移 spider 实测（0.8 无卫语句可更新）。
   - 需求：update() 支持显式指定定位键（主键/唯一键/复合），卫语句仅按
     主键生成；或提供 updateByUniqueKey()；补唯一键更新回归测试。
+- [ ] #58: **rpc：异常无公共标记接口，宽 catch 的 handler 误吞连接失败**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：0.9 的 rpc 客户端异常（ConnectionException/RpcResponseException/
+    TimedOutException/AuthenticationException 等）全部直接继承
+    \RuntimeException，无 RPC 公共基类/标记接口——业务 handler 里宽 catch
+    （如 catch (\RuntimeException) 区分业务错误）会把**传输层连接失败**
+    一并吞掉当作业务错误处理（common-services 迁移 open-platform 实测：
+    web 面 13/17 → 收窄重抛后 17/17 逐字一致）。
+  - 需求：提供 RpcExceptionInterface（或公共基类）让业务可精确区分
+    RPC 传输失败与业务异常；迁移指南写明「catch 面收窄」的适配方式
+    （open-platform 的 RpcResponseException + ConnectionException 重抛
+    是现成范例）。
 
 ## 已完成
 - [x] #53: **otel：logs.enabled 开启而 otel.enabled 关闭时真实容器 logger 装配失败**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
