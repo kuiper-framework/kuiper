@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\otel;
 
+use Monolog\Level;
+
 /**
  * OTel 配置值对象.
  *
@@ -37,6 +39,8 @@ final class TelemetryOptions
         private readonly int $timeoutMs,
         private readonly bool $tracesEnabled,
         private readonly bool $metricsEnabled,
+        private readonly bool $logsEnabled,
+        private readonly Level $logsLevel,
         private readonly float $samplerArg,
         private readonly int $metricExportIntervalMs,
         private readonly bool $dbEnabled,
@@ -81,6 +85,11 @@ final class TelemetryOptions
         if ($exportIntervalMs <= 0) {
             throw new OtelException(sprintf('指标导出间隔 export_interval_ms 必须大于 0，当前值: %d（环境变量 OTEL_METRIC_EXPORT_INTERVAL_MS）', $exportIntervalMs));
         }
+
+        $logs = self::section($config, 'logs');
+        $logsEnabled = self::boolValue($logs['enabled'] ?? null, false);
+        $logsLevel = self::parseLevel(self::stringValue($logs['level'] ?? null) ?? 'warning');
+
         $instrumentation = self::section($config, 'instrumentation');
 
         return new self(
@@ -93,6 +102,8 @@ final class TelemetryOptions
             timeoutMs: self::intValue($exporter['timeout'] ?? null, 10000),
             tracesEnabled: self::boolValue($traces['enabled'] ?? null, true),
             metricsEnabled: self::boolValue($metrics['enabled'] ?? null, true),
+            logsEnabled: $logsEnabled,
+            logsLevel: $logsLevel,
             samplerArg: $samplerArg,
             metricExportIntervalMs: $exportIntervalMs,
             dbEnabled: self::boolValue($instrumentation['db'] ?? null, true),
@@ -157,6 +168,19 @@ final class TelemetryOptions
     public function isMetricsEnabled(): bool
     {
         return $this->metricsEnabled;
+    }
+
+    public function isLogsEnabled(): bool
+    {
+        return $this->logsEnabled;
+    }
+
+    /**
+     * logs 信号的最低日志级别（Monolog 级别）.
+     */
+    public function getLogsLevel(): Level
+    {
+        return $this->logsLevel;
     }
 
     public function getSamplerArg(): float
@@ -243,6 +267,19 @@ final class TelemetryOptions
         $trimmed = trim($value);
 
         return '' === $trimmed ? null : $trimmed;
+    }
+
+    /**
+     * 解析 Monolog 级别名（大小写不敏感），未知级别抛配置异常.
+     */
+    private static function parseLevel(string $level): Level
+    {
+        try {
+            // @phpstan-ignore argument.type (fromName 的 @param 是字面量联合，未知值由 match 抛 UnhandledMatchError)
+            return Level::fromName($level);
+        } catch (\UnhandledMatchError) {
+            throw new OtelException(sprintf('Invalid log level "%s" for otel logs config, expected debug/info/notice/warning/error/critical/alert/emergency', $level));
+        }
     }
 
     private static function intValue(mixed $value, int $default): int

@@ -27,14 +27,16 @@ use function kuiper\helper\env;
 use function kuiper\helper\env_bool;
 
 use kuiper\otel\event\FlushTelemetryOnRequest;
+use kuiper\otel\log\OtelLogHandler;
 use kuiper\otel\middleware\TraceGuzzleRequest;
 use kuiper\otel\middleware\TraceWebRequest;
 use kuiper\otel\redis\RedisTracer;
 use kuiper\otel\redis\TracingRedis;
 use OpenTelemetry\API\Trace\Propagation\TraceContextPropagator;
+use OpenTelemetry\SDK\Logs\LoggerProviderInterface;
 
 /**
- * OpenTelemetry（metrics + trace）模块配置.
+ * OpenTelemetry（traces + metrics + logs）模块配置.
  *
  * 从环境变量读取默认值合并到 `application.otel`，并按需把埋点挂到
  * web 中间件链、HTTP 客户端中间件链、RPC 中间件链和数据库事件上。
@@ -79,6 +81,10 @@ class OtelConfiguration implements DefinitionConfiguration, ConfigAwareInterface
                     'metrics' => [
                         'enabled' => env_bool('OTEL_METRICS_ENABLED', true),
                         'export_interval_ms' => (int) env('OTEL_METRIC_EXPORT_INTERVAL_MS', '60000'),
+                    ],
+                    'logs' => [
+                        'enabled' => env_bool('OTEL_LOGS_ENABLED', false),
+                        'level' => env('OTEL_LOGS_LEVEL', 'warning'),
                     ],
                     'instrumentation' => [
                         'db' => env_bool('OTEL_INSTRUMENTATION_DB_ENABLED', true),
@@ -150,6 +156,10 @@ class OtelConfiguration implements DefinitionConfiguration, ConfigAwareInterface
             $metricScheduler = new MetricScheduler($pipeline->metricReader, $options->getMetricExportIntervalMs());
         }
         $tracerProvider = $providerFactory->createTracerProvider($options, $resource, $meterProvider);
+        $loggerProvider = null;
+        if ($options->isLogsEnabled()) {
+            $loggerProvider = $providerFactory->createLoggerProvider($options, $resource);
+        }
 
         $telemetry = new Telemetry(
             true,
@@ -158,7 +168,9 @@ class OtelConfiguration implements DefinitionConfiguration, ConfigAwareInterface
             $metricScheduler,
             $propagator,
             $options->isTracesEnabled(),
-            $options->isMetricsEnabled()
+            $options->isMetricsEnabled(),
+            $loggerProvider,
+            $options->isLogsEnabled()
         );
         Telemetry::setInstance($telemetry);
 
@@ -175,6 +187,45 @@ class OtelConfiguration implements DefinitionConfiguration, ConfigAwareInterface
     public function telemetryMetrics(Telemetry $telemetry): TelemetryMetrics
     {
         return new TelemetryMetrics($telemetry, $telemetry->getMetricScheduler());
+    }
+
+    /**
+     * logs 信号的 LoggerProvider（批量处理器 + OTLP 导出）.
+     *
+     * Provider 由 Telemetry 持有，冲刷（请求结束/进程退出）统一走 Telemetry::flush()。
+     */
+    #[Bean]
+    #[ConditionalOnProperty('application.otel.enabled', hasValue: true)]
+    #[ConditionalOnProperty('application.otel.logs.enabled', hasValue: true)]
+    public function loggerProvider(Telemetry $telemetry): LoggerProviderInterface
+    {
+        $provider = $telemetry->getLoggerProvider();
+        if (null === $provider) {
+            throw new OtelException('OTel logs 已启用，但 LoggerProvider 未创建');
+        }
+
+        return $provider;
+    }
+
+    /**
+     * 把 Monolog 日志转发到 OTel logs 信号的 handler.
+     *
+     * Bean 名即类名（kuiper\otel\log\OtelLogHandler）：kuiper/logger 的 'otel'
+     * handler 类型按该类名从容器取，logger 包因此无需依赖本包。
+     *
+     * @param array<mixed>|null $config `application.otel` 配置节
+     */
+    #[Bean]
+    #[ConditionalOnProperty('application.otel.enabled', hasValue: true)]
+    #[ConditionalOnProperty('application.otel.logs.enabled', hasValue: true)]
+    public function otelLogHandler(
+        LoggerProviderInterface $loggerProvider,
+        #[Inject('application.otel')]
+        ?array $config,
+    ): OtelLogHandler {
+        $options = TelemetryOptions::fromConfig(is_array($config) ? $config : []);
+
+        return new OtelLogHandler($loggerProvider, $options->getLogsLevel());
     }
 
     /**

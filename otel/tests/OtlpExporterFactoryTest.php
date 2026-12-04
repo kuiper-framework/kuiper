@@ -107,7 +107,24 @@ class OtlpExporterFactoryTest extends TestCase
 
         $this->expectException(OtelException::class);
         $this->expectExceptionMessage('不支持的 OTLP 信号');
-        $this->resolve($factory, 'logs');
+        $this->resolve($factory, 'profiles');
+    }
+
+    public function testLogsEndpointGetsTheDefaultSignalPath(): void
+    {
+        $factory = $this->createFactory('http://127.0.0.1:4318');
+
+        $this->assertSame('http://127.0.0.1:4318/v1/logs', $this->resolve($factory, Signals::LOGS));
+    }
+
+    /**
+     * endpoint 显式带 traces 路径时，logs 信号要换成自己的路径.
+     */
+    public function testExplicitSignalPathIsReplacedForLogs(): void
+    {
+        $factory = $this->createFactory('http://127.0.0.1:4318/v1/traces');
+
+        $this->assertSame('http://127.0.0.1:4318/v1/logs', $this->resolve($factory, Signals::LOGS));
     }
 
     public function testCreateSpanExporterReturnsAnOtlpSpanExporter(): void
