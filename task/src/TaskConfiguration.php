@@ -66,7 +66,7 @@ class TaskConfiguration implements DefinitionConfiguration, ConfigAwareInterface
         // （与 otel 包的 FlushTelemetryOnRequest 同模式）；未安装 kuiper/event
         // 时无人消费该配置，不影响投递侧（SwooleTaskServerExtension 会兜底直调）
         $listeners = (array) $this->config->get('application.listeners', []);
-        if (!isset($listeners[TaskEventListener::class])) {
+        if (!in_array(TaskEventListener::class, $listeners, true)) {
             $listeners[] = TaskEventListener::class;
             $this->config->set('application.listeners', $listeners);
         }
