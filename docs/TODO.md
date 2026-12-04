@@ -212,6 +212,19 @@
     "Value does not match type int"）。
   - 需求：union 分支校验失败时回退其余 subtype（或放宽 composite
     校验），补 union 类型回归测试。
+- [ ] #47: **otel：logs 信号——monolog OtelLogHandler + OTLP 导出**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：kuiper/otel 覆盖 traces/metrics，缺 logs 信号；依赖面已具备
+    （sdk ^1.18 自带 Logs 信号：LoggerProvider/BatchLogRecordProcessor/
+    PsrSeverityMapper；exporter-otlp ^1.6 自带 LogsExporter/LogsConverter），
+    kuiper/logger 本为 monolog ^3.0 底座，handler 以 class+constructor
+    配置装配，OtlpExporterFactory 已有 Transport 抽象（Signals 分支）。
+  - 需求：otel 包加 OtelLogHandler（monolog → OTel LogRecord，含
+    span context 关联、export 失败吞异常、默认 warning+ 可配）与 logs
+    provider 装配（BatchProcessor + shutdown flush，复用 application.otel.*
+    端点）；logger 包注册 'otel' handler 类型；协程 Transport（kuiper/swoole
+    协程 HTTP 客户端）列为二期。
+  - 验证：handler 单测（severity 映射/context 注入/export 异常不抛）+
+    logger 装配测试 + 全量单测/phpstan。
 
 ## 已完成
 - [x] #17: **添加 SECURITY.md 漏洞报告政策**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
