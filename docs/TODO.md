@@ -223,6 +223,15 @@
     （先枚举名后 backing value，位置/命名参数），对齐 0.8 语义；
     下游可先以 EnumArgumentMiddleware 兼容层过渡
     （login-center-server 有现成实现可提炼）。
+- [ ] #49: **tests：e2e 三形态矩阵与跨版本互操作的 CI 化**（2026-12-04 Ye Wenbin 登记）：
+  - 现状：tests/e2e/server-modes（php -S / swoole / frankenphp 三形态，
+    35 断言）与 tests/e2e/interop（v0.8↔v0.9 跨版本矩阵）已脚本化、
+    可重复执行并合入 v0.9（条目 228），但**未接入 CI workflow**——
+    当时 worker 文件域明确不碰 .github/workflows。
+  - 需求：评估 CI 化形态（建议至少做 workflow_dispatch 手动触发的最小集：
+    三形态矩阵可在 ubuntu runner 上跑，frankenphp/caddy 与 interop 的
+    minikube 多 IP 资产成本高，可按需保留人工触发），防止协议层与
+    server-mode 行为回归。
 
 ## 已完成
 - [x] #47: **otel：logs 信号——monolog OtelLogHandler + OTLP 导出**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
