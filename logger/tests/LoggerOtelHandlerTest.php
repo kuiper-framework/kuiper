@@ -27,6 +27,19 @@ use Psr\Container\ContainerInterface;
  */
 class LoggerOtelHandlerTest extends TestCase
 {
+    /**
+     * 'otel' handler 的实现类（OtelLogHandler）随 kuiper/otel 的 logs 信号
+     * 发布；拆包仓独立 CI 在该版本发布前可能装到旧版 kuiper/otel（类不存在，
+     * LoggerConfiguration 按「未安装 kuiper/otel」抛 InvalidArgumentException），
+     * 此时守卫跳过。monorepo 内 kuiper/otel 与 logger 同仓同版，测试全量执行.
+     */
+    private function requireOtelLogHandler(): void
+    {
+        if (!class_exists(LoggerConfiguration::OTEL_HANDLER_CLASS)) {
+            self::markTestSkipped(sprintf('已安装的 kuiper/otel 不含 %s（logs 信号未发布），跳过', LoggerConfiguration::OTEL_HANDLER_CLASS));
+        }
+    }
+
     public function testOtelHandlerIsNotMountedByDefault(): void
     {
         $configuration = $this->createConfiguration([
@@ -40,6 +53,7 @@ class LoggerOtelHandlerTest extends TestCase
 
     public function testExplicitOtelHandlerTypeIsMounted(): void
     {
+        $this->requireOtelLogHandler();
         $loggingConfig = $this->loggingConfig([
             'handlers' => [['type' => 'otel']],
         ]);
@@ -60,6 +74,7 @@ class LoggerOtelHandlerTest extends TestCase
      */
     public function testOtelHandlerIsMountedWhenLogsEnabled(): void
     {
+        $this->requireOtelLogHandler();
         $loggingConfig = $this->loggingConfig();
         $configuration = $this->createConfiguration([
             'application' => [

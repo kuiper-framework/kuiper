@@ -26,6 +26,12 @@
         "psr/container": "^2.0",
         "psr/log": "^3.0"
     },
+    "require-dev": {
+        "cuyz/valinor": "^2.3",
+        "guzzlehttp/guzzle": "^7.0",
+        "kuiper/cache": "^0.9.4",
+        "monolog/monolog": "^3.0"
+    },
     "suggest": {
         "cuyz/valinor": "SERIALIZER_TYPE=valinor 时需要（默认 kuiper 序列化器不需要）"
     },

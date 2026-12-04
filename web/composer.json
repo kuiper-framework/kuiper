@@ -36,6 +36,13 @@
         "psr/log": "^3.0",
         "slim/slim": "^4.0"
     },
+    "require-dev": {
+        "guzzlehttp/psr7": "^2.8",
+        "kuiper/cache": "^0.9.4",
+        "laminas/laminas-diactoros": "^3.8",
+        "mockery/mockery": "^1.6",
+        "slim/psr7": "^1.7"
+    },
     "suggest": {
         "kuiper/runtime": "完整应用需要（生成 vendor/autoload_runtime.php 运行时入口）；仅复用 web 组件（路由/中间件）时可不装",
         "laminas/laminas-diactoros": "web 组件的 PSR-7 工厂可选实现之一（默认已自带 nyholm/psr7）",

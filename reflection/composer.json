@@ -28,6 +28,10 @@
         "psr/container": "^2.0",
         "psr/log": "^3.0"
     },
+    "require-dev": {
+        "kuiper/cache": "^0.9.4",
+        "kuiper/web": "^0.9.4"
+    },
     "autoload": {
         "psr-4": {
             "kuiper\\reflection\\": "src/"

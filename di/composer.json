@@ -25,6 +25,16 @@
         "psr/container": "^2.0",
         "psr/log": "^3.0"
     },
+    "require-dev": {
+        "kuiper/console": "^0.9.4",
+        "kuiper/db": "^0.9.4",
+        "kuiper/http-client": "^0.9.4",
+        "kuiper/logger": "^0.9.4",
+        "kuiper/otel": "^0.9.4",
+        "kuiper/rpc": "^0.9.4",
+        "kuiper/serializer": "^0.9.4",
+        "kuiper/web": "^0.9.4"
+    },
     "suggest": {
         "symfony/console": "扫描 #[AsCommand] 注解类需要 symfony/console（缺失时该注解被跳过）"
     },
@@ -36,6 +46,11 @@
     "autoload-dev": {
         "psr-4": {
             "kuiper\\di\\": "tests/"
+        }
+    },
+    "config": {
+        "allow-plugins": {
+            "symfony/runtime": true
         }
     }
 }

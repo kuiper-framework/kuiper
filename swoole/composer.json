@@ -24,6 +24,9 @@
         "kuiper/reflection": "^0.9.4",
         "psr/log": "^3.0"
     },
+    "require-dev": {
+        "psr/event-dispatcher": "^1.0"
+    },
     "suggest": {
         "ext-swoole": "全部功能依赖 ext-swoole 扩展"
     },

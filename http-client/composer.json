@@ -43,6 +43,11 @@
             "kuiper\\http\\client\\": "tests/"
         }
     },
+    "config": {
+        "allow-plugins": {
+            "symfony/runtime": true
+        }
+    },
     "extra": {
         "kuiper": {
             "configuration": [

@@ -14,7 +14,7 @@ declare(strict_types=1);
 namespace kuiper\otel\tests;
 
 use kuiper\otel\log\OtelLogHandler;
-use kuiper\swoole\RunsInCoroutine;
+use kuiper\otel\RunsInCoroutine;
 use Monolog\Level;
 use Monolog\LogRecord;
 use OpenTelemetry\API\Common\Time\SystemClock;
