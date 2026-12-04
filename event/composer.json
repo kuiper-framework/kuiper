@@ -26,6 +26,10 @@
         "psr/log": "^3.0",
         "symfony/event-dispatcher": "^6.4 || ^7.4"
     },
+    "require-dev": {
+        "guzzlehttp/psr7": "^2.8",
+        "kuiper/runtime": "^0.9.4"
+    },
     "autoload": {
         "psr-4": {
             "kuiper\\event\\": "src/"
@@ -34,6 +38,11 @@
     "autoload-dev": {
         "psr-4": {
             "kuiper\\event\\": "tests/"
+        }
+    },
+    "config": {
+        "allow-plugins": {
+            "symfony/runtime": true
         }
     },
     "extra": {
