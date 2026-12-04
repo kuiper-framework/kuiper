@@ -31,6 +31,7 @@
             <directory suffix="Test.php">./runtime/tests</directory>
             <directory suffix="Test.php">./serializer/tests</directory>
             <directory suffix="Test.php">./swoole/tests</directory>
+            <directory suffix="Test.php">./task/tests</directory>
             <directory suffix="Test.php">./web/tests</directory>
             <directory suffix="Test.php">./tests</directory>
             <exclude>./tests/integration</exclude>
@@ -56,6 +57,7 @@
             <directory suffix=".php">runtime/src/</directory>
             <directory suffix=".php">serializer/src/</directory>
             <directory suffix=".php">swoole/src/</directory>
+            <directory suffix=".php">task/src/</directory>
             <directory suffix=".php">web/src/</directory>
             <directory suffix=".php">tests/</directory>
         </include>

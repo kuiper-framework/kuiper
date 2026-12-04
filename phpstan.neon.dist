@@ -16,6 +16,7 @@ parameters:
         - runtime/src
         - serializer/src
         - swoole/src
+        - task/src
         - web/src
     excludePaths:
         - vendor/*

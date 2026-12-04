@@ -86,6 +86,7 @@
         "kuiper/runtime": "self.version",
         "kuiper/serializer": "self.version",
         "kuiper/swoole": "self.version",
+        "kuiper/task": "self.version",
         "kuiper/web": "self.version"
     },
     "suggest": {
@@ -195,6 +196,13 @@
         },
         {
             "type": "path",
+            "url": "task",
+            "options": {
+                "symlink": true
+            }
+        },
+        {
+            "type": "path",
             "url": "web",
             "options": {
                 "symlink": true
@@ -227,6 +235,7 @@
             "kuiper\\runtime\\": "runtime/src/",
             "kuiper\\serializer\\": "serializer/src/",
             "kuiper\\swoole\\": "swoole/src/",
+            "kuiper\\task\\": "task/src/",
             "kuiper\\web\\": "web/src/"
         },
         "files": [
@@ -251,6 +260,7 @@
             "kuiper\\runtime\\": "runtime/tests/",
             "kuiper\\serializer\\": "serializer/tests/",
             "kuiper\\swoole\\": "swoole/tests/",
+            "kuiper\\task\\": "task/tests/",
             "kuiper\\web\\": "web/tests/"
         }
     },
@@ -279,6 +289,7 @@
                 "kuiper\\web\\WebConfiguration",
                 "kuiper\\console\\ConsoleApplicationConfiguration",
                 "kuiper\\swoole\\PoolConfiguration",
+                "kuiper\\task\\TaskConfiguration",
                 "kuiper\\rpc\\RpcClientConfiguration",
                 "kuiper\\rpc\\RpcServerConfiguration",
                 "kuiper\\resilience\\ResilienceConfiguration"

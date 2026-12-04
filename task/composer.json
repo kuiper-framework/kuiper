@@ -1,0 +1,53 @@
+{
+    "name": "kuiper/task",
+    "description": "Background task component: swoole task worker driver, task queue and processor dispatching",
+    "license": "MIT",
+    "type": "library",
+    "keywords": [
+        "swoole",
+        "task"
+    ],
+    "authors": [
+        {
+            "name": "Ye Wenbin",
+            "email": "wenbinye@gmail.com"
+        }
+    ],
+    "homepage": "https://kuiper-framework.github.io/modules/task/",
+    "support": {
+        "issues": "https://github.com/kuiper-framework/task/issues",
+        "source": "https://github.com/kuiper-framework/task",
+        "docs": "https://kuiper-framework.github.io/modules/task/"
+    },
+    "require": {
+        "php": "^8.2",
+        "kuiper/di": "^0.9.4",
+        "kuiper/event": "^0.9.4",
+        "kuiper/helper": "^0.9.4",
+        "kuiper/logger": "^0.9.4",
+        "kuiper/runtime": "^0.9.4",
+        "psr/container": "^2.0",
+        "psr/event-dispatcher": "^1.0",
+        "psr/log": "^3.0"
+    },
+    "suggest": {
+        "ext-swoole": "swoole task worker 驱动需要（SWOOLE_TASK_WORKER_NUM>0 时启用）"
+    },
+    "autoload": {
+        "psr-4": {
+            "kuiper\\task\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "kuiper\\task\\": "tests/"
+        }
+    },
+    "extra": {
+        "kuiper": {
+            "configuration": [
+                "kuiper\\task\\TaskConfiguration"
+            ]
+        }
+    }
+}

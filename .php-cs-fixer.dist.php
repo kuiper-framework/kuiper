@@ -9,7 +9,7 @@ $finder = PhpCsFixer\Finder::create()
     ->in([
         'cache/src', 'console/src', 'db/src', 'di/src', 'event/src', 'helper/src',
         'http-client/src', 'logger/src', 'otel/src', 'reflection/src', 'resilience/src',
-        'rpc/src', 'runtime/src', 'serializer/src', 'swoole/src', 'web/src',
+        'rpc/src', 'runtime/src', 'serializer/src', 'swoole/src', 'task/src', 'web/src',
         'tests',
     ])
     ->notPath(['config.php', 'fixtures']);
