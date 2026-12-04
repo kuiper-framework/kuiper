@@ -6,9 +6,10 @@ Kuiper 的可观测性模块基于 [OpenTelemetry PHP SDK](https://opentelemetry
 为应用提供**分布式追踪（trace）**与**指标（metrics）**采集能力，通过 OTLP/HTTP(protobuf)
 把数据推送到 OpenTelemetry Collector。
 
-- **只做 metrics + trace**：日志继续走框架现有的 [日志模块](/modules/logger/)（monolog 体系），
-  本模块不接入 OTel logs。
-- **零开销开关**：`OTEL_ENABLED=false`（默认）时所有 Bean 不注册、埋点入口短路，
+- **信号开关解耦**：总开关 `OTEL_ENABLED` 控制 trace + metrics 采集与全部埋点；
+  logs 信号（`OTEL_LOGS_ENABLED`）独立开关——只导出日志时不必开总开关，
+  开组合矩阵见[配置指南](/modules/otel/configuration.md#信号开关组合)。
+- **零开销开关**：总开关与 logs 信号都关闭（默认）时所有 Bean 不注册、埋点入口短路，
   不产生任何运行时开销。
 - **不依赖 ext-grpc**：OTLP 走 HTTP/protobuf（PSR-18 客户端自动发现 Guzzle）。
 
@@ -200,8 +201,8 @@ PHP 没有常驻定时线程，OpenTelemetry 的 `BatchSpanProcessor` 定时刷�
 ### 自动冲刷
 
 `kuiper\otel\event\FlushTelemetryOnRequest` 监听 `RequestFinished`，
-在每个请求结束时把 span 与指标同步发出去；该监听器由
-`OtelConfiguration` 自动注册（`OTEL_ENABLED=true` 即生效），业务无需配置。
+在每个请求结束时把 span、指标与日志同步发出去；该监听器由
+`OtelConfiguration` 自动注册（总开关或 logs 信号任一开启即生效），业务无需配置。
 
 ```php
 // 业务只管埋点，不用自己 flush
