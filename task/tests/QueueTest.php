@@ -26,6 +26,12 @@ use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
 use kuiper\task\swoole\Queue;
 
+/**
+ * swoole 驱动队列单元测试：所有用例经 setUp 依赖 StubSwooleServer
+ * （继承 \Swoole\Server），无 ext-swoole 环境整类 skip.
+ *
+ * @requires extension swoole
+ */
 class QueueTest extends TestCase
 {
     private StubSwooleServer $server;

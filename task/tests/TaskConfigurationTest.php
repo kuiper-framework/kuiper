@@ -141,6 +141,9 @@ class TaskConfigurationTest extends TestCase
         self::assertCount(1, array_filter($listeners, static fn ($l) => TaskEventListener::class === $l), '重复解析不重复注册');
     }
 
+    /**
+     * @requires extension swoole
+     */
     public function testCreateQueueRegistersProcessorsFromAttributeScan(): void
     {
         $this->setSwooleMode();
@@ -170,6 +173,9 @@ class TaskConfigurationTest extends TestCase
         $configuration->createQueue($this->createContainer([]));
     }
 
+    /**
+     * @requires extension swoole
+     */
     public function testSwooleServerRegistryRoundtrip(): void
     {
         self::assertFalse(SwooleServerRegistry::hasServer());
