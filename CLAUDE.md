@@ -53,7 +53,7 @@ Kuiper 是一个现代化的 PHP 微服务框架，类似 Spring Boot 的开发�
 | `serializer/` | `kuiper\serializer` | 序列化与类型校验 |
 | `swoole/` | `kuiper\swoole` | Swoole 连接池、协程、并发原语 |
 | `web/` | `kuiper\web` | Slim 4 Web 层 |
-| `task/` | `kuiper\task` | 后台任务（swoole task worker 驱动、任务队列与处理器分发） |
+| `task/` | `kuiper\task` | 后台任务（swoole task worker 驱动 + 进程文件驱动、任务队列与处理器分发） |
 
 新增包时必须同时补齐下列几处，缺一处就会静默失效：
 

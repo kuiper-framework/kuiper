@@ -321,7 +321,7 @@ codec 配置只接受 `tars`（v0.9 曾提供 `v08` / `legacy-v08` 别名，已�
 | `kuiper\jsonrpc\attribute\JsonRpcClient` | 由 `kuiper\rpc\attribute\RpcClient` 取代；注意 v0.8 的 `ComponentCollection` 按**精确类名**扫描，客户端接口必须用 tars-generator v0.9 重新生成（v0.7 生成的 `#[JsonRpcClient]` 在 v0.9 不可用） |
 | `kuiper\jsonrpc\core\BinaryString` | 由 `kuiper\serializer\BinaryString` 取代（取值方法从 `__toString()` 变为 `getData()`） |
 | `kuiper\jsonrpc\config\JsonRpcClientConfiguration`、`JsonRpcServerConfiguration` | 由 `kuiper\rpc\RpcClientConfiguration` / `RpcServerConfiguration` 取代（容器配置类名变化，`container.php` 需同步） |
-| `kuiper\swoole\task\*`（`AbstractTask`、`Queue`、`QueueInterface`、`DispatcherInterface`、`ProcessorInterface`、`CallbackProcessor`）、`kuiper\swoole\server\workers\Task` / `TaskWorker`、`kuiper\swoole\attribute\TaskProcessor`、`kuiper\swoole\event\TaskEvent`、`WorkerStartEvent` 及其监听器 | task 队列 / 处理器体系已由 `kuiper/task` 组件恢复（swoole 驱动，调度语义与 v0.8 一致），见[第六节「后台与定时任务」](#background-tasks)与 [Task 组件文档](/modules/task/)；`server\workers\*`（fork 自管进程）未恢复，进程驱动在 roadmap 中 |
+| `kuiper\swoole\task\*`（`AbstractTask`、`Queue`、`QueueInterface`、`DispatcherInterface`、`ProcessorInterface`、`CallbackProcessor`）、`kuiper\swoole\server\workers\Task` / `TaskWorker`、`kuiper\swoole\attribute\TaskProcessor`、`kuiper\swoole\event\TaskEvent`、`WorkerStartEvent` 及其监听器 | task 队列 / 处理器体系已由 `kuiper/task` 组件恢复（swoole 驱动与进程文件驱动，调度语义与 v0.8 一致），见[第六节「后台与定时任务」](#background-tasks)与 [Task 组件文档](/modules/task/)；`server\workers\*`（fork 自管进程）未恢复，由 `console task-worker` 常驻命令承接 |
 | `kuiper\metrics\*`（`Metrics`、`MetricsConfiguration`、Prometheus / Statsd exporter）、`kuiper\tracing\*`（以及依赖的 `kuiper/tracing-client` 外部包） | v0.8 单体时代的指标 / 链路组件，v0.9 **不再提供**（随附的 `kuiper/metrics` 包已从仓库删除），功能由 `kuiper/otel` 承接（OTel traces + metrics 统一出口）。旧 `container.php` 里引用 `MetricsConfiguration` 等类会**启动即 fatal**（类不存在），见[第八节必做项](#八、迁移动作清单) |
 | `kuiper\di\attribute\Controller` | 由 `kuiper\web\attribute\Controller` 取代（控制器 use 语句需同步） |
 | `kuiper\web\AbstractController` | 由 `kuiper\web\controller\AbstractController` 取代（控制器 use 语句需同步） |
@@ -404,41 +404,49 @@ symfony/runtime 的 `bootEnv()` 会读取 `project_dir/.env`，文件缺失直�
 换成 v0.9 的 Symfony `#[AsCommand]` + `__invoke()`，由 `kuiper\console\ConsoleApplicationConfiguration`
 扫描注册到 Symfony Console（v0.8 没有独立的 console 组件，命令与服务器共用一个入口）。
 
-### 后台与定时任务：swoole 模式已由 kuiper/task 恢复 {#background-tasks}
+### 后台与定时任务：swoole 与进程驱动均已由 kuiper/task 恢复 {#background-tasks}
 
 v0.8 的 `kuiper\swoole\Application::run()` 带一整套后台任务设施：task 队列
 （`kuiper\swoole\task\*`）、独立 task worker 进程（`server\workers\Task` /
 `TaskWorker`）、`WorkerStartEvent`（task 调度常挂在这里）。v0.9 早期版本
-整体移除；**v0.9.5 起以独立组件 `kuiper/task` 恢复 swoole 驱动**（调度语义
-与 v0.8 一致，装配改为可选组件模式），详见
-[Task 组件文档](/modules/task/)。
+整体移除；**v0.9.5 起以独立组件 `kuiper/task` 恢复**（调度语义与 v0.8 一致，
+装配改为可选组件模式），详见 [Task 组件文档](/modules/task/)。
 
-恢复后的推荐路径：
+同一套任务 API（`AbstractTask` + `#[TaskProcessor]` + `QueueInterface::put()`）
+按部署形态自动选驱动，迁移时按 `SERVER_MODE` 对号入座：
 
-1. **swoole 模式：装 `kuiper/task`，回到框架路径**（推荐）：
-   `composer require kuiper/task` + `SWOOLE_TASK_WORKER_NUM=1` +
-   `SERVER_MODE=swoole`。任务类继承 `AbstractTask` + `#[TaskProcessor]`
-   标注处理器，`QueueInterface::put()` 投递；定时调度监听
-   `kuiper\runtime\event\WorkerStartEvent`（在 task worker 上
-   `Swoole\Timer::tick`）。v0.8 项目迁移改动集中在：
-   - `kuiper\swoole\task\*` → `kuiper\task\*`（类名不变，use 语句同步）；
-   - `kuiper\swoole\event\WorkerStartEvent` →
-     `kuiper\runtime\event\WorkerStartEvent`；
-   - v0.8 配置 `application.swoole.task_worker_num` →
-     环境变量 `SWOOLE_TASK_WORKER_NUM`；
-   - `server\workers\*`（fork 自管进程体系）没有恢复：v0.8 用它跑
-     非 server 形态的后台 worker 的，改走第 2 条；
-2. **php / frankenphp 模式：独立进程 / CronJob**：定时任务拆成独立进程
-   （systemd timer、k8s CronJob、`crontab`），任务逻辑照搬。最适合
-   「每天跑一次」类任务。与 HTTP 服务同进程的进程驱动（`console
-   task-worker` 常驻命令 + 文件/DB 队列）在 roadmap 中，届时 frankenphp
-   / php 模式也能获得同等的后台任务能力；
-3. **消息队列消费者独立进程**：跨服务的异步处理仍推荐独立消费进程
-   （pcntl worker 或队列自带 worker），HTTP 进程只负责投递。
+| 部署形态 | 路径 |
+|---|---|
+| `SERVER_MODE=swoole` + `SWOOLE_TASK_WORKER_NUM>0` | swoole 驱动：任务在 Swoole task worker 进程消费（定时调度挂 `WorkerStartEvent` + `Swoole\Timer::tick`） |
+| `SERVER_MODE=php` / `frankenphp` | 进程文件驱动：`put()` 写队列文件，`php bin/console task-worker` 常驻消费（sidecar 容器共享 storage 卷） |
+| `SERVER_MODE=swoole` 但不想开 task worker | 同上走文件驱动（`SWOOLE_TASK_WORKER_NUM` 不设置即兜底；`TASK_DRIVER=file` 可显式指定） |
+
+swoole 模式迁移改动集中在：
+
+- `kuiper\swoole\task\*` → `kuiper\task\*`（类名不变，use 语句同步）；
+- `kuiper\swoole\event\WorkerStartEvent` →
+  `kuiper\runtime\event\WorkerStartEvent`；
+- v0.8 配置 `application.swoole.task_worker_num` →
+  环境变量 `SWOOLE_TASK_WORKER_NUM`；
+- `server\workers\*`（fork 自管进程体系）没有恢复：由 `console task-worker`
+  常驻命令承接（队列驱动换为文件队列，任务类与处理器代码不变）。
+
+php / frankenphp 模式迁移改动集中：
+
+- 定时任务：v0.8 挂 `WorkerStartEvent` tick 的周期任务改由 task-worker
+  常驻进程承接（或保留独立 CronJob 形态——「每天跑一次」类任务不受影响）；
+- 请求侧投递：v0.8 直接调 task 队列的代码改 `QueueInterface::put()`，
+  投递即写队列文件立即返回，消费由 task-worker 进程异步完成。
+
+「每天跑一次」类任务也可以继续用独立进程（systemd timer、k8s CronJob、
+`crontab`）或 `task-worker --once` 配合调度器；跨服务的异步处理仍推荐
+独立消费进程，HTTP 进程只负责投递。
 
 已按 sync-daemon（自管 server + tick）或 RequestStarted 懒启动 Timer 迁移
 的项目（如 packagist-proxy、metric-exporter），可择机迁回 `kuiper/task`：
-语义等价，各自手写的注册表/节流逻辑可交给框架组件。
+语义等价（packagist-proxy 的 sync-daemon 正是文件驱动的语义参照——
+rename 原子抢占 + 每秒轮询 + SIGTERM 优雅退出），各自手写的
+注册表/节流逻辑可交给框架组件。
 
 ::: warning swoole 模式的已知缺陷
 v0.9 系列（含 0.9.4-RC3）在 `SERVER_MODE=swoole` 下存在 **`POST /rpc` 全 404**
@@ -462,7 +470,7 @@ v0.9 起 Kuiper 按 monorepo 组件独立发包，应用按需引入子包；
 | db | `kuiper/db` | `aura/sqlquery`、`nesbot/carbon` | — |
 | serializer | `kuiper/serializer` | `cuyz/valinor` | — |
 | 缓存 | `kuiper/cache` | `predis/predis` | — |
-| 后台任务（swoole 模式） | `kuiper/task` | `kuiper/runtime` | swoole task worker 需 `ext-swoole`；php / frankenphp 模式暂无框架支持（进程驱动在 roadmap 中） |
+| 后台任务（swoole / 进程驱动） | `kuiper/task` | `kuiper/runtime`、`symfony/console` | swoole 驱动需 `ext-swoole`；进程文件驱动默认启用，`task-worker` 命令的优雅退出需 `ext-pcntl` |
 | 反射 | `kuiper/reflection` | `nikic/php-parser`、`phpstan/phpdoc-parser` | — |
 
 组件的装配与否由**装了哪个子包**决定：未安装的组件不参与自动装配
@@ -573,8 +581,9 @@ symfony/dotenv 默认不覆盖已存在的变量）与 **`tests/.env`**；
     可以只保留自己的 `component_scan`——**先清空 configuration 列表再启动**，
     是升级后第一个要跑通的动作。
 12. v0.8 跑在 `kuiper\swoole\Application` 的 **task 队列 / 定时任务**：
-    v0.9 已移除整套 task 体系，且官方 runtime 无启动钩子，按
-    [「后台与定时任务」](#background-tasks) 的三条路径之一迁移。
+    v0.9 早期版本移除了整套 task 体系且官方 runtime 无启动钩子；
+    v0.9.5 起装 `kuiper/task` 按部署形态迁移（swoole 驱动 / 进程文件驱动 +
+    `console task-worker` 命令），见 [「后台与定时任务」](#background-tasks)。
 
 **可选**（有兼容实现，不改也能跑）
 

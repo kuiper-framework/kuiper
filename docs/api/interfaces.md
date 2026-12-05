@@ -2,7 +2,7 @@
 
 > 本文档由脚本自动生成，请勿手动编辑
 
-本文档按包列出 Kuiper 框架中的全部 141 个公共接口及其自身声明的方法签名（不含继承自父接口的方法）。
+本文档按包列出 Kuiper 框架中的全部 142 个公共接口及其自身声明的方法签名（不含继承自父接口的方法）。
 
 # 依赖注入
 
@@ -3999,6 +3999,22 @@ void onWorkerStart(object $server, int $workerId, bool $taskWorker)
 该接口未声明自己的方法。
 
 # 后台任务
+
+## ConsumerInterface
+
+**命名空间**: `kuiper\task`
+
+任务消费接口：取一批待处理任务并分发给处理器.
+
+### 方法
+
+#### consume()
+
+```text
+int consume(?callable $shouldStop = null)
+```
+
+Consumes a batch of pending tasks.
 
 ## DispatcherInterface
 
