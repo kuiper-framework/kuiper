@@ -127,6 +127,23 @@ class TaskDriversTest extends TestCase
         self::assertSame(TaskDrivers::DRIVER_BEANSTALKD, TaskDrivers::resolve());
     }
 
+    public function testExplicitDbDriverNeedsNoServerMode(): void
+    {
+        // db 驱动落应用自有数据库：php 模式直接可用（与 beanstalkd 同类）
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_DB;
+
+        self::assertSame(TaskDrivers::DRIVER_DB, TaskDrivers::resolve());
+    }
+
+    public function testExplicitDbDriverAcceptedInSwooleMode(): void
+    {
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+        $_ENV[TaskDrivers::ENV_TASK_WORKER_NUM] = '2';
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_DB;
+
+        self::assertSame(TaskDrivers::DRIVER_DB, TaskDrivers::resolve());
+    }
+
     public function testRejectsInvalidDriverName(): void
     {
         $_ENV[TaskDrivers::ENV_TASK_DRIVER] = 'redis';

@@ -37,6 +37,7 @@
     "suggest": {
         "ext-pcntl": "task-worker 命令的 SIGTERM/SIGINT 优雅退出需要",
         "ext-swoole": "swoole task worker 驱动需要（SWOOLE_TASK_WORKER_NUM>0 时启用）",
+        "kuiper/db": "db 队列驱动需要（TASK_DRIVER=db 时启用）",
         "pda/pheanstalk": "beanstalkd 队列驱动需要（TASK_DRIVER=beanstalkd 时启用）"
     },
     "autoload": {
@@ -56,6 +57,7 @@
             ],
             "configuration": [
                 "kuiper\\task\\BeanstalkTaskConfiguration",
+                "kuiper\\task\\DbTaskConfiguration",
                 "kuiper\\task\\FileTaskConfiguration",
                 "kuiper\\task\\TaskConfiguration"
             ]

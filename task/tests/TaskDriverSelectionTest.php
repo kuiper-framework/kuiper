@@ -17,6 +17,7 @@ use kuiper\di\DefinitionConfiguration;
 use kuiper\helper\Config;
 use kuiper\helper\ConfigAwareInterface;
 use kuiper\runtime\SwooleServerExtension;
+use kuiper\task\command\TaskCleanupCommand;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -179,6 +180,68 @@ class TaskDriverSelectionTest extends TestCase
         self::assertSame([], $this->beanstalkDefinitions());
     }
 
+    /**
+     * 显式 TASK_DRIVER=db：db 驱动接管，其余三驱动零定义（php 模式即可，
+     * db 驱动落应用自有数据库与 SERVER_MODE 无关）.
+     */
+    public function testExplicitDbDriverAssemblesDbDriver(): void
+    {
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_DB;
+
+        $definitions = $this->dbDefinitions();
+        self::assertSame(
+            [QueueInterface::class, DispatcherInterface::class, ConsumerInterface::class, QueueStatInterface::class],
+            array_keys($definitions),
+            'db 驱动注册四定义（含 stat 缝）',
+        );
+        self::assertSame([], $this->fileDefinitions(), '文件驱动零定义让位');
+        self::assertSame([], $this->swooleDefinitions(), 'swoole 驱动零定义让位');
+        self::assertSame([], $this->beanstalkDefinitions(), 'beanstalkd 驱动零定义让位');
+    }
+
+    /**
+     * TASK_DRIVER=db 且 swoole 模式启用 task worker：显式选择优先，
+     * swoole 驱动让位（与 beanstalkd / file 同语义）.
+     */
+    public function testExplicitDbDriverOverridesSwooleTaskWorker(): void
+    {
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+        $_ENV[TaskDrivers::ENV_TASK_WORKER_NUM] = '1';
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_DB;
+
+        self::assertNotSame([], $this->dbDefinitions());
+        self::assertSame([], $this->swooleDefinitions());
+    }
+
+    /**
+     * 未显式选驱动时（默认 file），db 配置类零定义——不装 kuiper/db
+     * 也无副作用（0.9「依赖缺失不装配」哲学）.
+     */
+    public function testDbConfigurationIsIdleWhenFileDriverWins(): void
+    {
+        self::assertSame([], $this->dbDefinitions());
+    }
+
+    /**
+     * db 驱动装配期把 task-cleanup 命令注册进 application.commands
+     * （buried 保留策略的运维入口，非 db 驱动下不注册）.
+     */
+    public function testDbDriverRegistersCleanupCommand(): void
+    {
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_DB;
+
+        $config = Config::create();
+        $configuration = new DbTaskConfiguration();
+        $configuration->setConfig($config);
+        $configuration->getDefinitions();
+
+        self::assertSame(
+            TaskCleanupCommand::class,
+            $config->get('application.commands.'.DbTaskConfiguration::CLEANUP_COMMAND),
+            'task-cleanup 命令经 application.commands 注册',
+        );
+    }
+
     public function testFileDriverRegistersDispatcherAndConsumerAliases(): void
     {
         $definitions = $this->fileDefinitions();
@@ -218,6 +281,14 @@ class TaskDriverSelectionTest extends TestCase
     private function beanstalkDefinitions(): array
     {
         return $this->createConfiguration(BeanstalkTaskConfiguration::class);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function dbDefinitions(): array
+    {
+        return $this->createConfiguration(DbTaskConfiguration::class);
     }
 
     /**
