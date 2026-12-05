@@ -28,9 +28,11 @@
         "kuiper/runtime": "^0.9.4",
         "psr/container": "^2.0",
         "psr/event-dispatcher": "^1.0",
-        "psr/log": "^3.0"
+        "psr/log": "^3.0",
+        "symfony/console": "^6.4 || ^7.4"
     },
     "suggest": {
+        "ext-pcntl": "task-worker 命令的 SIGTERM/SIGINT 优雅退出需要",
         "ext-swoole": "swoole task worker 驱动需要（SWOOLE_TASK_WORKER_NUM>0 时启用）"
     },
     "autoload": {
@@ -45,7 +47,11 @@
     },
     "extra": {
         "kuiper": {
+            "component-scan": [
+                "kuiper\\task\\command\\"
+            ],
             "configuration": [
+                "kuiper\\task\\FileTaskConfiguration",
                 "kuiper\\task\\TaskConfiguration"
             ]
         }

@@ -28,22 +28,37 @@ use Psr\Container\ContainerInterface;
 
 class TaskConfigurationTest extends TestCase
 {
-    private ?string $envBackup = null;
+    private const ENV_KEYS = [
+        TaskConfiguration::ENV_TASK_WORKER_NUM,
+        TaskDrivers::ENV_TASK_DRIVER,
+        TaskDrivers::ENV_SERVER_MODE,
+    ];
+
+    /**
+     * @var array<string, mixed>
+     */
+    private array $envBackup = [];
 
     protected function setUp(): void
     {
-        $this->envBackup = $_ENV[TaskConfiguration::ENV_TASK_WORKER_NUM] ?? $_SERVER[TaskConfiguration::ENV_TASK_WORKER_NUM] ?? null;
-        unset($_ENV[TaskConfiguration::ENV_TASK_WORKER_NUM], $_SERVER[TaskConfiguration::ENV_TASK_WORKER_NUM]);
+        foreach (self::ENV_KEYS as $key) {
+            $this->envBackup[$key] = $_ENV[$key] ?? $_SERVER[$key] ?? null;
+            unset($_ENV[$key], $_SERVER[$key]);
+        }
         ComponentCollection::clear();
         SwooleServerRegistry::reset();
     }
 
     protected function tearDown(): void
     {
-        unset($_ENV[TaskConfiguration::ENV_TASK_WORKER_NUM], $_SERVER[TaskConfiguration::ENV_TASK_WORKER_NUM]);
-        if (null !== $this->envBackup) {
-            $_ENV[TaskConfiguration::ENV_TASK_WORKER_NUM] = $this->envBackup;
+        foreach (self::ENV_KEYS as $key) {
+            unset($_ENV[$key], $_SERVER[$key]);
+            $backup = $this->envBackup[$key] ?? null;
+            if (null !== $backup) {
+                $_ENV[$key] = $backup;
+            }
         }
+        $this->envBackup = [];
         ComponentCollection::clear();
         SwooleServerRegistry::reset();
     }
@@ -66,6 +81,7 @@ class TaskConfigurationTest extends TestCase
 
     public function testDefinitionsWhenEnabled(): void
     {
+        $this->setSwooleMode();
         $_ENV[TaskConfiguration::ENV_TASK_WORKER_NUM] = '1';
         $config = Config::create();
         $configuration = new TaskConfiguration();
@@ -84,8 +100,32 @@ class TaskConfigurationTest extends TestCase
         self::assertContains(TaskEventListener::class, $config->get('application.listeners'));
     }
 
+    /**
+     * 二期驱动选择：显式 TASK_DRIVER=file 时 swoole 驱动让位（零定义，
+     * 文件驱动由 FileTaskConfiguration 装配）.
+     */
+    public function testDefinitionsEmptyWhenExplicitFileDriver(): void
+    {
+        $this->setSwooleMode();
+        $_ENV[TaskConfiguration::ENV_TASK_WORKER_NUM] = '1';
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_FILE;
+
+        self::assertSame([], $this->createConfiguration()->getDefinitions());
+    }
+
+    /**
+     * 驱动解析为 file（如 php 模式）时 swoole 驱动不装配.
+     */
+    public function testDefinitionsEmptyWhenDriverIsFile(): void
+    {
+        $_ENV[TaskConfiguration::ENV_TASK_WORKER_NUM] = '1';
+
+        self::assertSame([], $this->createConfiguration()->getDefinitions());
+    }
+
     public function testListenerRegisteredOnceWhenRepeatedlyResolved(): void
     {
+        $this->setSwooleMode();
         $_ENV[TaskConfiguration::ENV_TASK_WORKER_NUM] = '1';
         $config = Config::create();
 
@@ -101,6 +141,7 @@ class TaskConfigurationTest extends TestCase
 
     public function testCreateQueueRegistersProcessorsFromAttributeScan(): void
     {
+        $this->setSwooleMode();
         $_ENV[TaskConfiguration::ENV_TASK_WORKER_NUM] = '1';
         // 模拟组件扫描结果：#[TaskProcessor] 是纯元数据组件，标注类不进容器
         ComponentCollection::register(new Component(
@@ -146,6 +187,11 @@ class TaskConfigurationTest extends TestCase
     private function createConfiguration(): TaskConfiguration
     {
         return new TaskConfiguration();
+    }
+
+    private function setSwooleMode(): void
+    {
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
     }
 
     private function createEnabledConfiguration(): TaskConfiguration

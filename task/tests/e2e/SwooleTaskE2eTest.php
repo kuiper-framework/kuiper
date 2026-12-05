@@ -23,10 +23,10 @@ use PHPUnit\Framework\TestCase;
  *   执行处理器（落结果文件断言）；task worker 的 WorkerStartEvent 监听器
  *   启动 Swoole\Timer::tick 心跳（tick 文件行数断言）。
  *
- * 场景二（向后兼容回归）：
- *   SWOOLE_TASK_WORKER_NUM 未设置：HTTP 正常服务，容器里没有
- *   QueueInterface（TaskConfiguration 不注册任何定义），行为与
- *   未安装 task 组件时一致.
+ * 场景二（二期驱动选择回归）：
+ *   SWOOLE_TASK_WORKER_NUM 未设置：HTTP 正常服务，swoole 驱动零介入
+ *   （server 不开 task worker），文件驱动兜底接管 QueueInterface——
+ *   /task 投递写队列文件（异步消费）.
  */
 class SwooleTaskE2eTest extends TestCase
 {
@@ -95,8 +95,11 @@ class SwooleTaskE2eTest extends TestCase
         }
     }
 
-    public function testRegressionWithoutTaskWorker(): void
+    public function testFileDriverFallbackWhenSwooleTaskWorkerDisabled(): void
     {
+        // 二期驱动选择：swoole 模式 + SWOOLE_TASK_WORKER_NUM 未设置时
+        // 文件驱动兜底接管 QueueInterface（投递写文件，由 task-worker
+        // 命令消费；swoole 驱动零介入——server 不开 task worker）
         $fixture = $this->startServer(self::PORT_TASK_DISABLED, false);
         $dir = $fixture['dir'];
 
@@ -107,9 +110,17 @@ class SwooleTaskE2eTest extends TestCase
             $capability = $this->http(self::PORT_TASK_DISABLED, 'GET', '/task-capability');
             self::assertSame(200, $capability['status']);
             self::assertSame(
-                ['taskQueue' => 'disabled'],
+                ['taskQueue' => 'file'],
                 json_decode($capability['body'], true),
-                '未启用时 TaskConfiguration 不注册任何定义（容器无 QueueInterface）'
+                '未启用 task worker 时文件驱动兜底'
+            );
+
+            // HTTP 侧投递即写队列文件（立即返回，异步消费）
+            $put = $this->http(self::PORT_TASK_DISABLED, 'POST', '/task');
+            self::assertSame(200, $put['status']);
+            self::assertFileExists(
+                $dir.'/runtime/task-queue/queue.txt',
+                '文件驱动投递落队列文件（默认 {base_path}/runtime/task-queue）'
             );
         } finally {
             $this->stopServer($fixture);

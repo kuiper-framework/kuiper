@@ -1,0 +1,121 @@
+<?php
+
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+declare(strict_types=1);
+
+namespace kuiper\task;
+
+use PHPUnit\Framework\TestCase;
+
+class TaskDriversTest extends TestCase
+{
+    private const ENV_KEYS = [
+        TaskDrivers::ENV_TASK_DRIVER,
+        TaskDrivers::ENV_SERVER_MODE,
+        TaskDrivers::ENV_TASK_WORKER_NUM,
+    ];
+
+    /**
+     * @var array<string, mixed>
+     */
+    private array $envBackup = [];
+
+    protected function setUp(): void
+    {
+        foreach (self::ENV_KEYS as $key) {
+            $this->envBackup[$key] = $_ENV[$key] ?? $_SERVER[$key] ?? null;
+            unset($_ENV[$key], $_SERVER[$key]);
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (self::ENV_KEYS as $key) {
+            unset($_ENV[$key], $_SERVER[$key]);
+            $backup = $this->envBackup[$key] ?? null;
+            if (null !== $backup) {
+                $_ENV[$key] = $backup;
+            }
+        }
+        $this->envBackup = [];
+    }
+
+    public function testDefaultsToFileWhenServerModeIsPhp(): void
+    {
+        self::assertSame(TaskDrivers::DRIVER_FILE, TaskDrivers::resolve());
+    }
+
+    public function testDefaultsToFileWhenServerModeIsFrankenphp(): void
+    {
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'frankenphp';
+
+        self::assertSame(TaskDrivers::DRIVER_FILE, TaskDrivers::resolve());
+    }
+
+    public function testDefaultsToFileWhenSwooleWithoutTaskWorker(): void
+    {
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+        $_ENV[TaskDrivers::ENV_TASK_WORKER_NUM] = '0';
+
+        self::assertSame(TaskDrivers::DRIVER_FILE, TaskDrivers::resolve());
+    }
+
+    public function testDefaultsToFileWhenSwooleTaskWorkerUnset(): void
+    {
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+
+        self::assertSame(TaskDrivers::DRIVER_FILE, TaskDrivers::resolve());
+    }
+
+    public function testResolvesSwooleWhenTaskWorkerEnabled(): void
+    {
+        // 一期默认路径回归：swoole 模式 + task worker 已启用
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+        $_ENV[TaskDrivers::ENV_TASK_WORKER_NUM] = '2';
+
+        self::assertSame(TaskDrivers::DRIVER_SWOOLE, TaskDrivers::resolve());
+    }
+
+    public function testExplicitFileDriverOverridesSwooleTaskWorker(): void
+    {
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+        $_ENV[TaskDrivers::ENV_TASK_WORKER_NUM] = '2';
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_FILE;
+
+        self::assertSame(TaskDrivers::DRIVER_FILE, TaskDrivers::resolve());
+    }
+
+    public function testExplicitSwooleDriverRequiresSwooleServerMode(): void
+    {
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_SWOOLE;
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('requires SERVER_MODE=swoole');
+        TaskDrivers::resolve();
+    }
+
+    public function testExplicitSwooleDriverAcceptedInSwooleMode(): void
+    {
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_SWOOLE;
+
+        self::assertSame(TaskDrivers::DRIVER_SWOOLE, TaskDrivers::resolve());
+    }
+
+    public function testRejectsInvalidDriverName(): void
+    {
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = 'redis';
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Invalid TASK_DRIVER "redis"');
+        TaskDrivers::resolve();
+    }
+}

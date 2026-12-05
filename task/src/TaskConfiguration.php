@@ -61,6 +61,12 @@ class TaskConfiguration implements DefinitionConfiguration, ConfigAwareInterface
         if ($taskWorkerNum <= 0) {
             return [];
         }
+        // 二期驱动选择：显式 TASK_DRIVER=file 时 swoole 驱动让位
+        // （任务投递走进程文件队列，由独立的 task-worker 命令消费；
+        // 未设置 TASK_DRIVER 时 swoole 模式默认仍走本配置，一期行为不变）
+        if (TaskDrivers::DRIVER_SWOOLE !== TaskDrivers::resolve()) {
+            return [];
+        }
 
         // TaskEventListener 经 application.listeners 通道挂进事件总线
         // （与 otel 包的 FlushTelemetryOnRequest 同模式）；未安装 kuiper/event

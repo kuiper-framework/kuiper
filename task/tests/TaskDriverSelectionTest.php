@@ -1,0 +1,188 @@
+<?php
+
+/*
+ * This file is part of the Kuiper package.
+ *
+ * (c) Ye Wenbin <wenbinye@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+declare(strict_types=1);
+
+namespace kuiper\task;
+
+use kuiper\di\DefinitionConfiguration;
+use kuiper\helper\Config;
+use kuiper\helper\ConfigAwareInterface;
+use kuiper\runtime\SwooleServerExtension;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * 驱动选择装配矩阵：TaskConfiguration（swoole）与 FileTaskConfiguration（file）
+ * 按同一 {@see TaskDrivers::resolve()} 互补接管，任何组合下 QueueInterface
+ * 恰好由一个驱动注册.
+ */
+class TaskDriverSelectionTest extends TestCase
+{
+    private const ENV_KEYS = [
+        TaskDrivers::ENV_TASK_DRIVER,
+        TaskDrivers::ENV_SERVER_MODE,
+        TaskDrivers::ENV_TASK_WORKER_NUM,
+    ];
+
+    /**
+     * @var array<string, mixed>
+     */
+    private array $envBackup = [];
+
+    protected function setUp(): void
+    {
+        foreach (self::ENV_KEYS as $key) {
+            $this->envBackup[$key] = $_ENV[$key] ?? $_SERVER[$key] ?? null;
+            unset($_ENV[$key], $_SERVER[$key]);
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (self::ENV_KEYS as $key) {
+            unset($_ENV[$key], $_SERVER[$key]);
+            $backup = $this->envBackup[$key] ?? null;
+            if (null !== $backup) {
+                $_ENV[$key] = $backup;
+            }
+        }
+        $this->envBackup = [];
+    }
+
+    /**
+     * php 模式（默认）：文件驱动装配.
+     */
+    public function testPhpModeAssemblesFileDriver(): void
+    {
+        $this->assertFileDriverWins(function (): void {
+        });
+    }
+
+    /**
+     * frankenphp 模式：文件驱动装配.
+     */
+    public function testFrankenphpModeAssemblesFileDriver(): void
+    {
+        $this->assertFileDriverWins(function (): void {
+            $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'frankenphp';
+        });
+    }
+
+    /**
+     * swoole 模式 + task worker 未启用：文件驱动兜底.
+     */
+    public function testSwooleWithoutTaskWorkerAssemblesFileDriver(): void
+    {
+        $this->assertFileDriverWins(function (): void {
+            $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+        });
+    }
+
+    /**
+     * swoole 模式 + task worker 已启用：一期 swoole 驱动接管（回归红线）.
+     */
+    public function testSwooleWithTaskWorkerAssemblesSwooleDriver(): void
+    {
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+        $_ENV[TaskDrivers::ENV_TASK_WORKER_NUM] = '1';
+
+        self::assertSame(
+            [QueueInterface::class, DispatcherInterface::class, SwooleServerExtension::class],
+            array_keys($this->swooleDefinitions()),
+            'swoole 驱动注册三定义',
+        );
+        self::assertSame([], $this->fileDefinitions(), '文件驱动零定义让位');
+    }
+
+    /**
+     * 显式 TASK_DRIVER=file 在 swoole 模式下覆盖 swoole 驱动.
+     */
+    public function testExplicitFileDriverOverridesSwooleTaskWorker(): void
+    {
+        $this->assertFileDriverWins(function (): void {
+            $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+            $_ENV[TaskDrivers::ENV_TASK_WORKER_NUM] = '1';
+            $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_FILE;
+        });
+    }
+
+    /**
+     * 显式 TASK_DRIVER=swoole 在 swoole 模式下由 swoole 驱动接管.
+     */
+    public function testExplicitSwooleDriverInSwooleMode(): void
+    {
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+        $_ENV[TaskDrivers::ENV_TASK_WORKER_NUM] = '1';
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_SWOOLE;
+
+        self::assertNotSame([], $this->swooleDefinitions());
+        self::assertSame([], $this->fileDefinitions());
+    }
+
+    /**
+     * 显式 TASK_DRIVER=swoole 但 SERVER_MODE 不是 swoole：装配期失败.
+     */
+    public function testExplicitSwooleDriverOutsideSwooleModeFailsFast(): void
+    {
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_SWOOLE;
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->fileDefinitions();
+    }
+
+    public function testFileDriverRegistersDispatcherAndConsumerAliases(): void
+    {
+        $definitions = $this->fileDefinitions();
+
+        self::assertSame(
+            [QueueInterface::class, DispatcherInterface::class, ConsumerInterface::class],
+            array_keys($definitions),
+        );
+    }
+
+    private function assertFileDriverWins(callable $setup): void
+    {
+        $setup();
+        self::assertNotSame([], $this->fileDefinitions(), '文件驱动装配');
+        self::assertSame([], $this->swooleDefinitions(), 'swoole 驱动零定义让位');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function swooleDefinitions(): array
+    {
+        return $this->createConfiguration(TaskConfiguration::class);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function fileDefinitions(): array
+    {
+        return $this->createConfiguration(FileTaskConfiguration::class);
+    }
+
+    /**
+     * @param class-string<DefinitionConfiguration> $configurationClass
+     *
+     * @return array<string, mixed>
+     */
+    private function createConfiguration(string $configurationClass): array
+    {
+        $configuration = new $configurationClass();
+        if ($configuration instanceof ConfigAwareInterface) {
+            $configuration->setConfig(Config::create());
+        }
+
+        return $configuration->getDefinitions();
+    }
+}

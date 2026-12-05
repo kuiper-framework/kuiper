@@ -292,7 +292,8 @@
                 "kuiper\\task\\TaskConfiguration",
                 "kuiper\\rpc\\RpcClientConfiguration",
                 "kuiper\\rpc\\RpcServerConfiguration",
-                "kuiper\\resilience\\ResilienceConfiguration"
+                "kuiper\\resilience\\ResilienceConfiguration",
+                "kuiper\\task\\FileTaskConfiguration"
             ]
         }
     },

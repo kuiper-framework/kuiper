@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace E2eTask;
 
 use kuiper\task\QueueInterface;
+use kuiper\task\TaskDrivers;
 use kuiper\web\attribute\Controller;
 use kuiper\web\attribute\GetMapping;
 use kuiper\web\attribute\PostMapping;
@@ -35,10 +36,10 @@ class TaskController extends AbstractController
     #[GetMapping('/task-capability')]
     public function taskCapability(): ResponseInterface
     {
-        // SWOOLE_TASK_WORKER_NUM 未启用时 TaskConfiguration 不注册任何定义，
-        // 容器里没有 QueueInterface——向后兼容的行为断言点
+        // 驱动选择探测：SWOOLE_TASK_WORKER_NUM 未启用时二期的文件驱动兜底
+        // （返回 'file'）；两个驱动都未装配（不装 task 组件）为 disabled
         return $this->respondJson([
-            'taskQueue' => $this->container->has(QueueInterface::class) ? 'enabled' : 'disabled',
+            'taskQueue' => $this->container->has(QueueInterface::class) ? TaskDrivers::resolve() : 'disabled',
         ]);
     }
 
