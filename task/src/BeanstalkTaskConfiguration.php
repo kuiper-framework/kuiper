@@ -27,6 +27,7 @@ use function kuiper\helper\env;
 
 use kuiper\logger\LoggerFactoryInterface;
 use kuiper\task\attribute\TaskProcessor;
+use kuiper\task\beanstalk\FailRetry;
 use kuiper\task\beanstalk\SrvEndpointResolver;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
@@ -87,6 +88,17 @@ class BeanstalkTaskConfiguration implements DefinitionConfiguration, ConfigAware
      */
     public const ENV_BEANSTALK_SRV_NAME = 'TASK_BEANSTALK_SRV_NAME';
 
+    /**
+     * 普通异常失败策略环境变量：`bury`（默认，毒任务兜底）或
+     * `retry`（{@see FailRetry} 指数退避，照 job-queue FailStrategy）.
+     */
+    public const ENV_BEANSTALK_FAIL_STRATEGY = 'TASK_BEANSTALK_FAIL_STRATEGY';
+
+    /**
+     * retry 策略的最大额外重试次数（releases 计数超过它才 bury，默认 5）.
+     */
+    public const ENV_BEANSTALK_MAX_FAILURE_RETRIES = 'TASK_BEANSTALK_MAX_FAILURE_RETRIES';
+
     public function getDefinitions(): array
     {
         if (TaskDrivers::DRIVER_BEANSTALKD !== TaskDrivers::resolve()) {
@@ -123,7 +135,7 @@ class BeanstalkTaskConfiguration implements DefinitionConfiguration, ConfigAware
         $endpoints = $this->resolveEndpoints();
         $tube = $this->resolveTube();
 
-        $queue = BeanstalkQueue::create($endpoints, $tube);
+        $queue = BeanstalkQueue::create($endpoints, $tube, 5, $this->resolveFailRetry());
         $queue->setContainer($container);
         $logger = $this->resolveQueueLogger($container);
         $queue->setLogger($logger);
@@ -180,6 +192,23 @@ class BeanstalkTaskConfiguration implements DefinitionConfiguration, ConfigAware
         }
 
         return [['host' => $this->resolveHost(), 'port' => $this->resolvePort()]];
+    }
+
+    /**
+     * 普通异常失败策略：env TASK_BEANSTALK_FAIL_STRATEGY=retry 时启用
+     * {@see FailRetry}（默认 bury 保持现状）；退避基数/上限不暴露 env
+     * （用生产验证过的默认 15s 起、1h 封顶）.
+     */
+    private function resolveFailRetry(): ?FailRetry
+    {
+        $strategy = env(self::ENV_BEANSTALK_FAIL_STRATEGY);
+        if (!\is_string($strategy) || 'retry' !== strtolower($strategy)) {
+            return null;
+        }
+        $maxRetries = env(self::ENV_BEANSTALK_MAX_FAILURE_RETRIES);
+        $maxRetries = \is_string($maxRetries) && '' !== $maxRetries && (int) $maxRetries > 0 ? (int) $maxRetries : 5;
+
+        return new FailRetry(maxRetries: $maxRetries);
     }
 
     private function resolveHost(): string

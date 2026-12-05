@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
+use kuiper\task\beanstalk\FailRetry;
 use kuiper\task\beanstalk\InfrastructureError;
 use kuiper\task\exception\RetryException;
 use Pheanstalk\Exception\ConnectionException;
@@ -37,7 +38,10 @@ use Psr\Log\NullLogger;
  *    以 beanstalkd 原生 releases 计数判断（releases > maxRetries 才
  *    bury，maxRetries=N 时总运行 N+2 次，与 job-queue 现网语义一致，
  *    无需自建 attempts 字段）；
- *  - 未声明重试的处理失败 → bury（毒任务兜底，需人工 kick）；
+ *  - 未声明重试的处理失败 → 默认 bury（毒任务兜底，需人工 kick）；
+ *    配置 {@see FailRetry}（构造器可选参数）后按 releases 判定
+ *    release（指数退避）/ bury（照 job-queue FailStrategy RETRY——
+ *    临时性故障场景保证任务至少运行一次）；
  *  - stat → stats-job 生命周期计数映射 {@see TaskStat}。
  *
  * 多端点故障转移（自 job-queue 平移，构造器扩展——接口不变）：
@@ -125,6 +129,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
         private readonly string $tube = PutOptions::DEFAULT_TUBE,
         array $failoverEndpoints = [],
         private readonly int $failureCooldown = 5,
+        private readonly ?FailRetry $failRetry = null,
     ) {
         $this->setLogger(new NullLogger());
         $this->endpoints = self::normalizeEndpoints([['host' => $host, 'port' => $port], ...$failoverEndpoints]);
@@ -135,14 +140,14 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
      *
      * @param array<int, array{host: string, port: int}> $endpoints 端点列表（至少一个）
      */
-    public static function create(array $endpoints, string $tube = PutOptions::DEFAULT_TUBE, int $failureCooldown = 5): self
+    public static function create(array $endpoints, string $tube = PutOptions::DEFAULT_TUBE, int $failureCooldown = 5, ?FailRetry $failRetry = null): self
     {
         $normalized = self::normalizeEndpoints($endpoints);
         if ([] === $normalized) {
             throw new \InvalidArgumentException('BeanstalkQueue::create() requires at least one endpoint');
         }
 
-        return new self($normalized[0]['host'], $normalized[0]['port'], $tube, \array_slice($normalized, 1), $failureCooldown);
+        return new self($normalized[0]['host'], $normalized[0]['port'], $tube, \array_slice($normalized, 1), $failureCooldown, $failRetry);
     }
 
     /**
@@ -343,7 +348,25 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
 
             return false;
         } catch (\Throwable $e) {
-            // 未声明重试的处理失败：毒任务兜底，bury
+            // 未声明重试的处理失败：failRetry 开启时按 releases 判定
+            // release（指数退避，照 job-queue FailStrategy RETRY——临时性
+            // 故障保证至少运行一次）；关闭（默认）或超限时 bury 毒任务兜底
+            if (null !== $this->failRetry) {
+                $stats = $pheanstalk->statsJob($job);
+                if ($stats->releases <= $this->failRetry->maxRetries) {
+                    $delay = $this->failRetry->backoffDelay($stats->releases);
+                    $this->logger?->warning(static::TAG.'job {jobId} failed, schedule retry (release {releases}/{max}, delay {delay}s): {message}', [
+                        'jobId' => $job->getId(),
+                        'releases' => $stats->releases + 1,
+                        'max' => $this->failRetry->maxRetries,
+                        'delay' => $delay,
+                        'message' => $e->getMessage(),
+                    ]);
+                    $pheanstalk->release($job, $stats->priority, $delay);
+
+                    return false;
+                }
+            }
             $this->logger?->error(static::TAG.'job {jobId} failed, buried: {message}', [
                 'jobId' => $job->getId(),
                 'message' => $e->getMessage(),
