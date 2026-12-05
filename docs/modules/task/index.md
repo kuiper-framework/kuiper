@@ -29,7 +29,8 @@ priority / tube / ttr / onFinish 全部语义，各驱动经 `capabilities()`
 composer require kuiper/task
 ```
 
-自动带入 `kuiper/runtime`（服务器扩展点接口）与 `kuiper/di`、`kuiper/event`。
+自动带入 `kuiper/runtime`（服务器扩展点接口）、`kuiper/di`、`kuiper/event`、
+`kuiper/helper`、`kuiper/logger`（均已在 `composer.json` 的 require 声明）。
 swoole task worker 驱动需要 **ext-swoole**；进程文件驱动无扩展要求
 （`task-worker` 命令的优雅退出需要 **ext-pcntl**）。
 
@@ -96,10 +97,11 @@ class MailController extends AbstractController
 
     public function send(): ResponseInterface
     {
+        // 立即投递：选项缺省即默认投递，返回 TaskHandle（驱动侧任务 id）
         $handle = $this->queue->put(new SendMailTask('a@example.com', 'hi'));
 
-        // 延迟投递 / 优先级 / 指定队列（能力位不满足时 put() 即抛）
-        $handle = $this->queue->put(
+        // 延迟 / 优先级 / 指定队列（能力位不满足且非默认值时 put() 即抛）
+        $delayed = $this->queue->put(
             new SendMailTask('a@example.com', 'hi'),
             new PutOptions(delay: 60, priority: 10, tube: 'mail'),
         );
@@ -116,13 +118,22 @@ class MailController extends AbstractController
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `delay` | `0` | 延迟投放秒数（>0 时任务 delay 秒后可被消费） |
-| `priority` | `null` | 优先级（数值越小越优先；null 用驱动默认） |
+| `priority` | `null` | 优先级（数值越小越优先）；null 用驱动默认（beanstalkd `1024`，其余驱动无优先级） |
 | `tube` | `'default'` | 队列隔离名；`'default'` 是「未指定」占位，映射到驱动配置的默认队列 |
-| `ttr` | `null` | 可见性超时秒数（消费后超过 ttr 未确认视为消费者崩溃，任务重新可见） |
+| `ttr` | `null` | 可见性超时秒数（消费后超过 ttr 未确认视为消费者崩溃，任务重新可见）；null 用驱动默认（beanstalkd `60` 秒） |
 | `onFinish` | `null` | 结果回传回调（仅 swoole 驱动） |
 
-返回 `TaskHandle`（持有驱动侧任务 id），可交给
-`QueueStatInterface::stat()` 查询任务状态（仅 stat 能力驱动）。
+返回 `kuiper\task\TaskHandle`，持有驱动侧任务 id（beanstalkd jobId /
+swoole taskId / 文件驱动投递序号）。stat 能力驱动（beanstalkd）的队列
+bean 同时实现 `QueueStatInterface`，`instanceof` 探测后即可查询任务状态：
+
+```php
+use kuiper\task\QueueStatInterface;
+
+$taskStat = $this->queue instanceof QueueStatInterface
+    ? $this->queue->stat($handle)   // ?kuiper\task\TaskStat：state（ready/delayed/reserved/buried）、releases、buries 等
+    : null;                          // 其余驱动无状态查询，返回 null
+```
 
 投递代码**不感知驱动**：选项驱动不支持且非默认值时 fail-fast（见
 [能力声明](#能力声明-capabilities)），同一份投递代码在支持该能力的
@@ -136,7 +147,16 @@ class MailController extends AbstractController
 写降级逻辑：
 
 ```php
-$options = $queue->capabilities()->delay ? new PutOptions(delay: 300) : null;
+use kuiper\task\PutOptions;
+
+// 能力探测降级：投递代码不感知驱动，不支持的能力位退回默认值
+$caps = $queue->capabilities();
+if ($caps->delay) {
+    // 支持 delay 的驱动（file / beanstalkd）延迟投放；priority 再探测一层
+    $options = new PutOptions(delay: 300, priority: $caps->priority ? 10 : null);
+} else {
+    $options = null; // 不支持的驱动（swoole）退回默认投递：立即、默认优先级
+}
 $queue->put($task, $options);
 ```
 
@@ -150,8 +170,8 @@ $queue->put($task, $options);
 | `ttr` | ✗ | ✗（批次级回收，不可配置） | ✓（原生 TTR） | — | — |
 | `stat` | ✗ | ✗ | ✓（stats-job） | — | — |
 | `onFinish` | ✓（Swoole 原生） | ✗ | ✗ | — | — |
-| `RetryException` 重试 | ✗（吞异常） | ✓（attempts 计数 + 退避） | ✓（releases 原生计数） | — | — |
-| 毒任务兜底 | 记日志丢弃 | 失败队列文件（`queue.txt.failed`） | bury | — | — |
+| `RetryException` 重试 | ✗（记录后丢弃） | ✓（attempts 计数 + 退避） | ✓（releases 原生计数） | — | — |
+| 毒任务兜底 | 记录后丢弃 | 失败队列文件（`queue.txt.failed`） | bury | — | — |
 | 多实例消费安全 | 不适用 | 建议单实例 | ✓（reserve 原子） | — | — |
 
 > redis / db 驱动为规划中后端（P3 / P2 交付），接口与能力位集已随本期
@@ -164,12 +184,15 @@ $queue->put($task, $options);
 `maxRetries` 重试上限，默认 60s / 3 次）：
 
 ```php
+use kuiper\task\exception\RetryException;
+use kuiper\task\TaskInterface;
+
 public function process(TaskInterface $task)
 {
     try {
         return $this->remoteCall($task);
-    } catch (TransientHttpException $e) {
-        // 稍后重试：30s 退避，最多重试 5 次
+    } catch (TransientHttpException $e) {   // 应用侧的瞬态异常
+        // 稍后重试：30s 退避，最多重试 5 次（超限按毒任务兜底处置）
         throw new RetryException(delay: 30, maxRetries: 5);
     }
 }
@@ -222,11 +245,21 @@ php bin/console task-worker
 - **k8s 下必须挂载持久卷并以 `-b <目录>` 参数启动 beanstalkd**（开启
   binlog 持久化）——否则 beanstalkd 进程重启丢全部未消费任务；
 - put() 到 tube、消费端 watch 对应 tube（`TASK_BEANSTALK_TUBE` 配置默认
-  消费队列；`PutOptions(tube: 'xxx')` 投递到指定队列）； tube 隔离：
+  消费队列；`PutOptions(tube: 'xxx')` 投递到指定队列）；tube 隔离：
   消费端只 watch 自己的 tube（新连接默认的 `default` tube 会被显式
   ignore，不串消费）；
 - pheanstalk 未安装且未显式选 `beanstalkd` 驱动时零装配（无副作用）；
   显式选择但未安装时装配期抛异常指引 `composer require pda/pheanstalk`。
+
+**运维观察**（消费进程日志）：
+
+- 驱动就绪：`[BeanstalkQueue] task driver beanstalkd ready`（含
+  `endpoint` / `tube` / `capabilities` 位，部署后据此确认生效配置）；
+- 重试：`retry job ... (release n/max, delay ds)` warning（`release`
+  计数可在 `TaskStat` 里查到）；
+- 毒任务：`stop retrying job ... buried` / `job ... failed, buried`
+  error——bury 的 job 需人工排查后 `kick` 恢复（beanstalkd 原生命令或
+  管理工具）。
 
 **当前形态与增强预留**：本期为单端点连接（`TASK_BEANSTALK_HOST/PORT`），
 连接类异常直接抛出（put 端抛给应用、消费端进程退出由容器重启接管）。
@@ -246,19 +279,34 @@ php bin/console task-worker
 php bin/console task-worker --once
 ```
 
+> 优雅退出需要 **ext-pcntl**：缺失时 SIGTERM 直接终止进程（正在处理的
+> 批次留在 processing 文件，下次启动自动回收重投——不丢任务，但被中断
+> 的任务会重复执行一次）。
+
+### 运维观察（task-worker 日志）
+
+- **驱动就绪**：进程启动日志一行 `[FileQueue] task driver file ready`（含
+  `queue_path` 与 `capabilities` 位），据此确认队列目录与生效能力；
+- **消费节奏**：每轮消费结束记 `consumed N task(s)`（N 为本轮处理数）；
+  空闲轮询间隔由 env `TASK_POLL_INTERVAL`（秒，默认 1）控制；
+- **重试**：`retry task (attempt n/max, delay ds)` warning 日志；
+- **毒任务**：`task ... failed, moved to failed queue` error 日志——到
+  `queue.txt.failed` 按行排查，把行拷回 `queue.txt` 即重新投递；
+- **积压**：`queue.txt` 行数即待处理任务量（含未到期的延迟任务）。
+
 ### 队列文件协议
 
-队列目录默认 `{项目根}/runtime/task-queue`（env `TASK_QUEUE_PATH` 或配置键
-`application.task.queue_path` 覆盖），目录下三个文件：
+队列目录默认 `{项目根}/runtime/task-queue`（env `TASK_QUEUE_PATH` 优先，
+其次配置键 `application.task.queue_path`），目录下三个文件：
 
-- `queue.txt`：待处理任务，投递侧追加（每行一个
-  `base64(serialize(StoredTask))`，`StoredTask` 信封含任务本体与
-  delay/重试元数据）、消费侧 **rename 原子抢占**整批；
+- `queue.txt`：待处理任务，投递侧追加、消费侧 **rename 原子抢占**整批；
 - `queue.txt.processing`：已被某消费进程抢占、正在处理的批次；
 - `queue.txt.failed`：毒任务兜底的失败队列（每行可独立重放）。
 
 投递与消费共享该目录：HTTP 容器与 task-worker 容器挂同一 storage 卷
-（sidecar 部署形态）即可。
+（sidecar 部署形态）即可。任务行的物理格式属内部协议，见
+[实现细节（维护者）](#task-internals)；运维排查看文件存在性与行数即可
+判断积压与残留。
 
 ### 消费语义
 
@@ -302,15 +350,15 @@ php bin/console task-worker --once
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `TASK_DRIVER` | 未设置（自动选择） | 显式指定 `file` / `swoole` / `beanstalkd`；`swoole` 要求 `SERVER_MODE=swoole`，否则装配期报错 |
-| `SWOOLE_TASK_WORKER_NUM` | `0` | task worker 进程数（swoole 驱动） |
-| `SWOOLE_WORKER_NUM` | `4` | web worker 进程数（runtime 的 SwooleHttpRunner） |
-| `SWOOLE_HOST` / `SWOOLE_PORT` | `0.0.0.0` / `8080` | 服务器监听地址 |
-| `TASK_QUEUE_PATH` | `{项目根}/runtime/task-queue` | 文件驱动队列目录 |
+| `TASK_DRIVER` | 未设置（自动选择） | 显式指定 `file` / `swoole` / `beanstalkd`；非法值、`swoole` 搭配非 swoole 模式，均装配期报错 |
+| `SWOOLE_TASK_WORKER_NUM` | `0` | task worker 进程数（swoole 驱动）；`0` = 不启用 task 体系（task 组件不注册任何容器定义） |
+| `SWOOLE_WORKER_NUM` | `4` | web worker 进程数（runtime 组件的 SwooleHttpRunner） |
+| `SWOOLE_HOST` / `SWOOLE_PORT` | `0.0.0.0` / `8080` | 服务器监听地址（runtime 组件） |
+| `TASK_QUEUE_PATH` | `{项目根}/runtime/task-queue` | 文件驱动队列目录（env 优先于配置键 `application.task.queue_path`） |
 | `TASK_POLL_INTERVAL` | `1` | 文件驱动轮询间隔（秒） |
 | `TASK_BEANSTALK_HOST` | `127.0.0.1` | beanstalkd 服务地址（beanstalkd 驱动） |
-| `TASK_BEANSTALK_PORT` | `11300` | beanstalkd 服务端口 |
-| `TASK_BEANSTALK_TUBE` | `default` | beanstalkd 驱动默认 tube |
+| `TASK_BEANSTALK_PORT` | `11300` | beanstalkd 服务端口（beanstalkd 驱动） |
+| `TASK_BEANSTALK_TUBE` | `default` | beanstalkd 驱动默认 tube（put 期可用 `PutOptions(tube: ...)` 覆盖） |
 
 选择矩阵（未设置 `TASK_DRIVER` 时）：
 
@@ -358,6 +406,8 @@ use kuiper\runtime\event\WorkerStartEvent;
 #[EventListener]
 class StartSyncTimer implements EventListenerInterface
 {
+    private static bool $started = false;
+
     public function __invoke(object $event): void
     {
         if ($event instanceof WorkerStartEvent
@@ -412,3 +462,31 @@ class StartSyncTimer implements EventListenerInterface
 
 其余（`put` 预检、处理器三档解析、`onFinish` 透传、`TaskEvent` 拦截）与
 v0.8 语义一致。
+
+## 实现细节（维护者） {#task-internals}
+
+业务方使用与配置见上文各节；本节记录**跨版本不保证兼容的内部协议**，
+仅供维护者与深度排查参考：
+
+- **文件驱动行格式**：每行为 `base64(serialize(StoredTask))`——信封
+  `kuiper\task\StoredTask` 携带任务本体与两个驱动私有元数据字段：
+  `availableAt`（延迟到期时间戳，承接 `PutOptions::delay` 与
+  `RetryException` 退避）与 `attempts`（重试计数，重试上限判断依据）。
+  元数据借信封一起 serialize，行协议保持「一行 = 一次解码」；损坏检测
+  统一走 unserialize 失败 → 落 `queue.txt.failed`。跨版本行格式不保证
+  兼容（组件随框架同版本演进），升级 task 组件前应清空队列目录残留；
+- **beanstalkd payload**：纯 `serialize(task)`（无信封）——重试计数与
+  延迟分别由 beanstalkd 原生 `releases` 计数与 delayed 状态承接，无需
+  自建元数据；毒 payload（unserialize 失败）直接 bury；
+- **rename 抢占**：消费循环每轮把 `queue.txt` 整体 rename 为
+  `queue.txt.processing` 原子认领批次（同目录同文件系统内 rename 是
+  原子操作），处理完删除；延迟/重试行与优雅退出的剩余行写回
+  `queue.txt`，写回失败时保留 processing 文件由下一轮回收（重复优于
+  丢失）；
+- **装配结构**：三个配置类按 `TaskDrivers::resolve()` 结果互补装配——
+  `swoole` → `TaskConfiguration`（同时注册 `SwooleServerExtension`）、
+  `file` → `FileTaskConfiguration`、`beanstalkd` →
+  `BeanstalkTaskConfiguration`（pheanstalk 缺失时装配期抛异常）；
+  其余驱动解析结果下对应配置类返回零定义。三个驱动共用同一套
+  处理器分发表（装配期扫描 `#[TaskProcessor]` 批量注册）与
+  `TaskEventListener` 事件桥接。
