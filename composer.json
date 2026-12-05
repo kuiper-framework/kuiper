@@ -55,6 +55,7 @@
         "ext-pcntl": "*",
         "ext-redis": "*",
         "cuyz/valinor": "^2.3",
+        "kuiper/otel": "self.version",
         "laminas/laminas-diactoros": "^3.8",
         "mockery/mockery": "^1.6",
         "pda/pheanstalk": "^5.0",
@@ -297,7 +298,8 @@
                 "kuiper\\task\\FileTaskConfiguration",
                 "kuiper\\task\\BeanstalkTaskConfiguration",
                 "kuiper\\task\\DbTaskConfiguration",
-                "kuiper\\task\\RedisTaskConfiguration"
+                "kuiper\\task\\RedisTaskConfiguration",
+                "kuiper\\task\\consumer\\TaskPoolConfiguration"
             ]
         }
     },

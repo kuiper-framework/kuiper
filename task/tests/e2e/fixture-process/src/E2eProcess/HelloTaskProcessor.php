@@ -22,6 +22,7 @@ class HelloTaskProcessor implements ProcessorInterface
                 'message' => $task->message,
                 'taskId' => $task->getTaskId(),
                 'fromWorkerId' => $task->getFromWorkerId(),
+                'traceContext' => $task->getTraceContext(),
                 'pid' => getmypid(),
             ], JSON_THROW_ON_ERROR)
         );

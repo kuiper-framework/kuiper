@@ -126,8 +126,8 @@ class MailController extends AbstractController
 | `onFinish` | `null` | 结果回传回调（仅 swoole 驱动） |
 
 返回 `kuiper\task\TaskHandle`，持有驱动侧任务 id（beanstalkd jobId /
-swoole taskId / 文件驱动投递序号）。stat 能力驱动（beanstalkd）的队列
-bean 同时实现 `QueueStatInterface`，`instanceof` 探测后即可查询任务状态：
+swoole taskId / 文件驱动投递序号）。stat 能力驱动（beanstalkd / db /
+redis）的队列 bean 同时实现 `QueueStatInterface`，`instanceof` 探测后即可查询任务状态：
 
 ```php
 use kuiper\task\QueueStatInterface;
@@ -206,11 +206,17 @@ public function process(TaskInterface $task)
 
 | 驱动 | 重试机制 | 重试上限依据 | 超限处置 |
 |---|---|---|---|
-| beanstalkd | `release`（退避 delay） | 原生 `releases` 计数 | bury（需人工 kick） |
-| db | 写回 ready（`attempts` +1、按 delay 推进 `available_at`） | 表列 `attempts` 计数 | `buried` 状态（行保留现场） |
-| redis | 重投 delayed ZSET（`attempts` +1、score 按 delay 推进） | member 内嵌 `attempts` 计数 | buried ZSET（payload 原样保留现场） |
-| file | 任务行写回队列（`attempts` +1、按 delay 重新到期） | 行内 `attempts` 计数 | 落入失败队列文件 |
+| beanstalkd | `release`（退避 delay） | 原生 `releases` 计数（`releases > maxRetries` 才 bury） | bury（需人工 kick） |
+| db | 写回 ready（`attempts` +1、按 delay 推进 `available_at`） | 表列 `attempts` 计数（`attempts >= maxRetries` 才 buried） | `buried` 状态（行保留现场） |
+| redis | 重投 delayed ZSET（`attempts` +1、score 按 delay 推进） | member 内嵌 `attempts` 计数（`attempts >= maxRetries` 才入 buried） | buried ZSET（payload 原样保留现场） |
+| file | 任务行写回队列（`attempts` +1、按 delay 重新到期） | 行内 `attempts` 计数（`attempts > maxRetries` 才落失败） | 落入失败队列文件 |
 | swoole | 无（异常等价普通失败，记录后丢弃） | — | — |
+
+重试上限语义（beanstalkd 与 file 两驱动对称）：`maxRetries = N` 时任务
+**总运行 N+2 次**（额外重试 N+1 次）——与 job-queue 现网的
+`releases > maxRetries` 判定一致，v0.9.5 起生效（此前实现少跑一次）。
+db / redis 两驱动为 `attempts >= maxRetries` 判定（`maxRetries = N` 时
+总运行 N+1 次），与上两驱动的 N+2 语义相差一次，待后续版本统一。
 
 未抛 `RetryException` 的处理失败按**毒任务兜底**处置（不自动重试）：
 beanstalkd 端 bury 保留现场；文件驱动落入失败队列文件
@@ -219,6 +225,21 @@ db 驱动置为 `buried` 状态（payload 原样保留在表中，人工排查�
 `task-cleanup --kick` 重放或按保留策略清理）；redis 驱动写入 buried
 ZSET（payload 原样保留，人工排查后经 `kick()` 重放或按保留期清理）；
 失败原因见消费进程日志。
+
+### 普通异常的重试策略（beanstalkd 可选）
+
+临时性故障（密钥过期、下游瞬断）场景需要"失败也重试、保证至少运行一次"，
+beanstalkd 驱动支持可选的普通异常重试策略（自 job-queue FailStrategy
+RETRY 平移，默认关闭保持 bury 现状）：
+
+```bash
+export TASK_BEANSTALK_FAIL_STRATEGY=retry          # 默认 bury
+export TASK_BEANSTALK_MAX_FAILURE_RETRIES=5        # releases 超过它才 bury（默认 5）
+```
+
+开启后普通异常按 beanstalkd 原生 `releases` 计数判定：`releases <= max`
+时 `release` 重投（指数退避 `15s × 2ⁿ`，位移封顶 8 次、上限 1 小时），
+超过 `max` 后 bury。退避基数与上限未暴露 env（用生产验证过的默认值）。
 
 ## swoole 驱动
 
@@ -263,17 +284,103 @@ php bin/console task-worker
 **运维观察**（消费进程日志）：
 
 - 驱动就绪：`[BeanstalkQueue] task driver beanstalkd ready`（含
-  `endpoint` / `tube` / `capabilities` 位，部署后据此确认生效配置）；
+  `endpoints` / `tube` / `capabilities` 位，部署后据此确认生效配置）；
 - 重试：`retry job ... (release n/max, delay ds)` warning（`release`
   计数可在 `TaskStat` 里查到）；
 - 毒任务：`stop retrying job ... buried` / `job ... failed, buried`
   error——bury 的 job 需人工排查后 `kick` 恢复（beanstalkd 原生命令或
   管理工具）。
 
-**当前形态与增强预留**：本期为单端点连接（`TASK_BEANSTALK_HOST/PORT`），
-连接类异常直接抛出（put 端抛给应用、消费端进程退出由容器重启接管）。
-job-queue 已验证的多端点故障转移、k8s SRV 发现 + 端点自愈、健康文件、
-otel 投递/消费埋点（`JobTelemetry`）作为后续增强预留，接口无需变更。
+## beanstalkd 增强（多端点 / SRV / 消费编排池 / 埋点）
+
+以下增强自 job-queue 生产实践平移（beanstalkd 多实例生产形态的硬前置），
+全部是驱动构造器扩展与新可选组件——七接口面（QueueInterface / PutOptions /
+TaskHandle / TaskCapabilities / ConsumerInterface / QueueStatInterface /
+RetryException）零变更，能力位定义不变。
+
+### 多端点故障转移与 SRV 发现（投递端）
+
+端点来源优先级从高到低：
+
+| env | 说明 | 默认 |
+|---|---|---|
+| `TASK_BEANSTALK_SRV_NAME` | DNS SRV 记录名（k8s headless service），启动期解析端点列表（CoreDNS 尾点处理、按 `TASK_BEANSTALK_PORT` 过滤），解析为空 fail-fast | 未设置 |
+| `TASK_BEANSTALK_ENDPOINTS` | 逗号分隔 `host:port` 列表（多端点，`host:port,host:port,...`） | 未设置 |
+| `TASK_BEANSTALK_HOST` / `TASK_BEANSTALK_PORT` | 单端点 | `127.0.0.1` / `11300` |
+
+- put 逐候选投递：**连接失败与基础设施类错误**（`ioerror` /
+  `out_of_memory`）切换下一候选并进入 **5s 冷却表**；全部候选冷却时
+  仍然尝试（熔断不挡投递）；**确定性错误**（`JOB_TOO_BIG` 等）直接抛
+  给业务方，不做无谓切换；
+- `stat` 优先查最近一次成功投递的实例（多实例下 job id 是每实例独立
+  编号），实例不可达时降级查其余候选，全部查无返回 `null`；
+- 消费固定主端点（故障转移是投递端语义；消费端随端点集扩缩由下面的
+  消费编排池承接）。
+
+### 消费编排池（task-worker-pool 命令）
+
+单端点 + 少量任务用 `task-worker` 命令即可；**beanstalkd 多实例生产
+形态用 `task-worker-pool`**（master + pcntl fork N 个消费 worker）：
+
+```bash
+php bin/console task-worker-pool                                        # 启动（阻塞）
+php bin/console task-worker-pool --tubes='default=2&important=4'        # 覆盖 TASK_POOL_TUBES
+php bin/console task-worker-pool --stop                                 # 向 pidfile 的 master 发 SIGTERM
+```
+
+| env | 说明 | 默认 |
+|---|---|---|
+| `TASK_POOL_TUBES` | tube 并发配置：数字（默认 tube 并发）或 `default=2&important=4`；**必须含默认 tube**（投递端未指定 tube 时落在默认队列，漏配会堆积无人消费） | `1` |
+| `TASK_POOL_MAX_JOB_REQUEST` | 单 worker 周期重启阈值（处理满自动退出由 master 拉起，防长生命周期内存泄漏） | `1000` |
+| `TASK_POOL_DRAIN_TIMEOUT` | master 停止时等待 worker 优雅退出的上限秒，超时升级 SIGKILL；k8s 下应小于 `terminationGracePeriodSeconds` | `10` |
+| `TASK_POOL_HEALTH_FILE` | 健康文件路径（worker 每次消费循环后刷新；未配置禁用健康检查） | 未设置 |
+| `TASK_POOL_PID_PATH` | pid 文件目录（`--stop` 需要，按 tube 名命名） | 未设置 |
+| `TASK_POOL_ENDPOINT_REFRESH_INTERVAL` | SRV 端点重解析周期秒 | `30` |
+| `TASK_POOL_SLEEP_INTERVAL` | 队列空闲轮询间隔秒 | `1` |
+
+端点来源与驱动一致（`TASK_BEANSTALK_ENDPOINTS` 静态列表或
+`TASK_BEANSTALK_SRV_NAME` 动态 SRV）。自愈语义（都走"退出让容器重启"
+路线，k8s 重建 Pod 后重新解析）：
+
+- **端点自愈**：SRV 模式下 master 每 30s 重解析端点并做槽位 diff——
+  停掉消失端点的槽位、为新端点补位；DNS 抖动保护（空解析结果不变更）；
+- **短命崩溃**：同一槽位连续 5 次 1 秒内崩溃 → master `exit(1)` 触发
+  容器重启，避免 fork 风暴掩盖真实故障；
+- **健康检查**：全部 worker 超过 120s 无消费（含启动宽限期）→ master
+  `exit(1)`，避免"进程存活但失去消费能力"的静默故障；
+- **优雅退出**：SIGTERM 转发全部 worker（处理完当前任务即停），
+  drainTimeout 内未退出升级 SIGKILL。
+
+需要 ext-pcntl；仅 `TASK_DRIVER=beanstalkd` 时装配 pool bean（其他
+驱动下执行命令会明确报错）。
+
+### 失败生命周期事件
+
+驱动在各处置点经容器事件总线派发通知型事件（监听器异常不影响消费
+处置流程；毒 payload 无任务对象不派发）：
+
+| 事件 | 触发点 | 字段 |
+|---|---|---|
+| `kuiper\task\event\TaskProcessedEvent` | 成功处理（delete / 处理完成） | `task` / `driver` / `taskId` |
+| `kuiper\task\event\TaskFailedEvent` | 失败处置落地后 | `task` / `driver` / `taskId` / `throwable` / `disposition` |
+
+`TaskFailedEvent::$disposition` 取值：`retry`（RetryException 或
+FailRetry 退避重投）、`buried`（beanstalkd bury）、`failed-file`（文件
+驱动失败队列文件）。两个驱动（beanstalkd / file）统一派发——对照
+job-queue 的 `JobFailedEvent` 下游三类依赖（埋点 / 失败上报 / 告警）。
+
+### 任务链路埋点（可选，kuiper/otel）
+
+`kuiper\task\telemetry\TaskTelemetry` 提供投递端 PRODUCER span、消费端
+CONSUMER span、`messaging.process.messages` 计数与处理耗时直方图。
+**kuiper/otel 是 suggest 可选依赖**——未安装时零装配（驱动内全部调用
+零开销），安装且启用 otel 后自动生效，无配置项。
+
+跨进程 trace 接续：投递端 put 时把当前 trace context 以 W3C
+traceparent 写入 `AbstractTask` 的 `traceContext` 槽位（随 serialize
+跨进程携带）；消费端提取后接续同一条 trace。自定义 `TaskInterface`
+实现（不继承 `AbstractTask`）无槽位，退化为每任务自起新 trace（与
+未启用 otel 行为等同）。
 
 ## db 驱动（MySQL 8）
 

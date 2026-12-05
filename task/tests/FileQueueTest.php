@@ -316,7 +316,7 @@ class FileQueueTest extends TestCase
 
         $queue->put(new FooTask('flaky'));
 
-        // 第 1 次消费：attempt 0 < maxRetries 2 → 写回（attempts=1，30s 后到期）
+        // 第 1 次消费：attempt 0 <= maxRetries 2 → 写回（attempts=1，30s 后到期）
         self::assertSame(0, $queue->consume(), '重试不计入处理数');
         $line = trim((string) file_get_contents($this->queuePath.'/queue.txt'));
         $stored = unserialize((string) base64_decode($line, true));
@@ -330,16 +330,29 @@ class FileQueueTest extends TestCase
         self::assertInstanceOf(StoredTask::class, $stored);
         self::assertSame(1, $stored->attempts, '退避期内不重复计数');
 
-        // 时钟推进到退避后：第 2 次尝试 → attempts=2 → 第 3 次尝试超限落失败文件
+        // 时钟推进到退避后：第 2 次尝试 → attempts=1 → 写回 attempts=2
         $now += 31;
         self::assertSame(0, $queue->consume());
+        $stored = unserialize((string) base64_decode(trim((string) file_get_contents($this->queuePath.'/queue.txt')), true));
+        self::assertInstanceOf(StoredTask::class, $stored);
+        self::assertSame(2, $stored->attempts, 'attempts 逐次累加');
+
+        // 第 3 次尝试：attempts=2 未超过阈值（attempts > maxRetries 才落失败文件，
+        // 与 beanstalkd 驱动 releases > maxRetries 对称）→ 写回 attempts=3
+        $now += 31;
+        self::assertSame(0, $queue->consume());
+        $stored = unserialize((string) base64_decode(trim((string) file_get_contents($this->queuePath.'/queue.txt')), true));
+        self::assertInstanceOf(StoredTask::class, $stored);
+        self::assertSame(3, $stored->attempts);
+
+        // 第 4 次尝试：attempts=3 > maxRetries=2 → 落失败文件（maxRetries=N 总运行 N+2 次）
         $now += 31;
         self::assertSame(0, $queue->consume(), '重试超限不再写回');
         $failedFile = $this->queuePath.'/queue.txt.failed';
         self::assertFileExists($failedFile, '重试超限落失败队列文件（对照 beanstalkd bury）');
         $failed = unserialize((string) base64_decode(trim((string) file_get_contents($failedFile)), true));
         self::assertInstanceOf(StoredTask::class, $failed);
-        self::assertSame(2, $failed->attempts);
+        self::assertSame(3, $failed->attempts);
     }
 
     public function testCorruptedLineMovesToFailedQueue(): void

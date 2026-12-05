@@ -140,18 +140,29 @@ class BeanstalkQueueTest extends TestCase
         $this->queue->registerProcessor(FooTask::class, new class() implements ProcessorInterface {
             public function process(TaskInterface $task)
             {
-                throw new RetryException(delay: 0, maxRetries: 1);
+                // delay 3s > reserve 超时 1s：release 进 delayed 不会被同一
+                // consume 循环的 reserve 窗口唤醒，每轮消费恰好处理一次
+                throw new RetryException(delay: 3, maxRetries: 1);
             }
         });
         $handle = $this->queue->put(new FooTask('flaky'));
 
-        // 第 1 次消费：releases=0 < maxRetries → release 退避重投
+        // 第 1 轮消费：releases=0 <= maxRetries → release 退避重投（3s 后到期）
         self::assertSame(0, $this->queue->consume(), '重试不计入处理数');
         $stat = $this->queue->stat($handle);
         self::assertNotNull($stat);
         self::assertSame(1, $stat->getReleases(), 'RetryException 映射 release，releases 原生计数');
 
-        // 第 2 次消费：releases=1 >= maxRetries → bury（毒任务兜底）
+        // 退避到期：第 2 次运行 releases=1 > maxRetries? 否 → 继续 release
+        // （releases > maxRetries 才 bury：maxRetries=N 总运行 N+2 次，对齐 job-queue 现网语义）
+        sleep(2);
+        self::assertSame(0, $this->queue->consume());
+        $stat = $this->queue->stat($handle);
+        self::assertNotNull($stat);
+        self::assertSame(2, $stat->getReleases(), '未超限继续 release');
+
+        sleep(2);
+        // 第 3 次运行：releases=2 > maxRetries=1 → bury（毒任务兜底）
         self::assertSame(0, $this->queue->consume());
         $stat = $this->queue->stat($handle);
         self::assertNotNull($stat);
