@@ -2,7 +2,7 @@
 
 > 本文档由脚本自动生成，请勿手动编辑
 
-本文档按包列出 Kuiper 框架中的全部 142 个公共接口及其自身声明的方法签名（不含继承自父接口的方法）。
+本文档按包列出 Kuiper 框架中的全部 143 个公共接口及其自身声明的方法签名（不含继承自父接口的方法）。
 
 # 依赖注入
 
@@ -4052,17 +4052,41 @@ Processes the task.
 
 **命名空间**: `kuiper\task`
 
-任务投递接口：把任务放入 Swoole task 队列.
+任务投递接口：把任务放入后台任务队列（投递缝）.
 
 ### 方法
 
 #### put()
 
 ```text
-int put(kuiper\task\TaskInterface $task, int $workerId = -1, ?callable $onFinish = null)
+kuiper\task\TaskHandle put(kuiper\task\TaskInterface $task, ?kuiper\task\PutOptions $options = null)
 ```
 
-Puts task to job queue.
+Puts a task to the queue.
+
+#### capabilities()
+
+```text
+kuiper\task\TaskCapabilities capabilities()
+```
+
+Declares the capabilities supported by this driver.
+
+## QueueStatInterface
+
+**命名空间**: `kuiper\task`
+
+任务状态查询缝：按投递句柄查询任务生命周期状态.
+
+### 方法
+
+#### stat()
+
+```text
+?kuiper\task\TaskStat stat(kuiper\task\TaskHandle $handle)
+```
+
+Queries the lifecycle state of a submitted task.
 
 ## TaskEventAwareInterface
 

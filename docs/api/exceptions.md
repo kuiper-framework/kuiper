@@ -2,7 +2,7 @@
 
 > 本文档由脚本自动生成，请勿手动编辑
 
-本文档按包列出 Kuiper 框架中的全部 52 个异常类型、继承层次及用途说明。
+本文档按包列出 Kuiper 框架中的全部 54 个异常类型、继承层次及用途说明。
 
 ## 异常层次结构
 
@@ -117,7 +117,10 @@
 ### 后台任务
 
 ```text
+\InvalidArgumentException
+└── UnsupportedCapabilityException
 \RuntimeException
+├── RetryException
 └── TaskProcessorNotFoundException
 ```
 
@@ -227,7 +230,9 @@
 
 | 异常类 | 父类 | 说明 |
 |--------|------|------|
+| `kuiper\task\exception\RetryException` | `\RuntimeException` | 重试异常：任务处理器显式声明"本次处理失败，稍后重试". |
 | `kuiper\task\exception\TaskProcessorNotFoundException` | `\RuntimeException` | 找不到任务对应的处理器（put() 投递时立即抛出，避免任务进队列后无人消费）. |
+| `kuiper\task\exception\UnsupportedCapabilityException` | `\InvalidArgumentException` | 能力错配异常：投递选项与驱动能力声明不符. |
 
 ## HTTP 客户端异常
 

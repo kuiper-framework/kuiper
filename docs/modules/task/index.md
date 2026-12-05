@@ -2,15 +2,23 @@
 
 后台任务组件：任务对象经队列投递到独立进程执行，与 HTTP worker 隔离——
 慢任务不再阻塞请求。同一套任务 API（`QueueInterface` / `ProcessorInterface` /
-`#[TaskProcessor]`）配两种队列驱动，按环境自动选择：
+`#[TaskProcessor]`）配多种队列驱动，按环境选择：
 
 | 驱动 | 消费进程 | 生效条件 |
 |---|---|---|
 | swoole task 队列 | Swoole task worker 进程 | `SERVER_MODE=swoole` 且 `SWOOLE_TASK_WORKER_NUM>0` |
 | 进程文件队列（默认） | `console task-worker` 常驻命令 | 其余一切（php / frankenphp 模式、或 swoole 未启用 task worker） |
+| beanstalkd 队列 | `console task-worker` 常驻命令 | `TASK_DRIVER=beanstalkd`（需安装 `pda/pheanstalk`） |
 
-env `TASK_DRIVER=file|swoole` 可显式指定（非法值、以及 `swoole` 搭配非 swoole
-模式会在装配期直接报错）。
+env `TASK_DRIVER=file|swoole|beanstalkd` 可显式指定（非法值、以及 `swoole`
+搭配非 swoole 模式、`beanstalkd` 搭配缺失的 pheanstalk 依赖，都会在装配期
+直接报错）。
+
+接口按 **capability 路线**设计：投递选项 `PutOptions` 覆盖 delay /
+priority / tube / ttr / onFinish 全部语义，各驱动经 `capabilities()`
+声明支持的能力位；能力错配（如文件驱动 + `priority`）在 put() 期
+显式抛 `UnsupportedCapabilityException`，应用可探测能力写降级逻辑
+（见[能力声明](#能力声明-capabilities)）。
 
 组件从 v0.8 的 `kuiper\swoole\task\*` 体系恢复，调度语义与 v0.8 一致，
 装配方式改为 v0.9 的可选组件模式。
@@ -77,6 +85,7 @@ class SendMailTaskProcessor implements ProcessorInterface
 在 HTTP worker 侧（控制器、服务层）注入 `kuiper\task\QueueInterface` 投递：
 
 ```php
+use kuiper\task\PutOptions;
 use kuiper\task\QueueInterface;
 
 class MailController extends AbstractController
@@ -87,20 +96,97 @@ class MailController extends AbstractController
 
     public function send(): ResponseInterface
     {
-        $taskId = $this->queue->put(new SendMailTask('a@example.com', 'hi'));
+        $handle = $this->queue->put(new SendMailTask('a@example.com', 'hi'));
+
+        // 延迟投递 / 优先级 / 指定队列（能力位不满足时 put() 即抛）
+        $handle = $this->queue->put(
+            new SendMailTask('a@example.com', 'hi'),
+            new PutOptions(delay: 60, priority: 10, tube: 'mail'),
+        );
+
         // put() 时预检处理器：找不到立即抛 TaskProcessorNotFoundException，
         // 任务不会进队列后静默丢弃
     }
 }
 ```
 
-`put(task, workerId = -1, onFinish = null)`：`workerId` 指定 task worker
-（-1 由 Swoole 派发，文件驱动下忽略）；`onFinish` 仅 swoole 驱动支持
-（结果回传来源 worker 时触发），文件驱动传入即抛
-`InvalidArgumentException`。
+`put(task, ?PutOptions = null): TaskHandle`：选项为 null 等价默认投递
+（立即、驱动默认优先级、default tube）。`PutOptions` 字段：
 
-投递代码**不感知驱动**：swoole 模式下经 `server->task()` 直投 task worker；
-php / frankenphp 模式下写入队列文件立即返回，由 `task-worker` 命令异步消费。
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `delay` | `0` | 延迟投放秒数（>0 时任务 delay 秒后可被消费） |
+| `priority` | `null` | 优先级（数值越小越优先；null 用驱动默认） |
+| `tube` | `'default'` | 队列隔离名；`'default'` 是「未指定」占位，映射到驱动配置的默认队列 |
+| `ttr` | `null` | 可见性超时秒数（消费后超过 ttr 未确认视为消费者崩溃，任务重新可见） |
+| `onFinish` | `null` | 结果回传回调（仅 swoole 驱动） |
+
+返回 `TaskHandle`（持有驱动侧任务 id），可交给
+`QueueStatInterface::stat()` 查询任务状态（仅 stat 能力驱动）。
+
+投递代码**不感知驱动**：选项驱动不支持且非默认值时 fail-fast（见
+[能力声明](#能力声明-capabilities)），同一份投递代码在支持该能力的
+驱动下正常工作。
+
+## 能力声明（capabilities）
+
+`QueueInterface::capabilities(): TaskCapabilities` 声明驱动支持的能力位。
+能力错配 fail-fast：不支持的选项取默认值静默通过、非默认值时 put() 抛
+`kuiper\task\exception\UnsupportedCapabilityException`；应用可用能力位
+写降级逻辑：
+
+```php
+$options = $queue->capabilities()->delay ? new PutOptions(delay: 300) : null;
+$queue->put($task, $options);
+```
+
+**能力矩阵（五后端对照）**：
+
+| 能力 | swoole | file | beanstalkd | redis（规划中，P3） | db（规划中，P2） |
+|---|---|---|---|---|---|
+| `delay` | ✗ | ✓（availableAt 行内标记） | ✓（原生 delayed 状态） | — | — |
+| `priority` | ✗ | ✗ | ✓（原生） | — | — |
+| `tube` | ✗ | ✗（单文件队列） | ✓（原生 tube） | — | — |
+| `ttr` | ✗ | ✗（批次级回收，不可配置） | ✓（原生 TTR） | — | — |
+| `stat` | ✗ | ✗ | ✓（stats-job） | — | — |
+| `onFinish` | ✓（Swoole 原生） | ✗ | ✗ | — | — |
+| `RetryException` 重试 | ✗（吞异常） | ✓（attempts 计数 + 退避） | ✓（releases 原生计数） | — | — |
+| 毒任务兜底 | 记日志丢弃 | 失败队列文件（`queue.txt.failed`） | bury | — | — |
+| 多实例消费安全 | 不适用 | 建议单实例 | ✓（reserve 原子） | — | — |
+
+> redis / db 驱动为规划中后端（P3 / P2 交付），接口与能力位集已随本期
+> 冻结，后续只加后端不改接口。
+
+## 重试与毒任务兜底
+
+失败重试是**消费框架层的统一机制**（与存储后端无关）：处理器显式抛
+`kuiper\task\exception\RetryException`（可带 `delay` 退避秒数与
+`maxRetries` 重试上限，默认 60s / 3 次）：
+
+```php
+public function process(TaskInterface $task)
+{
+    try {
+        return $this->remoteCall($task);
+    } catch (TransientHttpException $e) {
+        // 稍后重试：30s 退避，最多重试 5 次
+        throw new RetryException(delay: 30, maxRetries: 5);
+    }
+}
+```
+
+各驱动对 `RetryException` 的映射：
+
+| 驱动 | 重试机制 | 重试上限依据 | 超限处置 |
+|---|---|---|---|
+| beanstalkd | `release`（退避 delay） | 原生 `releases` 计数 | bury（需人工 kick） |
+| file | 任务行写回队列（`attempts` +1、按 delay 重新到期） | 行内 `attempts` 计数 | 落入失败队列文件 |
+| swoole | 无（异常等价普通失败，记录后丢弃） | — | — |
+
+未抛 `RetryException` 的处理失败按**毒任务兜底**处置（不自动重试）：
+beanstalkd 端 bury 保留现场；文件驱动落入失败队列文件
+`queue.txt.failed`（每行可独立重放——把行拷回 `queue.txt` 即重新投递）；
+失败原因见消费进程日志。
 
 ## swoole 驱动
 
@@ -109,6 +195,43 @@ SWOOLE_TASK_WORKER_NUM=1 SERVER_MODE=swoole php public/index.php
 ```
 
 task worker 由 `SwooleHttpRunner` 创建，任务在独立进程内消费，容器独立构建。
+投递固定由 Swoole 派发 task worker（v0.9 起不再支持指定 workerId——纯
+swoole 概念，多后端形态下无统一语义）。
+
+## beanstalkd 驱动
+
+`TASK_DRIVER=beanstalkd` 显式启用（独立中间件服务，与 SERVER_MODE 无关，
+php / swoole / frankenphp 模式均可投递）：
+
+```bash
+composer require pda/pheanstalk   # 驱动依赖（suggest，装了才可启用）
+
+export TASK_DRIVER=beanstalkd
+export TASK_BEANSTALK_HOST=beanstalk.infra.svc.cluster.local   # 默认 127.0.0.1
+export TASK_BEANSTALK_PORT=11300                               # 默认 11300
+export TASK_BEANSTALK_TUBE=default                             # 默认 default
+
+# 消费：task-worker 命令常驻进程（与文件驱动同一命令）
+php bin/console task-worker
+```
+
+**部署依赖**：
+
+- 需要**独立 beanstalkd 服务**；多副本消费天然安全（reserve 原子抢占），
+  可水平扩容 task-worker 实例；
+- **k8s 下必须挂载持久卷并以 `-b <目录>` 参数启动 beanstalkd**（开启
+  binlog 持久化）——否则 beanstalkd 进程重启丢全部未消费任务；
+- put() 到 tube、消费端 watch 对应 tube（`TASK_BEANSTALK_TUBE` 配置默认
+  消费队列；`PutOptions(tube: 'xxx')` 投递到指定队列）； tube 隔离：
+  消费端只 watch 自己的 tube（新连接默认的 `default` tube 会被显式
+  ignore，不串消费）；
+- pheanstalk 未安装且未显式选 `beanstalkd` 驱动时零装配（无副作用）；
+  显式选择但未安装时装配期抛异常指引 `composer require pda/pheanstalk`。
+
+**当前形态与增强预留**：本期为单端点连接（`TASK_BEANSTALK_HOST/PORT`），
+连接类异常直接抛出（put 端抛给应用、消费端进程退出由容器重启接管）。
+job-queue 已验证的多端点故障转移、k8s SRV 发现 + 端点自愈、健康文件、
+otel 投递/消费埋点（`JobTelemetry`）作为后续增强预留，接口无需变更。
 
 ## 进程文件驱动（task-worker 命令）
 
@@ -126,11 +249,13 @@ php bin/console task-worker --once
 ### 队列文件协议
 
 队列目录默认 `{项目根}/runtime/task-queue`（env `TASK_QUEUE_PATH` 或配置键
-`application.task.queue_path` 覆盖），目录下两个文件：
+`application.task.queue_path` 覆盖），目录下三个文件：
 
-- `queue.txt`：待处理任务，投递侧追加（每行一个任务对象）、消费侧
-  **rename 原子抢占**整批；
-- `queue.txt.processing`：已被某消费进程抢占、正在处理的批次。
+- `queue.txt`：待处理任务，投递侧追加（每行一个
+  `base64(serialize(StoredTask))`，`StoredTask` 信封含任务本体与
+  delay/重试元数据）、消费侧 **rename 原子抢占**整批；
+- `queue.txt.processing`：已被某消费进程抢占、正在处理的批次；
+- `queue.txt.failed`：毒任务兜底的失败队列（每行可独立重放）。
 
 投递与消费共享该目录：HTTP 容器与 task-worker 容器挂同一 storage 卷
 （sidecar 部署形态）即可。
@@ -142,24 +267,27 @@ php bin/console task-worker --once
   队列文件（不丢任务；需 ext-pcntl）；
 - **崩溃恢复**：批次处理完才删除 processing 文件，进程被 SIGKILL 留下的
   残留在下一轮消费开头回收重投；
-- **处理异常不重试**：与 swoole 驱动一致，处理器抛出的异常记录日志后
-  丢弃，批次继续；
+- **延迟任务**：`PutOptions(delay)` 记入任务行的 `availableAt`，消费时
+  未到期的行写回队列留待下轮（轮询粒度 = `TASK_POLL_INTERVAL`）；
+- **重试**：处理器抛 `RetryException` 时任务写回队列（attempts 计数 +
+  退避），超限落失败队列文件（见[重试与毒任务兜底](#重试与毒任务兜底)）；
 - **消费节奏**：队列空闲时每 `TASK_POLL_INTERVAL` 秒（默认 1）轮询一次。
 
 > 多实例消费时 rename 抢占保证同一批任务不被两个进程同时认领，但崩溃
 > 恢复的回收在多实例下可能重复投递——文件驱动建议单 task-worker 实例部署，
-> 吞吐不足时换 DB 队列驱动（见「自定义驱动」）。
+> 多实例需求换 beanstalkd 驱动（reserve 原子）或等 DB 驱动。
 
 ### 与 swoole 驱动的语义差异
 
-均为跨进程通道能力差异，投递与处理器代码不变：
+均为跨进程通道能力差异，投递与处理器代码不变（差异全部体现在
+`capabilities()` 能力位与消费侧事件上下文）：
 
 | 项 | swoole 驱动 | 文件驱动 |
 |---|---|---|
-| `put()` 返回值 | Swoole 分配的 taskId | 本进程投递序号 |
-| `onFinish` 回传 | 支持（Swoole 原生透传） | 不支持（传入即抛） |
+| `put()` 返回值 | TaskHandle（Swoole taskId） | TaskHandle（本进程投递序号） |
+| `onFinish` 回传 | 支持（Swoole 原生透传） | 不支持（能力位 false，非默认值即抛） |
 | `TaskEvent::getFromWorkerId()` | 来源 HTTP worker | 固定 `0` |
-| `TaskEvent::getTaskId()` | Swoole taskId（与 put 返回值一致） | 消费序号（与 put 返回值无关） |
+| `TaskEvent::getTaskId()` | Swoole taskId（与 TaskHandle 同源） | 消费序号（与 TaskHandle 无关） |
 | 定时调度（`WorkerStartEvent` 挂 Timer） | 支持 | 不可用（无 Swoole 事件循环，`Swoole\Timer` 挂起监听器会阻塞进程） |
 
 ## 处理器解析顺序
@@ -174,12 +302,15 @@ php bin/console task-worker --once
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `TASK_DRIVER` | 未设置（自动选择） | 显式指定 `file` / `swoole`；`swoole` 要求 `SERVER_MODE=swoole`，否则装配期报错 |
+| `TASK_DRIVER` | 未设置（自动选择） | 显式指定 `file` / `swoole` / `beanstalkd`；`swoole` 要求 `SERVER_MODE=swoole`，否则装配期报错 |
 | `SWOOLE_TASK_WORKER_NUM` | `0` | task worker 进程数（swoole 驱动） |
 | `SWOOLE_WORKER_NUM` | `4` | web worker 进程数（runtime 的 SwooleHttpRunner） |
 | `SWOOLE_HOST` / `SWOOLE_PORT` | `0.0.0.0` / `8080` | 服务器监听地址 |
 | `TASK_QUEUE_PATH` | `{项目根}/runtime/task-queue` | 文件驱动队列目录 |
 | `TASK_POLL_INTERVAL` | `1` | 文件驱动轮询间隔（秒） |
+| `TASK_BEANSTALK_HOST` | `127.0.0.1` | beanstalkd 服务地址（beanstalkd 驱动） |
+| `TASK_BEANSTALK_PORT` | `11300` | beanstalkd 服务端口 |
+| `TASK_BEANSTALK_TUBE` | `default` | beanstalkd 驱动默认 tube |
 
 选择矩阵（未设置 `TASK_DRIVER` 时）：
 
@@ -189,12 +320,18 @@ php bin/console task-worker --once
 | `swoole` | 未设置 / `0` | file（兜底） |
 | `php` / `frankenphp` | 任意 | file |
 
+显式 `TASK_DRIVER=beanstalkd` 在任何模式下生效（独立中间件）。装配完成
+后各驱动在 bean 构建时输出一行能力日志（capabilities 位），部署后可从
+日志确认生效驱动。
+
 ## 自定义驱动
 
-`QueueInterface`（投递）与 `ConsumerInterface`（消费）是多后端的扩展缝：
-自定义驱动（如 DB 队列）同时实现两个接口，在自己的配置类里覆盖
-`QueueInterface` 定义（应用配置类排在框架自动装配之后，定义自动生效），
-`task-worker` 命令消费循环零改动复用。
+`QueueInterface`（投递）、`ConsumerInterface`（消费）与
+`QueueStatInterface`（状态查询，可选）是多后端的扩展缝：自定义驱动实现
+相应接口，在自己的配置类里覆盖 `QueueInterface` 定义（应用配置类排在
+框架自动装配之后，定义自动生效），`task-worker` 命令消费循环零改动复用。
+能力位在 `capabilities()` 里诚实声明（不支持的能力位为 false），
+`AbstractQueue::assertPutOptions()` 提供能力错配 fail-fast 的公共实现。
 
 ## 启动钩子事件（定时调度）
 
@@ -242,18 +379,22 @@ class StartSyncTimer implements EventListenerInterface
 
 ## 进阶语义
 
-- **任务对象跨进程传输**：任务对象经序列化传输（swoole 驱动走 task IPC、
-  文件驱动走队列文件，均为 PHP `serialize`），保持可序列化（不要在任务
-  对象里持有连接等资源句柄），投递与消费进程的代码版本需一致；
+- **任务对象跨进程传输**：任务对象经 PHP `serialize` 传输（swoole 驱动走
+  task IPC、文件驱动走队列文件、beanstalkd 驱动走 job payload，强类型
+  任务 DTO，与 job-queue 的 json 弱类型格式不兼容），保持可序列化（不要
+  在任务对象里持有连接等资源句柄），投递与消费进程的代码版本需一致；
   `taskId / fromWorkerId / server` 在消费分发前由框架注入
   （`AbstractTask::getTaskId()` 等在投递侧读取会抛 `LogicException`；
   文件驱动下 `getServer()` 同样不可用）；
 - **事件总线可拦截**：任务包装成 `kuiper\task\TaskEvent` 走容器事件分发器
-  （swoole 在 onTask 回调、文件驱动在消费循环），框架内置 `TaskEventListener`
-  转发到分发器；应用可再挂 `TaskEvent` 监听器做前置拦截（限流、去重），
-  `stopPropagation()` 可阻断；
-- **处理异常不弄死进程**：处理器抛出的异常被记录日志后继续消费后续任务
-  （v0.9 起 catch `Throwable`，v0.8 只捕 `Exception`，`Error` 也会被兜住）；
+  （swoole 在 onTask 回调、文件 / beanstalkd 驱动在消费循环），框架内置
+  `TaskEventListener` 转发到分发器；应用可再挂 `TaskEvent` 监听器做前置
+  拦截（限流、去重），`stopPropagation()` 可阻断；
+- **失败不弄死进程**：v0.9 P1 起 `dispatch()` 不再吞噬异常——处理器抛出
+  的 `RetryException` 与其他异常向上传播，由驱动消费端统一处置（重试 /
+  毒任务兜底）；swoole 驱动消费端捕获记录后丢弃（进程内通道无重试语义）；
+  消费端自身的连接类异常（如 beanstalkd 断连）直接抛出，由进程管理器
+  （systemd / k8s restartPolicy）接管重启；
 - **队列目录安全**：文件队列的任务串为 `serialize` 反序列化，队列目录
   必须与运行用户同权限、不暴露给 HTTP 可写路径。
 
@@ -264,6 +405,7 @@ class StartSyncTimer implements EventListenerInterface
 | 项 | v0.8 | v0.9（本组件） |
 |---|---|---|
 | 装配 | `Application::run()` 全托管 | 可选组件 + `TASK_DRIVER` / `SWOOLE_TASK_WORKER_NUM` 开关 |
+| 投递签名 | `put(task, workerId, onFinish): int` | `put(task, ?PutOptions): TaskHandle`（workerId 移除；delay/priority/tube/ttr 进 PutOptions） |
 | 事件命名空间 | `kuiper\swoole\event\WorkerStartEvent` | `kuiper\runtime\event\WorkerStartEvent` |
 | server 抽象 | `kuiper\swoole\server\ServerInterface` | Swoole 原生 `\Swoole\Server` |
 | `server\workers\*`（fork 自管进程） | 有 | 移除（由 `console task-worker` 常驻命令承接） |
