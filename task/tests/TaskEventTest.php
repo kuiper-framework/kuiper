@@ -40,6 +40,9 @@ class TaskEventTest extends TestCase
         $event->getServer();
     }
 
+    /**
+     * @requires extension swoole
+     */
     public function testServerRoundtrip(): void
     {
         $event = new TaskEvent(1, 0, new FooTask('x'));
