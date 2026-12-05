@@ -296,7 +296,8 @@
                 "kuiper\\resilience\\ResilienceConfiguration",
                 "kuiper\\task\\FileTaskConfiguration",
                 "kuiper\\task\\BeanstalkTaskConfiguration",
-                "kuiper\\task\\DbTaskConfiguration"
+                "kuiper\\task\\DbTaskConfiguration",
+                "kuiper\\task\\RedisTaskConfiguration"
             ]
         }
     },

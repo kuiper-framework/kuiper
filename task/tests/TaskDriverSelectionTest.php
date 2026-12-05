@@ -223,6 +223,65 @@ class TaskDriverSelectionTest extends TestCase
     }
 
     /**
+     * 显式 TASK_DRIVER=redis：redis 驱动接管，其余四驱动零定义（php 模式即可，
+     * redis 驱动落独立 redis 实例与 SERVER_MODE 无关）.
+     */
+    public function testExplicitRedisDriverAssemblesRedisDriver(): void
+    {
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_REDIS;
+
+        $definitions = $this->redisDefinitions();
+        self::assertSame(
+            [QueueInterface::class, DispatcherInterface::class, ConsumerInterface::class, QueueStatInterface::class],
+            array_keys($definitions),
+            'redis 驱动注册四定义（含 stat 缝）',
+        );
+        self::assertSame([], $this->fileDefinitions(), '文件驱动零定义让位');
+        self::assertSame([], $this->swooleDefinitions(), 'swoole 驱动零定义让位');
+        self::assertSame([], $this->beanstalkDefinitions(), 'beanstalkd 驱动零定义让位');
+        self::assertSame([], $this->dbDefinitions(), 'db 驱动零定义让位');
+    }
+
+    /**
+     * TASK_DRIVER=redis 且 swoole 模式启用 task worker：显式选择优先，
+     * swoole 驱动让位（与 beanstalkd / db / file 同语义）.
+     */
+    public function testExplicitRedisDriverOverridesSwooleTaskWorker(): void
+    {
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+        $_ENV[TaskDrivers::ENV_TASK_WORKER_NUM] = '1';
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_REDIS;
+
+        self::assertNotSame([], $this->redisDefinitions());
+        self::assertSame([], $this->swooleDefinitions());
+    }
+
+    /**
+     * 未显式选驱动时（默认 file），redis 配置类零定义——不装 ext-redis /
+     * predis 也无副作用（0.9「依赖缺失不装配」哲学）.
+     */
+    public function testRedisConfigurationIsIdleWhenFileDriverWins(): void
+    {
+        self::assertSame([], $this->redisDefinitions());
+    }
+
+    /**
+     * redis 驱动不注册 task-cleanup 命令（清理命令是 db 驱动的运维入口；
+     * redis 的 buried 保留期清理走驱动方法 + 运维脚本）.
+     */
+    public function testRedisDriverRegistersNoCleanupCommand(): void
+    {
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_REDIS;
+
+        $config = Config::create();
+        $configuration = new RedisTaskConfiguration();
+        $configuration->setConfig($config);
+        $configuration->getDefinitions();
+
+        self::assertSame([], (array) $config->get('application.commands', []), 'redis 驱动不注册任何命令');
+    }
+
+    /**
      * db 驱动装配期把 task-cleanup 命令注册进 application.commands
      * （buried 保留策略的运维入口，非 db 驱动下不注册）.
      */
@@ -289,6 +348,14 @@ class TaskDriverSelectionTest extends TestCase
     private function dbDefinitions(): array
     {
         return $this->createConfiguration(DbTaskConfiguration::class);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function redisDefinitions(): array
+    {
+        return $this->createConfiguration(RedisTaskConfiguration::class);
     }
 
     /**

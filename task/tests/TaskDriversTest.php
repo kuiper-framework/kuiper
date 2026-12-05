@@ -144,12 +144,43 @@ class TaskDriversTest extends TestCase
         self::assertSame(TaskDrivers::DRIVER_DB, TaskDrivers::resolve());
     }
 
+    public function testExplicitRedisDriverNeedsNoServerMode(): void
+    {
+        // redis 是独立存储服务：php 模式直接可用（与 beanstalkd / db 同类）
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_REDIS;
+
+        self::assertSame(TaskDrivers::DRIVER_REDIS, TaskDrivers::resolve());
+    }
+
+    public function testExplicitRedisDriverAcceptedInSwooleMode(): void
+    {
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+        $_ENV[TaskDrivers::ENV_TASK_WORKER_NUM] = '2';
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_REDIS;
+
+        self::assertSame(TaskDrivers::DRIVER_REDIS, TaskDrivers::resolve());
+    }
+
     public function testRejectsInvalidDriverName(): void
     {
-        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = 'redis';
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = 'xyz';
 
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Invalid TASK_DRIVER "redis"');
+        $this->expectExceptionMessage('Invalid TASK_DRIVER "xyz"');
         TaskDrivers::resolve();
+    }
+
+    public function testInvalidDriverErrorMessageListsAllFiveDrivers(): void
+    {
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = 'xyz';
+
+        try {
+            TaskDrivers::resolve();
+            self::fail('expect InvalidArgumentException');
+        } catch (\InvalidArgumentException $e) {
+            foreach ([TaskDrivers::DRIVER_FILE, TaskDrivers::DRIVER_SWOOLE, TaskDrivers::DRIVER_BEANSTALKD, TaskDrivers::DRIVER_DB, TaskDrivers::DRIVER_REDIS] as $driver) {
+                self::assertStringContainsString('"'.$driver.'"', $e->getMessage(), '错误信息列出全部合法驱动（含 redis）');
+            }
+        }
     }
 }
