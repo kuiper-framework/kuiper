@@ -21,8 +21,8 @@ use kuiper\task\TaskInterface;
  * 消费处置流程）.
  *
  * 对照 job-queue 的 JobFailedEvent 语义（profiler 埋点、失败上报、
- * 告警三类下游依赖）——跨驱动统一（beanstalkd 与进程文件驱动都在
- * 失败处置点派发）.
+ * 告警三类下游依赖）——跨驱动统一（beanstalkd / db / redis / file
+ * 四驱动都在失败处置点派发）.
  *
  * 毒 payload（反序列化失败）没有任务对象，不派发本事件（现场已由
  * 驱动保留：bury / 失败队列文件）.
@@ -35,7 +35,7 @@ final class TaskFailedEvent
     public const DISPOSITION_RETRY = 'retry';
 
     /**
-     * 处置：beanstalkd bury（需人工 kick）.
+     * 处置：bury（beanstalkd / db / redis，需人工 kick 或按保留策略清理）.
      */
     public const DISPOSITION_BURIED = 'buried';
 
@@ -50,11 +50,11 @@ final class TaskFailedEvent
          */
         public readonly TaskInterface $task,
         /**
-         * 驱动名（beanstalkd / file，与 TaskDrivers 常量值一致）.
+         * 驱动名（beanstalkd / db / redis / file，与 TaskDrivers 常量值一致）.
          */
         public readonly string $driver,
         /**
-         * 队列侧任务标识（beanstalkd jobId / 文件驱动消费序号）.
+         * 队列侧任务标识（beanstalkd jobId / db 行 id / redis 任务 id / 文件驱动消费序号）.
          */
         public readonly string $taskId,
         /**

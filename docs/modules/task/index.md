@@ -365,9 +365,10 @@ php bin/console task-worker-pool --stop                                 # 向 pi
 | `kuiper\task\event\TaskFailedEvent` | 失败处置落地后 | `task` / `driver` / `taskId` / `throwable` / `disposition` |
 
 `TaskFailedEvent::$disposition` 取值：`retry`（RetryException 或
-FailRetry 退避重投）、`buried`（beanstalkd bury）、`failed-file`（文件
-驱动失败队列文件）。两个驱动（beanstalkd / file）统一派发——对照
-job-queue 的 `JobFailedEvent` 下游三类依赖（埋点 / 失败上报 / 告警）。
+FailRetry 退避重投）、`buried`（beanstalkd / db / redis 的 bury）、
+`failed-file`（文件驱动失败队列文件）。四个消费驱动（beanstalkd /
+db / redis / file）统一派发——对照 job-queue 的 `JobFailedEvent`
+下游三类依赖（埋点 / 失败上报 / 告警）。
 
 ### 任务链路埋点（可选，kuiper/otel）
 

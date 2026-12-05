@@ -20,7 +20,7 @@ use kuiper\task\TaskInterface;
  * 事件总线分发；监听器异常不中断消费处置流程）.
  *
  * 对照 job-queue 的 AfterProcessJobEvent 语义——跨驱动统一（beanstalkd
- * 与进程文件驱动都在成功处置点派发）.
+ * / db / redis / file 四驱动都在成功处置点派发）.
  */
 final class TaskProcessedEvent
 {
@@ -30,11 +30,11 @@ final class TaskProcessedEvent
          */
         public readonly TaskInterface $task,
         /**
-         * 驱动名（beanstalkd / file，与 TaskDrivers 常量值一致）.
+         * 驱动名（beanstalkd / db / redis / file，与 TaskDrivers 常量值一致）.
          */
         public readonly string $driver,
         /**
-         * 队列侧任务标识（beanstalkd jobId / 文件驱动消费序号）.
+         * 队列侧任务标识（beanstalkd jobId / db 行 id / redis 任务 id / 文件驱动消费序号）.
          */
         public readonly string $taskId,
     ) {

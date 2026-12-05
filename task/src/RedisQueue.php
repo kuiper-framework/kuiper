@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
+use kuiper\task\event\TaskFailedEvent;
+use kuiper\task\event\TaskProcessedEvent;
 use kuiper\task\exception\RetryException;
 use Predis\ClientInterface;
 use Psr\Log\NullLogger;
@@ -523,6 +525,7 @@ LUA;
         try {
             $this->dispatchEvent($event);
             $this->ack($tube, $member, $parsed['id']);
+            $this->dispatchConsumerEvent(new TaskProcessedEvent($task, self::DRIVER_NAME, $parsed['id']));
 
             return true;
         } catch (RetryException $e) {
@@ -537,6 +540,7 @@ LUA;
                     'message' => $e->getMessage(),
                 ]);
                 $this->bury($tube, $member, $parsed);
+                $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, $parsed['id'], $e, TaskFailedEvent::DISPOSITION_BURIED));
             } else {
                 $this->logger?->warning(static::TAG.'retry task {taskId} (attempt {attempt}/{max}, delay {delay}s)', [
                     'taskId' => $parsed['id'],
@@ -546,6 +550,7 @@ LUA;
                 ]);
                 // 重投 delayed 退避重试：attempts+1、score = now + 退避 delay
                 $this->retry($tube, $member, $parsed, $e->getDelay());
+                $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, $parsed['id'], $e, TaskFailedEvent::DISPOSITION_RETRY));
             }
 
             return false;
@@ -557,6 +562,7 @@ LUA;
                 'exception' => get_class($e),
             ]);
             $this->bury($tube, $member, $parsed);
+            $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, $parsed['id'], $e, TaskFailedEvent::DISPOSITION_BURIED));
 
             return false;
         }

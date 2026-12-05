@@ -14,6 +14,8 @@ declare(strict_types=1);
 namespace kuiper\task;
 
 use kuiper\db\ConnectionInterface;
+use kuiper\task\event\TaskFailedEvent;
+use kuiper\task\event\TaskProcessedEvent;
 use kuiper\task\exception\RetryException;
 use Psr\Log\NullLogger;
 
@@ -339,6 +341,7 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
         try {
             $this->dispatchEvent($event);
             $this->deleteById($taskId);
+            $this->dispatchConsumerEvent(new TaskProcessedEvent($task, self::DRIVER_NAME, (string) $taskId));
 
             return true;
         } catch (RetryException $e) {
@@ -353,6 +356,7 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
                     'message' => $e->getMessage(),
                 ]);
                 $this->bury($taskId);
+                $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $taskId, $e, TaskFailedEvent::DISPOSITION_BURIED));
             } else {
                 $this->logger?->warning(static::TAG.'retry task {taskId} (attempt {attempt}/{max}, delay {delay}s)', [
                     'taskId' => $taskId,
@@ -363,6 +367,7 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
                 // 写回 ready 退避重投：attempts+1、available_at = now + 退避 delay
                 // （优先级保持不变，对照 beanstalkd release 保持原 priority）
                 $this->requeue($taskId, $attempts + 1, $e->getDelay());
+                $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $taskId, $e, TaskFailedEvent::DISPOSITION_RETRY));
             }
 
             return false;
@@ -374,6 +379,7 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
                 'exception' => get_class($e),
             ]);
             $this->bury($taskId);
+            $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $taskId, $e, TaskFailedEvent::DISPOSITION_BURIED));
 
             return false;
         }

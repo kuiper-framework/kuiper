@@ -13,13 +13,18 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
+use kuiper\task\event\TaskFailedEvent;
+use kuiper\task\event\TaskProcessedEvent;
 use kuiper\task\exception\RetryException;
 use kuiper\task\exception\TaskProcessorNotFoundException;
 use kuiper\task\exception\UnsupportedCapabilityException;
 use kuiper\task\fixture\FooTask;
 use kuiper\task\fixture\FooTaskProcessor;
 use kuiper\task\fixture\OrphanTask;
+use kuiper\task\fixture\RecordingEventDispatcher;
 use PHPUnit\Framework\TestCase;
+use Psr\Container\ContainerInterface;
+use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\NullLogger;
 
 /**
@@ -315,6 +320,60 @@ class RedisQueueTest extends TestCase
         self::assertSame($handle->getId(), $parts[0]);
         self::assertSame('1', $parts[5], 'buries +1');
         self::assertSame(0, $this->redis->zCard($this->processingKey('default')), '任务移出 processing');
+    }
+
+    public function testLifecycleEventsDispatchedAtDisposalPoints(): void
+    {
+        // 四个处置点（成功 / RetryException 退避重投 / 重试超限 bury /
+        // 普通异常 bury）都派发生命周期事件，与 file / beanstalkd / db
+        // 驱动统一（对照 DbQueueTest 同名用例）
+        $queue = null;
+        $dispatcher = new RecordingEventDispatcher(static function (TaskEvent $event) use (&$queue): void {
+            $queue->dispatch($event);
+        });
+        $failing = new class() implements ProcessorInterface {
+            public bool $retryable = false;
+
+            public function process(TaskInterface $task)
+            {
+                if ($this->retryable) {
+                    throw new RetryException(delay: 0, maxRetries: 0);
+                }
+                throw new \RuntimeException('boom');
+            }
+        };
+        $queue = $this->createQueueWithBus($dispatcher, $failing);
+
+        // ① 成功：TaskProcessedEvent（ack 落地后）
+        $queue->put(new FooTask('ok'));
+        self::assertSame(1, $queue->consume());
+        /** @var list<TaskProcessedEvent> $processed */
+        $processed = $dispatcher->eventsOfType(TaskProcessedEvent::class);
+        self::assertCount(1, $processed);
+        self::assertSame('redis', $processed[0]->driver);
+        self::assertInstanceOf(FooTask::class, $processed[0]->task);
+        self::assertNotSame('', $processed[0]->taskId, 'taskId 是队列侧 INCR id');
+
+        // ② RetryException 未超限（maxRetries=0、attempts=0）：DISPOSITION_RETRY
+        $queue->put(new OrphanTask());
+        $failing->retryable = true;
+        self::assertSame(0, $queue->consume());
+        // ③ 下一轮 attempts=1 > maxRetries=0：DISPOSITION_BURIED
+        self::assertSame(0, $queue->consume());
+
+        // ④ 普通异常：DISPOSITION_BURIED
+        $queue->put(new OrphanTask());
+        $failing->retryable = false;
+        self::assertSame(0, $queue->consume());
+
+        /** @var list<TaskFailedEvent> $failed */
+        $failed = $dispatcher->eventsOfType(TaskFailedEvent::class);
+        self::assertCount(3, $failed, '四个处置点派发三次失败事件');
+        self::assertSame(TaskFailedEvent::DISPOSITION_RETRY, $failed[0]->disposition);
+        self::assertSame(TaskFailedEvent::DISPOSITION_BURIED, $failed[1]->disposition);
+        self::assertSame(TaskFailedEvent::DISPOSITION_BURIED, $failed[2]->disposition);
+        self::assertSame('boom', $failed[2]->throwable->getMessage());
+        self::assertSame('redis', $failed[0]->driver);
     }
 
     public function testPoisonPayloadBuried(): void
@@ -700,6 +759,41 @@ class RedisQueueTest extends TestCase
         if (null !== $processor) {
             $queue->registerProcessor(FooTask::class, $processor);
         }
+
+        return $queue;
+    }
+
+    /**
+     * 生命周期事件测试用队列：容器把事件总线指到 $dispatcher
+     * （TaskEvent 经总线转发回队列分发，模拟 TaskEventListener 桥接）；
+     * FooTask 走 FooTaskProcessor（成功场景），OrphanTask 走 $processor（失败场景）.
+     */
+    private function createQueueWithBus(RecordingEventDispatcher $dispatcher, ProcessorInterface $processor): RedisQueue
+    {
+        $queue = new RedisQueue($this->newRedis(), $this->prefix, ['default'], fn (): int => $this->now);
+        $queue->setContainer(new class($dispatcher, $processor) implements ContainerInterface {
+            public function __construct(
+                private readonly RecordingEventDispatcher $dispatcher,
+                private readonly ProcessorInterface $processor,
+            ) {
+            }
+
+            public function get(string $id): mixed
+            {
+                return match ($id) {
+                    EventDispatcherInterface::class => $this->dispatcher,
+                    default => $this->processor,
+                };
+            }
+
+            public function has(string $id): bool
+            {
+                return true;
+            }
+        });
+        $queue->setLogger(new NullLogger());
+        $queue->registerProcessor(FooTask::class, new FooTaskProcessor());
+        $queue->registerProcessor(OrphanTask::class, $processor);
 
         return $queue;
     }
