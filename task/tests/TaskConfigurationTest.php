@@ -25,6 +25,8 @@ use kuiper\task\fixture\MarkedTask;
 use kuiper\task\fixture\StubSwooleServer;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
+use kuiper\task\swoole\Queue;
+use kuiper\task\swoole\SwooleServerRegistry;
 
 class TaskConfigurationTest extends TestCase
 {

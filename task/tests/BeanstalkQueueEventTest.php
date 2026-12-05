@@ -23,6 +23,7 @@ use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\TubeName;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use kuiper\task\beanstalk\BeanstalkQueue;
 
 /**
  * beanstalkd 驱动生命周期事件集成测试：TaskProcessedEvent /

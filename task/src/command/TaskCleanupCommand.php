@@ -13,7 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\task\command;
 
-use kuiper\task\DbQueue;
+use kuiper\task\db\DbQueue;
 use kuiper\task\QueueInterface;
 use kuiper\task\TaskHandle;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -25,7 +25,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 /**
  * db 驱动 buried 任务清理命令（buried 保留策略的运维入口）.
  *
- * 只在 `TASK_DRIVER=db` 时由 {@see \kuiper\task\DbTaskConfiguration}
+ * 只在 `TASK_DRIVER=db` 时由 {@see \\kuiper\\task\\db\\DbTaskConfiguration}
  * 经 application.commands 注册；其他驱动下容器无此命令.
  *
  * buried 任务（毒 payload / 重试超限 / 处理失败）不自动清理——保留

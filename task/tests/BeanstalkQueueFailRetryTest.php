@@ -20,6 +20,7 @@ use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\TubeName;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use kuiper\task\beanstalk\BeanstalkQueue;
 
 /**
  * FailStrategy RETRY 集成测试：普通异常（非 RetryException）在

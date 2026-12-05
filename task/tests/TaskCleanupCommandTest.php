@@ -21,6 +21,7 @@ use kuiper\task\fixture\FooTaskProcessor;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
+use kuiper\task\db\DbQueue;
 
 /**
  * task-cleanup 命令专项测试：buried 保留策略清理 / dry-run 预览 /

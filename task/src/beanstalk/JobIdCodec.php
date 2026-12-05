@@ -24,7 +24,7 @@ namespace kuiper\task\beanstalk;
  *  - stat 侧：解析前缀路由到实例，peek job body 比对摘要——不允许
  *    静默返回未验证身份的同 id 任务状态；
  *  - 兼容期：无前缀的裸数字 id（旧版本签发的 handle）不匹配本格式，
- *    由 {@see \kuiper\task\BeanstalkQueue} 走扫描路径兜底.
+ *    由 {@see BeanstalkQueue} 走扫描路径兜底.
  *
  * 端点标识选型（跨进程一致性）：不用「首个成功连接序号」——端点表
  * 随扩缩容变化后序号漂移，跨进程不稳定；用端点配置的确定性 hash

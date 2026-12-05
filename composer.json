@@ -295,10 +295,10 @@
                 "kuiper\\rpc\\RpcClientConfiguration",
                 "kuiper\\rpc\\RpcServerConfiguration",
                 "kuiper\\resilience\\ResilienceConfiguration",
-                "kuiper\\task\\FileTaskConfiguration",
-                "kuiper\\task\\BeanstalkTaskConfiguration",
-                "kuiper\\task\\DbTaskConfiguration",
-                "kuiper\\task\\RedisTaskConfiguration",
+                "kuiper\\task\\file\\FileTaskConfiguration",
+                "kuiper\\task\\beanstalk\\BeanstalkTaskConfiguration",
+                "kuiper\\task\\db\\DbTaskConfiguration",
+                "kuiper\\task\\redis\\RedisTaskConfiguration",
                 "kuiper\\task\\consumer\\TaskPoolConfiguration"
             ]
         }

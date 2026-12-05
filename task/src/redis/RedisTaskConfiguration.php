@@ -11,7 +11,7 @@
 
 declare(strict_types=1);
 
-namespace kuiper\task;
+namespace kuiper\task\redis;
 
 use function DI\factory;
 use function DI\get;
@@ -28,6 +28,13 @@ use function kuiper\helper\env;
 
 use kuiper\logger\LoggerFactoryInterface;
 use kuiper\task\attribute\TaskProcessor;
+use kuiper\task\ConsumerInterface;
+use kuiper\task\DispatcherInterface;
+use kuiper\task\PutOptions;
+use kuiper\task\QueueInterface;
+use kuiper\task\QueueStatInterface;
+use kuiper\task\TaskDrivers;
+use kuiper\task\TaskEventListener;
 use kuiper\task\telemetry\TaskTelemetry;
 use Predis\ClientInterface;
 use Psr\Container\ContainerInterface;

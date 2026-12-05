@@ -11,11 +11,21 @@
 
 declare(strict_types=1);
 
-namespace kuiper\task;
+namespace kuiper\task\redis;
 
+use kuiper\task\AbstractQueue;
+use kuiper\task\AbstractTask;
+use kuiper\task\ConsumerInterface;
 use kuiper\task\event\TaskFailedEvent;
 use kuiper\task\event\TaskProcessedEvent;
 use kuiper\task\exception\RetryException;
+use kuiper\task\PutOptions;
+use kuiper\task\QueueStatInterface;
+use kuiper\task\TaskCapabilities;
+use kuiper\task\TaskEvent;
+use kuiper\task\TaskHandle;
+use kuiper\task\TaskInterface;
+use kuiper\task\TaskStat;
 use kuiper\task\telemetry\TaskTelemetry;
 use Predis\ClientInterface;
 use Psr\Log\NullLogger;

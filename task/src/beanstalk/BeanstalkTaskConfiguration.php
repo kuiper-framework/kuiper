@@ -11,7 +11,7 @@
 
 declare(strict_types=1);
 
-namespace kuiper\task;
+namespace kuiper\task\beanstalk;
 
 use function DI\factory;
 use function DI\get;
@@ -27,8 +27,13 @@ use function kuiper\helper\env;
 
 use kuiper\logger\LoggerFactoryInterface;
 use kuiper\task\attribute\TaskProcessor;
-use kuiper\task\beanstalk\FailRetry;
-use kuiper\task\beanstalk\SrvEndpointResolver;
+use kuiper\task\ConsumerInterface;
+use kuiper\task\DispatcherInterface;
+use kuiper\task\PutOptions;
+use kuiper\task\QueueInterface;
+use kuiper\task\QueueStatInterface;
+use kuiper\task\TaskDrivers;
+use kuiper\task\TaskEventListener;
 use kuiper\task\telemetry\TaskTelemetry;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
@@ -54,7 +59,7 @@ use Psr\Log\NullLogger;
  * 静默零定义让运行期才报 no entry.
  *
  * 解析为其他驱动时零定义——swoole 驱动由 {@see TaskConfiguration}
- * 装配、文件驱动由 {@see FileTaskConfiguration} 装配，三配置类
+ * 装配、文件驱动由 {@see \kuiper\task\file\FileTaskConfiguration} 装配，三配置类
  * 按驱动解析结果恰好互补、互不重叠.
  */
 #[Configuration]

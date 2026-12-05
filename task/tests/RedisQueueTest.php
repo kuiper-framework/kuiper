@@ -26,6 +26,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\NullLogger;
+use kuiper\task\redis\RedisQueue;
 
 /**
  * redis 驱动集成测试：跑真实 redis（127.0.0.1:6379，可用 env

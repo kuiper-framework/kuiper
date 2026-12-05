@@ -16,10 +16,10 @@ return [
         kuiper\logger\LoggerConfiguration::class,
         kuiper\web\HttpMessageFactoryConfiguration::class,
         kuiper\web\WebConfiguration::class,
-        kuiper\task\FileTaskConfiguration::class,
+        kuiper\task\file\FileTaskConfiguration::class,
         // beanstalkd 驱动与消费编排池装配：非 beanstalkd 驱动时零定义
         // （TaskDrivers 解析互补，不影响 file/swoole 用例）
-        kuiper\task\BeanstalkTaskConfiguration::class,
+        kuiper\task\beanstalk\BeanstalkTaskConfiguration::class,
         kuiper\task\consumer\TaskPoolConfiguration::class,
     ],
 ];

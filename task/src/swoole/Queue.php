@@ -11,8 +11,14 @@
 
 declare(strict_types=1);
 
-namespace kuiper\task;
+namespace kuiper\task\swoole;
 
+use kuiper\task\AbstractQueue;
+use kuiper\task\PutOptions;
+use kuiper\task\TaskCapabilities;
+use kuiper\task\TaskEvent;
+use kuiper\task\TaskHandle;
+use kuiper\task\TaskInterface;
 use Psr\Log\NullLogger;
 
 /**

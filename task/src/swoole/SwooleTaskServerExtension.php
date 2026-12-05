@@ -11,9 +11,11 @@
 
 declare(strict_types=1);
 
-namespace kuiper\task;
+namespace kuiper\task\swoole;
 
 use kuiper\runtime\SwooleServerExtension;
+use kuiper\task\DispatcherInterface;
+use kuiper\task\TaskEvent;
 use Psr\Container\ContainerInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\LoggerAwareTrait;

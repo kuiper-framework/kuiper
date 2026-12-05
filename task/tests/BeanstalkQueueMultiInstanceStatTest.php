@@ -22,6 +22,7 @@ use Pheanstalk\Values\TubeName;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
+use kuiper\task\beanstalk\BeanstalkQueue;
 
 /**
  * 跨实例 stat 撞号集成测试：两个真实 beanstalkd 实例（127.0.0.1:11300

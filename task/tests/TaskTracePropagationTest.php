@@ -27,6 +27,10 @@ use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\TubeName;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use kuiper\task\beanstalk\BeanstalkQueue;
+use kuiper\task\db\DbQueue;
+use kuiper\task\file\FileQueue;
+use kuiper\task\redis\RedisQueue;
 
 /**
  * traceparent 跨进程链路测试：put 端注入 AbstractTask traceContext 槽位

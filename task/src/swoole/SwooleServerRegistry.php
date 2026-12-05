@@ -11,7 +11,7 @@
 
 declare(strict_types=1);
 
-namespace kuiper\task;
+namespace kuiper\task\swoole;
 
 /**
  * 进程内 Swoole Server 实例注册表.

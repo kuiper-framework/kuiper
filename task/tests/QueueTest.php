@@ -24,6 +24,7 @@ use kuiper\task\exception\TaskProcessorNotFoundException;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
+use kuiper\task\swoole\Queue;
 
 class QueueTest extends TestCase
 {

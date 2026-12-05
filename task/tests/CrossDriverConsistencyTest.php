@@ -24,6 +24,9 @@ use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\TubeName;
 use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
+use kuiper\task\beanstalk\BeanstalkQueue;
+use kuiper\task\db\DbQueue;
+use kuiper\task\redis\RedisQueue;
 
 /**
  * 跨驱动行为一致性参数化测试（组件承诺的固化：换驱动语义不漂移）.

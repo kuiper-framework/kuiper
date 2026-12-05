@@ -61,10 +61,10 @@
                 "kuiper\\task\\command\\"
             ],
             "configuration": [
-                "kuiper\\task\\BeanstalkTaskConfiguration",
-                "kuiper\\task\\DbTaskConfiguration",
-                "kuiper\\task\\FileTaskConfiguration",
-                "kuiper\\task\\RedisTaskConfiguration",
+                "kuiper\\task\\beanstalk\\BeanstalkTaskConfiguration",
+                "kuiper\\task\\db\\DbTaskConfiguration",
+                "kuiper\\task\\file\\FileTaskConfiguration",
+                "kuiper\\task\\redis\\RedisTaskConfiguration",
                 "kuiper\\task\\TaskConfiguration",
                 "kuiper\\task\\consumer\\TaskPoolConfiguration"
             ]

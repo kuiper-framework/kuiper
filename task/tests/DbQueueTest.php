@@ -29,6 +29,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\NullLogger;
+use kuiper\task\db\DbQueue;
 
 /**
  * db 驱动集成测试：跑真实 MySQL 8（127.0.0.1:23306 kuiper_test，可用

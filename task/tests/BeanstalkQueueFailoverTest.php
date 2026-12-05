@@ -22,6 +22,7 @@ use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\TubeName;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use kuiper\task\beanstalk\BeanstalkQueue;
 
 /**
  * 多端点故障转移集成测试：真实 beanstalkd（127.0.0.1:11300，env

@@ -23,6 +23,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\NullLogger;
+use kuiper\task\file\FileQueue;
 
 /**
  * 失败生命周期事件测试（文件驱动，免真实服务）：TaskProcessedEvent /

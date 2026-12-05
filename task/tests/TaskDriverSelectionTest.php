@@ -19,6 +19,10 @@ use kuiper\helper\ConfigAwareInterface;
 use kuiper\runtime\SwooleServerExtension;
 use kuiper\task\command\TaskCleanupCommand;
 use PHPUnit\Framework\TestCase;
+use kuiper\task\beanstalk\BeanstalkTaskConfiguration;
+use kuiper\task\db\DbTaskConfiguration;
+use kuiper\task\file\FileTaskConfiguration;
+use kuiper\task\redis\RedisTaskConfiguration;
 
 /**
  * 驱动选择装配矩阵：TaskConfiguration（swoole）与 FileTaskConfiguration（file）

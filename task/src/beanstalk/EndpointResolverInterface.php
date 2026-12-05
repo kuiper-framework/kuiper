@@ -16,7 +16,7 @@ namespace kuiper\task\beanstalk;
 /**
  * 消费端端点来源：可周期重新解析，用于实例扩缩容与 IP 变化后的自愈.
  *
- * 静态端点配置直接给 {@see \kuiper\task\BeanstalkQueue} 的端点数组；
+ * 静态端点配置直接给 {@see BeanstalkQueue} 的端点数组；
  * SRV 等动态来源实现本接口，由消费编排组件（task-worker-pool）按
  * 周期 diff 槽位（见 consumer/SlotPlanner）.
  */

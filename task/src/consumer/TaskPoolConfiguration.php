@@ -22,9 +22,9 @@ use kuiper\di\DefinitionConfiguration;
 use function kuiper\helper\env;
 
 use kuiper\task\beanstalk\BeanstalkConsumerFactory;
+use kuiper\task\beanstalk\BeanstalkTaskConfiguration;
 use kuiper\task\beanstalk\FailRetry;
 use kuiper\task\beanstalk\SrvEndpointResolver;
-use kuiper\task\BeanstalkTaskConfiguration;
 use kuiper\task\TaskDrivers;
 use kuiper\task\telemetry\TaskTelemetry;
 use Psr\Container\ContainerInterface;

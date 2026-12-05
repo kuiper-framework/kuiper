@@ -15,7 +15,6 @@ namespace kuiper\task\beanstalk;
 
 use kuiper\logger\LoggerFactoryInterface;
 use kuiper\task\attribute\TaskProcessor;
-use kuiper\task\BeanstalkQueue;
 use kuiper\task\consumer\ConsumerFactoryInterface;
 use kuiper\task\ConsumerInterface;
 use kuiper\task\telemetry\TaskTelemetry;

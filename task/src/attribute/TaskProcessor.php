@@ -20,7 +20,7 @@ use kuiper\di\PureMetadataComponentInterface;
  *
  * 纯元数据组件：标注类不进容器（任务是 new 出来的 DTO，不是 bean），
  * 装配时由 TaskConfiguration 扫描批量注册到 Queue 的分发表；
- * Queue 在投递/分发时也会做惰性反射兜底（见 Queue::getProcessor）.
+ * Queue 在投递/分发时也会做惰性反射兜底（见 \kuiper\task\swoole\Queue::getProcessor）.
  */
 #[\Attribute(\Attribute::TARGET_CLASS)]
 final class TaskProcessor implements PureMetadataComponentInterface

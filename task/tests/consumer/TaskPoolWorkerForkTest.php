@@ -13,7 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\task\consumer;
 
-use kuiper\task\BeanstalkQueue;
+use kuiper\task\beanstalk\BeanstalkQueue;
 use kuiper\task\ConsumerInterface;
 use kuiper\task\fixture\FooTask;
 use kuiper\task\ProcessorInterface;

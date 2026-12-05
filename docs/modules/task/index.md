@@ -52,10 +52,10 @@ flowchart TD
 
     subgraph drivers["驱动层（TASK_DRIVER / SERVER_MODE 装配期选择，capabilities() 声明能力位）"]
         SW["swoole 驱动<br/>TaskConfiguration"]
-        FL["file 驱动（默认）<br/>FileTaskConfiguration"]
-        BS["beanstalkd 驱动<br/>BeanstalkTaskConfiguration"]
-        DB["db 驱动<br/>DbTaskConfiguration"]
-        RD["redis 驱动<br/>RedisTaskConfiguration"]
+        FL["file 驱动（默认）<br/>file\\FileTaskConfiguration"]
+        BS["beanstalkd 驱动<br/>beanstalk\\BeanstalkTaskConfiguration"]
+        DB["db 驱动<br/>db\\DbTaskConfiguration"]
+        RD["redis 驱动<br/>redis\\RedisTaskConfiguration"]
     end
 
     subgraph store["任务存储 / 通道"]
@@ -673,7 +673,7 @@ ext-redis 与 predis/predis 都是 suggest（二选一即可用）；显式选�
   位，部署后据此确认生效配置与键空间）；
 - 重试：`retry task ... (attempt n/max, delay ds)` warning；
 - 毒任务：`stop retrying task ... buried` / `task ... failed, buried`
-  error——buried 任务经 `RedisQueue::kick(TaskHandle)` 重放或按保留期
+  error——buried 任务经 `kuiper\task\redis\RedisQueue::kick(TaskHandle)` 重放或按保留期
   清理；
 - 积压监控（redis-cli）：
 
@@ -900,10 +900,10 @@ v0.8 语义一致。
   丢失）；
 - **装配结构**：四个驱动配置类按 `TaskDrivers::resolve()` 结果互补装配——
   `swoole` → `TaskConfiguration`（同时注册 `SwooleServerExtension`）、
-  `file` → `FileTaskConfiguration`、`beanstalkd` →
-  `BeanstalkTaskConfiguration`（pheanstalk 缺失时装配期抛异常）、
-  `db` → `DbTaskConfiguration`（kuiper/db 缺失时装配期抛异常）、
-  `redis` → `RedisTaskConfiguration`（ext-redis 与 predis 都缺失时装配期
+  `file` → `kuiper\task\file\FileTaskConfiguration`、`beanstalkd` →
+  `kuiper\task\beanstalk\BeanstalkTaskConfiguration`（pheanstalk 缺失时装配期抛异常）、
+  `db` → `kuiper\task\db\DbTaskConfiguration`（kuiper/db 缺失时装配期抛异常）、
+  `redis` → `kuiper\task\redis\RedisTaskConfiguration`（ext-redis 与 predis 都缺失时装配期
   抛异常）；其余驱动解析结果下对应配置类返回零定义。各驱动共用同一套
   处理器分发表（装配期扫描 `#[TaskProcessor]` 批量注册）与
   `TaskEventListener` 事件桥接。
@@ -997,7 +997,7 @@ task 组件的全部环境变量集中如下（归属驱动与生效条件见说
 
 以下参数为组件内部固定值，随版本演进可能调整，不做配置化承诺：
 
-- **redis 每轮脚本批量上限 `BATCH_LIMIT = 100`**（`RedisQueue.php`）：
+- **redis 每轮脚本批量上限 `BATCH_LIMIT = 100`**（`redis/RedisQueue.php`）：
   延迟搬运 / 租约回收 / 清理脚本的单轮循环规模有界，大积压由消费轮询
   分多轮收敛；
 - **beanstalkd 普通异常重试退避**：`FailRetry` 15s 起按 2ⁿ 指数递增、

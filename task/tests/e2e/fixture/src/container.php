@@ -13,7 +13,7 @@ return [
         kuiper\logger\LoggerConfiguration::class,
         kuiper\web\HttpMessageFactoryConfiguration::class,
         kuiper\web\WebConfiguration::class,
-        kuiper\task\FileTaskConfiguration::class,
+        kuiper\task\file\FileTaskConfiguration::class,
         kuiper\task\TaskConfiguration::class,
     ],
 ];
