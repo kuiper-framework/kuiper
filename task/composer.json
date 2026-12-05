@@ -32,11 +32,13 @@
         "symfony/console": "^6.4 || ^7.4"
     },
     "require-dev": {
+        "kuiper/otel": "self.version",
         "pda/pheanstalk": "^5.0"
     },
     "suggest": {
         "ext-pcntl": "task-worker 命令的 SIGTERM/SIGINT 优雅退出需要",
         "ext-swoole": "swoole task worker 驱动需要（SWOOLE_TASK_WORKER_NUM>0 时启用）",
+        "kuiper/otel": "任务链路埋点（traceparent 跨进程接续与 messaging 指标）需要；未安装时不装配",
         "pda/pheanstalk": "beanstalkd 队列驱动需要（TASK_DRIVER=beanstalkd 时启用）"
     },
     "autoload": {

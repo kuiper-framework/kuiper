@@ -29,6 +29,7 @@ use kuiper\logger\LoggerFactoryInterface;
 use kuiper\task\attribute\TaskProcessor;
 use kuiper\task\beanstalk\FailRetry;
 use kuiper\task\beanstalk\SrvEndpointResolver;
+use kuiper\task\telemetry\TaskTelemetry;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -135,7 +136,7 @@ class BeanstalkTaskConfiguration implements DefinitionConfiguration, ConfigAware
         $endpoints = $this->resolveEndpoints();
         $tube = $this->resolveTube();
 
-        $queue = BeanstalkQueue::create($endpoints, $tube, 5, $this->resolveFailRetry());
+        $queue = BeanstalkQueue::create($endpoints, $tube, 5, $this->resolveFailRetry(), TaskTelemetry::create());
         $queue->setContainer($container);
         $logger = $this->resolveQueueLogger($container);
         $queue->setLogger($logger);

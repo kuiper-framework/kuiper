@@ -16,6 +16,7 @@ namespace kuiper\task;
 use kuiper\task\event\TaskFailedEvent;
 use kuiper\task\event\TaskProcessedEvent;
 use kuiper\task\exception\RetryException;
+use kuiper\task\telemetry\TaskTelemetry;
 use Psr\Log\NullLogger;
 
 /**
@@ -98,8 +99,11 @@ class FileQueue extends AbstractQueue implements ConsumerInterface
 
     private readonly \Closure $clock;
 
-    public function __construct(private readonly string $queuePath, ?\Closure $clock = null)
-    {
+    public function __construct(
+        private readonly string $queuePath,
+        ?\Closure $clock = null,
+        private readonly ?TaskTelemetry $telemetry = null,
+    ) {
         $this->setLogger(new NullLogger());
         // 时钟缝：delay / 退避的到期判断（测试注入固定时钟避免 sleep）
         $this->clock = $clock ?? static fn (): int => time();
@@ -113,9 +117,26 @@ class FileQueue extends AbstractQueue implements ConsumerInterface
         // 能力错配 fail-fast（priority/tube/ttr/onFinish 非默认值即抛）
         $this->assertPutOptions($options);
 
+        // otel 投递端 span（未装配埋点时 null 零开销）：traceparent 注入
+        // AbstractTask 槽位，serialize 随信封跨进程携带（file 无 tube 概念，
+        // destination 用默认占位名）
+        [$publishSpan, $traceparent] = null !== $this->telemetry
+            ? $this->telemetry->startPublish(PutOptions::DEFAULT_TUBE, get_class($task))
+            : [null, null];
+        if ($task instanceof AbstractTask && null !== $traceparent) {
+            $task->setTraceContext($traceparent);
+        }
+
         $this->ensureDirectory();
         $stored = new StoredTask($task, $options->delay > 0 ? ($this->clock)() + $options->delay : 0);
-        $this->appendLine($stored);
+        try {
+            $this->appendLine($stored);
+        } catch (\Throwable $e) {
+            $this->telemetry?->endPublish($publishSpan, $e);
+
+            throw $e;
+        }
+        $this->telemetry?->endPublish($publishSpan, null);
 
         return new TaskHandle((string) ++$this->putSequence);
     }
@@ -228,13 +249,23 @@ class FileQueue extends AbstractQueue implements ConsumerInterface
         }
         $taskId = ++$this->consumeSequence;
         $event = new TaskEvent($taskId, 0, $stored->task);
+        // otel 消费端 span（未装配埋点时 null 零开销）：从任务 traceContext
+        // 槽位提取投递端 traceparent，接续同一条跨进程 trace
+        $traceparent = $stored->task instanceof AbstractTask ? $stored->task->getTraceContext() : null;
+        $span = $this->telemetry?->startProcess(PutOptions::DEFAULT_TUBE, get_class($stored->task), (string) $taskId, $traceparent);
+        $startedAt = microtime(true);
         try {
             $this->dispatchEvent($event);
+            $this->telemetry?->endProcess($span, null, 'ok', microtime(true) - $startedAt, PutOptions::DEFAULT_TUBE);
             $this->dispatchConsumerEvent(new TaskProcessedEvent($stored->task, self::DRIVER_NAME, (string) $taskId));
 
             return [self::LINE_PROCESSED, null];
         } catch (RetryException $e) {
-            return $this->retryOrFail($stored, $line, $e, $taskId);
+            $outcome = $stored->attempts > $e->getMaxRetries() ? 'failed-file' : 'retried';
+            $result = $this->retryOrFail($stored, $line, $e, $taskId);
+            $this->telemetry?->endProcess($span, $e, $outcome, microtime(true) - $startedAt, PutOptions::DEFAULT_TUBE);
+
+            return $result;
         } catch (\Throwable $e) {
             // 未声明重试的处理失败：毒任务兜底，落失败队列文件
             $this->logger?->error(static::TAG.'task {taskId} failed, moved to failed queue: {message}', [
@@ -243,6 +274,7 @@ class FileQueue extends AbstractQueue implements ConsumerInterface
                 'exception' => get_class($e),
             ]);
             $this->appendFailedLine($line);
+            $this->telemetry?->endProcess($span, $e, 'failed-file', microtime(true) - $startedAt, PutOptions::DEFAULT_TUBE);
             $this->dispatchConsumerEvent(new TaskFailedEvent($stored->task, self::DRIVER_NAME, (string) $taskId, $e, TaskFailedEvent::DISPOSITION_FAILED_FILE));
 
             return [self::LINE_FAILED, null];

@@ -18,6 +18,7 @@ use kuiper\task\beanstalk\InfrastructureError;
 use kuiper\task\event\TaskFailedEvent;
 use kuiper\task\event\TaskProcessedEvent;
 use kuiper\task\exception\RetryException;
+use kuiper\task\telemetry\TaskTelemetry;
 use Pheanstalk\Exception\ConnectionException;
 use Pheanstalk\Exception\DeadlineSoonException;
 use Pheanstalk\Exception\JobNotFoundException;
@@ -132,6 +133,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
         array $failoverEndpoints = [],
         private readonly int $failureCooldown = 5,
         private readonly ?FailRetry $failRetry = null,
+        private readonly ?TaskTelemetry $telemetry = null,
     ) {
         $this->setLogger(new NullLogger());
         $this->endpoints = self::normalizeEndpoints([['host' => $host, 'port' => $port], ...$failoverEndpoints]);
@@ -142,14 +144,14 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
      *
      * @param array<int, array{host: string, port: int}> $endpoints 端点列表（至少一个）
      */
-    public static function create(array $endpoints, string $tube = PutOptions::DEFAULT_TUBE, int $failureCooldown = 5, ?FailRetry $failRetry = null): self
+    public static function create(array $endpoints, string $tube = PutOptions::DEFAULT_TUBE, int $failureCooldown = 5, ?FailRetry $failRetry = null, ?TaskTelemetry $telemetry = null): self
     {
         $normalized = self::normalizeEndpoints($endpoints);
         if ([] === $normalized) {
             throw new \InvalidArgumentException('BeanstalkQueue::create() requires at least one endpoint');
         }
 
-        return new self($normalized[0]['host'], $normalized[0]['port'], $tube, \array_slice($normalized, 1), $failureCooldown, $failRetry);
+        return new self($normalized[0]['host'], $normalized[0]['port'], $tube, \array_slice($normalized, 1), $failureCooldown, $failRetry, $telemetry);
     }
 
     /**
@@ -198,6 +200,14 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
         // PutOptions::tube 的 'default' 是「未指定」占位：映射到驱动配置的
         // 默认 tube；显式指定的 tube 直接使用
         $tube = PutOptions::DEFAULT_TUBE !== $options->tube ? $options->tube : $this->tube;
+        // otel 投递端 span（未装配埋点时 null 零开销）：traceparent 注入
+        // AbstractTask 槽位，serialize 随任务对象跨进程携带
+        [$publishSpan, $traceparent] = null !== $this->telemetry
+            ? $this->telemetry->startPublish($tube, get_class($task))
+            : [null, null];
+        if ($task instanceof AbstractTask && null !== $traceparent) {
+            $task->setTraceContext($traceparent);
+        }
         $lastError = null;
         // 逐候选端点投递：只有连接失败与基础设施类错误才切换实例；
         // 确定性错误（JOB_TOO_BIG 等）直接抛出，不做无谓的故障转移
@@ -213,6 +223,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                 );
                 $this->markEndpointHealthy($endpoint);
                 $this->lastEndpoints[$tube] = $endpoint;
+                $this->telemetry?->endPublish($publishSpan, null);
 
                 return new TaskHandle($jobId->getId());
             } catch (ConnectionException $e) {
@@ -221,6 +232,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
             } catch (ServerException $e) {
                 if (!InfrastructureError::isInfrastructure($e)) {
                     // 确定性错误与实例健康无关，直接抛给业务方
+                    $this->telemetry?->endPublish($publishSpan, $e);
                     throw $e;
                 }
                 $lastError = $e;
@@ -230,6 +242,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
 
         // 全部候选尝试失败（冷却表不挡最后的尝试）：把最后一个错误抛给调用方
         $this->logger?->error(static::TAG.'all beanstalk endpoints unavailable', ['exception' => $lastError]);
+        $this->telemetry?->endPublish($publishSpan, $lastError);
 
         throw $lastError ?? new \RuntimeException('No beanstalk endpoint available');
     }
@@ -321,9 +334,16 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
             return false;
         }
         $event = new TaskEvent((int) $job->getId(), 0, $task);
+        // otel 消费端 span（未装配埋点时 null 零开销）：从任务 traceContext
+        // 槽位提取投递端 traceparent，接续同一条跨进程 trace
+        $traceparent = $task instanceof AbstractTask ? $task->getTraceContext() : null;
+        $endpoint = $this->endpoints[0];
+        $span = $this->telemetry?->startProcess($this->tube, get_class($task), (string) $job->getId(), $traceparent, $endpoint['host'].':'.$endpoint['port']);
+        $startedAt = microtime(true);
         try {
             $this->dispatchEvent($event);
             $pheanstalk->delete($job);
+            $this->telemetry?->endProcess($span, null, 'ok', microtime(true) - $startedAt, $this->tube);
             $this->dispatchConsumerEvent(new TaskProcessedEvent($task, self::DRIVER_NAME, (string) $job->getId()));
 
             return true;
@@ -338,6 +358,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                     'message' => $e->getMessage(),
                 ]);
                 $pheanstalk->bury($job);
+                $this->telemetry?->endProcess($span, $e, 'buried', microtime(true) - $startedAt, $this->tube);
                 $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $job->getId(), $e, TaskFailedEvent::DISPOSITION_BURIED));
             } else {
                 $this->logger?->warning(static::TAG.'retry job {jobId} (release {releases}/{max}, delay {delay}s)', [
@@ -348,6 +369,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                 ]);
                 // 保持原优先级重投（release 退避 delay）
                 $pheanstalk->release($job, $stats->priority, $e->getDelay());
+                $this->telemetry?->endProcess($span, $e, 'retried', microtime(true) - $startedAt, $this->tube);
                 $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $job->getId(), $e, TaskFailedEvent::DISPOSITION_RETRY));
             }
 
@@ -368,6 +390,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                         'message' => $e->getMessage(),
                     ]);
                     $pheanstalk->release($job, $stats->priority, $delay);
+                    $this->telemetry?->endProcess($span, $e, 'retried', microtime(true) - $startedAt, $this->tube);
                     $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $job->getId(), $e, TaskFailedEvent::DISPOSITION_RETRY));
 
                     return false;
@@ -379,6 +402,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                 'exception' => get_class($e),
             ]);
             $pheanstalk->bury($job);
+            $this->telemetry?->endProcess($span, $e, 'buried', microtime(true) - $startedAt, $this->tube);
             $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $job->getId(), $e, TaskFailedEvent::DISPOSITION_BURIED));
 
             return false;
