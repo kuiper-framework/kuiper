@@ -69,18 +69,28 @@ class SwooleTaskServerExtension implements SwooleServerExtension
             $event = new TaskEvent($taskId, $srcWorkerId, $data);
             $event->setServer($server);
 
-            $container = $containerAccessor();
-            if ($container->has(EventDispatcherInterface::class)) {
-                /** @var EventDispatcherInterface $dispatcher */
-                $dispatcher = $container->get(EventDispatcherInterface::class);
-                $dispatcher->dispatch($event);
-            } else {
-                // 未安装 kuiper/event 时直接分发，保证任务仍可消费
-                $dispatcher = $container->get(DispatcherInterface::class);
-                if (!$dispatcher instanceof DispatcherInterface) {
-                    throw new \LogicException('Container entry '.DispatcherInterface::class.' is not a DispatcherInterface');
+            try {
+                $container = $containerAccessor();
+                if ($container->has(EventDispatcherInterface::class)) {
+                    /** @var EventDispatcherInterface $dispatcher */
+                    $dispatcher = $container->get(EventDispatcherInterface::class);
+                    $dispatcher->dispatch($event);
+                } else {
+                    // 未安装 kuiper/event 时直接分发，保证任务仍可消费
+                    $dispatcher = $container->get(DispatcherInterface::class);
+                    if (!$dispatcher instanceof DispatcherInterface) {
+                        throw new \LogicException('Container entry '.DispatcherInterface::class.' is not a DispatcherInterface');
+                    }
+                    $dispatcher->dispatch($event);
                 }
-                $dispatcher->dispatch($event);
+            } catch (\Throwable $e) {
+                // swoole 进程内通道无重试语义（v0.9 P1 起 dispatch 异常
+                // 传播、由各驱动消费端统一处置）：本驱动消费端保持
+                // 「记录后丢弃」——RetryException 在此等价普通失败
+                $this->logger?->error('['.static::class."] task $taskId dispatch error: ".$e->getMessage(), [
+                    'exception' => get_class($e),
+                    'taskId' => $taskId,
+                ]);
             }
         });
 

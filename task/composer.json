@@ -31,9 +31,13 @@
         "psr/log": "^3.0",
         "symfony/console": "^6.4 || ^7.4"
     },
+    "require-dev": {
+        "pda/pheanstalk": "^5.0"
+    },
     "suggest": {
         "ext-pcntl": "task-worker 命令的 SIGTERM/SIGINT 优雅退出需要",
-        "ext-swoole": "swoole task worker 驱动需要（SWOOLE_TASK_WORKER_NUM>0 时启用）"
+        "ext-swoole": "swoole task worker 驱动需要（SWOOLE_TASK_WORKER_NUM>0 时启用）",
+        "pda/pheanstalk": "beanstalkd 队列驱动需要（TASK_DRIVER=beanstalkd 时启用）"
     },
     "autoload": {
         "psr-4": {
@@ -51,6 +55,7 @@
                 "kuiper\\task\\command\\"
             ],
             "configuration": [
+                "kuiper\\task\\BeanstalkTaskConfiguration",
                 "kuiper\\task\\FileTaskConfiguration",
                 "kuiper\\task\\TaskConfiguration"
             ]

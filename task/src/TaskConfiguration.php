@@ -31,6 +31,7 @@ use kuiper\runtime\SwooleServerExtension;
 use kuiper\task\attribute\TaskProcessor;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Swoole\Server as SwooleServer;
 
 /**
@@ -94,15 +95,8 @@ class TaskConfiguration implements DefinitionConfiguration, ConfigAwareInterface
     {
         $queue = new Queue(SwooleServerRegistry::getServer());
         $queue->setContainer($container);
-        if ($container->has(LoggerFactoryInterface::class)) {
-            /** @var LoggerFactoryInterface $loggerFactory */
-            $loggerFactory = $container->get(LoggerFactoryInterface::class);
-            $queue->setLogger($loggerFactory->create(Queue::class));
-        } elseif ($container->has(LoggerInterface::class)) {
-            /** @var LoggerInterface $logger */
-            $logger = $container->get(LoggerInterface::class);
-            $queue->setLogger($logger);
-        }
+        $logger = $this->resolveQueueLogger($container);
+        $queue->setLogger($logger);
 
         // 扫描 #[TaskProcessor] 标注，批量注册任务 → 处理器分发表；
         // 处理器按 bean 名惰性解析，Queue 构建期无容器依赖
@@ -112,7 +106,30 @@ class TaskConfiguration implements DefinitionConfiguration, ConfigAwareInterface
             $queue->registerProcessor($component->getComponentClass()->getName(), $attribute->getName());
         }
 
+        // 装配期能力日志：驱动选择透明化（能力矩阵见组件文档）
+        $logger->notice('[Queue] task driver swoole ready', [
+            'capabilities' => $queue->capabilities()->describe(),
+        ]);
+
         return $queue;
+    }
+
+    private function resolveQueueLogger(ContainerInterface $container): LoggerInterface
+    {
+        if ($container->has(LoggerFactoryInterface::class)) {
+            /** @var LoggerFactoryInterface $loggerFactory */
+            $loggerFactory = $container->get(LoggerFactoryInterface::class);
+
+            return $loggerFactory->create(Queue::class);
+        }
+        if ($container->has(LoggerInterface::class)) {
+            /** @var LoggerInterface $logger */
+            $logger = $container->get(LoggerInterface::class);
+
+            return $logger;
+        }
+
+        return new NullLogger();
     }
 
     #[Bean]

@@ -138,6 +138,47 @@ class TaskDriverSelectionTest extends TestCase
         $this->fileDefinitions();
     }
 
+    /**
+     * 显式 TASK_DRIVER=beanstalkd：beanstalkd 驱动接管，其余两驱动零定义
+     * （php 模式即可，beanstalkd 是独立中间件与 SERVER_MODE 无关）.
+     */
+    public function testExplicitBeanstalkdDriverAssemblesBeanstalkDriver(): void
+    {
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_BEANSTALKD;
+
+        $definitions = $this->beanstalkDefinitions();
+        self::assertSame(
+            [QueueInterface::class, DispatcherInterface::class, ConsumerInterface::class, QueueStatInterface::class],
+            array_keys($definitions),
+            'beanstalkd 驱动注册四定义（含 stat 缝）',
+        );
+        self::assertSame([], $this->fileDefinitions(), '文件驱动零定义让位');
+        self::assertSame([], $this->swooleDefinitions(), 'swoole 驱动零定义让位');
+    }
+
+    /**
+     * TASK_DRIVER=beanstalkd 且 swoole 模式启用 task worker：显式选择优先，
+     * swoole 驱动让位（与 TASK_DRIVER=file 同语义）.
+     */
+    public function testExplicitBeanstalkdDriverOverridesSwooleTaskWorker(): void
+    {
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+        $_ENV[TaskDrivers::ENV_TASK_WORKER_NUM] = '1';
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_BEANSTALKD;
+
+        self::assertNotSame([], $this->beanstalkDefinitions());
+        self::assertSame([], $this->swooleDefinitions());
+    }
+
+    /**
+     * 未显式选驱动时（默认 file），beanstalkd 配置类零定义——
+     * 不装 pda/pheanstalk 也无副作用（0.9「依赖缺失不装配」哲学）.
+     */
+    public function testBeanstalkConfigurationIsIdleWhenFileDriverWins(): void
+    {
+        self::assertSame([], $this->beanstalkDefinitions());
+    }
+
     public function testFileDriverRegistersDispatcherAndConsumerAliases(): void
     {
         $definitions = $this->fileDefinitions();
@@ -169,6 +210,14 @@ class TaskDriverSelectionTest extends TestCase
     private function fileDefinitions(): array
     {
         return $this->createConfiguration(FileTaskConfiguration::class);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function beanstalkDefinitions(): array
+    {
+        return $this->createConfiguration(BeanstalkTaskConfiguration::class);
     }
 
     /**

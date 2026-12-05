@@ -28,7 +28,7 @@ class TaskController extends AbstractController
     {
         /** @var QueueInterface $queue */
         $queue = $this->container->get(QueueInterface::class);
-        $taskId = $queue->put(new HelloTask('hello-from-http'));
+        $taskId = $queue->put(new HelloTask('hello-from-http'))->getId();
 
         return $this->respondJson(['taskId' => $taskId]);
     }

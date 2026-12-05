@@ -67,8 +67,8 @@ class SwooleTaskE2eTest extends TestCase
             $response = $this->http(self::PORT_TASK_ENABLED, 'POST', '/task');
             self::assertSame(200, $response['status'], '投递接口返回 200，server 输出: '.$this->dumpServerOutput($dir));
             $taskId = json_decode($response['body'], true)['taskId'] ?? null;
-            self::assertIsInt($taskId);
-            self::assertGreaterThanOrEqual(0, $taskId);
+            self::assertIsString($taskId, '投递返回 TaskHandle id（字符串形态）');
+            self::assertGreaterThanOrEqual(0, (int) $taskId);
 
             // 2. task worker 独立容器执行处理器（落结果文件）
             $result = $this->pollFor(static fn (): ?array => \file_exists($dir.'/task-result.json')
@@ -76,7 +76,7 @@ class SwooleTaskE2eTest extends TestCase
                 : null, 10.0);
             self::assertNotNull($result, 'task worker 未执行任务，server 输出: '.$this->dumpServerOutput($dir));
             self::assertSame('hello-from-http', $result['message'], '任务对象跨进程送达');
-            self::assertSame($taskId, $result['taskId']);
+            self::assertSame((int) $taskId, $result['taskId'], 'TaskHandle id 与 task worker 侧 taskId 同源');
             self::assertSame(0, $result['fromWorkerId'], '来源 worker 是 HTTP worker 0');
 
             // 3. WorkerStartEvent 挂 Timer：task worker 每 200ms tick

@@ -110,6 +110,23 @@ class TaskDriversTest extends TestCase
         self::assertSame(TaskDrivers::DRIVER_SWOOLE, TaskDrivers::resolve());
     }
 
+    public function testExplicitBeanstalkdDriverNeedsNoServerMode(): void
+    {
+        // beanstalkd 是独立中间件服务：php 模式直接可用（与 swoole 不同）
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_BEANSTALKD;
+
+        self::assertSame(TaskDrivers::DRIVER_BEANSTALKD, TaskDrivers::resolve());
+    }
+
+    public function testExplicitBeanstalkdDriverAcceptedInSwooleMode(): void
+    {
+        $_ENV[TaskDrivers::ENV_SERVER_MODE] = 'swoole';
+        $_ENV[TaskDrivers::ENV_TASK_WORKER_NUM] = '2';
+        $_ENV[TaskDrivers::ENV_TASK_DRIVER] = TaskDrivers::DRIVER_BEANSTALKD;
+
+        self::assertSame(TaskDrivers::DRIVER_BEANSTALKD, TaskDrivers::resolve());
+    }
+
     public function testRejectsInvalidDriverName(): void
     {
         $_ENV[TaskDrivers::ENV_TASK_DRIVER] = 'redis';

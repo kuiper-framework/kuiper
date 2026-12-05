@@ -40,12 +40,17 @@ class QueueTest extends TestCase
         $queue = $this->createQueue();
         $task = new FooTask('hello');
 
-        $taskId = $queue->put($task, 3);
+        $handle = $queue->put($task);
 
-        self::assertSame(1, $taskId);
+        self::assertSame('1', $handle->getId(), 'TaskHandle id 为 server 分配的 taskId');
         self::assertCount(1, $this->server->taskCalls);
         self::assertSame($task, $this->server->taskCalls[0]['data'], '任务对象原样透传给 Swoole task()');
-        self::assertSame(3, $this->server->taskCalls[0]['workerId'], 'workerId 透传');
+        self::assertSame(-1, $this->server->taskCalls[0]['workerId'], 'v0.9 起投递固定由 Swoole 派发（workerId=-1）');
+        self::assertSame(
+            ['delay', 'priority', 'tube', 'ttr', 'stat', 'onFinish'],
+            array_keys(get_object_vars($queue->capabilities())),
+            '能力位集冻结：六个声明位'
+        );
     }
 
     public function testPutThrowsWhenProcessorNotFound(): void
@@ -119,7 +124,7 @@ class QueueTest extends TestCase
         self::assertSame(0, $task->getFromWorkerId());
     }
 
-    public function testDispatchSwallowsProcessorException(): void
+    public function testDispatchPropagatesProcessorException(): void
     {
         $queue = $this->createQueue();
         $queue->registerProcessor(FooTask::class, new class() implements ProcessorInterface {
@@ -132,7 +137,11 @@ class QueueTest extends TestCase
         $event = new TaskEvent(1, 0, new FooTask('x'));
         $event->setServer($this->server);
 
-        // 处理失败不能弄死 task worker 进程：异常被记录后继续
+        // v0.9 P1 起 dispatch 异常向上传播：RetryException / 其他异常由
+        // 消费端（驱动层）统一处置；swoole 消费端在 SwooleTaskServerExtension
+        // 捕获（记录后丢弃）
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('boom');
         $queue->dispatch($event);
         self::assertSame([], $this->server->finishCalls, '异常后不回传 finish');
     }
@@ -159,7 +168,7 @@ class QueueTest extends TestCase
         $queue = $this->createQueue();
         $queue->registerProcessor(FooTask::class, new CallbackProcessor(static fn (TaskInterface $task) => 'done'));
 
-        $queue->put(new FooTask('x'), -1, static function ($server, $id, $result): void {});
+        $queue->put(new FooTask('x'), new PutOptions(onFinish: static function ($server, $id, $result): void {}));
 
         self::assertNotNull($this->server->taskCalls[0]['finishCallback'], 'onFinish 回调透传给 Swoole task()');
     }

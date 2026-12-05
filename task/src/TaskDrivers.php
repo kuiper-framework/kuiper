@@ -20,10 +20,13 @@ use function kuiper\helper\env;
  *
  * 选择优先级（同名环境变量一律读取当前进程环境）：
  *
- * 1. env `TASK_DRIVER` 显式指定（`file` / `swoole`）：
+ * 1. env `TASK_DRIVER` 显式指定（`file` / `swoole` / `beanstalkd`）：
  *    - `swoole` 要求 `SERVER_MODE=swoole`，否则抛 InvalidArgumentException
  *      （php/frankenphp 进程模型下 swoole 队列无法投递，属配置矛盾，
  *      装配期失败优于运行期静默不可用）；
+ *    - `beanstalkd` 无 SERVER_MODE 约束（独立中间件服务，任何进程
+ *      模型均可投递）；依赖 pda/pheanstalk，缺失时由
+ *      BeanstalkTaskConfiguration 装配期抛异常指引安装；
  * 2. 未指定时自动选择：`SERVER_MODE=swoole` 且 `SWOOLE_TASK_WORKER_NUM>0`
  *    → swoole 驱动（一期行为不变）；
  * 3. 其余（php/frankenphp 模式，或 swoole 模式未启用 task worker）
@@ -34,6 +37,8 @@ final class TaskDrivers
     public const DRIVER_FILE = 'file';
 
     public const DRIVER_SWOOLE = 'swoole';
+
+    public const DRIVER_BEANSTALKD = 'beanstalkd';
 
     /**
      * 显式驱动选择；未设置时按 SERVER_MODE / SWOOLE_TASK_WORKER_NUM 自动选择.
@@ -57,8 +62,8 @@ final class TaskDrivers
     {
         $driver = env(self::ENV_TASK_DRIVER);
         if (\is_string($driver) && '' !== $driver) {
-            if (self::DRIVER_FILE !== $driver && self::DRIVER_SWOOLE !== $driver) {
-                throw new \InvalidArgumentException(sprintf('Invalid %s "%s": expected "%s" or "%s"', self::ENV_TASK_DRIVER, $driver, self::DRIVER_FILE, self::DRIVER_SWOOLE));
+            if (!\in_array($driver, [self::DRIVER_FILE, self::DRIVER_SWOOLE, self::DRIVER_BEANSTALKD], true)) {
+                throw new \InvalidArgumentException(sprintf('Invalid %s "%s": expected "%s", "%s" or "%s"', self::ENV_TASK_DRIVER, $driver, self::DRIVER_FILE, self::DRIVER_SWOOLE, self::DRIVER_BEANSTALKD));
             }
             if (self::DRIVER_SWOOLE === $driver && 'swoole' !== env(self::ENV_SERVER_MODE, 'php')) {
                 throw new \InvalidArgumentException(sprintf('%s=%s requires %s=swoole, got %s=%s', self::ENV_TASK_DRIVER, self::DRIVER_SWOOLE, self::ENV_SERVER_MODE, self::ENV_SERVER_MODE, (string) env(self::ENV_SERVER_MODE, 'php')));

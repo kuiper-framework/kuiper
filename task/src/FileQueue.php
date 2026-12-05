@@ -13,24 +13,27 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
-use Psr\EventDispatcher\EventDispatcherInterface;
+use kuiper\task\exception\RetryException;
 use Psr\Log\NullLogger;
 
 /**
  * 任务队列（进程文件驱动）：语义对照 packagist-proxy 的 sync-daemon.
  *
  * HTTP worker 侧 {@see QueueInterface::put()} 把任务追加写入队列文件
- * （每行一个 base64(serialize(task))，FILE_APPEND + LOCK_EX 行级串行），
- * 立即返回；常驻消费进程（task-worker 命令）经 {@see ConsumerInterface::consume()}
- * 以 rename 原子抢占整批任务后逐个分发.
+ * （每行一个 base64(serialize(StoredTask))，FILE_APPEND + LOCK_EX 行级
+ * 串行），立即返回；常驻消费进程（task-worker 命令）经
+ * {@see ConsumerInterface::consume()} 以 rename 原子抢占整批任务后
+ * 逐个分发.
  *
- * 队列协议（目录下两个文件）：
+ * 队列协议（目录下三个文件）：
  *  - `queue.txt`：待处理任务，投递侧追加、消费侧整体抢占；
- *  - `queue.txt.processing`：已被某消费进程抢占、正在处理的批次.
+ *  - `queue.txt.processing`：已被某消费进程抢占、正在处理的批次；
+ *  - `queue.txt.failed`：毒任务兜底的失败队列（每行可独立重放——
+ *    把行拷回 queue.txt 即重新投递；失败原因见消费进程日志）.
  *
  * 语义要点：
  *  - 抢占：rename 是原子的，多消费进程并发时同一批文件只被一个进程抢到；
- *  - 去重：同批读取的任务串完全相同（serialize 后一致）时只处理一次
+ *  - 去重：同批读取的任务行完全相同（serialize 后一致）时只处理一次
  *    （对齐 sync-daemon 对重复登记请求的去重）；
  *  - 优雅退出：$shouldStop 返回 true 时当前任务处理完后停止，
  *    批内剩余任务写回队列文件，不丢任务；
@@ -38,58 +41,92 @@ use Psr\Log\NullLogger;
  *    processing 残留会在下一轮消费开头回收（读回追加进队列重新投递）；
  *    单实例消费下回收语义精确，多实例并发回收可能重复投递——
  *    文件驱动建议单 task-worker 实例部署；
- *  - 处理异常不重试：与 swoole 驱动的 dispatch 异常吞噬语义一致，
- *    失败任务记录日志后丢弃，批次继续.
+ *  - 延迟任务：put(delay) 记入 {@see StoredTask::$availableAt}，消费时
+ *    未到期的行写回队列留待下轮（轮询粒度 = TASK_POLL_INTERVAL）；
+ *  - 重试（消费框架层统一机制）：处理器抛 RetryException 时任务写回
+ *    队列（{@see StoredTask::$attempts} 计数 + 退避 delay），超过
+ *    maxRetries 落入失败队列文件；
+ *  - 毒任务兜底：未声明重试的处理失败与重试超限的任务都落入失败
+ *    队列文件（对照 beanstalkd 驱动的 bury），批次继续.
  *
  * 与 swoole 驱动的语义差异（均为跨进程通道能力差异，接口不变）：
- *  - put() 的 $onFinish 不支持（无结果回传通道），传入即抛
- *    InvalidArgumentException，避免应用隐式依赖 swoole 能力；
- *  - put() 的 $workerId 仅 swoole 有意义，非默认值记录 debug 日志后忽略；
- *  - put() 返回本进程内的投递序号（swoole 的 taskId 由 server 分配）；
- *    消费侧 TaskEvent 的 taskId 为消费序号、fromWorkerId 固定 0.
+ *  - 仅 onFinish 之外的能力差异见 {@see capabilities()}（本驱动支持
+ *    delay；priority/tube/ttr/stat/onFinish 不支持，对应选项非默认值
+ *    时 put() 即抛 UnsupportedCapabilityException）；
+ *  - put() 返回本进程内的投递序号句柄（swoole 的 taskId 由 server
+ *    分配）；消费侧 TaskEvent 的 taskId 为消费序号、fromWorkerId 固定 0.
  */
 class FileQueue extends AbstractQueue implements ConsumerInterface
 {
+    public const DRIVER_NAME = 'file';
+
     protected const TAG = '['.__CLASS__.'] ';
 
     private const QUEUE_FILE = 'queue.txt';
 
     private const PROCESSING_SUFFIX = '.processing';
 
+    private const FAILED_SUFFIX = '.failed';
+
+    /**
+     * 行处置结果：成功处理.
+     */
+    private const LINE_PROCESSED = 1;
+
+    /**
+     * 行处置结果：延迟重投（delay 未到期 / retry 退避），写回队列.
+     */
+    private const LINE_DEFERRED = 2;
+
+    /**
+     * 行处置结果：毒任务，已落失败队列文件.
+     */
+    private const LINE_FAILED = 3;
+
     private ?string $queueFile = null;
 
     private ?string $processingFile = null;
+
+    private ?string $failedFile = null;
 
     private int $putSequence = 0;
 
     private int $consumeSequence = 0;
 
-    public function __construct(private readonly string $queuePath)
+    private readonly \Closure $clock;
+
+    public function __construct(private readonly string $queuePath, ?\Closure $clock = null)
     {
         $this->setLogger(new NullLogger());
+        // 时钟缝：delay / 退避的到期判断（测试注入固定时钟避免 sleep）
+        $this->clock = $clock ?? static fn (): int => time();
     }
 
-    public function put(TaskInterface $task, int $workerId = -1, ?callable $onFinish = null): int
+    public function put(TaskInterface $task, ?PutOptions $options = null): TaskHandle
     {
+        $options ??= new PutOptions();
         // 与 swoole 驱动一致：投递前先解析处理器，找不到立即失败而不是进队列后静默丢弃
         $this->getProcessor($task);
-
-        if (null !== $onFinish) {
-            // 无结果回传通道：静默忽略会让应用隐式依赖 swoole 能力，显式失败
-            throw new \InvalidArgumentException('File task queue does not support onFinish callback');
-        }
-        if (-1 !== $workerId) {
-            // 指定 task worker 进程是 swoole 概念，文件驱动由消费进程统一消费
-            $this->logger?->debug(static::TAG.'workerId {workerId} is ignored by file task queue', ['workerId' => $workerId]);
-        }
+        // 能力错配 fail-fast（priority/tube/ttr/onFinish 非默认值即抛）
+        $this->assertPutOptions($options);
 
         $this->ensureDirectory();
-        $line = base64_encode(serialize($task))."\n";
-        if (false === @file_put_contents($this->getQueueFile(), $line, FILE_APPEND | LOCK_EX)) {
-            throw new \RuntimeException('Failed to append task to '.$this->getQueueFile().': '.(error_get_last()['message'] ?? 'unknown error'));
-        }
+        $stored = new StoredTask($task, $options->delay > 0 ? ($this->clock)() + $options->delay : 0);
+        $this->appendLine($stored);
 
-        return ++$this->putSequence;
+        return new TaskHandle((string) ++$this->putSequence);
+    }
+
+    public function capabilities(): TaskCapabilities
+    {
+        return new TaskCapabilities(
+            delay: true,
+            priority: false,
+            tube: false,
+            ttr: false,
+            stat: false,
+            onFinish: false,
+        );
     }
 
     public function consume(?callable $shouldStop = null): int
@@ -123,26 +160,34 @@ class FileQueue extends AbstractQueue implements ConsumerInterface
             return 0;
         }
 
+        $now = ($this->clock)();
         $lines = array_values(array_unique(array_filter(array_map('trim', explode("\n", $content)))));
         $processed = 0;
         $remaining = [];
+        $deferred = [];
         foreach ($lines as $index => $line) {
             if (null !== $shouldStop && $shouldStop()) {
                 // 优雅退出：当前任务已处理完，剩余任务写回队列（保留原始行）
                 $remaining = \array_slice($lines, $index);
                 break;
             }
-            if ($this->consumeLine($line)) {
+            [$outcome, $writeBack] = $this->consumeLine($line, $now);
+            if (self::LINE_PROCESSED === $outcome) {
                 ++$processed;
+            }
+            if (null !== $writeBack) {
+                // 未到期 / retry 退避的行：循环结束后统一写回（写回失败时
+                // processing 文件保留，原行仍在其中，不会丢）
+                $deferred[] = $writeBack;
             }
         }
 
-        $batchCompleted = [] === $remaining;
-        if ([] !== $remaining) {
-            $this->ensureDirectory();
-            $batchCompleted = false !== @file_put_contents($this->getQueueFile(), implode("\n", $remaining)."\n", FILE_APPEND | LOCK_EX);
+        $writeBack = [...$deferred, ...$remaining];
+        $batchCompleted = [] === $writeBack;
+        if ([] !== $writeBack) {
+            $batchCompleted = $this->appendRaw(implode("\n", $writeBack)."\n");
             if (!$batchCompleted) {
-                $this->logger?->error(static::TAG.'failed to write back remaining tasks to '.$this->getQueueFile().': pending tasks may be lost');
+                $this->logger?->error(static::TAG.'failed to write back deferred/remaining tasks to '.$this->getQueueFile().': pending tasks may be lost');
             }
         }
         if ($batchCompleted) {
@@ -157,6 +202,72 @@ class FileQueue extends AbstractQueue implements ConsumerInterface
     {
         // 文件驱动无结果回传通道：结果只记录日志（对照 swoole 的 server->finish()）
         $this->logger?->debug(static::TAG.'task {taskId} finished', ['taskId' => $event->getTaskId(), 'result' => $result]);
+    }
+
+    /**
+     * 消费一行任务：反序列化信封 → 未到期检查 → 包装 TaskEvent 走
+     * 事件总线（应用可挂 TaskEvent 监听器前置拦截，与 swoole 驱动
+     * 语义一致）→ 分发 → 按异常处置（重试 / 失败队列）.
+     *
+     * @return array{int, string|null} [处置结果（LINE_* 常量），写回队列的行或 null]
+     */
+    private function consumeLine(string $line, int $now): array
+    {
+        $stored = $this->unserializeStored($line);
+        if (null === $stored) {
+            // 毒行（base64/serialize 损坏或格式不符）：保留现场到失败文件
+            $this->appendFailedLine($line);
+
+            return [self::LINE_FAILED, null];
+        }
+        if (!$stored->isAvailableAt($now)) {
+            return [self::LINE_DEFERRED, $line];
+        }
+        $event = new TaskEvent(++$this->consumeSequence, 0, $stored->task);
+        try {
+            $this->dispatchEvent($event);
+
+            return [self::LINE_PROCESSED, null];
+        } catch (RetryException $e) {
+            return $this->retryOrFail($stored, $line, $e);
+        } catch (\Throwable $e) {
+            // 未声明重试的处理失败：毒任务兜底，落失败队列文件
+            $this->logger?->error(static::TAG.'task {taskId} failed, moved to failed queue: {message}', [
+                'taskId' => $event->getTaskId(),
+                'message' => $e->getMessage(),
+                'exception' => get_class($e),
+            ]);
+            $this->appendFailedLine($line);
+
+            return [self::LINE_FAILED, null];
+        }
+    }
+
+    /**
+     * RetryException 处置：未超限写回队列（计数 +1、按退避延迟重新
+     * 到期），超限落失败队列文件（对照 beanstalkd 的 release / bury）.
+     *
+     * @return array{int, string|null}
+     */
+    private function retryOrFail(StoredTask $stored, string $line, RetryException $e): array
+    {
+        if ($stored->attempts >= $e->getMaxRetries()) {
+            $this->logger?->error(static::TAG.'stop retrying task after {attempts} attempt(s), moved to failed queue: {message}', [
+                'attempts' => $stored->attempts + 1,
+                'message' => $e->getMessage(),
+            ]);
+            $this->appendFailedLine($line);
+
+            return [self::LINE_FAILED, null];
+        }
+        $retried = $stored->withRetry($e->getDelay(), ($this->clock)());
+        $this->logger?->warning(static::TAG.'retry task (attempt {attempt}/{max}, delay {delay}s)', [
+            'attempt' => $retried->attempts + 1,
+            'max' => $e->getMaxRetries() + 1,
+            'delay' => $e->getDelay(),
+        ]);
+
+        return [self::LINE_DEFERRED, base64_encode(serialize($retried))];
     }
 
     /**
@@ -184,46 +295,38 @@ class FileQueue extends AbstractQueue implements ConsumerInterface
         }
     }
 
-    /**
-     * 消费一行任务：反序列化 → 包装 TaskEvent 走事件总线（应用可挂
-     * TaskEvent 监听器前置拦截，与 swoole 驱动语义一致）→ 分发.
-     *
-     * @return bool 任务是否被分发（毒行/分发异常记录日志后丢弃，返回 false）
-     */
-    private function consumeLine(string $line): bool
+    private function unserializeStored(string $line): ?StoredTask
     {
-        $task = @unserialize((string) base64_decode($line, true), ['allowed_classes' => true]);
-        if (false === $task) {
-            $this->logger?->error(static::TAG.'failed to unserialize task line, dropped');
+        $stored = @unserialize((string) base64_decode($line, true), ['allowed_classes' => true]);
+        if (!$stored instanceof StoredTask) {
+            $this->logger?->error(static::TAG.'failed to unserialize task line, moved to failed queue');
 
-            return false;
-        }
-        $event = new TaskEvent(++$this->consumeSequence, 0, $task);
-        try {
-            $container = $this->container;
-            if (null !== $container && $container->has(EventDispatcherInterface::class)) {
-                $dispatcher = $container->get(EventDispatcherInterface::class);
-                if ($dispatcher instanceof EventDispatcherInterface) {
-                    // 框架的 TaskEventListener 把事件转发回本队列分发；
-                    // 容器没有事件组件时直调分发兜底（对照 SwooleTaskServerExtension）
-                    $dispatcher->dispatch($event);
-                } else {
-                    $this->dispatch($event);
-                }
-            } else {
-                $this->dispatch($event);
-            }
-        } catch (\Throwable $e) {
-            // 事件总线异常（如应用监听器抛错）不能弄死消费进程
-            $this->logger?->error(static::TAG.'task event dispatch error', [
-                'exception' => get_class($e),
-                'message' => $e->getMessage(),
-            ]);
-
-            return false;
+            return null;
         }
 
-        return true;
+        return $stored;
+    }
+
+    private function appendLine(StoredTask $stored): void
+    {
+        if (!$this->appendRaw(base64_encode(serialize($stored))."\n")) {
+            throw new \RuntimeException('Failed to append task to '.$this->getQueueFile().': '.(error_get_last()['message'] ?? 'unknown error'));
+        }
+    }
+
+    private function appendRaw(string $content): bool
+    {
+        $this->ensureDirectory();
+
+        return false !== @file_put_contents($this->getQueueFile(), $content, FILE_APPEND | LOCK_EX);
+    }
+
+    private function appendFailedLine(string $line): void
+    {
+        $this->ensureDirectory();
+        if (false === @file_put_contents($this->getFailedFile(), $line."\n", FILE_APPEND | LOCK_EX)) {
+            $this->logger?->error(static::TAG.'failed to append task to '.$this->getFailedFile().': '.(error_get_last()['message'] ?? 'unknown error'));
+        }
     }
 
     private function getQueueFile(): string
@@ -234,6 +337,11 @@ class FileQueue extends AbstractQueue implements ConsumerInterface
     private function getProcessingFile(): string
     {
         return $this->processingFile ??= $this->getQueueFile().self::PROCESSING_SUFFIX;
+    }
+
+    private function getFailedFile(): string
+    {
+        return $this->failedFile ??= $this->getQueueFile().self::FAILED_SUFFIX;
     }
 
     private function ensureDirectory(): void

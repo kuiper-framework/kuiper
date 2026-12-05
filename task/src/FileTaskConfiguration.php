@@ -29,6 +29,7 @@ use kuiper\logger\LoggerFactoryInterface;
 use kuiper\task\attribute\TaskProcessor;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 /**
  * 进程文件驱动装配.
@@ -87,9 +88,11 @@ class FileTaskConfiguration implements DefinitionConfiguration, ConfigAwareInter
     #[Bean]
     public function createFileQueue(ContainerInterface $container): FileQueue
     {
-        $queue = new FileQueue($this->resolveQueuePath());
+        $queuePath = $this->resolveQueuePath();
+        $queue = new FileQueue($queuePath);
         $queue->setContainer($container);
-        $this->setQueueLogger($container, $queue);
+        $logger = $this->resolveQueueLogger($container);
+        $queue->setLogger($logger);
 
         // 扫描 #[TaskProcessor] 标注，批量注册任务 → 处理器分发表
         // （与 swoole 驱动同一套处理器体系）
@@ -98,6 +101,12 @@ class FileTaskConfiguration implements DefinitionConfiguration, ConfigAwareInter
             $attribute = $component->getComponentAttribute();
             $queue->registerProcessor($component->getComponentClass()->getName(), $attribute->getName());
         }
+
+        // 装配期能力日志：驱动选择透明化（能力矩阵见组件文档）
+        $logger->notice('[FileQueue] task driver file ready', [
+            'queue_path' => $queuePath,
+            'capabilities' => $queue->capabilities()->describe(),
+        ]);
 
         return $queue;
     }
@@ -120,16 +129,21 @@ class FileTaskConfiguration implements DefinitionConfiguration, ConfigAwareInter
         throw new \RuntimeException('Cannot resolve task queue path: set '.self::CONFIG_QUEUE_PATH.' or '.self::ENV_TASK_QUEUE_PATH);
     }
 
-    private function setQueueLogger(ContainerInterface $container, FileQueue $queue): void
+    private function resolveQueueLogger(ContainerInterface $container): LoggerInterface
     {
         if ($container->has(LoggerFactoryInterface::class)) {
             /** @var LoggerFactoryInterface $loggerFactory */
             $loggerFactory = $container->get(LoggerFactoryInterface::class);
-            $queue->setLogger($loggerFactory->create(FileQueue::class));
-        } elseif ($container->has(LoggerInterface::class)) {
+
+            return $loggerFactory->create(FileQueue::class);
+        }
+        if ($container->has(LoggerInterface::class)) {
             /** @var LoggerInterface $logger */
             $logger = $container->get(LoggerInterface::class);
-            $queue->setLogger($logger);
+
+            return $logger;
         }
+
+        return new NullLogger();
     }
 }

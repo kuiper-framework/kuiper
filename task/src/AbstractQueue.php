@@ -15,7 +15,9 @@ namespace kuiper\task;
 
 use kuiper\task\attribute\TaskProcessor;
 use kuiper\task\exception\TaskProcessorNotFoundException;
+use kuiper\task\exception\UnsupportedCapabilityException;
 use Psr\Container\ContainerInterface;
+use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
 
@@ -23,19 +25,28 @@ use Psr\Log\LoggerAwareTrait;
  * 任务队列公共基类：处理器注册表与分发逻辑，驱动无关.
  *
  * 投递（{@see QueueInterface::put()}）与结果回传由各驱动子类实现；
- * 处理器查找与异常吞噬语义（v0.8 起逐句保持一致）集中在此：
- *
- * 处理器查找顺序：
+ * 处理器查找顺序集中在此：
  *  1. registerProcessor() 显式注册的表（TaskConfiguration 按
  *     #[TaskProcessor] 标注在装配时批量注册）；
  *  2. 任务类上的 #[TaskProcessor(name: ...)] attribute（惰性反射）；
  *  3. 约定类名：{任务类名}Processor。
+ *
+ * 异常语义（v0.9 P1 起）：dispatch() 不再吞噬异常——处理器抛出的
+ * {@see exception\RetryException} 与其他异常向上传播，由各驱动消费端
+ * 统一处置（重试 / 毒任务兜底）；swoole 驱动的消费端在
+ * SwooleTaskServerExtension 捕获（进程内通道无重试语义，保持记录后
+ * 丢弃）.
  */
 abstract class AbstractQueue implements QueueInterface, DispatcherInterface, LoggerAwareInterface
 {
     use LoggerAwareTrait;
 
     protected const TAG = '['.__CLASS__.'] ';
+
+    /**
+     * 驱动名（能力错配异常信息与装配日志用），与 TaskDrivers 的常量值一致.
+     */
+    public const DRIVER_NAME = 'abstract';
 
     /**
      * @var array<string, ProcessorInterface>
@@ -71,25 +82,16 @@ abstract class AbstractQueue implements QueueInterface, DispatcherInterface, Log
 
     public function dispatch(TaskEvent $event): void
     {
-        try {
-            $task = $event->getData();
-            if (!$task instanceof TaskInterface) {
-                throw new TaskProcessorNotFoundException('Task data '.get_debug_type($task).' is not a '.TaskInterface::class);
-            }
-            $task->setTaskEvent($event);
-            $processor = $this->getProcessor($task);
+        $task = $event->getData();
+        if (!$task instanceof TaskInterface) {
+            throw new TaskProcessorNotFoundException('Task data '.get_debug_type($task).' is not a '.TaskInterface::class);
+        }
+        $task->setTaskEvent($event);
+        $processor = $this->getProcessor($task);
 
-            $result = $processor->process($task);
-            if (isset($result)) {
-                $this->finishResult($event, $result);
-            }
-        } catch (\Throwable $e) {
-            // 任务处理失败不能弄死消费进程：记录日志后继续消费后续任务
-            $this->logger?->error(static::TAG.'dispatch error', [
-                'exception' => get_class($e),
-                'message' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
-            ]);
+        $result = $processor->process($task);
+        if (isset($result)) {
+            $this->finishResult($event, $result);
         }
     }
 
@@ -118,6 +120,48 @@ abstract class AbstractQueue implements QueueInterface, DispatcherInterface, Log
         }
 
         throw new TaskProcessorNotFoundException('Cannot find task processor for task '.$taskClass);
+    }
+
+    /**
+     * 投递期能力错配 fail-fast：对照 {@see capabilities()} 校验
+     * PutOptions 各选项，不支持的选项非默认值即抛
+     * {@see UnsupportedCapabilityException}（各驱动 put() 开头调用）.
+     */
+    protected function assertPutOptions(PutOptions $options): void
+    {
+        $capabilities = $this->capabilities();
+        foreach ([
+            'delay' => 0 !== $options->delay && !$capabilities->delay,
+            'priority' => null !== $options->priority && !$capabilities->priority,
+            'tube' => PutOptions::DEFAULT_TUBE !== $options->tube && !$capabilities->tube,
+            'ttr' => null !== $options->ttr && !$capabilities->ttr,
+            'onFinish' => null !== $options->onFinish && !$capabilities->onFinish,
+        ] as $capability => $violated) {
+            if ($violated) {
+                throw new UnsupportedCapabilityException($capability, static::DRIVER_NAME);
+            }
+        }
+    }
+
+    /**
+     * 消费端分发入口：容器有事件总线时经总线分发（应用可挂 TaskEvent
+     * 监听器前置拦截，框架的 TaskEventListener 转发回本队列），否则
+     * 直调 {@see dispatch()} 兜底（对照 SwooleTaskServerExtension）.
+     *
+     * 处理器异常沿调用链向上传播，由驱动消费端统一处置.
+     */
+    protected function dispatchEvent(TaskEvent $event): void
+    {
+        $container = $this->container;
+        if (null !== $container && $container->has(EventDispatcherInterface::class)) {
+            $dispatcher = $container->get(EventDispatcherInterface::class);
+            if ($dispatcher instanceof EventDispatcherInterface) {
+                $dispatcher->dispatch($event);
+
+                return;
+            }
+        }
+        $this->dispatch($event);
     }
 
     /**
