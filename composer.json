@@ -296,7 +296,8 @@
                 "kuiper\\rpc\\RpcServerConfiguration",
                 "kuiper\\resilience\\ResilienceConfiguration",
                 "kuiper\\task\\FileTaskConfiguration",
-                "kuiper\\task\\BeanstalkTaskConfiguration"
+                "kuiper\\task\\BeanstalkTaskConfiguration",
+                "kuiper\\task\\consumer\\TaskPoolConfiguration"
             ]
         }
     },

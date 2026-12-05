@@ -59,8 +59,8 @@ class SrvEndpointResolver implements EndpointResolverInterface
             if (($record['port'] ?? null) !== $this->port) {
                 continue;
             }
-            $target = (string) ($record['target'] ?? '');
-            if ('' === $target) {
+            $target = $record['target'] ?? '';
+            if (!\is_string($target) || '' === $target) {
                 continue;
             }
             $endpoints[] = [

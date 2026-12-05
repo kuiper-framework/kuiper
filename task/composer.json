@@ -59,7 +59,8 @@
             "configuration": [
                 "kuiper\\task\\BeanstalkTaskConfiguration",
                 "kuiper\\task\\FileTaskConfiguration",
-                "kuiper\\task\\TaskConfiguration"
+                "kuiper\\task\\TaskConfiguration",
+                "kuiper\\task\\consumer\\TaskPoolConfiguration"
             ]
         }
     }
