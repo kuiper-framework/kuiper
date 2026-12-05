@@ -321,7 +321,7 @@ codec 配置只接受 `tars`（v0.9 曾提供 `v08` / `legacy-v08` 别名，已�
 | `kuiper\jsonrpc\attribute\JsonRpcClient` | 由 `kuiper\rpc\attribute\RpcClient` 取代；注意 v0.8 的 `ComponentCollection` 按**精确类名**扫描，客户端接口必须用 tars-generator v0.9 重新生成（v0.7 生成的 `#[JsonRpcClient]` 在 v0.9 不可用） |
 | `kuiper\jsonrpc\core\BinaryString` | 由 `kuiper\serializer\BinaryString` 取代（取值方法从 `__toString()` 变为 `getData()`） |
 | `kuiper\jsonrpc\config\JsonRpcClientConfiguration`、`JsonRpcServerConfiguration` | 由 `kuiper\rpc\RpcClientConfiguration` / `RpcServerConfiguration` 取代（容器配置类名变化，`container.php` 需同步） |
-| `kuiper\swoole\task\*`（`AbstractTask`、`Queue`、`QueueInterface`、`DispatcherInterface`、`ProcessorInterface`、`CallbackProcessor`）、`kuiper\swoole\server\workers\Task` / `TaskWorker`、`kuiper\swoole\attribute\TaskProcessor`、`kuiper\swoole\event\TaskEvent`、`WorkerStartEvent` 及其监听器 | task 队列 / 处理器体系已由 `kuiper/task` 组件恢复（swoole / 进程文件 / beanstalkd 驱动，调度语义与 v0.8 一致；v0.9 P1 起投递签名改 `put(task, ?PutOptions): TaskHandle`），见[第六节「后台与定时任务」](#background-tasks)与 [Task 组件文档](/modules/task/)；`server\workers\*`（fork 自管进程）未恢复，由 `console task-worker` 常驻命令承接 |
+| `kuiper\swoole\task\*`（`AbstractTask`、`Queue`、`QueueInterface`、`DispatcherInterface`、`ProcessorInterface`、`CallbackProcessor`）、`kuiper\swoole\server\workers\Task` / `TaskWorker`、`kuiper\swoole\attribute\TaskProcessor`、`kuiper\swoole\event\TaskEvent`、`WorkerStartEvent` 及其监听器 | task 队列 / 处理器体系已由 `kuiper/task` 组件恢复（swoole / 进程文件 / beanstalkd / db 驱动，调度语义与 v0.8 一致；v0.9 P1 起投递签名改 `put(task, ?PutOptions): TaskHandle`），见[第六节「后台与定时任务」](#background-tasks)与 [Task 组件文档](/modules/task/)；`server\workers\*`（fork 自管进程）未恢复，由 `console task-worker` 常驻命令承接 |
 | `kuiper\metrics\*`（`Metrics`、`MetricsConfiguration`、Prometheus / Statsd exporter）、`kuiper\tracing\*`（以及依赖的 `kuiper/tracing-client` 外部包） | v0.8 单体时代的指标 / 链路组件，v0.9 **不再提供**（随附的 `kuiper/metrics` 包已从仓库删除），功能由 `kuiper/otel` 承接（OTel traces + metrics 统一出口）。旧 `container.php` 里引用 `MetricsConfiguration` 等类会**启动即 fatal**（类不存在），见[第八节必做项](#八、迁移动作清单) |
 | `kuiper\di\attribute\Controller` | 由 `kuiper\web\attribute\Controller` 取代（控制器 use 语句需同步） |
 | `kuiper\web\AbstractController` | 由 `kuiper\web\controller\AbstractController` 取代（控制器 use 语句需同步） |
@@ -421,6 +421,7 @@ v0.8 的 `kuiper\swoole\Application::run()` 带一整套后台任务设施：tas
 | `SERVER_MODE=php` / `frankenphp` | 进程文件驱动：`put()` 写队列文件，`php bin/console task-worker` 常驻消费（sidecar 容器共享 storage 卷） |
 | `SERVER_MODE=swoole` 但不想开 task worker | 同上走文件驱动（`SWOOLE_TASK_WORKER_NUM` 不设置即兜底；`TASK_DRIVER=file` 可显式指定） |
 | 已有 beanstalkd 中间件 / 需要多实例消费 | beanstalkd 驱动：`TASK_DRIVER=beanstalkd` + `composer require pda/pheanstalk`（reserve 原子抢占，多实例安全；k8s 部署 beanstalkd 需 `-b` 开 binlog 持久化） |
+| 应用自有 MySQL 8 / 持久化敏感场景 / 需要 stat 与多实例消费 | db 驱动：`TASK_DRIVER=db` + `composer require kuiper/db`（连接复用 db 组件；按 Task 组件文档「db 驱动」节 DDL 手工建表，SKIP LOCKED 抢占多实例安全，`task-cleanup` 命令管理 buried 保留策略） |
 
 v0.9 P1 起投递签名统一为 `put(task, ?PutOptions): TaskHandle`
 （v0.8 的 `put(task, workerId, onFinish): int` 中 workerId 移除、
@@ -478,7 +479,7 @@ v0.9 起 Kuiper 按 monorepo 组件独立发包，应用按需引入子包；
 | db | `kuiper/db` | `aura/sqlquery`、`nesbot/carbon` | — |
 | serializer | `kuiper/serializer` | `cuyz/valinor` | — |
 | 缓存 | `kuiper/cache` | `predis/predis` | — |
-| 后台任务（swoole / 进程 / beanstalkd 驱动） | `kuiper/task` | `kuiper/runtime`、`symfony/console` | swoole 驱动需 `ext-swoole`；进程文件驱动默认启用，`task-worker` 命令的优雅退出需 `ext-pcntl`；beanstalkd 驱动需 `pda/pheanstalk`（suggest） |
+| 后台任务（swoole / 进程 / beanstalkd / db 驱动） | `kuiper/task` | `kuiper/runtime`、`symfony/console` | swoole 驱动需 `ext-swoole`；进程文件驱动默认启用，`task-worker` 命令的优雅退出需 `ext-pcntl`；beanstalkd 驱动需 `pda/pheanstalk`（suggest）；db 驱动需 `kuiper/db`（suggest） |
 | 反射 | `kuiper/reflection` | `nikic/php-parser`、`phpstan/phpdoc-parser` | — |
 
 组件的装配与否由**装了哪个子包**决定：未安装的组件不参与自动装配

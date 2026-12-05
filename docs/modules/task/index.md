@@ -9,10 +9,11 @@
 | swoole task 队列 | Swoole task worker 进程 | `SERVER_MODE=swoole` 且 `SWOOLE_TASK_WORKER_NUM>0` |
 | 进程文件队列（默认） | `console task-worker` 常驻命令 | 其余一切（php / frankenphp 模式、或 swoole 未启用 task worker） |
 | beanstalkd 队列 | `console task-worker` 常驻命令 | `TASK_DRIVER=beanstalkd`（需安装 `pda/pheanstalk`） |
+| db 队列（MySQL 8） | `console task-worker` 常驻命令 | `TASK_DRIVER=db`（需安装 `kuiper/db`，任务落应用自有数据库表） |
 
-env `TASK_DRIVER=file|swoole|beanstalkd` 可显式指定（非法值、以及 `swoole`
-搭配非 swoole 模式、`beanstalkd` 搭配缺失的 pheanstalk 依赖，都会在装配期
-直接报错）。
+env `TASK_DRIVER=file|swoole|beanstalkd|db` 可显式指定（非法值、以及
+`swoole` 搭配非 swoole 模式、`beanstalkd` 搭配缺失的 pheanstalk 依赖、
+`db` 搭配缺失的 kuiper/db 依赖，都会在装配期直接报错）。
 
 接口按 **capability 路线**设计：投递选项 `PutOptions` 覆盖 delay /
 priority / tube / ttr / onFinish 全部语义，各驱动经 `capabilities()`
@@ -162,20 +163,20 @@ $queue->put($task, $options);
 
 **能力矩阵（五后端对照）**：
 
-| 能力 | swoole | file | beanstalkd | redis（规划中，P3） | db（规划中，P2） |
+| 能力 | swoole | file | beanstalkd | db | redis（规划中，P3） |
 |---|---|---|---|---|---|
-| `delay` | ✗ | ✓（availableAt 行内标记） | ✓（原生 delayed 状态） | — | — |
-| `priority` | ✗ | ✗ | ✓（原生） | — | — |
-| `tube` | ✗ | ✗（单文件队列） | ✓（原生 tube） | — | — |
-| `ttr` | ✗ | ✗（批次级回收，不可配置） | ✓（原生 TTR） | — | — |
-| `stat` | ✗ | ✗ | ✓（stats-job） | — | — |
-| `onFinish` | ✓（Swoole 原生） | ✗ | ✗ | — | — |
-| `RetryException` 重试 | ✗（记录后丢弃） | ✓（attempts 计数 + 退避） | ✓（releases 原生计数） | — | — |
-| 毒任务兜底 | 记录后丢弃 | 失败队列文件（`queue.txt.failed`） | bury | — | — |
-| 多实例消费安全 | 不适用 | 建议单实例 | ✓（reserve 原子） | — | — |
+| `delay` | ✗ | ✓（availableAt 行内标记） | ✓（原生 delayed 状态） | ✓（available_at 字段） | — |
+| `priority` | ✗ | ✗ | ✓（原生） | ✓（ORDER BY priority 抢占） | — |
+| `tube` | ✗ | ✗（单文件队列） | ✓（原生 tube） | ✓（tube 列 + 消费端配置） | — |
+| `ttr` | ✗ | ✗（批次级回收，不可配置） | ✓（原生 TTR） | ✓（reserved_at + ttr 租约） | — |
+| `stat` | ✗ | ✗ | ✓（stats-job） | ✓（表记录天然支持） | — |
+| `onFinish` | ✓（Swoole 原生） | ✗ | ✗ | ✗ | — |
+| `RetryException` 重试 | ✗（记录后丢弃） | ✓（attempts 计数 + 退避） | ✓（releases 原生计数） | ✓（attempts 计数 + 退避） | — |
+| 毒任务兜底 | 记录后丢弃 | 失败队列文件（`queue.txt.failed`） | bury | buried 状态（行保留现场） | — |
+| 多实例消费安全 | 不适用 | 建议单实例 | ✓（reserve 原子） | ✓（SKIP LOCKED 抢占） | — |
 
-> redis / db 驱动为规划中后端（P3 / P2 交付），接口与能力位集已随本期
-> 冻结，后续只加后端不改接口。
+> redis 驱动为规划中后端（P3 交付），接口与能力位集已随 P1 冻结，后续
+> 只加后端不改接口。
 
 ## 重试与毒任务兜底
 
@@ -203,13 +204,15 @@ public function process(TaskInterface $task)
 | 驱动 | 重试机制 | 重试上限依据 | 超限处置 |
 |---|---|---|---|
 | beanstalkd | `release`（退避 delay） | 原生 `releases` 计数 | bury（需人工 kick） |
+| db | 写回 ready（`attempts` +1、按 delay 推进 `available_at`） | 表列 `attempts` 计数 | `buried` 状态（行保留现场） |
 | file | 任务行写回队列（`attempts` +1、按 delay 重新到期） | 行内 `attempts` 计数 | 落入失败队列文件 |
 | swoole | 无（异常等价普通失败，记录后丢弃） | — | — |
 
 未抛 `RetryException` 的处理失败按**毒任务兜底**处置（不自动重试）：
 beanstalkd 端 bury 保留现场；文件驱动落入失败队列文件
 `queue.txt.failed`（每行可独立重放——把行拷回 `queue.txt` 即重新投递）；
-失败原因见消费进程日志。
+db 驱动置为 `buried` 状态（payload 原样保留在表中，人工排查后经
+`task-cleanup --kick` 重放或按保留策略清理）；失败原因见消费进程日志。
 
 ## swoole 驱动
 
@@ -265,6 +268,108 @@ php bin/console task-worker
 连接类异常直接抛出（put 端抛给应用、消费端进程退出由容器重启接管）。
 job-queue 已验证的多端点故障转移、k8s SRV 发现 + 端点自愈、健康文件、
 otel 投递/消费埋点（`JobTelemetry`）作为后续增强预留，接口无需变更。
+
+## db 驱动（MySQL 8）
+
+`TASK_DRIVER=db` 显式启用（任务落**应用自有数据库**，与 SERVER_MODE 无关，
+php / swoole / frankenphp 模式均可投递）：
+
+```bash
+composer require kuiper/db         # 驱动依赖（suggest，装了才可启用）
+
+export TASK_DRIVER=db
+export TASK_DB_TABLE=kuiper_task   # 默认 kuiper_task
+export TASK_DB_TUBES=default       # 逗号分隔，默认 default
+
+# 消费：task-worker 命令常驻进程（与文件 / beanstalkd 驱动同一命令）
+php bin/console task-worker
+```
+
+连接复用 kuiper/db 的 `ConnectionInterface` bean（应用经 DbConfiguration
+装配、`application.database` 配置连接），task 组件不引入新的连接管理。
+kuiper/db 未安装且未显式选 `db` 驱动时零装配（无副作用）；显式选择但
+未安装时装配期抛异常指引 `composer require kuiper/db`；容器里没有
+`ConnectionInterface` bean（未启用 DbConfiguration）时装配期抛异常提示
+配置数据库连接。
+
+**建表 DDL（安装时手工执行，框架不自动建表）**：
+
+```sql
+CREATE TABLE kuiper_task (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    tube VARCHAR(128) NOT NULL DEFAULT 'default',
+    payload BLOB NOT NULL,
+    priority INT UNSIGNED NOT NULL DEFAULT 1024,
+    state ENUM('ready','reserved','buried') NOT NULL DEFAULT 'ready',
+    available_at BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    reserved_at BIGINT UNSIGNED NULL DEFAULT NULL,
+    ttr INT UNSIGNED NOT NULL DEFAULT 60,
+    attempts INT UNSIGNED NOT NULL DEFAULT 0,
+    reserves INT UNSIGNED NOT NULL DEFAULT 0,
+    timeouts INT UNSIGNED NOT NULL DEFAULT 0,
+    buries INT UNSIGNED NOT NULL DEFAULT 0,
+    kicks INT UNSIGNED NOT NULL DEFAULT 0,
+    created_at BIGINT UNSIGNED NOT NULL,
+    updated_at BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_task_poll (tube, state, priority, id),
+    KEY idx_task_reclaim (state, reserved_at),
+    KEY idx_task_cleanup (state, updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+```
+
+列语义：`payload` 存 `serialize(TaskInterface)` 强类型 DTO（与 file /
+beanstalkd 同源）；`available_at`（unix 秒，`<= now` 可抢占）承载
+delay 与重试退避；`reserved_at`（租约起点）+ `ttr`（租约秒数）承载
+可见性超时；`state` 生命周期 `ready`（含未到期的 delayed——`stat` 时
+按 `available_at` 映射）/ `reserved`（消费中）/ `buried`（毒任务兜底，
+处理成功的任务直接 DELETE、无 done 状态）；`attempts` 是 RetryException
+重试计数（`TaskStat::releases` 映射），`reserves` / `timeouts` /
+`buries` / `kicks` 是生命周期计数（stat 十字段直读）。
+
+**抢占语义（多实例消费安全）**：消费端短事务
+`SELECT ... WHERE state='ready' AND available_at<=now AND tube IN (...)
+ORDER BY priority, id LIMIT 1 FOR UPDATE SKIP LOCKED` 锁行后 UPDATE 为
+reserved 再提交——SKIP LOCKED 让并发消费者跳过对方锁住的行，同一任务
+不会被两个实例同时取走（MySQL 8 官方推荐的队列抢占模式），task-worker
+实例可水平扩容。空转轮询间隔 `TASK_POLL_INTERVAL`（秒，默认 1），
+投递→消费延迟 = 轮询周期（db 驱动的固有代价，换持久化与运维简单）。
+
+**租约回收**：每轮消费开头顺带执行
+`UPDATE ... SET state='ready', reserved_at=NULL, timeouts=timeouts+1
+WHERE state='reserved' AND reserved_at + ttr <= now`——消费端崩溃留下的
+reserved 行到期自动回滚重投，多实例并发回收由 UPDATE 行锁天然串行化。
+
+**清理策略（buried 保留策略）**：buried 任务（毒 payload / 重试超限 /
+处理失败）不自动清理，保留现场供排查；由 **task-cleanup 命令**按保留
+窗口清理（建议运维侧 cron 周期执行，如每天一次）：
+
+```bash
+php bin/console task-cleanup                  # 删除 7 天前的 buried 任务（默认保留 7 天）
+php bin/console task-cleanup --buried-days=30 # 自定义保留窗口
+php bin/console task-cleanup --dry-run        # 只预览数量，不删除
+php bin/console task-cleanup --kick=42        # 把 buried 任务 42 踢回 ready 重投
+```
+
+`--kick` 对照 beanstalkd kick：任务回到 ready 重新参与抢占（`attempts`
+历史保留、`kicks` 计数 +1）；该命令只在 `TASK_DRIVER=db` 时注册
+（其他驱动下容器无此命令）。
+
+**运维观察**（消费进程日志）：
+
+- 驱动就绪：`[DbQueue] task driver db ready`（含 `table` / `tubes` /
+  `capabilities` 位，部署后据此确认生效配置）；
+- 重试：`retry task ... (attempt n/max, delay ds)` warning；
+- 毒任务：`stop retrying task ... buried` / `task ... failed, buried`
+  error——buried 行经 `task-cleanup --kick=<id>` 重放或按保留策略清理；
+- 建议监控：`SELECT state, COUNT(*) FROM kuiper_task GROUP BY state`
+  （`reserved` 长期堆积 = 消费端瓶颈；`buried` 增长 = 处理器持续失败），
+  表体量随清理策略收敛（成功即删，表内只有未消费与 buried 行）。
+
+**部署依赖**：MySQL 8（SKIP LOCKED 语法要求 8.0+）；时间比较统一走
+应用侧时间源，多实例部署要求节点 NTP 对时（秒级漂移即可，ttr 租约是
+60s 级）。连接类异常直接抛出（put 端抛给应用、消费端进程退出由容器
+重启接管）。
 
 ## 进程文件驱动（task-worker 命令）
 
@@ -350,15 +455,17 @@ php bin/console task-worker --once
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `TASK_DRIVER` | 未设置（自动选择） | 显式指定 `file` / `swoole` / `beanstalkd`；非法值、`swoole` 搭配非 swoole 模式，均装配期报错 |
+| `TASK_DRIVER` | 未设置（自动选择） | 显式指定 `file` / `swoole` / `beanstalkd` / `db`；非法值、`swoole` 搭配非 swoole 模式，均装配期报错 |
 | `SWOOLE_TASK_WORKER_NUM` | `0` | task worker 进程数（swoole 驱动）；`0` = 不启用 task 体系（task 组件不注册任何容器定义） |
 | `SWOOLE_WORKER_NUM` | `4` | web worker 进程数（runtime 组件的 SwooleHttpRunner） |
 | `SWOOLE_HOST` / `SWOOLE_PORT` | `0.0.0.0` / `8080` | 服务器监听地址（runtime 组件） |
 | `TASK_QUEUE_PATH` | `{项目根}/runtime/task-queue` | 文件驱动队列目录（env 优先于配置键 `application.task.queue_path`） |
-| `TASK_POLL_INTERVAL` | `1` | 文件驱动轮询间隔（秒） |
+| `TASK_POLL_INTERVAL` | `1` | 文件 / beanstalkd / db 驱动轮询间隔（秒） |
 | `TASK_BEANSTALK_HOST` | `127.0.0.1` | beanstalkd 服务地址（beanstalkd 驱动） |
 | `TASK_BEANSTALK_PORT` | `11300` | beanstalkd 服务端口（beanstalkd 驱动） |
 | `TASK_BEANSTALK_TUBE` | `default` | beanstalkd 驱动默认 tube（put 期可用 `PutOptions(tube: ...)` 覆盖） |
+| `TASK_DB_TABLE` | `kuiper_task` | db 驱动队列表名（需按「db 驱动」节 DDL 手工建表） |
+| `TASK_DB_TUBES` | `default` | db 驱动消费的 tube 列表（逗号分隔；put 期可用 `PutOptions(tube: ...)` 投递到指定表内 tube） |
 
 选择矩阵（未设置 `TASK_DRIVER` 时）：
 
@@ -368,9 +475,9 @@ php bin/console task-worker --once
 | `swoole` | 未设置 / `0` | file（兜底） |
 | `php` / `frankenphp` | 任意 | file |
 
-显式 `TASK_DRIVER=beanstalkd` 在任何模式下生效（独立中间件）。装配完成
-后各驱动在 bean 构建时输出一行能力日志（capabilities 位），部署后可从
-日志确认生效驱动。
+显式 `TASK_DRIVER=beanstalkd` / `TASK_DRIVER=db` 在任何模式下生效
+（独立中间件服务 / 应用自有数据库）。装配完成后各驱动在 bean 构建时
+输出一行能力日志（capabilities 位），部署后可从日志确认生效驱动。
 
 ## 自定义驱动
 
@@ -430,8 +537,9 @@ class StartSyncTimer implements EventListenerInterface
 ## 进阶语义
 
 - **任务对象跨进程传输**：任务对象经 PHP `serialize` 传输（swoole 驱动走
-  task IPC、文件驱动走队列文件、beanstalkd 驱动走 job payload，强类型
-  任务 DTO，与 job-queue 的 json 弱类型格式不兼容），保持可序列化（不要
+  task IPC、文件驱动走队列文件、beanstalkd 驱动走 job payload、db 驱动走
+  `payload` BLOB 列，强类型任务 DTO，与 job-queue 的 json 弱类型格式不
+  兼容），保持可序列化（不要
   在任务对象里持有连接等资源句柄），投递与消费进程的代码版本需一致；
   `taskId / fromWorkerId / server` 在消费分发前由框架注入
   （`AbstractTask::getTaskId()` 等在投递侧读取会抛 `LogicException`；
