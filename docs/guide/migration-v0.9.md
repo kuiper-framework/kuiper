@@ -420,7 +420,7 @@ v0.8 的 `kuiper\swoole\Application::run()` 带一整套后台任务设施：tas
 | `SERVER_MODE=swoole` + `SWOOLE_TASK_WORKER_NUM>0` | swoole 驱动：任务在 Swoole task worker 进程消费（定时调度挂 `WorkerStartEvent` + `Swoole\Timer::tick`） |
 | `SERVER_MODE=php` / `frankenphp` | 进程文件驱动：`put()` 写队列文件，`php bin/console task-worker` 常驻消费（sidecar 容器共享 storage 卷） |
 | `SERVER_MODE=swoole` 但不想开 task worker | 同上走文件驱动（`SWOOLE_TASK_WORKER_NUM` 不设置即兜底；`TASK_DRIVER=file` 可显式指定） |
-| 已有 beanstalkd 中间件 / 需要多实例消费 | beanstalkd 驱动：`TASK_DRIVER=beanstalkd` + `composer require pda/pheanstalk`（reserve 原子抢占，多实例安全；k8s 部署 beanstalkd 需 `-b` 开 binlog 持久化） |
+| 已有 beanstalkd 中间件 / 需要多实例消费 | beanstalkd 驱动：`TASK_DRIVER=beanstalkd` + `composer require pda/pheanstalk`（reserve 原子抢占，多实例安全；k8s 部署 beanstalkd 需 `-b` 开 binlog 持久化）；beanstalkd 多实例生产形态用 `task-worker-pool` 命令（master + fork worker、SRV 端点自愈），消费编排详见 [Task 组件文档「beanstalkd 增强」](/modules/task/#beanstalkd-增强-多端点-srv-消费编排池-埋点) |
 
 v0.9 P1 起投递签名统一为 `put(task, ?PutOptions): TaskHandle`
 （v0.8 的 `put(task, workerId, onFinish): int` 中 workerId 移除、
@@ -428,6 +428,12 @@ onFinish 进 `PutOptions`，delay / priority / tube / ttr 也由 `PutOptions`
 携带；各驱动经 `capabilities()` 声明能力位，能力错配在 put() 期显式抛
 异常）。能力矩阵、驱动选择与重试语义详见
 [Task 组件文档](/modules/task/)。
+
+**RetryException 重试上限语义变化（v0.9.5 起）**：`maxRetries = N`
+表示任务总运行 **N+2 次**（beanstalkd 用 `releases > maxRetries` 判定、
+文件驱动用 `attempts > maxRetries` 对称判定，均与 job-queue 现网一致）；
+P1 冻结时的实现为总运行 N+1 次，已修正——升级后重试类任务会比此前
+多运行一次，对"最多重试 3 次"的预期按 N+2 校准。
 
 swoole 模式迁移改动集中在：
 
@@ -478,7 +484,7 @@ v0.9 起 Kuiper 按 monorepo 组件独立发包，应用按需引入子包；
 | db | `kuiper/db` | `aura/sqlquery`、`nesbot/carbon` | — |
 | serializer | `kuiper/serializer` | `cuyz/valinor` | — |
 | 缓存 | `kuiper/cache` | `predis/predis` | — |
-| 后台任务（swoole / 进程 / beanstalkd 驱动） | `kuiper/task` | `kuiper/runtime`、`symfony/console` | swoole 驱动需 `ext-swoole`；进程文件驱动默认启用，`task-worker` 命令的优雅退出需 `ext-pcntl`；beanstalkd 驱动需 `pda/pheanstalk`（suggest） |
+| 后台任务（swoole / 进程 / beanstalkd 驱动） | `kuiper/task` | `kuiper/runtime`、`symfony/console` | swoole 驱动需 `ext-swoole`；进程文件驱动默认启用，`task-worker` / `task-worker-pool` 命令的优雅退出需 `ext-pcntl`；beanstalkd 驱动需 `pda/pheanstalk`（suggest），埋点需 `kuiper/otel`（suggest，未安装不装配） |
 | 反射 | `kuiper/reflection` | `nikic/php-parser`、`phpstan/phpdoc-parser` | — |
 
 组件的装配与否由**装了哪个子包**决定：未安装的组件不参与自动装配

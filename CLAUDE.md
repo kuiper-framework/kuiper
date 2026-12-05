@@ -53,7 +53,7 @@ Kuiper 是一个现代化的 PHP 微服务框架，类似 Spring Boot 的开发�
 | `serializer/` | `kuiper\serializer` | 序列化与类型校验 |
 | `swoole/` | `kuiper\swoole` | Swoole 连接池、协程、并发原语 |
 | `web/` | `kuiper\web` | Slim 4 Web 层 |
-| `task/` | `kuiper\task` | 后台任务（swoole / 进程文件 / beanstalkd 驱动、capability 投递选项、任务队列与处理器分发） |
+| `task/` | `kuiper\task` | 后台任务（swoole / 进程文件 / beanstalkd 驱动、capability 投递选项、任务队列与处理器分发、多端点故障转移与消费编排池、otel 埋点） |
 
 新增包时必须同时补齐下列几处，缺一处就会静默失效：
 
@@ -86,7 +86,7 @@ L3 rpc（→ di、event、helper、reflection、runtime、serializer、swoole、
 L4 otel（→ di、event、helper）——纯 OpenTelemetry 封装，不依赖被观测包
 L4 runtime（→ cache、di、event、helper、logger）——runner 不硬依赖 task 等扩展组件，靠 SwooleServerExtension 接口 + 容器探测接入
 L4 web / http-client / resilience / console
-L5 task（→ di、event、helper、logger、runtime）——实现 runtime 的 SwooleServerExtension 接口，SWOOLE_TASK_WORKER_NUM=0 时不注册任何定义；pheanstalk 为 suggest（beanstalkd 驱动显式选择时才要求）
+L5 task（→ di、event、helper、logger、runtime）——实现 runtime 的 SwooleServerExtension 接口，SWOOLE_TASK_WORKER_NUM=0 时不注册任何定义；pheanstalk 为 suggest（beanstalkd 驱动显式选择时才要求）；task-worker-pool 多进程消费编排（beanstalkd 多实例形态）与 TaskTelemetry 埋点（kuiper/otel suggest + class_exists 探测）
 ```
 
 规则与已知例外：

@@ -2,7 +2,7 @@
 
 > 本文档由脚本自动生成，请勿手动编辑
 
-本文档按包列出 Kuiper 框架中的全部 143 个公共接口及其自身声明的方法签名（不含继承自父接口的方法）。
+本文档按包列出 Kuiper 框架中的全部 145 个公共接口及其自身声明的方法签名（不含继承自父接口的方法）。
 
 # 依赖注入
 
@@ -4133,6 +4133,34 @@ int getFromWorkerId()
 ```
 
 投递任务来源的 worker 进程 ID.
+
+## EndpointResolverInterface
+
+**命名空间**: `kuiper\task\beanstalk`
+
+消费端端点来源：可周期重新解析，用于实例扩缩容与 IP 变化后的自愈.
+
+### 方法
+
+#### resolve()
+
+```text
+array resolve()
+```
+
+## ConsumerFactoryInterface
+
+**命名空间**: `kuiper\task\consumer`
+
+消费编排组件的驱动实例工厂：每槽位在 fork 后构造独立的 {@see ConsumerInterface} 实现.
+
+### 方法
+
+#### create()
+
+```text
+kuiper\task\ConsumerInterface create(string $tube, string $host, int $port)
+```
 
 # 事件
 
