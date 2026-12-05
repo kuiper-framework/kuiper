@@ -31,8 +31,9 @@ use Psr\Log\NullLogger;
  *  - put → pheanstalk put(serialize(task), priority, delay, ttr) 到 tube；
  *  - consume → watch tube + reserveWithTimeout；成功 delete；
  *  - 处理器抛 {@see RetryException} → release（退避 delay），重试上限
- *    以 beanstalkd 原生 releases 计数判断，超限 bury（无需自建
- *    attempts 字段）；
+ *    以 beanstalkd 原生 releases 计数判断（releases > maxRetries 才
+ *    bury，maxRetries=N 时总运行 N+2 次，与 job-queue 现网语义一致，
+ *    无需自建 attempts 字段）；
  *  - 未声明重试的处理失败 → bury（毒任务兜底，需人工 kick）；
  *  - stat → stats-job 生命周期计数映射 {@see TaskStat}。
  *
@@ -186,8 +187,9 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
             return true;
         } catch (RetryException $e) {
             $stats = $pheanstalk->statsJob($job);
-            if ($stats->releases >= $e->getMaxRetries()) {
-                // 重试超限：bury（毒任务兜底），需人工 kick
+            if ($stats->releases > $e->getMaxRetries()) {
+                // 重试超限（releases > maxRetries 才 bury，对齐 job-queue 现网
+                // 语义：maxRetries=N 总运行 N+2 次）：毒任务兜底，需人工 kick
                 $this->logger?->error(static::TAG.'stop retrying job {jobId} after {releases} release(s), buried: {message}', [
                     'jobId' => $job->getId(),
                     'releases' => $stats->releases,

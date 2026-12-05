@@ -44,8 +44,9 @@ use Psr\Log\NullLogger;
  *  - 延迟任务：put(delay) 记入 {@see StoredTask::$availableAt}，消费时
  *    未到期的行写回队列留待下轮（轮询粒度 = TASK_POLL_INTERVAL）；
  *  - 重试（消费框架层统一机制）：处理器抛 RetryException 时任务写回
- *    队列（{@see StoredTask::$attempts} 计数 + 退避 delay），超过
- *    maxRetries 落入失败队列文件；
+ *    队列（{@see StoredTask::$attempts} 计数 + 退避 delay），attempts
+ *    超过 maxRetries（attempts > maxRetries，与 beanstalkd 驱动的
+ *    releases > maxRetries 判定对称）落入失败队列文件；
  *  - 毒任务兜底：未声明重试的处理失败与重试超限的任务都落入失败
  *    队列文件（对照 beanstalkd 驱动的 bury），批次继续.
  *
@@ -251,7 +252,9 @@ class FileQueue extends AbstractQueue implements ConsumerInterface
      */
     private function retryOrFail(StoredTask $stored, string $line, RetryException $e): array
     {
-        if ($stored->attempts >= $e->getMaxRetries()) {
+        // attempts > maxRetries 才落失败文件（与 beanstalkd 驱动的
+        // releases > maxRetries 对称）：maxRetries=N 时总运行 N+2 次
+        if ($stored->attempts > $e->getMaxRetries()) {
             $this->logger?->error(static::TAG.'stop retrying task after {attempts} attempt(s), moved to failed queue: {message}', [
                 'attempts' => $stored->attempts + 1,
                 'message' => $e->getMessage(),
