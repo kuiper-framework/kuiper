@@ -178,7 +178,7 @@ $queue->put($task, $options);
 
 > 四后端路线已全部交付（file / beanstalkd / db / redis，加上 swoole 进程内
 > 通道共五种驱动形态）；接口与能力位集已随 P1 冻结，后续演进仅限驱动
-> 内部增强（如把 redis 的 priority 从 ✗ 翻为 ✗→✓ 需引入排序结构，行为
+> 内部增强（如把 redis 的 priority 从 ✗ 翻为 ✓ 需引入排序结构，行为
 > 增强不改接口）。
 
 ## 重试与毒任务兜底
@@ -207,16 +207,16 @@ public function process(TaskInterface $task)
 | 驱动 | 重试机制 | 重试上限依据 | 超限处置 |
 |---|---|---|---|
 | beanstalkd | `release`（退避 delay） | 原生 `releases` 计数（`releases > maxRetries` 才 bury） | bury（需人工 kick） |
-| db | 写回 ready（`attempts` +1、按 delay 推进 `available_at`） | 表列 `attempts` 计数（`attempts >= maxRetries` 才 buried） | `buried` 状态（行保留现场） |
-| redis | 重投 delayed ZSET（`attempts` +1、score 按 delay 推进） | member 内嵌 `attempts` 计数（`attempts >= maxRetries` 才入 buried） | buried ZSET（payload 原样保留现场） |
+| db | 写回 ready（`attempts` +1、按 delay 推进 `available_at`） | 表列 `attempts` 计数（`attempts > maxRetries` 才 buried） | `buried` 状态（行保留现场） |
+| redis | 重投 delayed ZSET（`attempts` +1、score 按 delay 推进） | member 内嵌 `attempts` 计数（`attempts > maxRetries` 才入 buried） | buried ZSET（payload 原样保留现场） |
 | file | 任务行写回队列（`attempts` +1、按 delay 重新到期） | 行内 `attempts` 计数（`attempts > maxRetries` 才落失败） | 落入失败队列文件 |
 | swoole | 无（异常等价普通失败，记录后丢弃） | — | — |
 
-重试上限语义（beanstalkd 与 file 两驱动对称）：`maxRetries = N` 时任务
-**总运行 N+2 次**（额外重试 N+1 次）——与 job-queue 现网的
-`releases > maxRetries` 判定一致，v0.9.5 起生效（此前实现少跑一次）。
-db / redis 两驱动为 `attempts >= maxRetries` 判定（`maxRetries = N` 时
-总运行 N+1 次），与上两驱动的 N+2 语义相差一次，待后续版本统一。
+重试上限语义（四驱动统一）：`maxRetries = N` 时任务**总运行 N+2 次**
+（额外重试 N+1 次）——beanstalkd 按原生 `releases` 计数、db / redis /
+file 按 `attempts` 计数，判定式统一为 `计数 > maxRetries` 才兜底
+（与 job-queue 现网的 `releases > maxRetries` 判定一致；db / redis
+v0.9.5 起对齐，此前两驱动为 `>=` 判定少跑一次）。
 
 未抛 `RetryException` 的处理失败按**毒任务兜底**处置（不自动重试）：
 beanstalkd 端 bury 保留现场；文件驱动落入失败队列文件

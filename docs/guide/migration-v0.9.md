@@ -432,10 +432,11 @@ onFinish 进 `PutOptions`，delay / priority / tube / ttr 也由 `PutOptions`
 [Task 组件文档](/modules/task/)。
 
 **RetryException 重试上限语义变化（v0.9.5 起）**：`maxRetries = N`
-表示任务总运行 **N+2 次**（beanstalkd 用 `releases > maxRetries` 判定、
-文件驱动用 `attempts > maxRetries` 对称判定，均与 job-queue 现网一致）；
-P1 冻结时的实现为总运行 N+1 次，已修正——升级后重试类任务会比此前
-多运行一次，对"最多重试 3 次"的预期按 N+2 校准。
+表示任务总运行 **N+2 次**（四驱动统一 `计数 > maxRetries` 判定：
+beanstalkd 用原生 `releases`、db / redis / file 用 `attempts`，均与
+job-queue 现网一致）；P1 冻结时的实现为总运行 N+1 次（beanstalkd /
+file），db / redis 早期实现为 `>=` 判定同样少跑一次，均已修正——升级后
+重试类任务会比此前多运行一次，对"最多重试 3 次"的预期按 N+2 校准。
 
 swoole 模式迁移改动集中在：
 
