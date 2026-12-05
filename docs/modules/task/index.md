@@ -1,5 +1,7 @@
 # Task（后台任务）
 
+## 概述
+
 后台任务组件：任务对象经队列投递到独立进程执行，与 HTTP worker 隔离——
 慢任务不再阻塞请求。同一套任务 API（`QueueInterface` / `ProcessorInterface` /
 `#[TaskProcessor]`）配多种队列驱动，按环境选择：
@@ -35,6 +37,80 @@ composer require kuiper/task
 `kuiper/helper`、`kuiper/logger`（均已在 `composer.json` 的 require 声明）。
 swoole task worker 驱动需要 **ext-swoole**；进程文件驱动无扩展要求
 （`task-worker` 命令的优雅退出需要 **ext-pcntl**）。
+
+## 架构设计
+
+任务体系分三层：**投递端 API**（业务代码只依赖接口，不感知驱动）、
+**驱动层**（五后端实现，装配期按环境选择其一）、**消费端**（独立进程，
+与投递进程隔离）：
+
+```mermaid
+flowchart TD
+    subgraph produce["投递端（应用进程：HTTP worker / 控制器 / 服务层）"]
+        PUT["QueueInterface::put(task, ?PutOptions)"]
+    end
+
+    subgraph drivers["驱动层（TASK_DRIVER / SERVER_MODE 装配期选择，capabilities() 声明能力位）"]
+        SW["swoole 驱动<br/>TaskConfiguration"]
+        FL["file 驱动（默认）<br/>FileTaskConfiguration"]
+        BS["beanstalkd 驱动<br/>BeanstalkTaskConfiguration"]
+        DB["db 驱动<br/>DbTaskConfiguration"]
+        RD["redis 驱动<br/>RedisTaskConfiguration"]
+    end
+
+    subgraph store["任务存储 / 通道"]
+        IPC["Swoole task IPC<br/>（进程内通道）"]
+        QF["queue.txt<br/>+ processing / failed"]
+        BQ[("beanstalkd<br/>job 队列")]
+        DQ[("MySQL 8<br/>kuiper_task 表")]
+        RQ[("Redis<br/>LIST + ZSET + HASH")]
+    end
+
+    subgraph consume["消费端（独立进程）"]
+        STW["Swoole task worker<br/>（SwooleHttpRunner 创建）"]
+        TW["console task-worker<br/>常驻命令"]
+        TWP["console task-worker-pool<br/>master + fork worker<br/>（beanstalkd 多实例编排）"]
+    end
+
+    PROC["ProcessorInterface 分发<br/>（#[TaskProcessor] 三档解析）"]
+
+    PUT --> SW
+    PUT --> FL
+    PUT --> BS
+    PUT --> DB
+    PUT --> RD
+    SW --> IPC --> STW
+    FL --> QF --> TW
+    BS --> BQ --> TW
+    BS --> BQ --> TWP
+    DB --> DQ --> TW
+    RD --> RQ --> TW
+    STW --> PROC
+    TW --> PROC
+    TWP --> PROC
+```
+
+分层的装配关系（对照[实现细节（维护者）](#task-internals)的装配结构）：
+五个驱动配置类按 `TaskDrivers::resolve()` 的结果互补装配，任一时刻只有
+一个驱动注册 `QueueInterface` bean；投递端代码与处理器代码不感知驱动。
+
+**消费编排与进程生命周期事件的关系**：
+
+- 消费进程统一走「消费循环 + 队列轮询 / 阻塞 reserve」：swoole task
+  worker 由 `SwooleHttpRunner` 随服务器创建；其余四驱动由
+  `console task-worker` 常驻命令消费（beanstalkd 多实例生产形态用
+  `task-worker-pool` 编排 master + fork worker）；
+- 进程生命周期事件由消费端宿主分发：swoole 模式下 `SwooleHttpRunner` 在
+  每个 worker（含 task worker）启动 / 停止时分发
+  `kuiper\runtime\event\WorkerStartEvent` / `WorkerStopEvent`；文件驱动下
+  `task-worker` 命令在启动 / 退出时分发（`workerId=0`、`taskWorker=true`）。
+  定时调度（`WorkerStartEvent` 里挂 `Swoole\Timer::tick`）仅 swoole 驱动
+  可用——文件驱动进程没有 Swoole 事件循环，见
+  [启动钩子事件（定时调度）](#启动钩子事件-定时调度)；
+- 失败生命周期事件（`TaskProcessedEvent` / `TaskFailedEvent`）由各消费
+  驱动在处置点派发（见[失败生命周期事件](#失败生命周期事件)）；
+  `kuiper/otel` 装配后自动接 `TaskTelemetry` 埋点（见
+  [任务链路埋点](#任务链路埋点-可选-kuiper-otel)）。
 
 ## 快速开始
 
@@ -670,42 +746,6 @@ php bin/console task-worker --once
 2. 任务类上的 `#[TaskProcessor(name: ...)]` 惰性反射；
 3. 约定类名 `{任务类名}Processor`。
 
-## 驱动选择配置
-
-| 环境变量 | 默认值 | 说明 |
-|---|---|---|
-| `TASK_DRIVER` | 未设置（自动选择） | 显式指定 `file` / `swoole` / `beanstalkd` / `db` / `redis`；非法值、`swoole` 搭配非 swoole 模式，均装配期报错 |
-| `SWOOLE_TASK_WORKER_NUM` | `0` | task worker 进程数（swoole 驱动）；`0` = 不启用 task 体系（task 组件不注册任何容器定义） |
-| `SWOOLE_WORKER_NUM` | `4` | web worker 进程数（runtime 组件的 SwooleHttpRunner） |
-| `SWOOLE_HOST` / `SWOOLE_PORT` | `0.0.0.0` / `8080` | 服务器监听地址（runtime 组件） |
-| `TASK_QUEUE_PATH` | `{项目根}/runtime/task-queue` | 文件驱动队列目录（env 优先于配置键 `application.task.queue_path`） |
-| `TASK_POLL_INTERVAL` | `1` | 文件 / beanstalkd / db / redis 驱动轮询间隔（秒） |
-| `TASK_BEANSTALK_HOST` | `127.0.0.1` | beanstalkd 服务地址（beanstalkd 驱动） |
-| `TASK_BEANSTALK_PORT` | `11300` | beanstalkd 服务端口（beanstalkd 驱动） |
-| `TASK_BEANSTALK_TUBE` | `default` | beanstalkd 驱动默认 tube（put 期可用 `PutOptions(tube: ...)` 覆盖） |
-| `TASK_DB_TABLE` | `kuiper_task` | db 驱动队列表名（需按「db 驱动」节 DDL 手工建表） |
-| `TASK_DB_TUBES` | `default` | db 驱动消费的 tube 列表（逗号分隔；put 期可用 `PutOptions(tube: ...)` 投递到指定表内 tube） |
-| `TASK_REDIS_DSN` | 未设置 | redis 连接 DSN（redis 驱动，支持 `redis://:password@host:port/db` 与 `rediss://` TLS；设置后覆盖分项配置与容器 `\Redis` bean 复用） |
-| `TASK_REDIS_HOST` | `127.0.0.1` | redis 服务地址（redis 驱动分项配置） |
-| `TASK_REDIS_PORT` | `6379` | redis 服务端口（redis 驱动分项配置） |
-| `TASK_REDIS_PASSWORD` | 未设置 | redis 密码（redis 驱动分项配置；ACL 用户名走 DSN 的 `user:password` 形态） |
-| `TASK_REDIS_DATABASE` | `0` | redis database 序号（redis 驱动分项配置） |
-| `TASK_REDIS_PREFIX` | `kuiper:task:` | redis 队列键前缀（多应用共用实例时划分键空间） |
-| `TASK_REDIS_TUBES` | `default` | redis 驱动消费的 tube 列表（逗号分隔；put 期可用 `PutOptions(tube: ...)` 投递到指定键空间 tube） |
-
-选择矩阵（未设置 `TASK_DRIVER` 时）：
-
-| SERVER_MODE | SWOOLE_TASK_WORKER_NUM | 驱动 |
-|---|---|---|
-| `swoole` | `>0` | swoole |
-| `swoole` | 未设置 / `0` | file（兜底） |
-| `php` / `frankenphp` | 任意 | file |
-
-显式 `TASK_DRIVER=beanstalkd` / `TASK_DRIVER=db` / `TASK_DRIVER=redis`
-在任何模式下生效（独立中间件服务 / 应用自有数据库 / redis 实例）。装配
-完成后各驱动在 bean 构建时输出一行能力日志（capabilities 位），部署后
-可从日志确认生效驱动。
-
 ## 自定义驱动
 
 `QueueInterface`（投递）、`ConsumerInterface`（消费）与
@@ -834,3 +874,147 @@ v0.8 语义一致。
   抛异常）；其余驱动解析结果下对应配置类返回零定义。各驱动共用同一套
   处理器分发表（装配期扫描 `#[TaskProcessor]` 批量注册）与
   `TaskEventListener` 事件桥接。
+
+## 环境变量
+
+task 组件的全部环境变量集中如下（归属驱动与生效条件见说明列；各项的
+深入语义见上文对应驱动节）：
+
+| 环境变量 | 默认值 | 归属 | 生效条件与说明 |
+|---|---|---|---|
+| `TASK_DRIVER` | 未设置（自动选择） | 全局 | 显式指定 `file` / `swoole` / `beanstalkd` / `db` / `redis`；非法值、`swoole` 搭配非 swoole 模式，均装配期报错（`beanstalkd` / `db` / `redis` 各自搭配缺失的驱动依赖同样装配期报错） |
+| `SERVER_MODE` | `php` | runtime 组件 | 驱动选择输入之一：`swoole` 且 `SWOOLE_TASK_WORKER_NUM>0` 时走 swoole 驱动 |
+| `SWOOLE_TASK_WORKER_NUM` | `0` | swoole 驱动 | task worker 进程数；`>0` 且 `SERVER_MODE=swoole` 时启用 task 体系，`0` = 不启用 task 体系（task 组件不注册任何容器定义） |
+| `TASK_QUEUE_PATH` | `{项目根}/runtime/task-queue` | file 驱动 | 文件驱动队列目录（env 优先于配置键 `application.task.queue_path`） |
+| `TASK_POLL_INTERVAL` | `1` | file / beanstalkd / db / redis 驱动 | `task-worker` 命令队列空闲轮询间隔（秒），四驱动共用（见[性能优化](#性能优化)） |
+| `TASK_BEANSTALK_HOST` | `127.0.0.1` | beanstalkd 驱动 | beanstalkd 服务地址（SRV / 多端点都未配置时的单端点回退） |
+| `TASK_BEANSTALK_PORT` | `11300` | beanstalkd 驱动 | beanstalkd 服务端口（SRV 解析结果也按它过滤） |
+| `TASK_BEANSTALK_TUBE` | `default` | beanstalkd 驱动 | 驱动默认 tube（put 期可用 `PutOptions(tube: ...)` 覆盖） |
+| `TASK_BEANSTALK_ENDPOINTS` | 未设置 | beanstalkd 驱动（投递端） | 逗号分隔 `host:port` 多端点列表（优先级低于 `TASK_BEANSTALK_SRV_NAME`，见[多端点故障转移](#多端点故障转移与-srv-发现-投递端)） |
+| `TASK_BEANSTALK_SRV_NAME` | 未设置 | beanstalkd 驱动（投递端） | DNS SRV 记录名（k8s headless service），启动期解析端点列表，解析为空 fail-fast（优先级最高） |
+| `TASK_BEANSTALK_FAIL_STRATEGY` | 未设置（= bury） | beanstalkd 驱动（消费端） | 设 `retry` 开启普通异常重试策略（`FailRetry`），见[普通异常的重试策略](#普通异常的重试策略-beanstalkd-可选) |
+| `TASK_BEANSTALK_MAX_FAILURE_RETRIES` | `5` | beanstalkd 驱动（消费端） | `FAIL_STRATEGY=retry` 时原生 `releases` 超过它才 bury |
+| `TASK_DB_TABLE` | `kuiper_task` | db 驱动 | db 驱动队列表名（需按「db 驱动」节 DDL 手工建表） |
+| `TASK_DB_TUBES` | `default` | db 驱动 | db 驱动消费的 tube 列表（逗号分隔；put 期可用 `PutOptions(tube: ...)` 投递到指定表内 tube） |
+| `TASK_REDIS_DSN` | 未设置 | redis 驱动 | redis 连接 DSN（支持 `redis://:password@host:port/db` 与 `rediss://` TLS；设置后覆盖分项配置与容器 `\Redis` bean 复用） |
+| `TASK_REDIS_HOST` | `127.0.0.1` | redis 驱动 | redis 服务地址（DSN 未设置时的分项配置；分项也未配置时复用容器 `\Redis` bean，最后回退自建默认连接） |
+| `TASK_REDIS_PORT` | `6379` | redis 驱动 | redis 服务端口（分项配置） |
+| `TASK_REDIS_PASSWORD` | 未设置 | redis 驱动 | redis 密码（分项配置；ACL 用户名走 DSN 的 `user:password` 形态） |
+| `TASK_REDIS_DATABASE` | `0` | redis 驱动 | redis database 序号（分项配置） |
+| `TASK_REDIS_PREFIX` | `kuiper:task:` | redis 驱动 | redis 队列键前缀（多应用共用实例时划分键空间） |
+| `TASK_REDIS_TUBES` | `default` | redis 驱动 | redis 驱动消费的 tube 列表（逗号分隔；put 期可用 `PutOptions(tube: ...)` 投递到指定键空间 tube） |
+| `TASK_POOL_TUBES` | `1` | 消费编排池（beanstalkd） | tube 并发配置：数字（默认 tube 并发）或 `default=2&important=4`；**必须含默认 tube**（漏配会堆积无人消费） |
+| `TASK_POOL_MAX_JOB_REQUEST` | `1000` | 消费编排池（beanstalkd） | 单 worker 周期重启阈值（处理满自动退出由 master 拉起，防长生命周期内存泄漏） |
+| `TASK_POOL_DRAIN_TIMEOUT` | `10` | 消费编排池（beanstalkd） | master 停止时等待 worker 优雅退出的上限秒，超时升级 SIGKILL；k8s 下应小于 `terminationGracePeriodSeconds` |
+| `TASK_POOL_HEALTH_FILE` | 未设置 | 消费编排池（beanstalkd） | 健康文件路径（worker 每次消费循环后刷新；未配置禁用健康检查） |
+| `TASK_POOL_PID_PATH` | 未设置 | 消费编排池（beanstalkd） | pid 文件目录（`--stop` 需要，按 tube 名命名） |
+| `TASK_POOL_ENDPOINT_REFRESH_INTERVAL` | `30` | 消费编排池（beanstalkd） | SRV 端点重解析周期秒 |
+| `TASK_POOL_SLEEP_INTERVAL` | `1` | 消费编排池（beanstalkd） | 队列空闲轮询间隔秒 |
+| `SWOOLE_WORKER_NUM` | `4` | runtime 组件 | web worker 进程数（SwooleHttpRunner，与 task 消费无关，列此备查） |
+| `SWOOLE_HOST` / `SWOOLE_PORT` | `0.0.0.0` / `8080` | runtime 组件 | 服务器监听地址 |
+
+选择矩阵（未设置 `TASK_DRIVER` 时）：
+
+| SERVER_MODE | SWOOLE_TASK_WORKER_NUM | 驱动 |
+|---|---|---|
+| `swoole` | `>0` | swoole |
+| `swoole` | 未设置 / `0` | file（兜底） |
+| `php` / `frankenphp` | 任意 | file |
+
+显式 `TASK_DRIVER=beanstalkd` / `TASK_DRIVER=db` / `TASK_DRIVER=redis`
+在任何模式下生效（独立中间件服务 / 应用自有数据库 / redis 实例）。装配
+完成后各驱动在 bean 构建时输出一行能力日志（capabilities 位），部署后
+可从日志确认生效驱动。
+
+## 性能优化
+
+各驱动的吞吐 / 延迟特征与实际可调项（全部来自组件暴露的真实配置，
+没有的维度写明「无暴露调优项」，不做臆测）：
+
+### 消费节奏与投递→消费延迟
+
+- **`TASK_POLL_INTERVAL`**（默认 `1` 秒）：`task-worker` 命令队列空闲时的
+  轮询间隔，文件 / beanstalkd / db / redis 四驱动共用。调小可降低投递→
+  消费延迟，代价是空转轮询更频繁（每次一轮消费循环）；
+- **db / redis 驱动**：投递→消费延迟 = 轮询周期（固有轮询代价，换持久化
+  / 原子性与运维简单），对延迟敏感的场景调小 `TASK_POLL_INTERVAL`；
+- **beanstalkd 驱动**：消费是阻塞式 `reserve`（内部固定 1 秒超时让出
+  控制权，未暴露 env），任务投递后近实时被消费，`TASK_POLL_INTERVAL`
+  只影响空转节奏；
+- **swoole 驱动**：Swoole task IPC 推送（无轮询），投递即消费，无延迟
+  调优项。
+
+### 消费并发（吞吐）
+
+- **`SWOOLE_TASK_WORKER_NUM`**：swoole task worker 进程数，按任务负载
+  调大；
+- **`TASK_POOL_TUBES`**：消费编排池按 tube fork 的 worker 并发数
+  （`default=2&important=4` 可按队列差异化），beanstalkd 多实例形态的
+  纵向扩容手段；
+- **多实例水平扩容**：beanstalkd（reserve 原子）/ db（SKIP LOCKED）/
+  redis（Lua 原子）三驱动多实例消费安全，task-worker 实例可水平扩容；
+  file 驱动建议单实例（崩溃恢复的回收在多实例下可能重复投递，见
+  [消费语义](#消费语义)）；
+- **单驱动消费循环内无并发**：各驱动 `consume()` 在单进程内逐条 reserve
+  处理（文件驱动整批认领后逐行处理），进程内吞吐受处理器本身耗时约束，
+  提升吞吐靠加进程（上方两条）而非组件内并行参数——组件未暴露进程内
+  并行度调优项。
+
+### 批量与内部固定参数（未暴露 env）
+
+以下参数为组件内部固定值，随版本演进可能调整，不做配置化承诺：
+
+- **redis 每轮脚本批量上限 `BATCH_LIMIT = 100`**（`RedisQueue.php`）：
+  延迟搬运 / 租约回收 / 清理脚本的单轮循环规模有界，大积压由消费轮询
+  分多轮收敛；
+- **beanstalkd 普通异常重试退避**：`FailRetry` 15s 起按 2ⁿ 指数递增、
+  位移封顶 8 次、上限 1 小时（生产验证过的默认值，见
+  [普通异常的重试策略](#普通异常的重试策略-beanstalkd-可选)）；
+- **redis 连接超时**：固定 2 秒（快速失败，未暴露 env）；
+- **消费编排池自愈阈值**：健康检查 120s 无消费、同一槽位连续 5 次 1 秒内
+  崩溃（触发 master `exit(1)` 让容器重启），见[消费编排池](#消费编排池-task-worker-pool-命令)。
+
+### 内存与积压
+
+- **redis 驱动**：每个未完成任务约占 payload 大小 + 100 字节级元数据
+  （member + index HASH field），积压 10 万任务约十几 MB 量级；监控
+  `MEMORY USAGE {prefix}index` 与各键长度（见[redis 驱动](#redis-驱动)）；
+- **db 驱动**：成功任务即删，表内只有未消费与 buried 行，表体量随
+  `task-cleanup` 保留策略收敛（建议 cron 周期执行）；
+- **长生命周期内存**：`task-worker-pool` 的 worker 处理满
+  `TASK_POOL_MAX_JOB_REQUEST`（默认 1000）自动退出由 master 拉起，防
+  PHP 长进程内存泄漏；单进程 `task-worker` 无此机制，长跑场景建议配合
+  systemd / k8s 周期重启或换 pool 形态。
+
+## 版本要求
+
+| 依赖 | 版本 / 条件 | 说明 |
+|---|---|---|
+| PHP | `^8.2` | composer.json `require` 硬约束 |
+| 基础组件 | `kuiper/di` `kuiper/event` `kuiper/helper` `kuiper/logger` `kuiper/runtime` `^0.9.4`、`psr/container` `^2.0`、`psr/event-dispatcher` `^1.0`、`psr/log` `^3.0`、`symfony/console` `^6.4 \|\| ^7.4` | 随 `composer require kuiper/task` 自动带入 |
+| ext-swoole | swoole 驱动需要 | `SERVER_MODE=swoole` 且 `SWOOLE_TASK_WORKER_NUM>0` 时启用（suggest 声明，装了才可用该驱动） |
+| ext-pcntl | `task-worker` 优雅退出、`task-worker-pool` 需要 | 缺失时 SIGTERM 直接终止进程（正在处理的批次留在 processing 文件，下次启动自动回收重投） |
+| pda/pheanstalk | `^5.0`，beanstalkd 驱动需要 | suggest 声明；显式 `TASK_DRIVER=beanstalkd` 但未安装时装配期抛异常 |
+| kuiper/db | db 驱动需要 | suggest 声明；连接复用应用经 DbConfiguration 装配的 `ConnectionInterface` bean |
+| MySQL 8 | db 驱动的存储要求 | 抢占用 `FOR UPDATE SKIP LOCKED`（8.0+ 语法）；多实例部署要求节点 NTP 对时（秒级漂移即可） |
+| ext-redis 或 predis/predis | redis 驱动二选一（`^2.0`，ext-redis 优先） | suggest 声明；显式 `TASK_DRIVER=redis` 但两者都缺失时装配期抛异常 |
+| redis-server | ≥ 6.2 | redis 驱动 `stat` 的 ready 态定位用 `LPOS`（6.2+ 命令）；不支持 Redis Cluster（Lua 脚本跨 slot 不可用） |
+| kuiper/otel | 可选 | 任务链路埋点（suggest，未安装时零装配） |
+
+## 下一步
+
+建议按以下路径继续：
+
+1. 从 v0.8 迁移：阅读 [v0.9 迁移说明](/guide/migration-v0.9)的
+   「后台与定时任务」节，按部署形态对号入座选驱动；
+2. swoole 驱动部署形态：了解服务器配置与协程环境，见
+   [Swoole 模块](/modules/swoole/)；
+3. db 驱动的数据库连接配置：`application.database` 与连接池，见
+   [数据库模块](/modules/db/)；
+4. 进程生命周期事件（预热 / 清理钩子）：`WorkerStartEvent` /
+   `WorkerStopEvent` 的分发时机，见
+   [运行时模块的应用生命周期](/modules/runtime/lifecycle)；
+5. 任务链路埋点（trace 跨进程接续与 messaging 指标）：见
+   [可观测性模块](/modules/otel/)；
+6. 命令行装配（`task-worker` / `task-worker-pool` / `task-cleanup` 的
+   注册机制）：见[命令行模块](/modules/console/)。
