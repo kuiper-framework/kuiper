@@ -10,10 +10,11 @@
 | 进程文件队列（默认） | `console task-worker` 常驻命令 | 其余一切（php / frankenphp 模式、或 swoole 未启用 task worker） |
 | beanstalkd 队列 | `console task-worker` 常驻命令 | `TASK_DRIVER=beanstalkd`（需安装 `pda/pheanstalk`） |
 | db 队列（MySQL 8） | `console task-worker` 常驻命令 | `TASK_DRIVER=db`（需安装 `kuiper/db`，任务落应用自有数据库表） |
+| redis 队列 | `console task-worker` 常驻命令 | `TASK_DRIVER=redis`（需 `ext-redis` 或 `predis/predis` 二选一） |
 
-env `TASK_DRIVER=file|swoole|beanstalkd|db` 可显式指定（非法值、以及
-`swoole` 搭配非 swoole 模式、`beanstalkd` 搭配缺失的 pheanstalk 依赖、
-`db` 搭配缺失的 kuiper/db 依赖，都会在装配期直接报错）。
+env `TASK_DRIVER=file|swoole|beanstalkd|db|redis` 可显式指定（非法值、以及
+`swoole` 搭配非 swoole 模式、`beanstalkd` / `db` / `redis` 各自搭配缺失的
+驱动依赖，都会在装配期直接报错）。
 
 接口按 **capability 路线**设计：投递选项 `PutOptions` 覆盖 delay /
 priority / tube / ttr / onFinish 全部语义，各驱动经 `capabilities()`
@@ -153,7 +154,7 @@ use kuiper\task\PutOptions;
 // 能力探测降级：投递代码不感知驱动，不支持的能力位退回默认值
 $caps = $queue->capabilities();
 if ($caps->delay) {
-    // 支持 delay 的驱动（file / beanstalkd）延迟投放；priority 再探测一层
+    // 支持 delay 的驱动（file / beanstalkd / db / redis）延迟投放；priority 再探测一层
     $options = new PutOptions(delay: 300, priority: $caps->priority ? 10 : null);
 } else {
     $options = null; // 不支持的驱动（swoole）退回默认投递：立即、默认优先级
@@ -163,20 +164,22 @@ $queue->put($task, $options);
 
 **能力矩阵（五后端对照）**：
 
-| 能力 | swoole | file | beanstalkd | db | redis（规划中，P3） |
+| 能力 | swoole | file | beanstalkd | db | redis |
 |---|---|---|---|---|---|
-| `delay` | ✗ | ✓（availableAt 行内标记） | ✓（原生 delayed 状态） | ✓（available_at 字段） | — |
-| `priority` | ✗ | ✗ | ✓（原生） | ✓（ORDER BY priority 抢占） | — |
-| `tube` | ✗ | ✗（单文件队列） | ✓（原生 tube） | ✓（tube 列 + 消费端配置） | — |
-| `ttr` | ✗ | ✗（批次级回收，不可配置） | ✓（原生 TTR） | ✓（reserved_at + ttr 租约） | — |
-| `stat` | ✗ | ✗ | ✓（stats-job） | ✓（表记录天然支持） | — |
-| `onFinish` | ✓（Swoole 原生） | ✗ | ✗ | ✗ | — |
-| `RetryException` 重试 | ✗（记录后丢弃） | ✓（attempts 计数 + 退避） | ✓（releases 原生计数） | ✓（attempts 计数 + 退避） | — |
-| 毒任务兜底 | 记录后丢弃 | 失败队列文件（`queue.txt.failed`） | bury | buried 状态（行保留现场） | — |
-| 多实例消费安全 | 不适用 | 建议单实例 | ✓（reserve 原子） | ✓（SKIP LOCKED 抢占） | — |
+| `delay` | ✗ | ✓（availableAt 行内标记） | ✓（原生 delayed 状态） | ✓（available_at 字段） | ✓（delayed ZSET + 到期原子搬运） |
+| `priority` | ✗ | ✗ | ✓（原生） | ✓（ORDER BY priority 抢占） | ✗（FIFO LIST，按优先级消费代价高，Laravel 亦未支持） |
+| `tube` | ✗ | ✗（单文件队列） | ✓（原生 tube） | ✓（tube 列 + 消费端配置） | ✓（按键前缀分队列） |
+| `ttr` | ✗ | ✗（批次级回收，不可配置） | ✓（原生 TTR） | ✓（reserved_at + ttr 租约） | ✓（processing ZSET 租约 + 回收） |
+| `stat` | ✗ | ✗ | ✓（stats-job） | ✓（表记录天然支持） | ✓（index 定位 + 生命周期计数内嵌 member） |
+| `onFinish` | ✓（Swoole 原生） | ✗ | ✗ | ✗ | ✗ |
+| `RetryException` 重试 | ✗（记录后丢弃） | ✓（attempts 计数 + 退避） | ✓（releases 原生计数） | ✓（attempts 计数 + 退避） | ✓（attempts 计数 + 退避） |
+| 毒任务兜底 | 记录后丢弃 | 失败队列文件（`queue.txt.failed`） | bury | buried 状态（行保留现场） | buried ZSET（payload 原样保留现场） |
+| 多实例消费安全 | 不适用 | 建议单实例 | ✓（reserve 原子） | ✓（SKIP LOCKED 抢占） | ✓（Lua 脚本原子抢占 / 搬运 / 回收） |
 
-> redis 驱动为规划中后端（P3 交付），接口与能力位集已随 P1 冻结，后续
-> 只加后端不改接口。
+> 四后端路线已全部交付（file / beanstalkd / db / redis，加上 swoole 进程内
+> 通道共五种驱动形态）；接口与能力位集已随 P1 冻结，后续演进仅限驱动
+> 内部增强（如把 redis 的 priority 从 ✗ 翻为 ✗→✓ 需引入排序结构，行为
+> 增强不改接口）。
 
 ## 重试与毒任务兜底
 
@@ -205,6 +208,7 @@ public function process(TaskInterface $task)
 |---|---|---|---|
 | beanstalkd | `release`（退避 delay） | 原生 `releases` 计数 | bury（需人工 kick） |
 | db | 写回 ready（`attempts` +1、按 delay 推进 `available_at`） | 表列 `attempts` 计数 | `buried` 状态（行保留现场） |
+| redis | 重投 delayed ZSET（`attempts` +1、score 按 delay 推进） | member 内嵌 `attempts` 计数 | buried ZSET（payload 原样保留现场） |
 | file | 任务行写回队列（`attempts` +1、按 delay 重新到期） | 行内 `attempts` 计数 | 落入失败队列文件 |
 | swoole | 无（异常等价普通失败，记录后丢弃） | — | — |
 
@@ -212,7 +216,9 @@ public function process(TaskInterface $task)
 beanstalkd 端 bury 保留现场；文件驱动落入失败队列文件
 `queue.txt.failed`（每行可独立重放——把行拷回 `queue.txt` 即重新投递）；
 db 驱动置为 `buried` 状态（payload 原样保留在表中，人工排查后经
-`task-cleanup --kick` 重放或按保留策略清理）；失败原因见消费进程日志。
+`task-cleanup --kick` 重放或按保留策略清理）；redis 驱动写入 buried
+ZSET（payload 原样保留，人工排查后经 `kick()` 重放或按保留期清理）；
+失败原因见消费进程日志。
 
 ## swoole 驱动
 
@@ -371,6 +377,110 @@ php bin/console task-cleanup --kick=42        # 把 buried 任务 42 踢回 read
 60s 级）。连接类异常直接抛出（put 端抛给应用、消费端进程退出由容器
 重启接管）。
 
+## redis 驱动
+
+`TASK_DRIVER=redis` 显式启用（任务落 redis 结构，与 SERVER_MODE 无关，
+php / swoole / frankenphp 模式均可投递）：
+
+```bash
+composer require predis/predis   # 或使用 ext-redis 扩展（二选一，ext-redis 优先）
+
+export TASK_DRIVER=redis
+export TASK_REDIS_DSN=redis://:secret@redis.infra.svc.cluster.local:6379/2
+# 或分项配置：TASK_REDIS_HOST / TASK_REDIS_PORT / TASK_REDIS_PASSWORD / TASK_REDIS_DATABASE
+export TASK_REDIS_PREFIX=kuiper:task:   # 键前缀，默认 kuiper:task:
+export TASK_REDIS_TUBES=default         # 逗号分隔，默认 default
+
+# 消费：task-worker 命令常驻进程（与其他驱动同一命令）
+php bin/console task-worker
+```
+
+**键结构**（按 tube 分前缀，多应用共用一个 redis 实例时以
+`TASK_REDIS_PREFIX` 划分键空间）：
+
+```
+{prefix}seq               INCR 计数器（任务 id，即 TaskHandle）
+{prefix}ready:{tube}      LIST   待消费（LPUSH 投递 / RPOP 消费，FIFO）
+{prefix}delayed:{tube}    ZSET   延迟任务（score = 到期时间戳）
+{prefix}processing:{tube} ZSET   消费中（score = 租约到期时刻 = reserve 时刻 + ttr）
+{prefix}buried:{tube}     ZSET   毒任务（score = 埋葬时刻，保留期清理依据）
+{prefix}index             HASH   id → `{tube}\0{member}`（stat 定位与 kick 入口）
+```
+
+任务 member（全局唯一、投递后不变）是「7 段生命周期元数据前缀 +
+serialize(task) 强类型 DTO」——`{id}:{ttr}:{attempts}:{reserves}:
+{timeouts}:{buries}:{kicks}:{payload}`。计数内嵌 member（单一数据源，
+无旁路状态），任务移动与 index 更新同在一个 Lua 脚本内完成。
+
+**原子性与多实例安全**（Lua 脚本在 redis 单线程内串行执行，同一脚本
+内的多步操作原子）：
+
+- **抢占**：`RPOP ready` → `ZADD processing`（登记租约）→ 更新 index
+  在一个脚本内完成，同一任务不会被两个实例同时取走；
+- **延迟搬运**（delayed → ready）：`ZRANGEBYSCORE` 只观察候选集，所有权
+  判定在 `ZREM`——返回 1 的实例独得该任务，两实例并发搬运同一到期任务
+  绝不重复入队（有 fork 双进程并发搬运的专项验证）；
+- **租约回收**（processing → ready）：同款 `ZREM` 先到先得，多实例并发
+  回收同一超租约任务只回滚一次；
+- **处理语义**：任务取走后处理超过 ttr 未确认（消费者崩溃 / 卡死）会被
+  回收重投——**at-least-once 语义，处理器需幂等**（与 beanstalkd / db
+  驱动的租约语义一致）；
+- **不支持 Redis Cluster**：Lua 脚本访问多个键（tube 键 + index），
+  cluster 下跨 slot 脚本不可用；单实例 / 主从 / 哨兵架构均可部署
+  （哨兵主从切换期间短时不可投递，进程重启后恢复）。stat 的 ready
+  态定位用 `LPOS`，要求 redis-server ≥ 6.2。
+
+**能力说明**：`priority` 为 ✗——ready 是 FIFO LIST，按优先级消费需
+每优先级一个 list 或全量 ZSET 排序，代价高（Laravel 的 redis queue
+亦未支持优先级）；put 带 priority 显式抛异常（能力错配 fail-fast），
+需要优先级的场景换 beanstalkd / db 驱动。
+
+**连接策略**（对照 kuiper/cache 的 RedisFactory 模式，不依赖 cache 包——
+task 的依赖树不引入 swoole）：
+
+1. 显式 `TASK_REDIS_DSN`（支持 `redis://:password@host:port/db` 与
+   `rediss://` TLS）或 `TASK_REDIS_HOST` 等分项配置 → 自建连接
+   （ext-redis 同步建连快速失败，未装扩展回落 predis 惰性连接）；
+2. 未配置时容器已有 `\Redis` bean（kuiper/cache 装配的 redis 连接）→
+   复用，task 队列与缓存共享连接（含 otel TracingRedis 埋点连接）；
+3. 都没有 → 自建默认 `redis://127.0.0.1:6379`.
+
+ext-redis 与 predis/predis 都是 suggest（二选一即可用）；显式选择
+`TASK_DRIVER=redis` 但两者都缺失时装配期抛异常指引安装。
+
+**运维观察**（消费进程日志）：
+
+- 驱动就绪：`[RedisQueue] task driver redis ready`（含 `prefix` /
+  `tubes` / `connection`（ext-redis 或 predis 连接类名）/ `capabilities`
+  位，部署后据此确认生效配置与键空间）；
+- 重试：`retry task ... (attempt n/max, delay ds)` warning；
+- 毒任务：`stop retrying task ... buried` / `task ... failed, buried`
+  error——buried 任务经 `RedisQueue::kick(TaskHandle)` 重放或按保留期
+  清理；
+- 积压监控（redis-cli）：
+
+  ```
+  LLEN  {prefix}ready:{tube}        # 待消费积压
+  ZCARD {prefix}processing:{tube}   # 消费中（长期堆积 = 消费端瓶颈）
+  ZCARD {prefix}delayed:{tube}      # 延迟队列
+  ZCARD {prefix}buried:{tube}       # 毒任务（增长 = 处理器持续失败）
+  ```
+
+**buried 保留策略**：buried 任务不自动清理，保留现场供排查；保留窗口
+内的清理与预览经驱动方法执行（对照 db 驱动的 `task-cleanup` 语义，
+建议运维侧脚本 / cron 周期调用，如应用内 console 命令或一次性脚本
+`$queue->purgeBuried(7)`；`countBuried(7)` 可预览数量）。
+
+**内存注意**：每个未完成任务在 redis 中占一个 member（约 payload 大小
++ 100 字节级元数据前缀）+ index HASH 一个 field（约同量级）——积压
+10 万任务约十几 MB 量级；`{prefix}index` 的 field 在任务消费完成时
+原子删除，无泄漏路径（purge 同步删除）；大量积压场景请监控
+`MEMORY USAGE {prefix}index` 并扩容或加速消费。
+
+**投递→消费延迟**：= `TASK_POLL_INTERVAL`（默认 1s 轮询）+ 延迟搬运
+轮询（delay 秒级精度），redis 驱动的固有轮询代价（换原子性与运维
+简单；如需更低延迟可调小 `TASK_POLL_INTERVAL`）。
+
 ## 进程文件驱动（task-worker 命令）
 
 php / frankenphp 模式，或 swoole 模式未启用 task worker 时，队列落文件、
@@ -455,17 +565,24 @@ php bin/console task-worker --once
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `TASK_DRIVER` | 未设置（自动选择） | 显式指定 `file` / `swoole` / `beanstalkd` / `db`；非法值、`swoole` 搭配非 swoole 模式，均装配期报错 |
+| `TASK_DRIVER` | 未设置（自动选择） | 显式指定 `file` / `swoole` / `beanstalkd` / `db` / `redis`；非法值、`swoole` 搭配非 swoole 模式，均装配期报错 |
 | `SWOOLE_TASK_WORKER_NUM` | `0` | task worker 进程数（swoole 驱动）；`0` = 不启用 task 体系（task 组件不注册任何容器定义） |
 | `SWOOLE_WORKER_NUM` | `4` | web worker 进程数（runtime 组件的 SwooleHttpRunner） |
 | `SWOOLE_HOST` / `SWOOLE_PORT` | `0.0.0.0` / `8080` | 服务器监听地址（runtime 组件） |
 | `TASK_QUEUE_PATH` | `{项目根}/runtime/task-queue` | 文件驱动队列目录（env 优先于配置键 `application.task.queue_path`） |
-| `TASK_POLL_INTERVAL` | `1` | 文件 / beanstalkd / db 驱动轮询间隔（秒） |
+| `TASK_POLL_INTERVAL` | `1` | 文件 / beanstalkd / db / redis 驱动轮询间隔（秒） |
 | `TASK_BEANSTALK_HOST` | `127.0.0.1` | beanstalkd 服务地址（beanstalkd 驱动） |
 | `TASK_BEANSTALK_PORT` | `11300` | beanstalkd 服务端口（beanstalkd 驱动） |
 | `TASK_BEANSTALK_TUBE` | `default` | beanstalkd 驱动默认 tube（put 期可用 `PutOptions(tube: ...)` 覆盖） |
 | `TASK_DB_TABLE` | `kuiper_task` | db 驱动队列表名（需按「db 驱动」节 DDL 手工建表） |
 | `TASK_DB_TUBES` | `default` | db 驱动消费的 tube 列表（逗号分隔；put 期可用 `PutOptions(tube: ...)` 投递到指定表内 tube） |
+| `TASK_REDIS_DSN` | 未设置 | redis 连接 DSN（redis 驱动，支持 `redis://:password@host:port/db` 与 `rediss://` TLS；设置后覆盖分项配置与容器 `\Redis` bean 复用） |
+| `TASK_REDIS_HOST` | `127.0.0.1` | redis 服务地址（redis 驱动分项配置） |
+| `TASK_REDIS_PORT` | `6379` | redis 服务端口（redis 驱动分项配置） |
+| `TASK_REDIS_PASSWORD` | 未设置 | redis 密码（redis 驱动分项配置；ACL 用户名走 DSN 的 `user:password` 形态） |
+| `TASK_REDIS_DATABASE` | `0` | redis database 序号（redis 驱动分项配置） |
+| `TASK_REDIS_PREFIX` | `kuiper:task:` | redis 队列键前缀（多应用共用实例时划分键空间） |
+| `TASK_REDIS_TUBES` | `default` | redis 驱动消费的 tube 列表（逗号分隔；put 期可用 `PutOptions(tube: ...)` 投递到指定键空间 tube） |
 
 选择矩阵（未设置 `TASK_DRIVER` 时）：
 
@@ -475,9 +592,10 @@ php bin/console task-worker --once
 | `swoole` | 未设置 / `0` | file（兜底） |
 | `php` / `frankenphp` | 任意 | file |
 
-显式 `TASK_DRIVER=beanstalkd` / `TASK_DRIVER=db` 在任何模式下生效
-（独立中间件服务 / 应用自有数据库）。装配完成后各驱动在 bean 构建时
-输出一行能力日志（capabilities 位），部署后可从日志确认生效驱动。
+显式 `TASK_DRIVER=beanstalkd` / `TASK_DRIVER=db` / `TASK_DRIVER=redis`
+在任何模式下生效（独立中间件服务 / 应用自有数据库 / redis 实例）。装配
+完成后各驱动在 bean 构建时输出一行能力日志（capabilities 位），部署后
+可从日志确认生效驱动。
 
 ## 自定义驱动
 
@@ -538,14 +656,15 @@ class StartSyncTimer implements EventListenerInterface
 
 - **任务对象跨进程传输**：任务对象经 PHP `serialize` 传输（swoole 驱动走
   task IPC、文件驱动走队列文件、beanstalkd 驱动走 job payload、db 驱动走
-  `payload` BLOB 列，强类型任务 DTO，与 job-queue 的 json 弱类型格式不
-  兼容），保持可序列化（不要
+  `payload` BLOB 列、redis 驱动走 member 的 payload 段，强类型任务 DTO，
+  与 job-queue 的 json 弱类型格式不兼容），保持可序列化（不要
   在任务对象里持有连接等资源句柄），投递与消费进程的代码版本需一致；
   `taskId / fromWorkerId / server` 在消费分发前由框架注入
   （`AbstractTask::getTaskId()` 等在投递侧读取会抛 `LogicException`；
   文件驱动下 `getServer()` 同样不可用）；
 - **事件总线可拦截**：任务包装成 `kuiper\task\TaskEvent` 走容器事件分发器
-  （swoole 在 onTask 回调、文件 / beanstalkd 驱动在消费循环），框架内置
+  （swoole 在 onTask 回调、文件 / beanstalkd / db / redis 驱动在消费循环），
+  框架内置
   `TaskEventListener` 转发到分发器；应用可再挂 `TaskEvent` 监听器做前置
   拦截（限流、去重），`stopPropagation()` 可阻断；
 - **失败不弄死进程**：v0.9 P1 起 `dispatch()` 不再吞噬异常——处理器抛出
@@ -586,15 +705,23 @@ v0.8 语义一致。
 - **beanstalkd payload**：纯 `serialize(task)`（无信封）——重试计数与
   延迟分别由 beanstalkd 原生 `releases` 计数与 delayed 状态承接，无需
   自建元数据；毒 payload（unserialize 失败）直接 bury；
+- **redis member 格式**：`{id}:{ttr}:{attempts}:{reserves}:{timeouts}:
+  {buries}:{kicks}:{serialize(task)}`——7 段生命周期元数据前缀 + 任务
+  DTO（计数内嵌 member，任务移动 / index 更新在 Lua 脚本内原子完成，
+  无旁路状态；member 全局唯一，`{prefix}index` HASH 维护 id → member
+  归属供 stat 定位与 kick）。前缀格式属内部协议，跨版本不保证兼容，
+  升级前应清空相关键（或等待队列自然收敛）；
 - **rename 抢占**：消费循环每轮把 `queue.txt` 整体 rename 为
   `queue.txt.processing` 原子认领批次（同目录同文件系统内 rename 是
   原子操作），处理完删除；延迟/重试行与优雅退出的剩余行写回
   `queue.txt`，写回失败时保留 processing 文件由下一轮回收（重复优于
   丢失）；
-- **装配结构**：三个配置类按 `TaskDrivers::resolve()` 结果互补装配——
+- **装配结构**：四个驱动配置类按 `TaskDrivers::resolve()` 结果互补装配——
   `swoole` → `TaskConfiguration`（同时注册 `SwooleServerExtension`）、
   `file` → `FileTaskConfiguration`、`beanstalkd` →
-  `BeanstalkTaskConfiguration`（pheanstalk 缺失时装配期抛异常）；
-  其余驱动解析结果下对应配置类返回零定义。三个驱动共用同一套
+  `BeanstalkTaskConfiguration`（pheanstalk 缺失时装配期抛异常）、
+  `db` → `DbTaskConfiguration`（kuiper/db 缺失时装配期抛异常）、
+  `redis` → `RedisTaskConfiguration`（ext-redis 与 predis 都缺失时装配期
+  抛异常）；其余驱动解析结果下对应配置类返回零定义。各驱动共用同一套
   处理器分发表（装配期扫描 `#[TaskProcessor]` 批量注册）与
   `TaskEventListener` 事件桥接。
