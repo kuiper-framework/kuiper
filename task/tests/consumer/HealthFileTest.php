@@ -21,7 +21,9 @@ class HealthFileTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->path = sys_get_temp_dir().'/kuiper-healthfile-test-'.getmypid().'/health';
+        $dir = sys_get_temp_dir().'/kuiper-healthfile-test-'.getmypid();
+        @mkdir($dir, 0777, true);
+        $this->path = $dir.'/health';
     }
 
     protected function tearDown(): void
