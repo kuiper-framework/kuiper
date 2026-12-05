@@ -201,8 +201,10 @@ class MailController extends AbstractController
 | `ttr` | `null` | 可见性超时秒数（消费后超过 ttr 未确认视为消费者崩溃，任务重新可见）；null 用驱动默认（beanstalkd `60` 秒） |
 | `onFinish` | `null` | 结果回传回调（仅 swoole 驱动） |
 
-返回 `kuiper\task\TaskHandle`，持有驱动侧任务 id（beanstalkd jobId /
-swoole taskId / 文件驱动投递序号）。stat 能力驱动（beanstalkd / db /
+返回 `kuiper\task\TaskHandle`，持有驱动侧任务 id（beanstalkd 可路由
+编码 id（`e{端点hash}:{jobId}:{payload摘要}`，见[多实例下的任务状态
+查询](#多实例下的任务状态查询-stat)）/ swoole taskId / 文件驱动投递
+序号）。stat 能力驱动（beanstalkd / db /
 redis）的队列 bean 同时实现 `QueueStatInterface`，`instanceof` 探测后即可查询任务状态：
 
 ```php
@@ -367,6 +369,35 @@ php bin/console task-worker
   error——bury 的 job 需人工排查后 `kick` 恢复（beanstalkd 原生命令或
   管理工具）。
 
+### 多实例下的任务状态查询（stat）
+
+beanstalkd 的 job id 是**每实例独立自增**的数字，跨实例不唯一。多实例
+部署下直接拿数字 id 逐实例查 `stats-job`，若正确实例上的任务已消失而
+另一实例恰有同 id 的别的任务，会静默查到错误状态。驱动把 put 返回的
+`TaskHandle` id 编码为**可路由形态**消除撞号：
+
+```
+e{端点hash}:{beanstalkJobId}:{payload摘要}
+```
+
+- **端点 hash**：投递成功实例 `host:port` 的 md5 前 12 位十六进制——
+  纯函数，同端点配置在任何进程算出同值（跨进程路由一致）；
+- **payload 摘要**：投递 payload 字节串的 md5 前 12 位——stat 侧
+  `peek` 到 job body 后比对，验证同 id job 的身份。
+
+stat 行为（按 handle id 形态分派）：
+
+| handle id 形态 | stat 行为 |
+|---|---|
+| 编码 id（本版本 put 返回） | 解析前缀**直达投递实例**，peek 比对摘要验证身份后返回状态。查无此 job（已消费删除）或身份不匹配（实例无 binlog 重启后 id 复用）→ 返回 null 且**不扫描其他实例**——其他实例的同 id 是别人的任务（宁可 null 不可错值） |
+| 编码 id，前缀端点已缩容 / 不可达 | 降级扫描其余候选端点，逐个 peek 校验指纹，匹配才返回；全部不匹配返回 null |
+| 裸数字 id（旧版本签发的 handle） | 兼容路径：单实例部署保持旧扫描行为（无跨实例撞号风险）；多实例部署下进程内没有该 id 的投递记录（跨进程查询、进程重启后）时无法验证身份，**返回 null**（旧行为此场景就是撞号错值，null 即修复） |
+
+兼容期说明：升级后新 put 一律返回编码 id；存量裸数字 handle 随任务
+消费逐渐清零。多实例部署的旧 handle 跨进程 stat 会得到 null（而不是
+可能错的状态）——单进程内 stat（同进程 put 后查询）不受影响（投递
+记录在进程内存中，仍可校验）。
+
 ## beanstalkd 增强（多端点 / SRV / 消费编排池 / 埋点）
 
 以下增强自 job-queue 生产实践平移（beanstalkd 多实例生产形态的硬前置），
@@ -388,8 +419,10 @@ RetryException）零变更，能力位定义不变。
   `out_of_memory`）切换下一候选并进入 **5s 冷却表**；全部候选冷却时
   仍然尝试（熔断不挡投递）；**确定性错误**（`JOB_TOO_BIG` 等）直接抛
   给业务方，不做无谓切换；
-- `stat` 优先查最近一次成功投递的实例（多实例下 job id 是每实例独立
-  编号），实例不可达时降级查其余候选，全部查无返回 `null`；
+- `stat` 按投递时编码进 handle id 的实例路由**直达**查询（多实例下
+  job id 是每实例独立编号，逐实例盲查会撞号），实例不可达 / 已缩容时
+  降级扫描其余候选并校验 job 身份，全部查无返回 `null`——详见
+  [多实例下的任务状态查询](#多实例下的任务状态查询-stat)；
 - 消费固定主端点（故障转移是投递端语义；消费端随端点集扩缩由下面的
   消费编排池承接）。
 

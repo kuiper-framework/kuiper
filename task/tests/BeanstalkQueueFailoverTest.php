@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
+use kuiper\task\beanstalk\JobIdCodec;
 use kuiper\task\fixture\FooTask;
 use kuiper\task\fixture\FooTaskProcessor;
 use Pheanstalk\Exception\ConnectionException;
@@ -80,12 +81,15 @@ class BeanstalkQueueFailoverTest extends TestCase
         $handle = $queue->put(new FooTask('failover'));
         self::assertNotSame('', $handle->getId(), '主端点不可达时投递切换到健康候选');
 
-        // 任务落在真实实例的 tube 上（beanstalkd job id 全实例唯一自增，
-        // 128 位随机 tube 下 id 命中即证明在本实例）
+        // 任务落在真实实例的 tube 上：handle id 编码了投递实例路由前缀
+        // 与 beanstalkd job id，解析出 jobId 与实例上的 job 相同即证明
+        // 投递成功（128 位随机 tube 下 peekReady 命中即在本实例）
         $this->pheanstalk->useTube(new TubeName($this->tube));
         $job = $this->pheanstalk->peekReady();
         self::assertNotNull($job);
-        self::assertSame((int) $handle->getId(), (int) $job->getId());
+        $parsed = JobIdCodec::parse($handle->getId());
+        self::assertNotNull($parsed, 'handle id 为可路由编码形态');
+        self::assertSame((int) $parsed->jobId, (int) $job->getId());
     }
 
     public function testPutThrowsConnectionExceptionWhenAllEndpointsDown(): void

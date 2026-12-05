@@ -15,6 +15,8 @@ namespace kuiper\task;
 
 use kuiper\task\beanstalk\FailRetry;
 use kuiper\task\beanstalk\InfrastructureError;
+use kuiper\task\beanstalk\JobIdCodec;
+use kuiper\task\beanstalk\RoutedJobId;
 use kuiper\task\event\TaskFailedEvent;
 use kuiper\task\event\TaskProcessedEvent;
 use kuiper\task\exception\RetryException;
@@ -26,6 +28,7 @@ use Pheanstalk\Exception\ServerException;
 use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\Job as BeanstalkJob;
 use Pheanstalk\Values\JobId;
+use Pheanstalk\Values\JobStats;
 use Pheanstalk\Values\Timeout;
 use Pheanstalk\Values\TubeName;
 use Psr\Log\NullLogger;
@@ -47,6 +50,18 @@ use Psr\Log\NullLogger;
  *    临时性故障场景保证任务至少运行一次）；
  *  - stat → stats-job 生命周期计数映射 {@see TaskStat}。
  *
+ * 多实例 stat 路由（{@see JobIdCodec}）：beanstalkd job id 是每实例
+ * 独立自增数字，跨实例不唯一——裸数字 id 逐实例 statsJob 会静默查到
+ * 其他实例上同 id 的别的任务。put 成功后 TaskHandle id 编码为
+ * `e{端点hash}:{jobId}:{payload摘要}`：stat 解析前缀直达投递实例，
+ * peek job body 比对摘要验证身份后才返回状态；同 id job 身份不匹配
+ * 或查无 → 返回 null（宁可 null 不可错值），绝不降级扫描其他实例
+ * （其他实例的同 id 是别人的任务）。前缀端点已缩容 / 不可达时降级
+ * 为候选扫描 + 逐个 peek 校验。无前缀的裸数字 id（旧版本签发的
+ * handle）走兼容路径：单实例部署保持旧扫描行为（无撞号风险）；
+ * 多实例下进程内没有该 id 的投递记录（跨进程 / 进程重启）时无法
+ * 验证身份，返回 null。
+ *
  * 多端点故障转移（自 job-queue 平移，构造器扩展——接口不变）：
  *  - 单端点构造（host/port/tube）保持兼容；静态工厂
  *    {@see self::create()} 接受端点数组（主端点在前）；
@@ -54,8 +69,6 @@ use Psr\Log\NullLogger;
  *    见 {@see InfrastructureError}）切换下一候选并进入 5s 冷却表；
  *    全部候选冷却时仍尝试（熔断不挡投递）；确定性错误（JOB_TOO_BIG
  *    等）直接抛给业务方；
- *  - stat 优先查最近一次成功投递的实例（多实例下 job id 是每实例
- *    独立编号），实例不可达时降级查其余候选，全部查无返回 null；
  *  - consume 固定主端点（故障转移是投递端语义；消费端多端点扩缩容
  *    由消费编排组件每槽位独立驱动实例承接，见 consumer/）.
  *
@@ -91,6 +104,12 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
     private const CONNECT_TIMEOUT_SECONDS = 2;
 
     /**
+     * 进程内 payload 摘要映射容量上限（兼容路径身份校验用；超限按
+     * FIFO 淘汰最旧记录——stat 是诊断查询，淘汰不影响正确性）.
+     */
+    private const PAYLOAD_HASH_MAP_LIMIT = 1024;
+
+    /**
      * 故障转移候选端点（主端点在前，已去重）.
      *
      * @var array<int, array{host: string, port: int}>
@@ -106,12 +125,21 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
     private array $endpointHealth = [];
 
     /**
-     * 各 tube 最近一次成功投递的端点（stat 优先查询它——多实例下
-     * job id 是每实例独立编号，随机选实例大概率查不到）.
+     * 各 tube 最近一次成功投递的端点（兼容路径扫描的优先实例——
+     * 进程内存；新格式 handle 走 {@see JobIdCodec} 前缀路由，不依赖它）.
      *
      * @var array<string, array{host: string, port: int}>
      */
     private array $lastEndpoints = [];
+
+    /**
+     * 本进程投递记录：beanstalkd 数字 jobId => payload 摘要（兼容路径
+     * peek 身份校验用——跨进程 / 重启后记录不存在，裸数字 handle 无法
+     * 验证身份时返回 null 而不是可疑命中）.
+     *
+     * @var array<string, string>
+     */
+    private array $putPayloadHashes = [];
 
     /**
      * 连接缓存（key host:port:tube）.
@@ -209,6 +237,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
             $task->setTraceContext($traceparent);
         }
         $lastError = null;
+        $serialized = serialize($task);
         // 逐候选端点投递：只有连接失败与基础设施类错误才切换实例；
         // 确定性错误（JOB_TOO_BIG 等）直接抛出，不做无谓的故障转移
         foreach ($this->candidateEndpoints() as $endpoint) {
@@ -216,16 +245,24 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                 $pheanstalk = $this->getConnection($endpoint['host'], $endpoint['port'], $tube);
                 $pheanstalk->useTube(new TubeName($tube));
                 $jobId = $pheanstalk->put(
-                    serialize($task),
+                    $serialized,
                     $options->priority ?? self::DEFAULT_PRIORITY,
                     $options->delay,
                     $options->ttr ?? self::DEFAULT_TTR,
                 );
                 $this->markEndpointHealthy($endpoint);
                 $this->lastEndpoints[$tube] = $endpoint;
+                // 可路由 id：记录实际投递实例（端点 hash）与 payload 摘要，
+                // stat 直达实例并验证 job 身份（多实例下裸数字 id 跨实例
+                // 不唯一，逐实例 statsJob 会查到同 id 的别的任务）
+                $payloadHash = JobIdCodec::payloadHash($serialized);
+                if (\count($this->putPayloadHashes) >= self::PAYLOAD_HASH_MAP_LIMIT) {
+                    array_shift($this->putPayloadHashes);
+                }
+                $this->putPayloadHashes[(string) $jobId->getId()] = $payloadHash;
                 $this->telemetry?->endPublish($publishSpan, null);
 
-                return new TaskHandle($jobId->getId());
+                return new TaskHandle(JobIdCodec::encode(JobIdCodec::endpointHash($endpoint['host'], $endpoint['port']), $jobId->getId(), $payloadHash));
             } catch (ConnectionException $e) {
                 $lastError = $e;
                 $this->handleEndpointFailure($endpoint, $tube, $e);
@@ -280,32 +317,187 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
 
     public function stat(TaskHandle $handle): ?TaskStat
     {
-        // 多实例下 job id 是每实例独立编号：优先查最近一次成功投递的
-        // 实例，再回落其余候选；单实例（旧构造形态）行为不变
+        $parsed = JobIdCodec::parse($handle->getId());
+        if (null !== $parsed) {
+            // 新格式 handle：解析前缀直达投递实例，peek 验证身份后返回
+            return $this->statRouted($parsed, $handle);
+        }
+
+        // 无前缀裸数字 id（旧版本签发的 handle）：兼容路径
+        return $this->statLegacy($handle);
+    }
+
+    /**
+     * 前缀路由 stat：直达编码端点查同 id job，peek 比对 payload 摘要
+     * 验证身份（不允许静默返回未验证身份的同 id 任务状态）.
+     *
+     * 直达实例查无 job（已消费删除）或身份不匹配 → 返回 null 且**不
+     * 降级扫描**——其他实例的同 id 是别人的任务，扫描只会引入撞号.
+     * 前缀端点已缩容 / 不可达 → 降级候选扫描 + 逐个 peek 校验.
+     */
+    private function statRouted(RoutedJobId $parsed, TaskHandle $handle): ?TaskStat
+    {
+        $endpoint = $this->findEndpointByHash($parsed->endpointHash);
+        if (null === $endpoint) {
+            // 缩容场景：前缀指向的端点不在当前端点表——降级扫描 + 校验
+            $this->logger?->debug(static::TAG.'stat handle {id} routes to unknown endpoint (scaled in?), falling back to verified scan', ['id' => $handle->getId()]);
+            $stat = $this->scanVerified($handle, $parsed->jobId, $parsed->payloadHash);
+            if (null === $stat) {
+                $this->logger?->debug(static::TAG.'stat handle {id}: routed endpoint gone, no verified candidate matched', ['id' => $handle->getId()]);
+            }
+
+            return $stat;
+        }
+
+        try {
+            $pheanstalk = $this->getConnection($endpoint['host'], $endpoint['port'], $this->tube);
+            $job = $pheanstalk->peek(new JobId($parsed->jobId));
+        } catch (JobNotFoundException) {
+            // 直达实例查无此 job：任务已消费删除。同 id 在其他实例上是
+            // 别人的任务——宁可 null 不可错值，不扫描
+            $this->logger?->debug(static::TAG.'stat handle {id}: job {jobId} not found on routed endpoint', ['id' => $handle->getId(), 'jobId' => $parsed->jobId]);
+
+            return null;
+        } catch (ConnectionException) {
+            // 路由实例不可达：降级其余候选（逐个 peek 校验身份）
+            $this->logger?->debug(static::TAG.'stat handle {id}: routed endpoint unreachable, falling back to verified scan', ['id' => $handle->getId()]);
+
+            return $this->scanVerified($handle, $parsed->jobId, $parsed->payloadHash);
+        }
+
+        if (!self::payloadMatches($job, $parsed->payloadHash)) {
+            // 同实例 job id 复用（如无 binlog 重启后 id 归零重发）：身份
+            // 不匹配——查到的同 id job 不是本任务，返回 null
+            $this->logger?->warning(static::TAG.'stat handle {id}: job {jobId} payload fingerprint mismatch (reused job id?), returning null', ['id' => $handle->getId(), 'jobId' => $parsed->jobId]);
+
+            return null;
+        }
+
+        return $this->buildStat($pheanstalk, $handle, $job);
+    }
+
+    /**
+     * 兼容路径（裸数字 handle）：进程内有本 id 的投递记录时走校验扫描；
+     * 无记录时——单实例部署保持旧扫描行为（无跨实例撞号风险），多实例
+     * 部署无法验证同 id 任务身份（跨进程 / 重启后记录不存在），返回
+     * null（宁可 null 不可错值——旧行为在多实例下就是撞号错值）.
+     */
+    private function statLegacy(TaskHandle $handle): ?TaskStat
+    {
+        $payloadHash = $this->putPayloadHashes[$handle->getId()] ?? null;
+        if (null === $payloadHash) {
+            if (1 === \count($this->endpoints)) {
+                // 单实例：无跨实例撞号，保持旧扫描行为（老 handle 兼容）
+                return $this->scanUnverified($handle);
+            }
+            $this->logger?->debug(static::TAG.'stat handle {id}: bare numeric id without in-process put record (cross-process legacy handle?), cannot verify job identity, returning null', ['id' => $handle->getId()]);
+
+            return null;
+        }
+
+        return $this->scanVerified($handle, $handle->getId(), $payloadHash);
+    }
+
+    /**
+     * 候选扫描 + peek 身份校验：对每个候选端点 peek 同 id job，payload
+     * 摘要匹配才返回其状态（同 id 撞号的别的任务会被跳过）.
+     */
+    private function scanVerified(TaskHandle $handle, string $jobId, string $payloadHash): ?TaskStat
+    {
         foreach ($this->statCandidates() as $endpoint) {
             try {
-                $stats = $this->getConnection($endpoint['host'], $endpoint['port'], $this->tube)
-                    ->statsJob(new JobId($handle->getId()));
+                $pheanstalk = $this->getConnection($endpoint['host'], $endpoint['port'], $this->tube);
+                $job = $pheanstalk->peek(new JobId($jobId));
             } catch (JobNotFoundException) {
-                // 不在该实例（已消费删除 / 在其他实例）：查下一候选
                 continue;
             } catch (ConnectionException) {
-                // 实例不可达：stat 是诊断查询，降级查下一候选而不是抛
+                continue;
+            }
+            if (!self::payloadMatches($job, $payloadHash)) {
+                // 同 id 的别的任务（跨实例撞号）：跳过
+                $this->logger?->debug(static::TAG.'stat handle {id}: same-id job {jobId} on {endpoint} has different payload, skipped', [
+                    'id' => $handle->getId(),
+                    'jobId' => $jobId,
+                    'endpoint' => $endpoint['host'].':'.$endpoint['port'],
+                ]);
                 continue;
             }
 
-            return new TaskStat(
-                id: $handle->getId(),
-                tube: (string) $stats->tube,
-                state: $stats->state->value,
-                priority: $stats->priority,
-                ttr: $stats->timeToRelease,
-                releases: $stats->releases,
-                reserves: $stats->reserves,
-                timeouts: $stats->timeouts,
-                buries: $stats->buries,
-                kicks: $stats->kicks,
-            );
+            return $this->buildStat($pheanstalk, $handle, $job);
+        }
+
+        return null;
+    }
+
+    /**
+     * 旧扫描路径（单实例裸数字 handle 兼容）：与旧版本行为一致——
+     * statsJob 命中即返回，不 peek 校验（单实例无撞号风险）.
+     */
+    private function scanUnverified(TaskHandle $handle): ?TaskStat
+    {
+        foreach ($this->statCandidates() as $endpoint) {
+            try {
+                $pheanstalk = $this->getConnection($endpoint['host'], $endpoint['port'], $this->tube);
+                $stats = $pheanstalk->statsJob(new JobId($handle->getId()));
+            } catch (JobNotFoundException) {
+                continue;
+            } catch (ConnectionException) {
+                continue;
+            }
+
+            return $this->mapStats($handle, $stats);
+        }
+
+        return null;
+    }
+
+    /**
+     * peek 已验证身份后取状态快照（peek 与 stats 之间 job 可能被消费
+     * 删除——竞态窗口按查无处理）.
+     */
+    private function buildStat(Pheanstalk $pheanstalk, TaskHandle $handle, BeanstalkJob $job): ?TaskStat
+    {
+        try {
+            $stats = $pheanstalk->statsJob($job);
+        } catch (JobNotFoundException) {
+            return null;
+        }
+
+        return $this->mapStats($handle, $stats);
+    }
+
+    private function mapStats(TaskHandle $handle, JobStats $stats): TaskStat
+    {
+        return new TaskStat(
+            id: $handle->getId(),
+            tube: (string) $stats->tube,
+            state: $stats->state->value,
+            priority: $stats->priority,
+            ttr: $stats->timeToRelease,
+            releases: $stats->releases,
+            reserves: $stats->reserves,
+            timeouts: $stats->timeouts,
+            buries: $stats->buries,
+            kicks: $stats->kicks,
+        );
+    }
+
+    private static function payloadMatches(BeanstalkJob $job, string $payloadHash): bool
+    {
+        return JobIdCodec::payloadHash($job->getData()) === $payloadHash;
+    }
+
+    /**
+     * 按端点 hash 查当前端点表；不在表内（缩容）返回 null.
+     *
+     * @return array{host: string, port: int}|null
+     */
+    private function findEndpointByHash(string $endpointHash): ?array
+    {
+        foreach ($this->endpoints as $endpoint) {
+            if (JobIdCodec::endpointHash($endpoint['host'], $endpoint['port']) === $endpointHash) {
+                return $endpoint;
+            }
         }
 
         return null;
