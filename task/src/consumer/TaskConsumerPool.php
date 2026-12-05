@@ -342,7 +342,8 @@ class TaskConsumerPool implements LoggerAwareInterface
         $this->logger?->notice(self::TAG."worker $workerId is stopped", ['pid' => $exitedPid]);
         if (isset($this->pendingStops[$workerId])) {
             // 端点消失/缩容导致的主动停：槽位随之移除，不重启
-            unset($this->slots[$workerId], $this->pendingStops[$workerId]);
+            // （workerId 永不复用，进程内记账表一并清理防残留）
+            unset($this->slots[$workerId], $this->pendingStops[$workerId], $this->workerForkTimes[$workerId], $this->crashCounts[$workerId]);
 
             return;
         }
@@ -376,7 +377,7 @@ class TaskConsumerPool implements LoggerAwareInterface
         }
         // 停止流程中不再重启：worker 已退出，槽位随之移除（否则 SlotPlanner
         // 会认为该端点仍被覆盖而不补位，该实例将无人消费）
-        unset($this->slots[$workerId], $this->workerForkTimes[$workerId]);
+        unset($this->slots[$workerId], $this->workerForkTimes[$workerId], $this->crashCounts[$workerId]);
     }
 
     private function cleanup(): void
