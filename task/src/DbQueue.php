@@ -34,9 +34,10 @@ use Psr\Log\NullLogger;
  *    SKIP LOCKED 让并发消费者跳过对方锁住的行，同一任务不会被两个
  *    实例同时取走（MySQL 8 官方推荐的队列抢占模式）；
  *  - 成功 → DELETE 行（无需 done 状态，保留策略只针对 buried）；
- *  - 处理器抛 {@see RetryException} → attempts < maxRetries 时写回
- *    ready（attempts+1、available_at = now + 退避 delay），超限 buried
- *    （对照 beanstalkd 的 release / bury）；
+ *  - 处理器抛 {@see RetryException} → attempts > maxRetries 才 buried
+ *    （与 beanstalkd 驱动的 releases > maxRetries 判定对称：maxRetries=N
+ *    时总运行 N+2 次），否则写回 ready（attempts+1、available_at =
+ *    now + 退避 delay，对照 beanstalkd 的 release / bury）；
  *  - 未声明重试的处理失败 / 毒 payload → buried 保留现场（buries+1，
  *    需人工排查后 kick 或由 task-cleanup 清理）；
  *  - 租约回收：reserved 且 reserved_at + ttr 到期的行回滚 ready
@@ -342,7 +343,9 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
             return true;
         } catch (RetryException $e) {
             $attempts = self::toInt($row['attempts']);
-            if ($attempts >= $e->getMaxRetries()) {
+            // attempts > maxRetries 才 buried（与 beanstalkd 驱动的
+            // releases > maxRetries 对称）：maxRetries=N 时总运行 N+2 次
+            if ($attempts > $e->getMaxRetries()) {
                 // 重试超限：buried（毒任务兜底），需人工 kick 或 task-cleanup 清理
                 $this->logger?->error(static::TAG.'stop retrying task {taskId} after {attempts} attempt(s), buried: {message}', [
                     'taskId' => $taskId,

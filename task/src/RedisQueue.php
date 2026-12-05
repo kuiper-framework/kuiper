@@ -55,8 +55,10 @@ use Psr\Log\NullLogger;
  *  - consume → 每轮开头回收超租约任务（{@see reclaimExpiredLeases()}，
  *    由 task-worker 轮询顺带执行），循环内 reserve：搬运到期任务 →
  *    取 ready；成功 ZREM processing + HDEL index（ack）；
- *  - 处理器抛 {@see RetryException} → attempts < maxRetries 时 ZADD
- *    delayed（attempts+1、score = now + 退避 delay），超限 buried；
+ *  - 处理器抛 {@see RetryException} → attempts > maxRetries 才 buried
+ *    （与 beanstalkd 驱动的 releases > maxRetries 判定对称：maxRetries=N
+ *    时总运行 N+2 次），否则 ZADD delayed（attempts+1、score = now +
+ *    退避 delay）；
  *  - 未声明重试的处理失败 / 毒 payload → buried 保留现场（buries+1，
  *    需人工 kick 或按保留期 purge）；
  *  - stat → index 定位结构（delayed/processing/buried 走 ZSCORE O(1)，
@@ -525,7 +527,9 @@ LUA;
             return true;
         } catch (RetryException $e) {
             $attempts = $parsed['attempts'];
-            if ($attempts >= $e->getMaxRetries()) {
+            // attempts > maxRetries 才 buried（与 beanstalkd 驱动的
+            // releases > maxRetries 对称）：maxRetries=N 时总运行 N+2 次
+            if ($attempts > $e->getMaxRetries()) {
                 // 重试超限：buried（毒任务兜底），需人工 kick 或按保留期清理
                 $this->logger?->error(static::TAG.'stop retrying task {taskId} after {attempts} attempt(s), buried: {message}', [
                     'taskId' => $parsed['id'],

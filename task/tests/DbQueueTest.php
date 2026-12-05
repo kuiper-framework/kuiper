@@ -163,21 +163,53 @@ class DbQueueTest extends TestCase
         });
         $handle = $this->queue->put(new FooTask('flaky'));
 
-        // 第 1 次消费：attempts=0 < maxRetries → 写回 ready 退避重投
+        // 第 1 次消费：attempts=0 <= maxRetries → 写回 ready 退避重投
         self::assertSame(0, $this->queue->consume(), '重试不计入处理数');
         $stat = $this->queue->stat($handle);
         self::assertNotNull($stat);
         self::assertSame(1, $stat->getReleases(), 'RetryException 计入 attempts（stat.releases）');
         self::assertSame('delayed', $stat->getState(), '退避窗口内不可抢占（available_at = now + delay）');
 
-        // 退避窗口过后第 2 次消费：attempts=1 >= maxRetries → buried
+        // 退避窗口过后第 2 次消费：attempts=1 > maxRetries? 否 → 继续写回 ready
+        // （attempts > maxRetries 才 buried：maxRetries=N 总运行 N+2 次，对齐 job-queue 现网语义）
         $this->now += 3;
+        self::assertSame(0, $this->queue->consume());
+        $stat = $this->queue->stat($handle);
+        self::assertNotNull($stat);
+        self::assertSame(2, $stat->getReleases(), '未超限继续写回 ready');
+
+        $this->now += 3;
+        // 第 3 次消费：attempts=2 > maxRetries=1 → buried（毒任务兜底）
         self::assertSame(0, $this->queue->consume());
         $stat = $this->queue->stat($handle);
         self::assertNotNull($stat);
         self::assertSame('buried', $stat->getState(), '重试超限 buried（对照 beanstalkd bury）');
         self::assertSame(1, $stat->getBuries());
-        self::assertSame(1, $stat->getReleases(), 'attempts 保留不清零');
+        self::assertSame(2, $stat->getReleases(), 'attempts 保留不清零');
+    }
+
+    public function testRetryZeroMaxRetriesStillRunsTwice(): void
+    {
+        $this->queue->registerProcessor(FooTask::class, new class() implements ProcessorInterface {
+            public function process(TaskInterface $task)
+            {
+                throw new RetryException(delay: 0, maxRetries: 0);
+            }
+        });
+        $handle = $this->queue->put(new FooTask('flaky'));
+
+        // 第 1 次消费：attempts=0 > maxRetries=0? 否 → 仍写回重投（N=0 总运行 N+2=2 次）
+        self::assertSame(0, $this->queue->consume(), 'maxRetries=0 首次失败仍重投一次');
+        $stat = $this->queue->stat($handle);
+        self::assertNotNull($stat);
+        self::assertSame(1, $stat->getReleases());
+
+        // 第 2 次消费：attempts=1 > 0 → buried
+        self::assertSame(0, $this->queue->consume());
+        $stat = $this->queue->stat($handle);
+        self::assertNotNull($stat);
+        self::assertSame('buried', $stat->getState(), 'attempts > maxRetries=0 后停止重试');
+        self::assertSame(1, $stat->getBuries());
     }
 
     public function testRetryKeepsOriginalPriority(): void

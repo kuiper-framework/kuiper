@@ -230,18 +230,72 @@ class RedisQueueTest extends TestCase
         self::assertIsString($updated);
         self::assertStringEndsWith("\0".$members[0], $updated, 'index 同步更新为新 member');
 
-        // 未到期不重投消费；到期后重试（第二次 RetryException：attempts 1 < max 2 → 再重投）
+        // 未到期不重投消费；到期后重试（第二次 RetryException：attempts 1 <= max 2 → 再重投）
         $this->now += 15;
         self::assertSame(0, $queue->consume());
         $members = $this->redis->zRange($this->delayedKey('default'), 0, -1);
         $parts = explode(':', (string) $members[0], 8);
         self::assertSame('2', $parts[2], '第二次重试 attempts = 2');
 
-        // 第三次失败：attempts 2 >= max 2 → 超限 buried
+        // 第三次失败：attempts 2 > max 2? 否 → 继续重投
+        // （attempts > maxRetries 才 buried：maxRetries=N 总运行 N+2 次，对齐 job-queue 现网语义）
+        $this->now += 15;
+        self::assertSame(0, $queue->consume());
+        $members = $this->redis->zRange($this->delayedKey('default'), 0, -1);
+        $parts = explode(':', (string) $members[0], 8);
+        self::assertSame('3', $parts[2], '第三次重试 attempts = 3');
+
+        // 第四次失败：attempts 3 > max 2 → 超限 buried
         $this->now += 15;
         self::assertSame(0, $queue->consume());
         self::assertSame(0, $this->redis->zCard($this->delayedKey('default')));
         self::assertSame(1, $this->redis->zCard($this->buriedKey('default')), '超限 buried');
+    }
+
+    public function testRetryZeroMaxRetriesStillRunsTwice(): void
+    {
+        $queue = $this->createQueue(new class implements ProcessorInterface {
+            public function process(TaskInterface $task)
+            {
+                throw new RetryException(delay: 15, maxRetries: 0);
+            }
+        });
+        $queue->put(new FooTask('retry'));
+
+        // 第 1 次消费：attempts=0 > maxRetries=0? 否 → 仍重投 delayed（N=0 总运行 N+2=2 次）
+        self::assertSame(0, $queue->consume(), 'maxRetries=0 首次失败仍重投一次');
+        self::assertSame(1, $this->redis->zCard($this->delayedKey('default')));
+
+        // 到期后第 2 次消费：attempts=1 > 0 → 超限 buried
+        $this->now += 15;
+        self::assertSame(0, $queue->consume());
+        self::assertSame(0, $this->redis->zCard($this->delayedKey('default')));
+        self::assertSame(1, $this->redis->zCard($this->buriedKey('default')), 'attempts > maxRetries=0 后停止重试');
+    }
+
+    public function testRetryOneMaxRetriesRunsThreeTimes(): void
+    {
+        $queue = $this->createQueue(new class implements ProcessorInterface {
+            public function process(TaskInterface $task)
+            {
+                throw new RetryException(delay: 15, maxRetries: 1);
+            }
+        });
+        $queue->put(new FooTask('retry'));
+
+        // 第 1、2 次消费均未超限（attempts 0/1 均 <= 1）→ 两次重投
+        self::assertSame(0, $queue->consume());
+        $this->now += 15;
+        self::assertSame(0, $queue->consume());
+        $members = $this->redis->zRange($this->delayedKey('default'), 0, -1);
+        $parts = explode(':', (string) $members[0], 8);
+        self::assertSame('2', $parts[2], 'attempts = 2');
+
+        // 第 3 次消费：attempts=2 > maxRetries=1 → 超限 buried（N=1 总运行 N+2=3 次）
+        $this->now += 15;
+        self::assertSame(0, $queue->consume());
+        self::assertSame(0, $this->redis->zCard($this->delayedKey('default')));
+        self::assertSame(1, $this->redis->zCard($this->buriedKey('default')), 'attempts > maxRetries=1 后停止重试');
     }
 
     public function testNormalExceptionBuried(): void
