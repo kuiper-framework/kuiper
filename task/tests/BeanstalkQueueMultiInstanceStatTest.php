@@ -70,6 +70,13 @@ class BeanstalkQueueMultiInstanceStatTest extends TestCase
 
     protected function tearDown(): void
     {
+        // setUp 里任一实例不可达会 markTestSkipped（属性未赋值），而 PHPUnit
+        // 对 skipped 用例仍会执行 tearDown——isset 对未初始化的 typed 属性
+        // 返回 false 而不报错，据此跳过清理（与 BeanstalkQueueTest 等
+        // 单实例 beanstalk 测试的守卫一致）
+        if (!isset($this->endpointA, $this->endpointB)) {
+            return;
+        }
         foreach ([$this->endpointA, $this->endpointB] as $pheanstalk) {
             try {
                 $pheanstalk->useTube(new TubeName($this->tube));
