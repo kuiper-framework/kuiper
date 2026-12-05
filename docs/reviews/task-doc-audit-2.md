@@ -196,7 +196,7 @@
 | 埋点 | span / 指标 / 冲刷 | telemetry/TaskTelemetryTest | 单测（InMemory exporter） |
 
 测试面统计（本轮定稿后）：task 包 33 个测试类，新增 CrossDriverConsistencyTest
-（15 用例）与 db/redis 生命周期、trace 用例共 8 个；全量 phpunit 4468 用例。
+（15 用例）与 db/redis 生命周期、trace 用例共 8 个；全量 phpunit 4474 用例（基线 4455 → +19：audit-01/02 各 2 个 + 跨驱动 15 个）。
 
 ## 四、发现并修复的问题（同 P1 轮标准）
 
