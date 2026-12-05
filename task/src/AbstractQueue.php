@@ -165,6 +165,34 @@ abstract class AbstractQueue implements QueueInterface, DispatcherInterface, Log
     }
 
     /**
+     * 生命周期事件派发（{@see event\TaskProcessedEvent} /
+     * {@see event\TaskFailedEvent}）：容器有事件总线时经总线分发.
+     *
+     * 通知型事件：无总线则跳过；监听器异常吞掉记日志（事件订阅方的
+     * 故障不能反过来影响消费处置流程——对照 job-queue 的失败上报
+     * 监听器语义）.
+     */
+    protected function dispatchConsumerEvent(object $event): void
+    {
+        $container = $this->container;
+        if (null === $container || !$container->has(EventDispatcherInterface::class)) {
+            return;
+        }
+        $dispatcher = $container->get(EventDispatcherInterface::class);
+        if (!$dispatcher instanceof EventDispatcherInterface) {
+            return;
+        }
+        try {
+            $dispatcher->dispatch($event);
+        } catch (\Throwable $e) {
+            $this->logger?->warning(static::TAG.'consumer event {event} dispatch failed: {message}', [
+                'event' => get_class($event),
+                'message' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
      * 处理结果回传：swoole 驱动经 server->finish() 回传来源 worker；
      * 进程文件驱动无回传通道，由子类各自实现.
      */

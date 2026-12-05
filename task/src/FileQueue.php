@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
+use kuiper\task\event\TaskFailedEvent;
+use kuiper\task\event\TaskProcessedEvent;
 use kuiper\task\exception\RetryException;
 use Psr\Log\NullLogger;
 
@@ -224,13 +226,15 @@ class FileQueue extends AbstractQueue implements ConsumerInterface
         if (!$stored->isAvailableAt($now)) {
             return [self::LINE_DEFERRED, $line];
         }
-        $event = new TaskEvent(++$this->consumeSequence, 0, $stored->task);
+        $taskId = ++$this->consumeSequence;
+        $event = new TaskEvent($taskId, 0, $stored->task);
         try {
             $this->dispatchEvent($event);
+            $this->dispatchConsumerEvent(new TaskProcessedEvent($stored->task, self::DRIVER_NAME, (string) $taskId));
 
             return [self::LINE_PROCESSED, null];
         } catch (RetryException $e) {
-            return $this->retryOrFail($stored, $line, $e);
+            return $this->retryOrFail($stored, $line, $e, $taskId);
         } catch (\Throwable $e) {
             // 未声明重试的处理失败：毒任务兜底，落失败队列文件
             $this->logger?->error(static::TAG.'task {taskId} failed, moved to failed queue: {message}', [
@@ -239,6 +243,7 @@ class FileQueue extends AbstractQueue implements ConsumerInterface
                 'exception' => get_class($e),
             ]);
             $this->appendFailedLine($line);
+            $this->dispatchConsumerEvent(new TaskFailedEvent($stored->task, self::DRIVER_NAME, (string) $taskId, $e, TaskFailedEvent::DISPOSITION_FAILED_FILE));
 
             return [self::LINE_FAILED, null];
         }
@@ -250,7 +255,7 @@ class FileQueue extends AbstractQueue implements ConsumerInterface
      *
      * @return array{int, string|null}
      */
-    private function retryOrFail(StoredTask $stored, string $line, RetryException $e): array
+    private function retryOrFail(StoredTask $stored, string $line, RetryException $e, int $taskId): array
     {
         // attempts > maxRetries 才落失败文件（与 beanstalkd 驱动的
         // releases > maxRetries 对称）：maxRetries=N 时总运行 N+2 次
@@ -260,6 +265,7 @@ class FileQueue extends AbstractQueue implements ConsumerInterface
                 'message' => $e->getMessage(),
             ]);
             $this->appendFailedLine($line);
+            $this->dispatchConsumerEvent(new TaskFailedEvent($stored->task, self::DRIVER_NAME, (string) $taskId, $e, TaskFailedEvent::DISPOSITION_FAILED_FILE));
 
             return [self::LINE_FAILED, null];
         }
@@ -269,6 +275,7 @@ class FileQueue extends AbstractQueue implements ConsumerInterface
             'max' => $e->getMaxRetries() + 1,
             'delay' => $e->getDelay(),
         ]);
+        $this->dispatchConsumerEvent(new TaskFailedEvent($stored->task, self::DRIVER_NAME, (string) $taskId, $e, TaskFailedEvent::DISPOSITION_RETRY));
 
         return [self::LINE_DEFERRED, base64_encode(serialize($retried))];
     }

@@ -15,6 +15,8 @@ namespace kuiper\task;
 
 use kuiper\task\beanstalk\FailRetry;
 use kuiper\task\beanstalk\InfrastructureError;
+use kuiper\task\event\TaskFailedEvent;
+use kuiper\task\event\TaskProcessedEvent;
 use kuiper\task\exception\RetryException;
 use Pheanstalk\Exception\ConnectionException;
 use Pheanstalk\Exception\DeadlineSoonException;
@@ -322,6 +324,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
         try {
             $this->dispatchEvent($event);
             $pheanstalk->delete($job);
+            $this->dispatchConsumerEvent(new TaskProcessedEvent($task, self::DRIVER_NAME, (string) $job->getId()));
 
             return true;
         } catch (RetryException $e) {
@@ -335,6 +338,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                     'message' => $e->getMessage(),
                 ]);
                 $pheanstalk->bury($job);
+                $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $job->getId(), $e, TaskFailedEvent::DISPOSITION_BURIED));
             } else {
                 $this->logger?->warning(static::TAG.'retry job {jobId} (release {releases}/{max}, delay {delay}s)', [
                     'jobId' => $job->getId(),
@@ -344,6 +348,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                 ]);
                 // 保持原优先级重投（release 退避 delay）
                 $pheanstalk->release($job, $stats->priority, $e->getDelay());
+                $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $job->getId(), $e, TaskFailedEvent::DISPOSITION_RETRY));
             }
 
             return false;
@@ -363,6 +368,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                         'message' => $e->getMessage(),
                     ]);
                     $pheanstalk->release($job, $stats->priority, $delay);
+                    $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $job->getId(), $e, TaskFailedEvent::DISPOSITION_RETRY));
 
                     return false;
                 }
@@ -373,6 +379,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                 'exception' => get_class($e),
             ]);
             $pheanstalk->bury($job);
+            $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $job->getId(), $e, TaskFailedEvent::DISPOSITION_BURIED));
 
             return false;
         }
