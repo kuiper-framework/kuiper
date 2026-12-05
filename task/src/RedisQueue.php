@@ -16,6 +16,7 @@ namespace kuiper\task;
 use kuiper\task\event\TaskFailedEvent;
 use kuiper\task\event\TaskProcessedEvent;
 use kuiper\task\exception\RetryException;
+use kuiper\task\telemetry\TaskTelemetry;
 use Predis\ClientInterface;
 use Psr\Log\NullLogger;
 
@@ -247,6 +248,7 @@ LUA;
         private readonly string $prefix = self::DEFAULT_PREFIX,
         private readonly array $tubes = [PutOptions::DEFAULT_TUBE],
         ?\Closure $clock = null,
+        private readonly ?TaskTelemetry $telemetry = null,
     ) {
         $this->setLogger(new NullLogger());
         $this->clock = $clock ?? static fn (): int => time();
@@ -264,16 +266,31 @@ LUA;
         $tube = PutOptions::DEFAULT_TUBE !== $options->tube ? $options->tube : $this->tubes[0];
         $ttr = $options->ttr ?? self::DEFAULT_TTR;
         $now = ($this->clock)();
-        /** @var string|false|null $id eval 返回 member 格式校验见脚本 */
-        $id = $this->evalScript(self::LUA_PUT, [
-            $this->prefix.'seq',
-            $this->delayedKey($tube),
-            $this->readyKey($tube),
-            $this->indexKey(),
-        ], [(string) $ttr, (string) $options->delay, (string) ($now + $options->delay), serialize($task), $tube]);
-        if (!\is_string($id) || '' === $id) {
-            throw new \RuntimeException('Failed to enqueue task to redis (put script returned no id)');
+        // otel 投递端 span（未装配埋点时 null 零开销）：traceparent 注入
+        // AbstractTask 槽位，serialize 随 member 跨进程携带
+        [$publishSpan, $traceparent] = null !== $this->telemetry
+            ? $this->telemetry->startPublish($tube, get_class($task))
+            : [null, null];
+        if ($task instanceof AbstractTask && null !== $traceparent) {
+            $task->setTraceContext($traceparent);
         }
+        try {
+            /** @var string|false|null $id eval 返回 member 格式校验见脚本 */
+            $id = $this->evalScript(self::LUA_PUT, [
+                $this->prefix.'seq',
+                $this->delayedKey($tube),
+                $this->readyKey($tube),
+                $this->indexKey(),
+            ], [(string) $ttr, (string) $options->delay, (string) ($now + $options->delay), serialize($task), $tube]);
+            if (!\is_string($id) || '' === $id) {
+                throw new \RuntimeException('Failed to enqueue task to redis (put script returned no id)');
+            }
+        } catch (\Throwable $e) {
+            $this->telemetry?->endPublish($publishSpan, $e);
+
+            throw $e;
+        }
+        $this->telemetry?->endPublish($publishSpan, null);
 
         return new TaskHandle($id);
     }
@@ -522,9 +539,15 @@ LUA;
             return false;
         }
         $event = new TaskEvent((int) $parsed['id'], 0, $task);
+        // otel 消费端 span（未装配埋点时 null 零开销）：从任务 traceContext
+        // 槽位提取投递端 traceparent，接续同一条跨进程 trace
+        $traceparent = $task instanceof AbstractTask ? $task->getTraceContext() : null;
+        $span = $this->telemetry?->startProcess($tube, get_class($task), $parsed['id'], $traceparent);
+        $startedAt = microtime(true);
         try {
             $this->dispatchEvent($event);
             $this->ack($tube, $member, $parsed['id']);
+            $this->telemetry?->endProcess($span, null, 'ok', microtime(true) - $startedAt, $tube);
             $this->dispatchConsumerEvent(new TaskProcessedEvent($task, self::DRIVER_NAME, $parsed['id']));
 
             return true;
@@ -540,6 +563,7 @@ LUA;
                     'message' => $e->getMessage(),
                 ]);
                 $this->bury($tube, $member, $parsed);
+                $this->telemetry?->endProcess($span, $e, 'buried', microtime(true) - $startedAt, $tube);
                 $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, $parsed['id'], $e, TaskFailedEvent::DISPOSITION_BURIED));
             } else {
                 $this->logger?->warning(static::TAG.'retry task {taskId} (attempt {attempt}/{max}, delay {delay}s)', [
@@ -550,6 +574,7 @@ LUA;
                 ]);
                 // 重投 delayed 退避重试：attempts+1、score = now + 退避 delay
                 $this->retry($tube, $member, $parsed, $e->getDelay());
+                $this->telemetry?->endProcess($span, $e, 'retried', microtime(true) - $startedAt, $tube);
                 $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, $parsed['id'], $e, TaskFailedEvent::DISPOSITION_RETRY));
             }
 
@@ -562,6 +587,7 @@ LUA;
                 'exception' => get_class($e),
             ]);
             $this->bury($tube, $member, $parsed);
+            $this->telemetry?->endProcess($span, $e, 'buried', microtime(true) - $startedAt, $tube);
             $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, $parsed['id'], $e, TaskFailedEvent::DISPOSITION_BURIED));
 
             return false;

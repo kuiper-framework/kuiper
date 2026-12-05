@@ -375,7 +375,8 @@ db / redis / file）统一派发——对照 job-queue 的 `JobFailedEvent`
 `kuiper\task\telemetry\TaskTelemetry` 提供投递端 PRODUCER span、消费端
 CONSUMER span、`messaging.process.messages` 计数与处理耗时直方图。
 **kuiper/otel 是 suggest 可选依赖**——未安装时零装配（驱动内全部调用
-零开销），安装且启用 otel 后自动生效，无配置项。
+零开销），安装且启用 otel 后四个消费驱动（beanstalkd / db / redis /
+file）自动生效，无配置项。
 
 跨进程 trace 接续：投递端 put 时把当前 trace context 以 W3C
 traceparent 写入 `AbstractTask` 的 `traceContext` 槽位（随 serialize

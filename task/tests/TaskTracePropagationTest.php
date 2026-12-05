@@ -13,7 +13,9 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
+use kuiper\db\Connection;
 use kuiper\otel\Telemetry;
+use kuiper\task\fixture\DbTaskTableTrait;
 use kuiper\task\fixture\FooTask;
 use kuiper\task\fixture\FooTaskProcessor;
 use kuiper\task\telemetry\TaskTelemetry;
@@ -29,11 +31,19 @@ use Psr\Log\NullLogger;
 /**
  * traceparent 跨进程链路测试：put 端注入 AbstractTask traceContext 槽位
  * （serialize 自然携带）→ 消费端提取接续同一 trace（publish 与 process
- * span 同 traceId）。file 驱动全程本地；beanstalkd 驱动需真实服务
- * （不可用 skip）.
+ * span 同 traceId）。file 驱动全程本地；beanstalkd / db / redis 驱动需
+ * 真实服务（不可用各自 skip）.
  */
 class TaskTracePropagationTest extends TestCase
 {
+    use DbTaskTableTrait;
+
+    private const DEFAULT_DB_DSN = 'mysql:dbname=kuiper_test;host=127.0.0.1;port=23306;charset=utf8mb4';
+
+    private const DEFAULT_DB_USER = 'root';
+
+    private const DEFAULT_DB_PASS = 'root';
+
     private InMemoryExporter $exporter;
 
     private string $queuePath;
@@ -128,6 +138,92 @@ class TaskTracePropagationTest extends TestCase
             } catch (\Throwable) {
                 // 清理失败不影响断言
             }
+        }
+
+        $spans = $this->exporter->getSpans();
+        self::assertCount(2, $spans, 'publish + process 各一个 span');
+        self::assertSame($spans[0]->getTraceId(), $spans[1]->getTraceId(), '消费端接续投递端同一条 trace');
+    }
+
+    public function testDbQueueInjectsTraceparentAndConsumerContinuesTrace(): void
+    {
+        $dsn = (string) (getenv('KUIPER_TEST_MYSQL_DSN') ?: self::DEFAULT_DB_DSN);
+        $user = (string) (getenv('KUIPER_TEST_MYSQL_USER') ?: self::DEFAULT_DB_USER);
+        $pass = (string) (getenv('KUIPER_TEST_MYSQL_PASS') ?: self::DEFAULT_DB_PASS);
+        try {
+            $pdo = new \PDO($dsn, $user, $pass, [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION, \PDO::ATTR_TIMEOUT => 2]);
+            // SELECT 结果集需消费（同 DbQueueTest：exec 不消费 SELECT）
+            $pdo->query('SELECT 1')->closeCursor();
+        } catch (\PDOException $e) {
+            $this->markTestSkipped("MySQL 不可用（{$dsn}）：{$e->getMessage()}");
+        }
+        $table = 'kuiper_task_trace_'.bin2hex(random_bytes(4));
+        $this->createTaskTable($pdo, $table);
+
+        $this->enableTracing();
+        $queue = new DbQueue(new Connection($dsn, $user, $pass), $table, ['default'], static fn (): int => 1_700_000_000, new TaskTelemetry());
+        $this->registerProcessor($queue, new FooTaskProcessor());
+
+        try {
+            $queue->put(new FooTask('traced'));
+
+            // 消费前：payload 列里任务对象的 traceContext 非空
+            $row = $pdo->query('SELECT payload FROM '.$table)->fetch(\PDO::FETCH_ASSOC);
+            self::assertNotFalse($row);
+            $payloadTask = unserialize((string) $row['payload'], ['allowed_classes' => true]);
+            self::assertInstanceOf(AbstractTask::class, $payloadTask);
+            self::assertNotNull($payloadTask->getTraceContext(), 'put 时 traceparent 注入 AbstractTask 槽位');
+
+            self::assertSame(1, $queue->consume());
+        } finally {
+            $pdo->exec('DROP TABLE IF EXISTS '.$table);
+        }
+
+        $spans = $this->exporter->getSpans();
+        self::assertCount(2, $spans, 'publish + process 各一个 span');
+        self::assertSame($spans[0]->getTraceId(), $spans[1]->getTraceId(), '消费端接续投递端同一条 trace');
+    }
+
+    public function testRedisQueueInjectsTraceparentAndConsumerContinuesTrace(): void
+    {
+        $host = (string) (getenv('KUIPER_TEST_REDIS_HOST') ?: '127.0.0.1');
+        $port = (int) (getenv('KUIPER_TEST_REDIS_PORT') ?: 6379);
+        try {
+            $redis = new \Redis();
+            $connected = $redis->connect($host, $port, 2.0);
+            if (!$connected) {
+                throw new \RedisException("cannot connect {$host}:{$port}");
+            }
+            $redis->ping();
+        } catch (\RedisException $e) {
+            $this->markTestSkipped("redis 不可用（{$host}:{$port}）：{$e->getMessage()}");
+        }
+        $prefix = 'kuiper-trace-prop-'.bin2hex(random_bytes(4)).':';
+
+        $this->enableTracing();
+        $queue = new RedisQueue($redis, $prefix, ['default'], static fn (): int => 1_700_000_000, new TaskTelemetry());
+        $this->registerProcessor($queue, new FooTaskProcessor());
+
+        try {
+            $queue->put(new FooTask('traced'));
+
+            // 消费前：ready member 的 payload 段里任务对象已携带 traceparent
+            // （member = {id}:{ttr}:{attempts}:{reserves}:{timeouts}:{buries}:{kicks}:{payload}）
+            $member = (string) $redis->lIndex($prefix.'ready:default', -1);
+            $payload = implode(':', \array_slice(explode(':', $member, 8), 7));
+            $payloadTask = unserialize($payload, ['allowed_classes' => true]);
+            self::assertInstanceOf(AbstractTask::class, $payloadTask);
+            self::assertNotNull($payloadTask->getTraceContext(), 'put 时 traceparent 注入 AbstractTask 槽位');
+
+            self::assertSame(1, $queue->consume());
+        } finally {
+            $iterator = null;
+            while (false !== ($keys = $redis->scan($iterator, $prefix.'*', 100))) {
+                if ([] !== $keys) {
+                    $redis->del(...$keys);
+                }
+            }
+            $redis->close();
         }
 
         $spans = $this->exporter->getSpans();

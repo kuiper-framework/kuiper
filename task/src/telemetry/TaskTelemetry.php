@@ -20,9 +20,9 @@ use OpenTelemetry\API\Trace\StatusCode;
 
 /**
  * 任务链路的 OpenTelemetry 埋点（自 job-queue JobTelemetry 平移，
- * 驱动无关——beanstalkd 与进程文件驱动共用）：投递端 PRODUCER span、
- * 消费端 CONSUMER span、处理耗时直方图与消息计数，以及批量/定时的
- * telemetry 冲刷.
+ * 驱动无关——beanstalkd / db / redis / file 四驱动共用）：投递端
+ * PRODUCER span、消费端 CONSUMER span、处理耗时直方图与消息计数，
+ * 以及批量/定时的 telemetry 冲刷.
  *
  * 跨进程链路：投递端 put 时把当前 trace context 以 W3C traceparent
  * 写入 {@see \kuiper\task\AbstractTask} 的 traceContext 槽位（随

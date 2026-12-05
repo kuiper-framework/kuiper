@@ -17,6 +17,7 @@ use kuiper\db\ConnectionInterface;
 use kuiper\task\event\TaskFailedEvent;
 use kuiper\task\event\TaskProcessedEvent;
 use kuiper\task\exception\RetryException;
+use kuiper\task\telemetry\TaskTelemetry;
 use Psr\Log\NullLogger;
 
 /**
@@ -94,6 +95,7 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
         private readonly string $table = self::DEFAULT_TABLE,
         private readonly array $tubes = [PutOptions::DEFAULT_TUBE],
         ?\Closure $clock = null,
+        private readonly ?TaskTelemetry $telemetry = null,
     ) {
         $this->setLogger(new NullLogger());
         $this->clock = $clock ?? static fn (): int => time();
@@ -110,26 +112,41 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
         // 默认 tube（tubes 列表首项）；显式指定的 tube 直接使用
         $tube = PutOptions::DEFAULT_TUBE !== $options->tube ? $options->tube : $this->tubes[0];
         $now = ($this->clock)();
-        $affected = $this->execute(
-            'INSERT INTO '.$this->quotedTable().' (tube, payload, priority, state, available_at, reserved_at, ttr, attempts, reserves, timeouts, buries, kicks, created_at, updated_at)'
-            ." VALUES (?, ?, ?, 'ready', ?, NULL, ?, 0, 0, 0, 0, 0, ?, ?)",
-            [
-                $tube,
-                serialize($task),
-                $options->priority ?? self::DEFAULT_PRIORITY,
-                $options->delay > 0 ? $now + $options->delay : $now,
-                $options->ttr ?? self::DEFAULT_TTR,
-                $now,
-                $now,
-            ]
-        );
-        if (1 !== $affected) {
-            throw new \RuntimeException('Failed to insert task into '.$this->table);
+        // otel 投递端 span（未装配埋点时 null 零开销）：traceparent 注入
+        // AbstractTask 槽位，serialize 随任务对象落库跨进程携带
+        [$publishSpan, $traceparent] = null !== $this->telemetry
+            ? $this->telemetry->startPublish($tube, get_class($task))
+            : [null, null];
+        if ($task instanceof AbstractTask && null !== $traceparent) {
+            $task->setTraceContext($traceparent);
         }
-        $id = $this->getPdo()->lastInsertId();
-        if (false === $id || '' === $id) {
-            throw new \RuntimeException('Failed to read last insert id from '.$this->table);
+        try {
+            $affected = $this->execute(
+                'INSERT INTO '.$this->quotedTable().' (tube, payload, priority, state, available_at, reserved_at, ttr, attempts, reserves, timeouts, buries, kicks, created_at, updated_at)'
+                ." VALUES (?, ?, ?, 'ready', ?, NULL, ?, 0, 0, 0, 0, 0, ?, ?)",
+                [
+                    $tube,
+                    serialize($task),
+                    $options->priority ?? self::DEFAULT_PRIORITY,
+                    $options->delay > 0 ? $now + $options->delay : $now,
+                    $options->ttr ?? self::DEFAULT_TTR,
+                    $now,
+                    $now,
+                ]
+            );
+            if (1 !== $affected) {
+                throw new \RuntimeException('Failed to insert task into '.$this->table);
+            }
+            $id = $this->getPdo()->lastInsertId();
+            if (false === $id || '' === $id) {
+                throw new \RuntimeException('Failed to read last insert id from '.$this->table);
+            }
+        } catch (\Throwable $e) {
+            $this->telemetry?->endPublish($publishSpan, $e);
+
+            throw $e;
         }
+        $this->telemetry?->endPublish($publishSpan, null);
 
         return new TaskHandle($id);
     }
@@ -338,9 +355,16 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
             return false;
         }
         $event = new TaskEvent($taskId, 0, $task);
+        // otel 消费端 span（未装配埋点时 null 零开销）：从任务 traceContext
+        // 槽位提取投递端 traceparent，接续同一条跨进程 trace
+        $traceparent = $task instanceof AbstractTask ? $task->getTraceContext() : null;
+        $destination = self::toStr($row['tube']);
+        $span = $this->telemetry?->startProcess($destination, get_class($task), (string) $taskId, $traceparent);
+        $startedAt = microtime(true);
         try {
             $this->dispatchEvent($event);
             $this->deleteById($taskId);
+            $this->telemetry?->endProcess($span, null, 'ok', microtime(true) - $startedAt, $destination);
             $this->dispatchConsumerEvent(new TaskProcessedEvent($task, self::DRIVER_NAME, (string) $taskId));
 
             return true;
@@ -356,6 +380,7 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
                     'message' => $e->getMessage(),
                 ]);
                 $this->bury($taskId);
+                $this->telemetry?->endProcess($span, $e, 'buried', microtime(true) - $startedAt, $destination);
                 $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $taskId, $e, TaskFailedEvent::DISPOSITION_BURIED));
             } else {
                 $this->logger?->warning(static::TAG.'retry task {taskId} (attempt {attempt}/{max}, delay {delay}s)', [
@@ -367,6 +392,7 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
                 // 写回 ready 退避重投：attempts+1、available_at = now + 退避 delay
                 // （优先级保持不变，对照 beanstalkd release 保持原 priority）
                 $this->requeue($taskId, $attempts + 1, $e->getDelay());
+                $this->telemetry?->endProcess($span, $e, 'retried', microtime(true) - $startedAt, $destination);
                 $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $taskId, $e, TaskFailedEvent::DISPOSITION_RETRY));
             }
 
@@ -379,6 +405,7 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
                 'exception' => get_class($e),
             ]);
             $this->bury($taskId);
+            $this->telemetry?->endProcess($span, $e, 'buried', microtime(true) - $startedAt, $destination);
             $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $taskId, $e, TaskFailedEvent::DISPOSITION_BURIED));
 
             return false;

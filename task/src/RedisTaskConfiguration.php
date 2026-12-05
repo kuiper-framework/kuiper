@@ -28,6 +28,7 @@ use function kuiper\helper\env;
 
 use kuiper\logger\LoggerFactoryInterface;
 use kuiper\task\attribute\TaskProcessor;
+use kuiper\task\telemetry\TaskTelemetry;
 use Predis\ClientInterface;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
@@ -142,7 +143,9 @@ class RedisTaskConfiguration implements DefinitionConfiguration, ConfigAwareInte
         $prefix = $this->resolvePrefix();
         $tubes = $this->resolveTubes();
 
-        $queue = new RedisQueue($connection, $prefix, $tubes);
+        // TaskTelemetry::create() 按 class_exists 探测 kuiper/otel（suggest
+        // 可选依赖）——未安装时 null，驱动内全部调用零开销
+        $queue = new RedisQueue($connection, $prefix, $tubes, null, TaskTelemetry::create());
         $queue->setContainer($container);
         $logger = $this->resolveQueueLogger($container);
         $queue->setLogger($logger);
