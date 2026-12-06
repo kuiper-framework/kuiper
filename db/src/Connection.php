@@ -251,16 +251,18 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
         $this->beforeQuery();
         try {
             $affectedRows = @$this->requirePdo()->exec($statement);
-        } catch (\PDOException $e) {
-            if (ErrorCode::isRetryable($e)) {
-                $this->reconnect();
-                try {
-                    $affectedRows = @$this->requirePdo()->exec($statement);
-                } catch (\PDOException $retryError) {
-                    throw PdoExceptionTranslator::translate($retryError);
-                }
-            } else {
-                throw PdoExceptionTranslator::translate($e);
+        } catch (\PDOException|\ErrorException $e) {
+            // 断连判定用 isDisconnectError（含 ErrorException）：mysqlnd
+            // 网络层告警可能被应用全局 error handler 升级成 ErrorException，
+            // 只认 PDOException 会漏掉「服务端已断连」需重建的现场
+            if (!ErrorCode::isDisconnectError($e)) {
+                throw $e instanceof \PDOException ? PdoExceptionTranslator::translate($e) : $e;
+            }
+            $this->reconnect();
+            try {
+                $affectedRows = @$this->requirePdo()->exec($statement);
+            } catch (\PDOException|\ErrorException $retryError) {
+                throw $retryError instanceof \PDOException ? PdoExceptionTranslator::translate($retryError) : $retryError;
             }
         }
         $this->dispatch(new SqlExecutedEvent($this, $statement));
@@ -294,16 +296,16 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
         $this->beforeQuery();
         try {
             $sth = @$this->requirePdo()->query($query, ...$queryArgs);
-        } catch (\PDOException $e) {
-            if (ErrorCode::isRetryable($e)) {
-                $this->reconnect();
-                try {
-                    $sth = @$this->requirePdo()->query($query, ...$queryArgs);
-                } catch (\PDOException $retryError) {
-                    throw PdoExceptionTranslator::translate($retryError);
-                }
-            } else {
-                throw PdoExceptionTranslator::translate($e);
+        } catch (\PDOException|\ErrorException $e) {
+            // 断连判定用 isDisconnectError（含 ErrorException），见 exec()
+            if (!ErrorCode::isDisconnectError($e)) {
+                throw $e instanceof \PDOException ? PdoExceptionTranslator::translate($e) : $e;
+            }
+            $this->reconnect();
+            try {
+                $sth = @$this->requirePdo()->query($query, ...$queryArgs);
+            } catch (\PDOException|\ErrorException $retryError) {
+                throw $retryError instanceof \PDOException ? PdoExceptionTranslator::translate($retryError) : $retryError;
             }
         }
         $this->dispatch(new SqlQueriedEvent($this, $statement, $args));

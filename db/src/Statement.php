@@ -656,8 +656,11 @@ class Statement implements StatementInterface
         try {
             try {
                 return $this->queryAndDispatch($conn);
-            } catch (\PDOException $e) {
-                if (!ErrorCode::isRetryable($e)) {
+            } catch (\PDOException|\ErrorException $e) {
+                // 断连判定用 isDisconnectError（含 ErrorException）：mysqlnd
+                // 网络层告警可能被应用全局 error handler 升级成 ErrorException，
+                // 只认 PDOException 会漏掉「服务端已断连」需重建的现场
+                if (!ErrorCode::isDisconnectError($e)) {
                     throw $e;
                 }
             }
@@ -669,6 +672,9 @@ class Statement implements StatementInterface
         } catch (\PDOException $e) {
             $this->eventDispatcher->dispatch(new StatementQueriedEvent($this, $e));
             throw PdoExceptionTranslator::translate($e);
+        } catch (\ErrorException $e) {
+            $this->eventDispatcher->dispatch(new StatementQueriedEvent($this, $e));
+            throw $e;
         } finally {
             $this->pool->release($conn);
         }

@@ -48,6 +48,51 @@ class ErrorCodeTest extends TestCase
         $this->assertSame(2013, ErrorCode::CR_SERVER_LOST);
     }
 
+    public function testPdoDriverErrorCodeIsDisconnect(): void
+    {
+        $this->assertTrue(ErrorCode::isDisconnectError($this->createPdoException(ErrorCode::CR_SERVER_GONE_ERROR)));
+        $this->assertTrue(ErrorCode::isDisconnectError($this->createPdoException(ErrorCode::CR_SERVER_LOST)));
+    }
+
+    public function testPdoNonDisconnectErrorIsNotDisconnect(): void
+    {
+        // 认证失败 / 语法错误等业务侧错误不是断连，不参与重连判定
+        $this->assertFalse(ErrorCode::isDisconnectError($this->createPdoException(1045)));
+        $this->assertFalse(ErrorCode::isDisconnectError($this->createPdoException(1064)));
+    }
+
+    public function testPdoExceptionWithoutDriverCodeFallsBackToMessage(): void
+    {
+        // PDOException 的 errorInfo 可能缺驱动码（message 形式兜底）
+        $this->assertTrue(ErrorCode::isDisconnectError(new \PDOException('SQLSTATE[HY000] [2006] MySQL server has gone away')));
+        $this->assertFalse(ErrorCode::isDisconnectError(new \PDOException('boom')));
+    }
+
+    public function testMysqlndWarningErrorExceptionIsDisconnect(): void
+    {
+        // mysqlnd 读到服务端 FIN 后的乱序包告警，被应用全局 error handler
+        // 升级成 ErrorException（非 PDOException）——packagist-proxy 现场
+        $this->assertTrue(ErrorCode::isDisconnectError(
+            new \ErrorException('Packets out of order. Expected 1 received 0. Packet size=145')
+        ));
+        $this->assertTrue(ErrorCode::isDisconnectError(
+            new \ErrorException('PDO::prepare(): MySQL server has gone away')
+        ));
+    }
+
+    public function testLostConnectionMessageIsDisconnect(): void
+    {
+        $this->assertTrue(ErrorCode::isDisconnectError(
+            new \ErrorException('PDO::query(): Lost connection to MySQL server during query')
+        ));
+    }
+
+    public function testUnrelatedExceptionIsNotDisconnect(): void
+    {
+        $this->assertFalse(ErrorCode::isDisconnectError(new \RuntimeException('boom')));
+        $this->assertFalse(ErrorCode::isDisconnectError(new \ErrorException('undefined variable $foo')));
+    }
+
     public function testSqlStateConstantsHaveExpectedValues(): void
     {
         $this->assertSame('23000', SqlState::INTEGRITY_CONSTRAINT_VIOLATION);

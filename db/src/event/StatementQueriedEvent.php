@@ -23,7 +23,7 @@ class StatementQueriedEvent implements StoppableEventInterface
 
     public function __construct(
         private readonly StatementInterface $statement,
-        private readonly ?\PDOException $exception = null,
+        private readonly ?\Throwable $exception = null,
     ) {
     }
 
@@ -32,7 +32,7 @@ class StatementQueriedEvent implements StoppableEventInterface
         return $this->statement;
     }
 
-    public function getException(): ?\PDOException
+    public function getException(): ?\Throwable
     {
         return $this->exception;
     }
