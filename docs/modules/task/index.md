@@ -319,6 +319,53 @@ export TASK_BEANSTALK_MAX_FAILURE_RETRIES=5        # releases 超过它才 bury�
 时 `release` 重投（指数退避 `15s × 2ⁿ`，位移封顶 8 次、上限 1 小时），
 超过 `max` 后 bury。退避基数与上限未暴露 env（用生产验证过的默认值）。
 
+## 驱动选型（该选哪个）
+
+先按场景选，再看能力位是否够用。`TASK_DRIVER` 显式指定驱动；未指定时
+`swoole` 模式且 `SWOOLE_TASK_WORKER_NUM>0` 走 swoole 驱动，其余情况默认
+文件驱动。
+
+| 场景 | 推荐驱动 | 理由 |
+|------|---------|------|
+| 本地开发、CI、无中间件环境 | **file** | 零依赖：只要一个目录（`TASK_QUEUE_PATH`），无需 PDO/中间件；容器里跑完即弃也合适 |
+| 生产多实例、要求任务不丢 | **db（MySQL 8）** | 短事务抢占（`FOR UPDATE SKIP LOCKED`）保证同一任务不被两个实例取走；租约回收 + 毒任务 buried 兜底最完整 |
+| 已有 beanstalkd 中间件 | **beanstalkd** | 复用现有中间件，支持 SRV 发现与多端点故障转移 |
+| 已有 redis、偏低延迟 | **redis** | LIST/ZSET + Lua 脚本保证多实例原子；不支持优先级 |
+| swoole 模式原生 task worker | **swoole** | 进程内投递，无需外部中间件；仅在 swoole 模式可用 |
+
+### 能力位对照
+
+能力位为 false 时，对应的非默认选项会在 `put()` 抛错（不是静默忽略），下表
+与各驱动的 `capabilities()` 实现一致：
+
+| 驱动 | delay | priority | tube | ttr | stat | onFinish |
+|------|-------|----------|------|-----|------|----------|
+| file | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| db（MySQL 8） | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| beanstalkd | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| redis | ✅ | ❌ | ✅ | ✅ | ✅ | ❌ |
+
+### 为什么不提供 SQLite 版 db 驱动
+
+db 驱动的并发抢占依赖 `SELECT ... FOR UPDATE SKIP LOCKED`（MySQL 8 / PostgreSQL
+语法），SQLite 不支持该语法；要让同一驱动在 SQLite 上工作，得在驱动内部再实现
+一套乐观抢占（`UPDATE ... WHERE state='ready'` + 检查影响行数），实现与测试
+矩阵都要翻倍。而 SQLite 是单写者整库锁模型，与文件驱动一样不是水平扩展形态，
+多进程并发消费会频繁 `SQLITE_BUSY`，并不能解决文件驱动的多实例局限。
+
+结论：**要本地零依赖持久化用 file 驱动；要多实例安全的持久化用 MySQL 版 db
+驱动**，不需要 SQLite 中间形态。
+
+### 文件驱动的语义边界
+
+- 抢占用 `rename` 的原子性（整批文件改名为 processing 文件），多消费进程
+  并发时同一批只会被一个进程抢到；
+- **建议单实例使用**：多实例部署下，若进程在「已 rename 未处理完成」窗口崩溃，
+  残留任务由回收路径恢复，恢复窗口内可能重复投递（即至多一次语义）；
+  生产多实例请选 db / beanstalkd / redis；
+- 残留回收失败（权限/IO 错误）会暂停消费并把 processing 文件 rename 回队列
+  文件重试，不会丢任务。
+
 ## swoole 驱动
 
 ```bash
