@@ -319,6 +319,17 @@
     RPC 传输失败与业务异常；迁移指南写明「catch 面收窄」的适配方式
     （open-platform 的 RpcResponseException + ConnectionException 重抛
     是现成范例）。
+- [ ] #59: **tests：环境差异回归工序（无扩展/无外部服务形态必须绿）**（2026-12-06 Ye Wenbin 登记）：
+  - 现状：kuiper/task 合入 v0.9 后**主 CI 12 个 job 全红**，而本机亲跑
+    全量全绿——差异在形态：task 测试引用 Swoole 类无守卫（无 ext-swoole
+    的矩阵列加载即炸）、beanstalkd 集成测试在无该 service 时未干净 skip。
+    即「本地全量零回归」不等于「CI 能过」（#43-#58 同批登记）。
+  - 需求：① 新增涉及扩展/外部服务（swoole、beanstalkd、redis、mysql、
+    pgsql 等）的包，必须证明「无扩展/无外部服务形态」与常规形态两种 CI
+    都绿：测试用 @requires extension xxx / class_exists 守卫 + 外部服务
+    不可达时 markTestSkipped 且不留未初始化的 typed property；
+    ② 合并前检查项里固定包含一列「无扩展形态」（CI 矩阵或容器），把
+    环境差异从「靠人记得」变成「必跑项」。
 
 ## 已完成
 - [x] #53: **otel：logs.enabled 开启而 otel.enabled 关闭时真实容器 logger 装配失败**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
