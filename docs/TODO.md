@@ -330,6 +330,40 @@
     不可达时 markTestSkipped 且不留未初始化的 typed property；
     ② 合并前检查项里固定包含一列「无扩展形态」（CI 矩阵或容器），把
     环境差异从「靠人记得」变成「必跑项」。
+- [ ] #60: **runtime：AutoConfigurationLoader::writeCache 临时文件裸 getmypid() 命名，同进程多线程争用**（2026-12-07 Ye Wenbin 登记）：
+  - 现状：`runtime/src/AutoConfigurationLoader.php:356` 的
+    `$tmpFile = $cacheFile.'.'.getmypid().'.tmp'`——FrankenPHP worker 模式
+    同进程多线程下各线程 getmypid() 相同，并发冷启动/缓存重聚合时多线程
+    写同一 tmp 路径后各自 rename/unlink 互相踩：strace 实证同名 .tmp 的
+    open/rename 争用与 rename/unlink ENOENT（packagist-proxy #511 判定轮
+    H7，frankenphp worker=4 与 worker=1 均复现）。
+  - 影响：无功能性故障（读取端有损坏降级——json_decode 失败即重新聚合，
+    缓存终态 VALID、无残留），最坏影响是启动多一次聚合开销；但违反
+    「tmp 文件必须并发唯一」的既有约定（FileDriver 已修同款问题）。
+  - 修法：对齐 `cache/src/stash/driver/FileDriver.php:249` 的既有修法——
+    `$filePath.'.tmp.'.getmypid().'-'.bin2hex(random_bytes(8))`；补一条
+    多线程/多次并发写不同 tmp 路径不冲突的断言（单进程内模拟线程交错
+    即可）。
+- [ ] #61: **task：DbQueue 复用的裸连接被 MySQL wait_timeout 掐断后 put 永久失败**（2026-12-07 Ye Wenbin 登记）：
+  - 现状：`task/src/db/DbTaskConfiguration::createDbQueue` 给 DbQueue 注入
+    容器级 `ConnectionInterface` bean（单例裸连接，非池化），首次 put 才
+    建连；之后空闲超过 MySQL `wait_timeout`（本机 dev = 10s）即被服务端
+    掐断，下一次 put 抛 ErrorException「Packets out of order」（PDO warning
+    被全局错误处理器转异常，不是 PDOException——既不走
+    `Connection::exec/query` 的 isRetryable 重连重试路径，bean 也不重建）
+    → 投递方捕获后回退，**该进程后续所有 put 持续失败，重启才恢复**。
+  - 复现（packagist-proxy O-1 调查，round2 S5 形态「登记静默降级到文件
+    队列」的根因）：wait_timeout=10 的 MySQL，起服 4s 内登记 → 进队列 ✓；
+    空闲 15s 后登记 → put 失败 → 此后每条登记全部回退（error 日志但
+    连接不再自愈）。与进程形态无关（swoole worker / CLI 均中招）。
+  - 影响：生产 wait_timeout 默认 28800 不易触发；低 wait_timeout 环境
+    （dev / 共享实例）或低峰期长间隔必现，表现为「第一批任务进队列、
+    之后全部静默回退到各应用自己的兜底路径」。
+  - 修法方向（任一）：① DbQueue 连接断线自愈——捕获 2006/2013/
+    「Packets out of order」后重连重试一次（与 Connection::exec 的
+    isRetryable 语义对齐）；② DbQueue 改用池化连接（put 前 checkout
+    新鲜连接）；③ 应用侧兜底：put 失败重建队列 bean（非框架侧）。
+    补回归：空闲超时后 put 自动恢复。
 
 ## 已完成
 - [x] #53: **otel：logs.enabled 开启而 otel.enabled 关闭时真实容器 logger 装配失败**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
