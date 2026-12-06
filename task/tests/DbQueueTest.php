@@ -601,6 +601,69 @@ class DbQueueTest extends TestCase
     }
 
     /* ------------------------------------------------------------
+     * 空闲断连恢复（服务端 wait_timeout / KILL CONNECTION 后可自愈）
+     * ---------------------------------------------------------- */
+
+    public function testPutRecoversAfterServerKillsConnection(): void
+    {
+        $handle = $this->queue->put(new FooTask('before'));
+        self::assertNotSame('', $handle->getId());
+
+        // 服务端断连（KILL CONNECTION 等价 wait_timeout 到期的硬断，复现
+        // 时抛 PDOException 2006 MySQL server has gone away）
+        $clientId = (int) $this->connection->getPdo()->query('SELECT CONNECTION_ID()')->fetchColumn();
+        $this->pdo->exec("KILL CONNECTION {$clientId}");
+
+        $handle2 = $this->queue->put(new FooTask('after-kill'));
+        self::assertNotSame('', $handle2->getId(), '断连后 put 重建连接并成功，而非永久失败');
+    }
+
+    public function testPutRecoversAfterWaitTimeoutElegantClose(): void
+    {
+        // 生产现场：wait_timeout 到期服务端优雅关闭，mysqlnd 读到 FIN 后
+        // 的乱序包告警「Packets out of order」被应用全局 error handler
+        // 升级成 ErrorException（非 PDOException）——断连判定必须覆盖
+        set_error_handler(static function (int $severity, string $message, string $file = '', int $line = 0): bool {
+            if (0 === (error_reporting() & $severity)) {
+                return false;
+            }
+
+            throw new \ErrorException($message, 0, $severity, $file, $line);
+        });
+        try {
+            $handle = $this->queue->put(new FooTask('before'));
+            self::assertNotSame('', $handle->getId());
+
+            // 本会话 wait_timeout 降到 3 秒，空闲 3 秒后服务端优雅关闭
+            $this->connection->getPdo()->exec('SET SESSION wait_timeout = 3');
+            sleep(4);
+
+            $handle2 = $this->queue->put(new FooTask('after-timeout'));
+            self::assertNotSame('', $handle2->getId(), '优雅关闭（ErrorException 现场）后 put 重建连接并成功');
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    public function testRebuiltConnectionIsReusedBySubsequentOperations(): void
+    {
+        $this->queue->put(new FooTask('first'));
+
+        $clientId = (int) $this->connection->getPdo()->query('SELECT CONNECTION_ID()')->fetchColumn();
+        $this->pdo->exec("KILL CONNECTION {$clientId}");
+
+        // 断连恢复的第一步：租约回收（UPDATE 路径）在重建后的连接上执行
+        self::assertSame(0, $this->queue->reclaimExpiredLeases());
+        // 二次 put 复用重建后的连接
+        $handle = $this->queue->put(new FooTask('second'));
+        self::assertNotSame('', $handle->getId());
+        // stat（SELECT 路径）读取的也是重建后的连接
+        $stat = $this->queue->stat($handle);
+        self::assertNotNull($stat);
+        self::assertSame($handle->getId(), $stat->getId());
+    }
+
+    /* ------------------------------------------------------------
      * 工具方法
      * ---------------------------------------------------------- */
 

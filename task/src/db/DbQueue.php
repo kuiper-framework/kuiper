@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\task\db;
 
 use kuiper\db\ConnectionInterface;
+use kuiper\db\constants\ErrorCode;
 use kuiper\task\AbstractQueue;
 use kuiper\task\AbstractTask;
 use kuiper\task\ConsumerInterface;
@@ -90,8 +91,6 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
     private const DEFAULT_TTR = 60;
 
     private readonly \Closure $clock;
-
-    private ?\PDO $pdo = null;
 
     /**
      * @param list<string>  $tubes 消费的 tube 列表（默认 default；
@@ -257,13 +256,15 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
      */
     public function countBuried(int $olderThanDays): int
     {
-        $stmt = $this->getPdo()->prepare('SELECT COUNT(*) FROM '.$this->quotedTable().' WHERE state = ? AND updated_at <= ?');
-        $stmt->execute([self::STATE_BURIED, ($this->clock)() - $olderThanDays * 86400]);
-        $count = $stmt->fetchColumn();
-        $stmt->closeCursor();
-        \assert(false !== $count);
+        return $this->withReconnect(function (\PDO $pdo) use ($olderThanDays): int {
+            $stmt = $pdo->prepare('SELECT COUNT(*) FROM '.$this->quotedTable().' WHERE state = ? AND updated_at <= ?');
+            $stmt->execute([self::STATE_BURIED, ($this->clock)() - $olderThanDays * 86400]);
+            $count = $stmt->fetchColumn();
+            $stmt->closeCursor();
+            \assert(false !== $count);
 
-        return (int) $count;
+            return (int) $count;
+        });
     }
 
     /**
@@ -313,36 +314,41 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
      */
     private function reserve(): ?array
     {
-        $now = ($this->clock)();
-        $pdo = $this->getPdo();
-        $pdo->beginTransaction();
-        try {
-            $placeholders = implode(', ', array_fill(0, \count($this->tubes), '?'));
-            $stmt = $pdo->prepare(
-                'SELECT '.self::RESERVED_COLUMNS.' FROM '.$this->quotedTable()
-                .' WHERE state = ? AND available_at <= ? AND tube IN ('.$placeholders.')'
-                .' ORDER BY priority, id LIMIT 1 FOR UPDATE SKIP LOCKED'
-            );
-            $stmt->execute([self::STATE_READY, $now, ...$this->tubes]);
-            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
-            $stmt->closeCursor();
-            if (false === $row) {
+        return $this->withReconnect(function (\PDO $pdo): ?array {
+            $now = ($this->clock)();
+            $pdo->beginTransaction();
+            try {
+                $placeholders = implode(', ', array_fill(0, \count($this->tubes), '?'));
+                $stmt = $pdo->prepare(
+                    'SELECT '.self::RESERVED_COLUMNS.' FROM '.$this->quotedTable()
+                    .' WHERE state = ? AND available_at <= ? AND tube IN ('.$placeholders.')'
+                    .' ORDER BY priority, id LIMIT 1 FOR UPDATE SKIP LOCKED'
+                );
+                $stmt->execute([self::STATE_READY, $now, ...$this->tubes]);
+                $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+                $stmt->closeCursor();
+                if (false === $row) {
+                    $pdo->commit();
+
+                    return null;
+                }
+                $stmt = $pdo->prepare(
+                    'UPDATE '.$this->quotedTable().' SET state = ?, reserved_at = ?, reserves = reserves + 1, updated_at = ? WHERE id = ?'
+                );
+                $stmt->execute([self::STATE_RESERVED, $now, $now, $row['id']]);
                 $pdo->commit();
+            } catch (\Throwable $e) {
+                // 断连时事务已随连接消亡（服务端回滚），死句柄上 rollBack
+                // 会抛新异常掩盖断连原异常——只在非断连失败时回滚
+                if (!ErrorCode::isDisconnectError($e)) {
+                    $pdo->rollBack();
+                }
 
-                return null;
+                throw $e;
             }
-            $stmt = $pdo->prepare(
-                'UPDATE '.$this->quotedTable().' SET state = ?, reserved_at = ?, reserves = reserves + 1, updated_at = ? WHERE id = ?'
-            );
-            $stmt->execute([self::STATE_RESERVED, $now, $now, $row['id']]);
-            $pdo->commit();
-        } catch (\Throwable $e) {
-            $pdo->rollBack();
 
-            throw $e;
-        }
-
-        return $row;
+            return $row;
+        });
     }
 
     /**
@@ -455,12 +461,14 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
      */
     private function fetchById(int $taskId): ?array
     {
-        $stmt = $this->getPdo()->prepare('SELECT * FROM '.$this->quotedTable().' WHERE id = ?');
-        $stmt->execute([$taskId]);
-        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
-        $stmt->closeCursor();
+        return $this->withReconnect(function (\PDO $pdo) use ($taskId): ?array {
+            $stmt = $pdo->prepare('SELECT * FROM '.$this->quotedTable().' WHERE id = ?');
+            $stmt->execute([$taskId]);
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+            $stmt->closeCursor();
 
-        return false === $row ? null : $row;
+            return false === $row ? null : $row;
+        });
     }
 
     /**
@@ -500,10 +508,46 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
     /**
      * 惰性取底层 PDO 句柄（ConnectionInterface 是惰性连接包装，首次
      * getPdo() 才真正建立连接——装配不连库）.
+     *
+     * 不缓存裸 \PDO：容器 bean 持有的是 Connection 实例（稳定不变），
+     * 其内部句柄可能被断连重建替换——每次现取才能拿到新句柄（缓存死
+     * 句柄是「断连后永久失败」的根源之一）.
      */
     private function getPdo(): \PDO
     {
-        return $this->pdo ??= $this->connection->getPdo();
+        return $this->connection->getPdo();
+    }
+
+    /**
+     * 断连感知执行：断连类错误（PDOException 2006/2013 或 mysqlnd 告警
+     * 被应用全局 error handler 升级成的 ErrorException「Packets out of
+     * order」等）时重建连接并重试一次，重试仍失败才抛.
+     *
+     * 重建落在 db 包装层：disconnect() + connectToDatabase() 替换容器
+     * bean（Connection 实例）内部持有的 PDO 句柄，bean 本身不变——
+     * 不绕过容器、不在 task 层新建连接；重试经 getPdo() 现取新句柄.
+     *
+     * @template T
+     *
+     * @param \Closure(\PDO): T $fn
+     *
+     * @return T
+     */
+    private function withReconnect(\Closure $fn): mixed
+    {
+        try {
+            return $fn($this->getPdo());
+        } catch (\Throwable $e) {
+            if (!ErrorCode::isDisconnectError($e)) {
+                throw $e;
+            }
+        }
+
+        $this->logger?->notice(static::TAG.'db connection lost, reconnecting: {message}', ['message' => $e->getMessage()]);
+        $this->connection->disconnect();
+        $this->connection->connectToDatabase();
+
+        return $fn($this->getPdo());
     }
 
     /**
@@ -518,13 +562,22 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
     /**
      * 执行语句并返回受影响行数（失败抛 PDOException 由调用方传播——
      * put 端抛给应用、consume 端中断 task-worker 由容器重启接管，
-     * 与 beanstalkd 驱动的连接异常语义一致）.
+     * 与 beanstalkd 驱动的连接异常语义一致；断连类错误由
+     * {@see withReconnect()} 重建连接重试一次）.
      *
      * @param list<mixed> $params
      */
     private function execute(string $sql, array $params): int
     {
-        $stmt = $this->getPdo()->prepare($sql);
+        return $this->withReconnect(static fn (\PDO $pdo): int => self::doExecute($pdo, $sql, $params));
+    }
+
+    /**
+     * @param list<mixed> $params
+     */
+    private static function doExecute(\PDO $pdo, string $sql, array $params): int
+    {
+        $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
 
         return $stmt->rowCount();
