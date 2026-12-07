@@ -250,6 +250,13 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
         $this->connectToDatabase();
         $this->beforeQuery();
         try {
+            // @ 只压制诊断输出，不影响断连自愈——不要以为删掉它「更安全」：
+            // 实测（mysqlnd 8.2 / MySQL 8.0，wait_timeout 优雅关闭现场）守规矩的
+            // 应用 error handler（检查 error_reporting()）在 @ 下不会把
+            // 「Packets out of order」告警升级成 ErrorException，但 PDO 随后抛
+            // PDOException 2006/2013，照样进下面的 catch；不检查 error_reporting()
+            // 的 handler 则照旧升级成 ErrorException。两条路都能自愈。
+            // kuiper/runtime 自身不注册 error handler，升级与否取决于应用侧。
             $affectedRows = @$this->requirePdo()->exec($statement);
         } catch (\PDOException|\ErrorException $e) {
             // 断连判定用 isDisconnectError（含 ErrorException）：mysqlnd
@@ -297,7 +304,9 @@ class Connection extends \PDO implements ConnectionInterface, EventDispatcherAwa
         try {
             $sth = @$this->requirePdo()->query($query, ...$queryArgs);
         } catch (\PDOException|\ErrorException $e) {
-            // 断连判定用 isDisconnectError（含 ErrorException），见 exec()
+            // 断连判定用 isDisconnectError（含 ErrorException），见 exec()：
+            // @ 只压制诊断输出，断连仍由 PDOException 2006/2013 或被应用
+            // error handler 升级的 ErrorException 到达这里
             if (!ErrorCode::isDisconnectError($e)) {
                 throw $e instanceof \PDOException ? PdoExceptionTranslator::translate($e) : $e;
             }
