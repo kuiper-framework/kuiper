@@ -14,6 +14,31 @@ jobs:
     runs-on: ubuntu-latest
     # db 模块的集成测试需要真实 MySQL / PostgreSQL（无对应服务时用例自行 skip）
     services:
+      # task 模块的 beanstalkd 驱动用例（task/tests 挂在 unit suite）用 fsockopen
+      # 探测 127.0.0.1:11300，无 service 时整类 skip——绿灯会被误读为已验证。
+      # 多实例撞号用例（BeanstalkQueueMultiInstanceStatTest）还要第二个实例 11301。
+      # 镜像：Docker Hub 没有官方 beanstalkd 镜像，取社区里维护活跃的
+      # jonbaldie/beanstalkd（beanstalkd 1.13，本地已实测协议与健康检查可用），
+      # 按 digest 固定以免 tag 被重新推送后 CI 行为漂移；升级 digest 时需本地
+      # 重跑 task/tests 验证。健康检查走镜像自带的 busybox nc。
+      beanstalkd:
+        image: jonbaldie/beanstalkd@sha256:c03965ffa48a04786138ebc6212f2ee3e0b3d155ba2f565f023828b430654524
+        ports:
+          - 11300:11300
+        options: >-
+          --health-cmd="nc -z 127.0.0.1 11300"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+      beanstalkd2:
+        image: jonbaldie/beanstalkd@sha256:c03965ffa48a04786138ebc6212f2ee3e0b3d155ba2f565f023828b430654524
+        ports:
+          - 11301:11300
+        options: >-
+          --health-cmd="nc -z 127.0.0.1 11300"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
       mysql:
         image: mysql:8.0
         env:
@@ -110,6 +135,15 @@ jobs:
 
       - name: Unit tests
         run: vendor/bin/phpunit --testsuite unit --no-coverage
+        env:
+          # task 模块的 db 驱动用例（DbQueueTest / TaskCleanupCommandTest /
+          # CrossDriverConsistencyTest / TaskTracePropagationTest）挂在 unit suite，
+          # 默认 DSN 端口 23306 是本地 compose 端口，CI 的 mysql service 在 3306——
+          # 不显式传入则整类 skip（含 DbQueue 断连自愈回归）。键名与 Integration 步骤一致；
+          # 其它包的 unit 用例不读这些变量，不受影响。
+          KUIPER_TEST_MYSQL_DSN: 'mysql:dbname=kuiper_test;host=127.0.0.1;port=3306;charset=utf8mb4'
+          KUIPER_TEST_MYSQL_USER: root
+          KUIPER_TEST_MYSQL_PASS: root
 
       - name: Integration tests
         run: vendor/bin/phpunit --testsuite integration --no-coverage
