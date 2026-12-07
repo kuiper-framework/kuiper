@@ -218,6 +218,55 @@ end
 return 1
 LUA;
 
+    /**
+     * 租约丢失补偿：处理耗时 > ttr，任务已被 {@see LUA_RECLAIM} 从
+     * processing 摘走（ready / 被他人重新 reserve），按 member 的失败处置
+     * （LUA_RETRY / LUA_BURY）返回 0 会静默丢弃——不重投、不 buried、
+     * attempts 不推进 → 毒任务无限重跑、maxRetries 永不触发。
+     *
+     * 本脚本按 id（index HASH）重新定位任务当前所在结构并覆盖写回目标
+     * 结构，计数照常推进（对齐 db 驱动 requeue() 无条件 UPDATE 的语义）。
+     *
+     * KEYS: [1]=processing [2]=目标 ZSET(delayed/buried) [3]=index
+     *       [4]=另一 ZSET(buried/delayed) [5]=ready LIST
+     * ARGV: [1]=id [2]=score [3]=member 模式 [4]=tube [5]=推进的计数段
+     *       （'attempts' 或 'buries'）
+     *
+     * 返回：1=已补偿；0=index 无此 id（任务已被 ack 消费 / 毒 member 无法
+     * 定位）；-1=index 记录的 tube 与当前 tube 不一致（防御，不动数据）.
+     */
+    private const LUA_RELOCATE = <<<'LUA'
+local entry = redis.call('HGET', KEYS[3], ARGV[1])
+if not entry then
+    return 0
+end
+local sep = string.find(entry, '\0', 1, true)
+if not sep then
+    return 0
+end
+if string.sub(entry, 1, sep - 1) ~= ARGV[4] then
+    return -1
+end
+local member = string.sub(entry, sep + 1)
+local id, ttr, a, r, ti, b, k, p = string.match(member, ARGV[3])
+if not id then
+    return 0
+end
+redis.call('ZREM', KEYS[1], member)
+redis.call('ZREM', KEYS[2], member)
+redis.call('ZREM', KEYS[4], member)
+redis.call('LREM', KEYS[5], 0, member)
+local m2
+if ARGV[5] == 'attempts' then
+    m2 = id..':'..ttr..':'..tostring(tonumber(a) + 1)..':'..r..':'..ti..':'..b..':'..k..':'..p
+else
+    m2 = id..':'..ttr..':'..a..':'..r..':'..ti..':'..tostring(tonumber(b) + 1)..':'..k..':'..p
+end
+redis.call('ZADD', KEYS[2], tonumber(ARGV[2]), m2)
+redis.call('HSET', KEYS[3], ARGV[1], ARGV[4]..'\0'..m2)
+return 1
+LUA;
+
     private const LUA_KICK = <<<'LUA'
 if redis.call('ZREM', KEYS[1], ARGV[1]) == 0 then
     return 0
@@ -624,27 +673,38 @@ LUA;
      * RetryException 重投：ZREM processing → ZADD delayed（attempts+1，
      * score = now + 退避）→ HSET index（Lua 原子）.
      *
+     * 租约已过期（任务被回收重投，processing 里没有这个 member → 脚本
+     * 返回 0）时走按 id 定位的补偿路径：任务仍进 delayed 且 attempts 照常
+     * 推进，否则毒任务会无限重跑、maxRetries 永不触发.
+     *
      * @param MemberMeta $parsed {@see parseMember()} 结果
      */
     private function retry(string $tube, string $member, array $parsed, int $delay): void
     {
         $newMember = self::rebuildMember($parsed, attempts: $parsed['attempts'] + 1);
-        $this->evalScript(self::LUA_RETRY, [
+        $score = (string) (($this->clock)() + $delay);
+        if (1 === $this->evalInt(self::LUA_RETRY, [
             $this->processingKey($tube),
             $this->delayedKey($tube),
             $this->indexKey(),
         ], [
             $member,
-            (string) (($this->clock)() + $delay),
+            $score,
             $newMember,
             $parsed['id'],
             $tube."\0".$newMember,
-        ]);
+        ])) {
+            return;
+        }
+
+        $this->relocateLostLease($tube, $parsed['id'], $member, $this->delayedKey($tube), $this->buriedKey($tube), $score, 'attempts', 'retry');
     }
 
     /**
      * 毒任务兜底：ZREM processing → ZADD buried（score = 埋葬时刻，
      * 保留期清理依据）→ HSET index（buries+1，Lua 原子）.
+     *
+     * 租约已过期时同样走按 id 定位的补偿路径（buries 照常推进），不静默丢弃.
      *
      * @param MemberMeta|null $parsed member 解析结果；毒 member
      *                                （格式不符）时原样埋葬不推进计数
@@ -655,16 +715,62 @@ LUA;
         $newMember = null === $parsed
             ? $member
             : self::rebuildMember($parsed, buries: $parsed['buries'] + 1);
-        $this->evalScript(self::LUA_BURY, [
+        $score = (string) ($this->clock)();
+        if (1 === $this->evalInt(self::LUA_BURY, [
             $this->processingKey($tube),
             $this->buriedKey($tube),
             $this->indexKey(),
         ], [
             $member,
-            (string) ($this->clock)(),
+            $score,
             $newMember,
             $id,
             $tube."\0".$newMember,
+        ])) {
+            return;
+        }
+
+        $this->relocateLostLease($tube, $id, $member, $this->buriedKey($tube), $this->delayedKey($tube), $score, 'buries', 'bury');
+    }
+
+    /**
+     * 租约丢失补偿：按 id 从 index 定位任务当前所在结构，覆盖写回目标
+     * 结构并推进计数（{@see LUA_RELOCATE}）.
+     *
+     * 任务已彻底消失（被其他消费者 ack，index 无此 id）或毒 member 无 id
+     * 可定位时无法补偿——至少记 error 日志，不静默丢弃.
+     */
+    private function relocateLostLease(string $tube, string $id, string $member, string $targetKey, string $otherKey, string $score, string $counter, string $action): void
+    {
+        if ('' === $id) {
+            $this->logger?->error(static::TAG.'{action} disposition discarded for unparsable member {member}: lease expired and member has no id to relocate by', [
+                'action' => $action,
+                'member' => $member,
+            ]);
+
+            return;
+        }
+        $relocated = $this->evalInt(self::LUA_RELOCATE, [
+            $this->processingKey($tube),
+            $targetKey,
+            $this->indexKey(),
+            $otherKey,
+            $this->readyKey($tube),
+        ], [$id, $score, self::MEMBER_PATTERN, $tube, $counter]);
+        if (1 === $relocated) {
+            $this->logger?->warning(static::TAG.'task {taskId} lease expired during processing, {action} applied by id ({counter} advanced): task relocated to {tube}', [
+                'taskId' => $id,
+                'action' => $action,
+                'counter' => $counter,
+                'tube' => $tube,
+            ]);
+
+            return;
+        }
+        $this->logger?->error(static::TAG.'{action} disposition discarded for task {taskId}: lease expired and task can no longer be located by id ({reason})', [
+            'taskId' => $id,
+            'action' => $action,
+            'reason' => -1 === $relocated ? 'index tube mismatch' : 'task gone from index',
         ]);
     }
 
