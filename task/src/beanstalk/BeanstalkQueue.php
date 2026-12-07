@@ -263,7 +263,13 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                 // 不唯一，逐实例 statsJob 会查到同 id 的别的任务）
                 $payloadHash = JobIdCodec::payloadHash($serialized);
                 if (\count($this->putPayloadHashes) >= self::PAYLOAD_HASH_MAP_LIMIT) {
-                    array_shift($this->putPayloadHashes);
+                    // 只淘汰最旧一条：array_shift 会把全部整数键（job id 隐式
+                    // 转成 int 键）重新编号，存量记录按 id 查不到 → 兼容路径
+                    // 身份校验失效（多端点恒 null、单端点退化为不校验）
+                    $oldest = array_key_first($this->putPayloadHashes);
+                    if (null !== $oldest) {
+                        unset($this->putPayloadHashes[$oldest]);
+                    }
                 }
                 $this->putPayloadHashes[(string) $jobId->getId()] = $payloadHash;
                 $this->telemetry?->endPublish($publishSpan, null);
