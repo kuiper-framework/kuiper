@@ -374,7 +374,9 @@ SWOOLE_TASK_WORKER_NUM=1 SERVER_MODE=swoole php public/index.php
 
 task worker 由 `SwooleHttpRunner` 创建，任务在独立进程内消费，容器独立构建。
 投递固定由 Swoole 派发 task worker（v0.9 起不再支持指定 workerId——纯
-swoole 概念，多后端形态下无统一语义）。
+swoole 概念，多后端形态下无统一语义）。server 未运行 / 无可用 task worker
+时 `server->task()` 返回 false，投递显式抛 `RuntimeException`（不退化成
+taskId `0` 让任务静默丢失）。
 
 ## beanstalkd 驱动
 
@@ -415,6 +417,22 @@ php bin/console task-worker
 - 毒任务：`stop retrying job ... buried` / `job ... failed, buried`
   error——bury 的 job 需人工排查后 `kick` 恢复（beanstalkd 原生命令或
   管理工具）。
+
+### 租约（TTR）与长耗时处理器
+
+处理耗时超过 job 的 TTR 时，beanstalkd 把 job 放回 ready（`timeouts` +1），
+本连接不再持有 reserved 所有权；若另一消费者已取走它，beanstalkd 对本连接
+的 `delete` / `bury` / `release` 一律回 NOT_FOUND。此时驱动：
+
+- 成功路径：记 `lease lost for job ...` warning，埋点 outcome 记
+  `lease-lost`，**本次处理结果作废**（at-least-once——任务由其他消费者
+  重跑，处理器必须幂等），不再 bury、不冒泡（不会让 task-worker 崩溃）；
+- 失败处置路径（bury / release / 重试判定用的 stats-job）：同样降级为仅
+  记录，不冒泡。
+
+**建议**：投递方把 `PutOptions::ttr` 设到业务处理耗时的上界之外（null 时
+用驱动默认 60 秒）；确需长耗时的处理器可在处理过程中周期性 `touch()` 续租
+（pheanstalk 原生命令，驱动当前不代为续租）。
 
 ### 多实例下的任务状态查询（stat）
 
@@ -690,6 +708,11 @@ serialize(task) 强类型 DTO」——`{id}:{ttr}:{attempts}:{reserves}:
 - **处理语义**：任务取走后处理超过 ttr 未确认（消费者崩溃 / 卡死）会被
   回收重投——**at-least-once 语义，处理器需幂等**（与 beanstalkd / db
   驱动的租约语义一致）；
+- **租约丢失时的失败处置**：处理期间任务已被回收（processing 里没有这个
+  member）时，retry / bury 不再静默丢弃——按任务 id（index）重新定位任务
+  当前所在结构并覆盖写回 delayed / buried，`attempts` / `buries` 照常推进
+  （与 db 驱动 `requeue()` 无条件 UPDATE 的语义对齐），并记 warning；
+  任务已被其他消费者 ack（index 无此 id）时记 error 日志；
 - **不支持 Redis Cluster**：Lua 脚本访问多个键（tube 键 + index），
   cluster 下跨 slot 脚本不可用；单实例 / 主从 / 哨兵架构均可部署
   （哨兵主从切换期间短时不可投递，进程重启后恢复）。stat 的 ready
