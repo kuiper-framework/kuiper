@@ -519,6 +519,12 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
      * 处置单个已 reserve 的任务：成功 delete；RetryException 按
      * releases 原生计数决定 release / bury；其他失败 bury.
      *
+     * 租约丢失（处理耗时 > TTR，服务端已把 job 放回 ready 且本连接不再
+     * 持有 reserved 所有权）时，pheanstalk 对 delete / bury / release /
+     * statsJob 一律抛 {@see JobNotFoundException}：成功路径视为本次结果
+     * 作废（at-least-once，任务由其他消费者重跑），失败处置路径降级为
+     * 仅记录——绝不冒泡出 consume()（否则 task-worker 崩溃循环）.
+     *
      * @return bool 任务是否被成功处理（成功 delete 才计 true）
      */
     private function processJob(Pheanstalk $pheanstalk, BeanstalkJob $job): bool
@@ -527,7 +533,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
         if (!$task instanceof TaskInterface) {
             // 毒 payload：bury 保留现场（对照文件驱动的失败队列文件）
             $this->logger?->error(static::TAG.'failed to unserialize job {jobId}, buried', ['jobId' => $job->getId()]);
-            $pheanstalk->bury($job);
+            $this->buryJob($pheanstalk, $job);
 
             return false;
         }
@@ -540,13 +546,25 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
         $startedAt = microtime(true);
         try {
             $this->dispatchEvent($event);
-            $pheanstalk->delete($job);
+            if (!$this->deleteJob($pheanstalk, $job)) {
+                // 租约已丢失：本次处理结果作废（at-least-once），job 已回到
+                // ready 由其他消费者重跑——不再走失败处置，也不计为已处理
+                $this->telemetry?->endProcess($span, null, 'lease-lost', microtime(true) - $startedAt, $this->tube);
+
+                return false;
+            }
             $this->telemetry?->endProcess($span, null, 'ok', microtime(true) - $startedAt, $this->tube);
             $this->dispatchConsumerEvent(new TaskProcessedEvent($task, self::DRIVER_NAME, (string) $job->getId()));
 
             return true;
         } catch (RetryException $e) {
-            $stats = $pheanstalk->statsJob($job);
+            $stats = $this->statsJobOrNull($pheanstalk, $job);
+            if (null === $stats) {
+                // 租约已丢失：计数不可读，重试/埋葬处置作废（仅记录，不冒泡）
+                $this->telemetry?->endProcess($span, $e, 'lease-lost', microtime(true) - $startedAt, $this->tube);
+
+                return false;
+            }
             if ($stats->releases > $e->getMaxRetries()) {
                 // 重试超限（releases > maxRetries 才 bury，对齐 job-queue 现网
                 // 语义：maxRetries=N 总运行 N+2 次）：毒任务兜底，需人工 kick
@@ -555,7 +573,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                     'releases' => $stats->releases,
                     'message' => $e->getMessage(),
                 ]);
-                $pheanstalk->bury($job);
+                $this->buryJob($pheanstalk, $job);
                 $this->telemetry?->endProcess($span, $e, 'buried', microtime(true) - $startedAt, $this->tube);
                 $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $job->getId(), $e, TaskFailedEvent::DISPOSITION_BURIED));
             } else {
@@ -566,7 +584,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                     'delay' => $e->getDelay(),
                 ]);
                 // 保持原优先级重投（release 退避 delay）
-                $pheanstalk->release($job, $stats->priority, $e->getDelay());
+                $this->releaseJob($pheanstalk, $job, $stats->priority, $e->getDelay());
                 $this->telemetry?->endProcess($span, $e, 'retried', microtime(true) - $startedAt, $this->tube);
                 $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $job->getId(), $e, TaskFailedEvent::DISPOSITION_RETRY));
             }
@@ -577,7 +595,13 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
             // release（指数退避，照 job-queue FailStrategy RETRY——临时性
             // 故障保证至少运行一次）；关闭（默认）或超限时 bury 毒任务兜底
             if (null !== $this->failRetry) {
-                $stats = $pheanstalk->statsJob($job);
+                $stats = $this->statsJobOrNull($pheanstalk, $job);
+                if (null === $stats) {
+                    // 租约已丢失：处置作废（仅记录，不冒泡）
+                    $this->telemetry?->endProcess($span, $e, 'lease-lost', microtime(true) - $startedAt, $this->tube);
+
+                    return false;
+                }
                 if ($stats->releases <= $this->failRetry->maxRetries) {
                     $delay = $this->failRetry->backoffDelay($stats->releases);
                     $this->logger?->warning(static::TAG.'job {jobId} failed, schedule retry (release {releases}/{max}, delay {delay}s): {message}', [
@@ -587,7 +611,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                         'delay' => $delay,
                         'message' => $e->getMessage(),
                     ]);
-                    $pheanstalk->release($job, $stats->priority, $delay);
+                    $this->releaseJob($pheanstalk, $job, $stats->priority, $delay);
                     $this->telemetry?->endProcess($span, $e, 'retried', microtime(true) - $startedAt, $this->tube);
                     $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $job->getId(), $e, TaskFailedEvent::DISPOSITION_RETRY));
 
@@ -599,12 +623,88 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                 'message' => $e->getMessage(),
                 'exception' => get_class($e),
             ]);
-            $pheanstalk->bury($job);
+            $this->buryJob($pheanstalk, $job);
             $this->telemetry?->endProcess($span, $e, 'buried', microtime(true) - $startedAt, $this->tube);
             $this->dispatchConsumerEvent(new TaskFailedEvent($task, self::DRIVER_NAME, (string) $job->getId(), $e, TaskFailedEvent::DISPOSITION_BURIED));
 
             return false;
         }
+    }
+
+    /**
+     * delete 成功路径：job 已不存在（租约丢失被服务端放回 ready 后又被
+     * 其他消费者取走删除）时返回 false.
+     */
+    private function deleteJob(Pheanstalk $pheanstalk, BeanstalkJob $job): bool
+    {
+        try {
+            $pheanstalk->delete($job);
+        } catch (JobNotFoundException $e) {
+            $this->logLeaseLost($job, 'delete', $e);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * bury 失败处置：job 已不存在时降级为仅记录，不冒泡.
+     */
+    private function buryJob(Pheanstalk $pheanstalk, BeanstalkJob $job): bool
+    {
+        try {
+            $pheanstalk->bury($job);
+        } catch (JobNotFoundException $e) {
+            $this->logLeaseLost($job, 'bury', $e);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * release 重试处置：job 已不存在时降级为仅记录，不冒泡.
+     */
+    private function releaseJob(Pheanstalk $pheanstalk, BeanstalkJob $job, int $priority, int $delay): bool
+    {
+        try {
+            $pheanstalk->release($job, $priority, $delay);
+        } catch (JobNotFoundException $e) {
+            $this->logLeaseLost($job, 'release', $e);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * 重试判定用的计数快照：job 已不存在时返回 null（租约丢失）.
+     */
+    private function statsJobOrNull(Pheanstalk $pheanstalk, BeanstalkJob $job): ?JobStats
+    {
+        try {
+            return $pheanstalk->statsJob($job);
+        } catch (JobNotFoundException $e) {
+            $this->logLeaseLost($job, 'statsJob', $e);
+
+            return null;
+        }
+    }
+
+    /**
+     * 租约丢失（处理耗时 > TTR，服务端已把 job 放回 ready 并 timeouts+1，
+     * 本连接不再持有 reserved 所有权）的统一记录.
+     */
+    private function logLeaseLost(BeanstalkJob $job, string $action, JobNotFoundException $e): void
+    {
+        $this->logger?->warning(static::TAG.'lease lost for job {jobId} (TTR expired, job no longer reserved by this connection), {action} skipped: disposition discarded (at-least-once, job re-run by another consumer)', [
+            'jobId' => $job->getId(),
+            'action' => $action,
+            'exception' => $e,
+        ]);
     }
 
     /**
