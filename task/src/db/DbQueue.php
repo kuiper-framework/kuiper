@@ -527,6 +527,10 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
      * bean（Connection 实例）内部持有的 PDO 句柄，bean 本身不变——
      * 不绕过容器、不在 task 层新建连接；重试经 getPdo() 现取新句柄.
      *
+     * 只捕获连接层异常（\PDOException / \ErrorException，与 db 包
+     * Connection::exec() 口径一致）：业务异常一律原样抛出，不重连、
+     * 不重试——put() 的 INSERT 非幂等，对业务失败重试会产生重复任务。
+     *
      * @template T
      *
      * @param \Closure(\PDO): T $fn
@@ -537,7 +541,7 @@ final class DbQueue extends AbstractQueue implements ConsumerInterface, QueueSta
     {
         try {
             return $fn($this->getPdo());
-        } catch (\Throwable $e) {
+        } catch (\PDOException|\ErrorException $e) {
             if (!ErrorCode::isDisconnectError($e)) {
                 throw $e;
             }

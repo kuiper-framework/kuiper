@@ -93,6 +93,45 @@ class ErrorCodeTest extends TestCase
         $this->assertFalse(ErrorCode::isDisconnectError(new \ErrorException('undefined variable $foo')));
     }
 
+    /**
+     * 消息兜底只对连接层异常（PDOException / ErrorException）生效：业务
+     * 异常消息里恰好含断连关键词也不得被判为断连——否则调用方（如 task
+     * DbQueue::withReconnect）会静默重连并重试一次，put() 的 INSERT
+     * 非幂等，会产生重复任务.
+     */
+    public function testBusinessExceptionWithDisconnectKeywordIsNotDisconnect(): void
+    {
+        $this->assertFalse(ErrorCode::isDisconnectError(
+            new \RuntimeException('上游接口失败：mysql server has gone away')
+        ));
+        $this->assertFalse(ErrorCode::isDisconnectError(
+            new \LogicException('Packets out of order. Expected 1 received 0')
+        ));
+        $this->assertFalse(ErrorCode::isDisconnectError(
+            new \DomainException('Lost connection to MySQL server during query')
+        ));
+        $this->assertFalse(ErrorCode::isDisconnectError(
+            new \Exception('MySQL server has gone away')
+        ));
+    }
+
+    /**
+     * 兜底收窄到连接层异常后，PDOException / ErrorException 的消息判定
+     * 不受影响（含 ErrorException 子类）.
+     */
+    public function testConnectionLayerExceptionsKeepMessageFallback(): void
+    {
+        $this->assertTrue(ErrorCode::isDisconnectError(
+            new \PDOException('SQLSTATE[HY000] [2006] MySQL server has gone away')
+        ));
+        $this->assertTrue(ErrorCode::isDisconnectError(
+            new \ErrorException('Packets out of order. Expected 1 received 0. Packet size=145')
+        ));
+        $this->assertTrue(ErrorCode::isDisconnectError(
+            new class('Lost connection to MySQL server during query') extends \ErrorException {}
+        ));
+    }
+
     public function testSqlStateConstantsHaveExpectedValues(): void
     {
         $this->assertSame('23000', SqlState::INTEGRITY_CONSTRAINT_VIOLATION);
