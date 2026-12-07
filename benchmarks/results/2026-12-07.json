@@ -1,0 +1,169 @@
+{
+    "meta": {
+        "date": "2026-12-07T16:49:34+00:00",
+        "php_version": "8.3.37",
+        "swoole_version": null,
+        "ext_redis_version": "6.3.0",
+        "os": "Linux 7.0.0-1020-azure",
+        "cpu": "AMD EPYC 7763 64-Core Processor",
+        "git_head": "4ce6e0a9bef61319e5ac747b740a5c75c8bcf34e",
+        "git_branch": "v0.9"
+    },
+    "proxy": {
+        "generate_eval": {
+            "metrics": {
+                "ops_per_sec": 5685.2,
+                "mean_ms": 0.1759
+            },
+            "details": {
+                "iterations": 2000,
+                "total_ms": 351.7878,
+                "p50_ms": 0.1665,
+                "p95_ms": 0.2073,
+                "p99_ms": 0.2924,
+                "min_ms": 0.1008,
+                "max_ms": 1.4332,
+                "peak_memory_mb": 28
+            }
+        },
+        "generate_eval_cached": {
+            "metrics": {
+                "ops_per_sec": 9024.8,
+                "mean_ms": 0.1108
+            },
+            "details": {
+                "iterations": 2000,
+                "total_ms": 221.6114,
+                "p50_ms": 0.1016,
+                "p95_ms": 0.1167,
+                "p99_ms": 0.1606,
+                "min_ms": 0.0987,
+                "max_ms": 1.4519
+            }
+        }
+    },
+    "di": {
+        "beans_20": {
+            "metrics": {
+                "build_ms": 0.0074,
+                "first_get_ms": 0.156,
+                "second_get_ms": 0.0003
+            },
+            "details": {
+                "iterations": 30,
+                "build_p50_ms": 0.0067,
+                "build_p95_ms": 0.0104,
+                "first_get_p50_ms": 0.1544,
+                "first_get_p95_ms": 0.1697,
+                "second_get_p50_ms": 0.0003,
+                "second_get_p95_ms": 0.0004
+            }
+        },
+        "beans_50": {
+            "metrics": {
+                "build_ms": 0.0086,
+                "first_get_ms": 0.4121,
+                "second_get_ms": 0.0004
+            },
+            "details": {
+                "iterations": 30,
+                "build_p50_ms": 0.0074,
+                "build_p95_ms": 0.0158,
+                "first_get_p50_ms": 0.3761,
+                "first_get_p95_ms": 0.5414,
+                "second_get_p50_ms": 0.0004,
+                "second_get_p95_ms": 0.0005
+            }
+        },
+        "beans_100": {
+            "metrics": {
+                "build_ms": 0.0077,
+                "first_get_ms": 0.8265,
+                "second_get_ms": 0.0004
+            },
+            "details": {
+                "iterations": 30,
+                "build_p50_ms": 0.0075,
+                "build_p95_ms": 0.0091,
+                "first_get_p50_ms": 0.7399,
+                "first_get_p95_ms": 1.3563,
+                "second_get_p50_ms": 0.0004,
+                "second_get_p95_ms": 0.0005
+            }
+        }
+    },
+    "cache": {
+        "file": {
+            "metrics": {
+                "set_ops_per_sec": 5633.8,
+                "get_ops_per_sec": 35760.3,
+                "delete_ops_per_sec": 11268.2
+            },
+            "details": {
+                "set_mean_ms": 0.1775,
+                "get_mean_ms": 0.028,
+                "delete_mean_ms": 0.0887,
+                "set_p50_ms": 0.1849,
+                "get_p50_ms": 0.0261,
+                "delete_p50_ms": 0.0843,
+                "set_p95_ms": 0.2247,
+                "get_p95_ms": 0.0348,
+                "delete_p95_ms": 0.1129
+            }
+        },
+        "ephemeral": {
+            "metrics": {
+                "set_ops_per_sec": 250269.3,
+                "get_ops_per_sec": 297915.3,
+                "delete_ops_per_sec": 615422.5
+            },
+            "details": {
+                "set_mean_ms": 0.004,
+                "get_mean_ms": 0.0034,
+                "delete_mean_ms": 0.0016,
+                "set_p50_ms": 0.0037,
+                "get_p50_ms": 0.0028,
+                "delete_p50_ms": 0.0015,
+                "set_p95_ms": 0.004,
+                "get_p95_ms": 0.0054,
+                "delete_p95_ms": 0.0016
+            }
+        },
+        "array": {
+            "metrics": {
+                "set_ops_per_sec": 1179167.9,
+                "get_ops_per_sec": 1356564.3,
+                "delete_ops_per_sec": 1874164.8
+            },
+            "details": {
+                "set_mean_ms": 0.0008,
+                "get_mean_ms": 0.0007,
+                "delete_mean_ms": 0.0005,
+                "set_p50_ms": 0.0008,
+                "get_p50_ms": 0.0007,
+                "delete_p50_ms": 0.0005,
+                "set_p95_ms": 0.0009,
+                "get_p95_ms": 0.0008,
+                "delete_p95_ms": 0.0006
+            }
+        },
+        "redis": {
+            "metrics": {
+                "set_ops_per_sec": 7798.6,
+                "get_ops_per_sec": 4082.5,
+                "delete_ops_per_sec": 8927.9
+            },
+            "details": {
+                "set_mean_ms": 0.1282,
+                "get_mean_ms": 0.245,
+                "delete_mean_ms": 0.112,
+                "set_p50_ms": 0.1248,
+                "get_p50_ms": 0.2388,
+                "delete_p50_ms": 0.1084,
+                "set_p95_ms": 0.1514,
+                "get_p95_ms": 0.2801,
+                "delete_p95_ms": 0.1306
+            }
+        }
+    }
+}
