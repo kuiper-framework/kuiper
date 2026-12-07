@@ -88,14 +88,11 @@ Split & Release（`.github/workflows/split-release.yml`）使用的 org secret
    部分测试写死了 monorepo 路径假设（`dirname(__DIR__, 2)` 指向根 vendor 或
    `../../` 相对路径），在拆包仓会找不到文件而失败——需要小修复（改用 composer
    autoload 定位）后才能绿，属后续代码工作，不阻塞本模板下发。
-4. task 仓（2026-12-08 本地模拟拆包仓 CI，模板原样下发）首跑会红，三类原因
-   均为包侧问题、非模板问题（详见 docs/TODO.md #62）：
-   - `composer install` 被 symfony/runtime 插件拦截（task/composer.json 缺
-     `config.allow-plugins`，runtime / rpc 包都有声明）；
-   - db 驱动用例引用 `kuiper\db\Connection`，但 kuiper/db 只在 suggest、不在
-     require-dev，模板又注入了 MySQL 凭据 → 37 个 `Class not found`；
-   - e2e 用例 `dirname(__DIR__, 3)` 假设 monorepo 目录深度，在拆包仓指到仓库外。
-   同样属后续代码工作，不阻塞模板下发。
+4. task 仓（2026-12-08 本地模拟拆包仓 CI，模板原样下发）首跑仍会红：e2e 用例
+   `dirname(__DIR__, 3)` 假设 monorepo 目录深度，在拆包仓指到仓库外（详见
+   docs/TODO.md #62）。同批发现的 composer 两处缺口（缺
+   `config.allow-plugins.symfony/runtime`、kuiper/db 不在 require-dev）已在
+   `task/composer.json` 修掉。属后续代码工作，不阻塞模板下发。
 
 ## 幂等与安全设计
 
