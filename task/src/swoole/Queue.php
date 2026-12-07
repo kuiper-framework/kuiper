@@ -52,8 +52,13 @@ class Queue extends AbstractQueue
         $this->assertPutOptions($options);
 
         $taskId = $this->server->task($task, -1, $options->onFinish);
+        if (!\is_int($taskId)) {
+            // server 未运行 / task worker 不可用时 Swoole 返回 false：显式失败，
+            // 不能退化成 id "0" 让任务静默丢失（与其他驱动投递失败一律抛一致）
+            throw new \RuntimeException('Failed to dispatch task to swoole task worker (server->task() returned false): server not running or no task worker available');
+        }
 
-        return new TaskHandle((string) (\is_int($taskId) ? $taskId : 0));
+        return new TaskHandle((string) $taskId);
     }
 
     public function capabilities(): TaskCapabilities

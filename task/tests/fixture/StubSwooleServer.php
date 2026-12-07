@@ -33,6 +33,11 @@ class StubSwooleServer extends \Swoole\Server
      */
     public array $finishCalls = [];
 
+    /**
+     * 模拟 server 未运行 / 无可用 task worker：task() 返回 false.
+     */
+    public bool $taskReturnsFalse = false;
+
     public static function shared(): self
     {
         return self::$instance ??= new self();
@@ -50,13 +55,14 @@ class StubSwooleServer extends \Swoole\Server
     {
         $this->taskCalls = [];
         $this->finishCalls = [];
+        $this->taskReturnsFalse = false;
     }
 
     public function task(mixed $data, int $taskWorkerIndex = -1, ?callable $finishCallback = null): int|false
     {
         $this->taskCalls[] = ['data' => $data, 'workerId' => $taskWorkerIndex, 'finishCallback' => $finishCallback];
 
-        return count($this->taskCalls);
+        return $this->taskReturnsFalse ? false : count($this->taskCalls);
     }
 
     public function finish(mixed $data): bool

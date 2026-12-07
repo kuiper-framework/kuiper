@@ -73,6 +73,22 @@ class QueueTest extends TestCase
         }
     }
 
+    public function testPutThrowsWhenServerTaskReturnsFalse(): void
+    {
+        // server 未运行 / 无可用 task worker：Swoole 的 task() 返回 false，
+        // 显式失败而不是退化成 id "0" 让任务静默丢失
+        $queue = $this->createQueue();
+        $this->server->taskReturnsFalse = true;
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('server->task() returned false');
+        try {
+            $queue->put(new FooTask('lost'));
+        } finally {
+            self::assertCount(1, $this->server->taskCalls, '任务确实派发过（失败来自 server 返回值）');
+        }
+    }
+
     public function testResolveProcessorByAttribute(): void
     {
         $queue = $this->createQueue();
