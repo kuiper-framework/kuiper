@@ -45,9 +45,19 @@ final class ErrorCode
      * 升级成的 ErrorException 不经过 PDO 错误机制），并在驱动错误码之外
      * 用消息片段兜底（errorInfo 缺驱动码的场景）。仅限断连类错误——
      * 语法 / 约束等业务错误不在判定内.
+     *
+     * 消息兜底只对连接层异常（\PDOException / \ErrorException）生效：其余
+     * 异常一律不参与判定——业务异常（\RuntimeException 等）的消息里恰好
+     * 含「mysql server has gone away」等片段时若被判为断连，调用方（如
+     * task DbQueue::withReconnect）会静默重连并重试一次，而 put() 的
+     * INSERT 非幂等，会产生重复任务。
      */
     public static function isDisconnectError(\Throwable $e): bool
     {
+        if (!$e instanceof \PDOException && !$e instanceof \ErrorException) {
+            return false;
+        }
+
         if ($e instanceof \PDOException
             && isset($e->errorInfo[1])
             && in_array($e->errorInfo[1], [self::CR_SERVER_LOST, self::CR_SERVER_GONE_ERROR], true)) {

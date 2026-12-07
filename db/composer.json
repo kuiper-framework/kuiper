@@ -21,6 +21,7 @@
     },
     "require": {
         "php": "^8.2",
+        "ext-mbstring": "*",
         "ext-pdo": "*",
         "aura/sqlquery": "^3.0 || ^7.0",
         "kuiper/di": "^0.9.4",

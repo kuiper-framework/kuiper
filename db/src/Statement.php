@@ -727,6 +727,9 @@ class Statement implements StatementInterface
                 $pdoStatement->bindValue(':'.$key, $value);
             }
         }
+        // @ 只压制诊断输出，不影响断连自愈（理由与实测见 Connection::exec()）：
+        // 守规矩的应用 error handler 在 @ 下不升级 mysqlnd 告警，但 PDO 随后
+        // 抛 PDOException 2006/2013，仍进 doQuery() 的 catch
         $result = @$pdoStatement->execute();
         if (false === $result) {
             // 执行失败的信息必须带 SQL 上下文，否则无法定位是哪条语句出错

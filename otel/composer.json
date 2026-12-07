@@ -17,6 +17,7 @@
     },
     "require": {
         "php": "^8.2",
+        "ext-mbstring": "*",
         "kuiper/di": "^0.9.4",
         "kuiper/event": "^0.9.4",
         "kuiper/helper": "^0.9.4",

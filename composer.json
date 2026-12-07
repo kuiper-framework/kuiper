@@ -18,6 +18,7 @@
     "require": {
         "php": "^8.2",
         "ext-json": "*",
+        "ext-mbstring": "*",
         "ext-pdo": "*",
         "aura/sqlquery": "^3.0 || ^7.0",
         "guzzlehttp/guzzle": "^7.0",
