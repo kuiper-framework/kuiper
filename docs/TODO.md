@@ -364,6 +364,31 @@
     isRetryable 语义对齐）；② DbQueue 改用池化连接（put 前 checkout
     新鲜连接）；③ 应用侧兜底：put 失败重建队列 bean（非框架侧）。
     补回归：空闲超时后 put 自动恢复。
+- [ ] #62: **task：拆包仓独立 CI 首跑必红的三处包侧缺口**（2026-12-08 Ye Wenbin 登记）：
+  - 现状：`task/.github/workflows/ci.yml` 已按 `ci/split-repo/ci.yml.tmpl`
+    原样下发（与其它 16 包同口径），但 2026-12-08 本地模拟拆包仓 CI
+    （包子树 + `git init -b v0.9` + 模板等价 install/require phpunit + 无 swoole
+    形态）实测三类红：
+    ① `composer install` 直接失败——`symfony/runtime` 插件被 allow-plugins
+    拦截，`task/composer.json` 缺 `config.allow-plugins`（runtime / rpc 包都有声明）；
+    ② db 驱动用例 37 个 `Error: Class "kuiper\db\Connection" not found` + 3 个
+    `TASK_DRIVER=db requires kuiper/db`——kuiper/db 只在 suggest、不在 require-dev，
+    而模板给所有包都注入了 MySQL 凭据，于是用例不再 skip 而是报错；
+    ③ e2e 用例（ProcessTaskE2eTest / BeanstalkPoolE2eTest）用 `dirname(__DIR__, 3)`
+    定位仓库根，拆包仓里指到仓库上一级，`php -S` fixture 找不到
+    `vendor/autoload_runtime.php`（与 README「首跑观察」记的其它包同类问题）。
+  - 需求：① task/composer.json 补 `config.allow-plugins.symfony/runtime: true`；
+    ② kuiper/db 进 require-dev（`self.version`，对齐 kuiper/otel 的写法）或给
+    db 用例加 `class_exists(kuiper\db\Connection)` 守卫；③ e2e 改用 composer
+    autoload 定位仓库根。三者都属包侧代码改动，需 owner 决定后再动。
+- [ ] #63: **split-release.yml 的 paths 触发清单缺 `task/**`**（2026-12-08 Ye Wenbin 登记）：
+  - 现状：`.github/workflows/split-release.yml` 的 `on.push.paths` 仍列 16 个包，
+    没有 `task/**`；`bin/split.sh` 从根 composer.json 的 path repositories 推导
+    包清单（已含 task），所以只要 workflow 被触发 task 仓就会跟着推，但**只改
+    task 的提交不会触发 Split & Release**——task 拆包仓（含新加的包内 ci.yml）
+    要等其它包或 composer.json 变更才更新。
+  - 需求：paths 补 `task/**`；顺带核对 `ci/split-repo/packages.txt` 与根
+    composer.json 的 path 仓集合保持一致（已补 task，17 包）。
 
 ## 已完成
 - [x] #53: **otel：logs.enabled 开启而 otel.enabled 关闭时真实容器 logger 装配失败**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：

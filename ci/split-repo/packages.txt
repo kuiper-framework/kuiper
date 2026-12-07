@@ -14,5 +14,6 @@ resilience
 rpc
 serializer
 swoole
+task
 web
 runtime

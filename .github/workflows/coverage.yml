@@ -41,6 +41,27 @@ jobs:
     # db/cache 的集成测试需要真实 MySQL / PostgreSQL / Redis，
     # 否则用例守卫自动 skip，覆盖率报告会缺 db/cache 层的真实执行路径
     services:
+      # task 模块的 beanstalkd 驱动用例用 fsockopen 探测 127.0.0.1:11300
+      # （多实例撞号用例还要 11301），无 service 时整类 skip、覆盖率报告缺
+      # beanstalk 驱动层的真实执行路径。镜像与主 CI（test.yml）同一 digest。
+      beanstalkd:
+        image: jonbaldie/beanstalkd@sha256:c03965ffa48a04786138ebc6212f2ee3e0b3d155ba2f565f023828b430654524
+        ports:
+          - 11300:11300
+        options: >-
+          --health-cmd="nc -z 127.0.0.1 11300"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+      beanstalkd2:
+        image: jonbaldie/beanstalkd@sha256:c03965ffa48a04786138ebc6212f2ee3e0b3d155ba2f565f023828b430654524
+        ports:
+          - 11301:11300
+        options: >-
+          --health-cmd="nc -z 127.0.0.1 11300"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
       mysql:
         image: mysql:8.0
         env:
