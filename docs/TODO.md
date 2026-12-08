@@ -11,122 +11,7 @@
 
 ## 未完成
 
-- [ ] #41: **otel：协程形态 CI 纳入（PoolFactoryInterface 缺 DI 绑定）**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：test.yml 协程步五包（logger/resilience/cache/rpc/swoole）之外，
-    otel 包未纳入——RedisBeanInstrumentationTest 在协程形态暴露
-    PoolFactoryInterface 无 DI 绑定（普通形态绿，与协程 hook 无关），
-    workflow 注释标注「另列议题」。
-  - 需求：补 DI 绑定（或协程形态的 PoolFactory 装配路径）后把 otel 纳入
-    协程步，去掉「另列议题」注释。
 
-- [ ] #42: **swoole：SwooleHttpRunner 暴露 package_max_length 配置面**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：0.9 的 SwooleHttpRunner 无 package_max_length 配置项，
-    swoole 默认 2MB 请求体上限（0.8 时期 20MB）；下游有大请求体
-    （如 image-server 图片上传）的服务迁移到 0.9 会被断连
-    （common-services 迁移程序 image-server 实测发现）。
-  - 需求：在 runner/HttpServerConfiguration 层补 package_max_length
-    配置透传，并在迁移文档标注下游部署侧过渡方案。
-
-- [ ] #44: **swoole：SwooleHttpRunner 的 enable_coroutine 默认值与挂死可见性**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：0.9 的 SwooleHttpRunner 里 `enable_coroutine` 默认 false
-    （`SWOOLE_ENABLE_COROUTINE` 未设时），onRequest 在 worker 同步执行；
-    下游用协程客户端（Swoole\Coroutine\PostgreSQL 等）+ 连接池时
-    直接挂死 worker（请求超时、无任何日志）——common-services 迁移
-    hologres-server 实测定位（裸 server 对照实验，挂起链
-    SingleConnectionPool → CoroutineAwareLock → PG::connect）。
-  - 需求：评估默认值是否回归 true（swoole HTTP server 自身默认 true、
-    0.8 Application 行为需核实），并在协程客户端被非协程上下文调用时
-    给出显式告警日志；文档补 SWOOLE_ENABLE_COROUTINE 说明。
-
-- [ ] #45: **web：同 priority 中间件执行顺序回归（0.9 与 0.8 相反）**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：0.9 的中间件收集序 method 级在前、排序后 array_reverse 再
-    add（Slim 后进先出），同 priority 时 method 级 #[PreAuthorize] 会先
-    于 class 级 #[Jwt] 执行——PreAuthorize 依赖 Jwt 设置的
-    SecurityContext 身份，先执行则 JWT 校验永不运行、API 一律 401
-    （0.8 无 reverse、class 级先执行）。common-services 迁移
-    admin-support 冒烟实测复现，下游以显式 priority=0 绕开。
-  - 需求：恢复 0.8 顺序语义（同 priority class 级先执行）或明确文档
-    化新语义；补同 priority 组合的顺序回归测试。
-
-- [ ] #49: **tests：e2e 三形态矩阵与跨版本互操作的 CI 化**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：tests/e2e/server-modes（php -S / swoole / frankenphp 三形态，
-    35 断言）与 tests/e2e/interop（v0.8↔v0.9 跨版本矩阵）已脚本化、
-    可重复执行并合入 v0.9（条目 228），但**未接入 CI workflow**——
-    当时 worker 文件域明确不碰 .github/workflows。
-  - 需求：评估 CI 化形态（建议至少做 workflow_dispatch 手动触发的最小集：
-    三形态矩阵可在 ubuntu runner 上跑，frankenphp/caddy 与 interop 的
-    minikube 多 IP 资产成本高，可按需保留人工触发），防止协议层与
-    server-mode 行为回归。
-
-- [ ] #51: **web：未认证 401 默认转 302 跳 /login（API 场景语义变化）**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：0.9 kuiper/web 对未认证请求默认 302 跳 /login，而 /login
-    路由通常不存在（API 形态服务），与 0.8 的 401 行为不一致——
-    common-services 迁移 district-server 实测，需自建 #[ErrorHandler]
-    才能保持 401。
-  - 需求：评估 401→302 是否应可配置（或按 web/api 形态区分），
-    并在迁移文档写明 API 形态服务的适配方式。
-
-- [ ] #54: **web：会话解码 allowed_classes=false 导致业务身份对象被丢弃（全员被登出）**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：kuiper/web 会话解码用 unserialize(allowed_classes:false)——安全
-    加固（防会话 payload 触发任意类 __destruct/__wakeup）。旧格式里直存
-    的身份对象会变 __PHP_Incomplete_Class，框架按键丢弃 + warning
-    「用户需重新登录」（web/src/session/CacheStoreSession.php:255-312）。
-    业务侧后果：**所有已登录用户被判未登录**（common-services 迁移
-    admin-center 实测：签发方切 0.9 后老会话全部失效）。
-  - 需求：提供受控的会话对象白名单配置（allowed_classes 白名单，仅显式
-    列出业务身份类，默认仍为 false 保持加固）；或在迁移文档给出明确路径
-    （业务改存数组 + 自定义 SessionStorage 工厂还原对象，admin-center 的
-    IdentitySessionStorage 是现成范例）；并把该 warning 升级为可观测信号
-    （避免静默全员登出）。
-
-- [ ] #55: **rpc：错误响应的 error.data 编码格式变化与 HTTP 状态码语义**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：0.9 的 TarsHttpJsonRpcCodec::encodeException 产出
-    base64(json{class,message,code})，而 0.8 客户端按
-    base64(php-serialize) 解码——0.8 客户端解码失败后降级抛
-    ServerException(code,message)，**码与消息不变但多一条 unserialize
-    warning**，且「按 data 重建异常」的调用方拿不到原异常类型；该方法
-    是 private，业务侧无法覆写（强改需把框架逻辑复制进业务仓）。
-    另：0.9 错误路径的 HTTP 状态码从 0.8 的 500/400 变为 **200**
-    ——0.8 客户端不检查状态码，但 APISIX/监控的 5xx 告警规则会失效。
-    （common-services 迁移 pay-gateway 逐字节实测发现，成功路径与
-    资金/订单状态用例均逐字节一致，差异仅落在错误路径。）
-  - 需求：评估 ① error.data 是否提供 0.8 兼容编码（php-serialize）或
-    提供可覆写点/编码策略配置；② 错误路径的 HTTP 状态码语义（保持
-    5xx 以适配现有 5xx 告警，还是统一 200 并同步告警规则）；
-    补双栈兼容回归测试。
-
-- [ ] #56: **web：视图注入只对实现 ViewAwareInterface 的组件生效，缺实现时静默 500**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：kuiper/web 的 WebConfiguration::getDefinitions 只对实现了
-    ViewAwareInterface 的组件注入视图（BeanAwareInjection），而框架自带的
-    web\controller\AbstractController 仅 implements ControllerInterface——下游
-    自定义基类若未 implements ViewAwareInterface，视图**静默不注入**，
-    render()/$this->view 在运行时抛错（HTTP 500，common-services 迁移
-    weixin-platform 实测：winwin/support 0.9 的 AbstractController 即缺该
-    接口，GET /open-platform/auth 由 200 变 500）。
-  - 需求：评估 web\controller\AbstractController 是否应默认
-    implements ViewAwareInterface（对齐 0.8 行为），或至少在缺视图时给出
-    可读错误而非运行期 500；并把「自定义基类需实现 ViewAwareInterface」
-    写进 v0.8→v0.9 迁移指南。
-
-- [ ] #57: **db：update() 的主键卫语句使唯一键更新失效**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：0.9 的 AbstractCrudRepository::update() 生成的 SQL 带主键卫语句
-    （WHERE pk = 旧值），当业务用**唯一键做业务标识变更**（如把某行的
-    unique_key 从 A 改为 B）时，卫语句按旧唯一键定位 → 更新 0 行静默失败
-    ——common-services 迁移 spider 实测（0.8 无卫语句可更新）。
-  - 需求：update() 支持显式指定定位键（主键/唯一键/复合），卫语句仅按
-    主键生成；或提供 updateByUniqueKey()；补唯一键更新回归测试。
-
-- [ ] #59: **tests：环境差异回归工序（无扩展/无外部服务形态必须绿）**（2026-12-06 Ye Wenbin 登记）：
-  - 现状：kuiper/task 合入 v0.9 后**主 CI 12 个 job 全红**，而本机亲跑
-    全量全绿——差异在形态：task 测试引用 Swoole 类无守卫（无 ext-swoole
-    的矩阵列加载即炸）、beanstalkd 集成测试在无该 service 时未干净 skip。
-    即「本地全量零回归」不等于「CI 能过」（#43-#58 同批登记）。
-  - 需求：① 新增涉及扩展/外部服务（swoole、beanstalkd、redis、mysql、
-    pgsql 等）的包，必须证明「无扩展/无外部服务形态」与常规形态两种 CI
-    都绿：测试用 @requires extension xxx / class_exists 守卫 + 外部服务
-    不可达时 markTestSkipped 且不留未初始化的 typed property；
-    ② 合并前检查项里固定包含一列「无扩展形态」（CI 矩阵或容器），把
-    环境差异从「靠人记得」变成「必跑项」。
 
 ## 已完成
 - [x] #53: **otel：logs.enabled 开启而 otel.enabled 关闭时真实容器 logger 装配失败**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
@@ -674,3 +559,151 @@
   - 需求：paths 补 `task/**`；顺带核对 `tools/ci/split-repo/packages.txt` 与根
     composer.json 的 path 仓集合保持一致（已补 task，17 包）。
   - 结果：split-release.yml 的 on.push.paths 补 `task/**`，与 17 包集合一致（2cd89a19）。
+
+- [x] #41: **otel：协程形态 CI 纳入（PoolFactoryInterface 缺 DI 绑定）**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：test.yml 协程步五包（logger/resilience/cache/rpc/swoole）之外，
+    otel 包未纳入——RedisBeanInstrumentationTest 在协程形态暴露
+    PoolFactoryInterface 无 DI 绑定（普通形态绿，与协程 hook 无关），
+    workflow 注释标注「另列议题」。
+  - 需求：补 DI 绑定（或协程形态的 PoolFactory 装配路径）后把 otel 纳入
+    协程步，去掉「另列议题」注释。
+  - 结果：PoolFactoryInterface 绑定此前已由 swoole PoolConfiguration 落地（232f4434）；
+    本次把 otel/tests 纳入 test.yml 协程步并去掉「另列议题」注释（33a3c275）。
+
+- [x] #42: **swoole：SwooleHttpRunner 暴露 package_max_length 配置面**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：0.9 的 SwooleHttpRunner 无 package_max_length 配置项，
+    swoole 默认 2MB 请求体上限（0.8 时期 20MB）；下游有大请求体
+    （如 image-server 图片上传）的服务迁移到 0.9 会被断连
+    （common-services 迁移程序 image-server 实测发现）。
+  - 需求：在 runner/HttpServerConfiguration 层补 package_max_length
+    配置透传，并在迁移文档标注下游部署侧过渡方案。
+  - 结果：SwooleHttpRunner 暴露 package_max_length 配置透传，默认值不动（swoole 默认）；
+    迁移文档标注下游重设过渡方案（d547b45a）。事实修正：0.8 默认实为 10MB（10485760），
+    非 20MB——TODO 原文口径有误，文档已按 10MB 写。实现点 SwooleHttpRunner 在 runtime 包。
+
+- [x] #44: **swoole：SwooleHttpRunner 的 enable_coroutine 默认值与挂死可见性**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：0.9 的 SwooleHttpRunner 里 `enable_coroutine` 默认 false
+    （`SWOOLE_ENABLE_COROUTINE` 未设时），onRequest 在 worker 同步执行；
+    下游用协程客户端（Swoole\Coroutine\PostgreSQL 等）+ 连接池时
+    直接挂死 worker（请求超时、无任何日志）——common-services 迁移
+    hologres-server 实测定位（裸 server 对照实验，挂起链
+    SingleConnectionPool → CoroutineAwareLock → PG::connect）。
+  - 需求：评估默认值是否回归 true（swoole HTTP server 自身默认 true、
+    0.8 Application 行为需核实），并在协程客户端被非协程上下文调用时
+    给出显式告警日志；文档补 SWOOLE_ENABLE_COROUTINE 说明。
+  - 结果：对照 origin/v0.8 实证默认 enable_coroutine=true，v0.9 恢复该默认（修复下游
+    协程客户端+连接池挂死 worker，hologres-server 场景），显式关闭时启动一次性告警；
+    文档补 SWOOLE_ENABLE_COROUTINE 说明（7e1577bf）。
+
+- [x] #45: **web：同 priority 中间件执行顺序回归（0.9 与 0.8 相反）**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：0.9 的中间件收集序 method 级在前、排序后 array_reverse 再
+    add（Slim 后进先出），同 priority 时 method 级 #[PreAuthorize] 会先
+    于 class 级 #[Jwt] 执行——PreAuthorize 依赖 Jwt 设置的
+    SecurityContext 身份，先执行则 JWT 校验永不运行、API 一律 401
+    （0.8 无 reverse、class 级先执行）。common-services 迁移
+    admin-support 冒烟实测复现，下游以显式 priority=0 绕开。
+  - 需求：恢复 0.8 顺序语义（同 priority class 级先执行）或明确文档
+    化新语义；补同 priority 组合的顺序回归测试。
+  - 结果：同 priority 恢复 0.8 顺序语义——class 级先于 method 级执行（bb0b6daa），
+    补同 priority 组合顺序回归测试；修下游 PreAuthorize 依赖 Jwt 身份被跳过导致的 401。
+
+- [x] #49: **tests：e2e 三形态矩阵与跨版本互操作的 CI 化**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：tests/e2e/server-modes（php -S / swoole / frankenphp 三形态，
+    35 断言）与 tests/e2e/interop（v0.8↔v0.9 跨版本矩阵）已脚本化、
+    可重复执行并合入 v0.9（条目 228），但**未接入 CI workflow**——
+    当时 worker 文件域明确不碰 .github/workflows。
+  - 需求：评估 CI 化形态（建议至少做 workflow_dispatch 手动触发的最小集：
+    三形态矩阵可在 ubuntu runner 上跑，frankenphp/caddy 与 interop 的
+    minikube 多 IP 资产成本高，可按需保留人工触发），防止协议层与
+    server-mode 行为回归。
+  - 结果：新增 .github/workflows/e2e.yml（workflow_dispatch 手动触发，ubuntu 装 ext-swoole
+    跑 php/swoole 两形态，本地实测 26/26）；frankenphp 与 interop 保留人工执行并同步
+    README（2b65b2ef）。
+
+- [x] #51: **web：未认证 401 默认转 302 跳 /login（API 场景语义变化）**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：0.9 kuiper/web 对未认证请求默认 302 跳 /login，而 /login
+    路由通常不存在（API 形态服务），与 0.8 的 401 行为不一致——
+    common-services 迁移 district-server 实测，需自建 #[ErrorHandler]
+    才能保持 401。
+  - 需求：评估 401→302 是否应可配置（或按 web/api 形态区分），
+    并在迁移文档写明 API 形态服务的适配方式。
+  - 结果：未认证请求默认恢复 0.8 的 401（修复 302 跳不存在 /login 的死链），302 跳转
+    改为显式配置（8e8ff806）；迁移文档写明两种形态配法。
+
+- [x] #54: **web：会话解码 allowed_classes=false 导致业务身份对象被丢弃（全员被登出）**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：kuiper/web 会话解码用 unserialize(allowed_classes:false)——安全
+    加固（防会话 payload 触发任意类 __destruct/__wakeup）。旧格式里直存
+    的身份对象会变 __PHP_Incomplete_Class，框架按键丢弃 + warning
+    「用户需重新登录」（web/src/session/CacheStoreSession.php:255-312）。
+    业务侧后果：**所有已登录用户被判未登录**（common-services 迁移
+    admin-center 实测：签发方切 0.9 后老会话全部失效）。
+  - 需求：提供受控的会话对象白名单配置（allowed_classes 白名单，仅显式
+    列出业务身份类，默认仍为 false 保持加固）；或在迁移文档给出明确路径
+    （业务改存数组 + 自定义 SessionStorage 工厂还原对象，admin-center 的
+    IdentitySessionStorage 是现成范例）；并把该 warning 升级为可观测信号
+    （避免静默全员登出）。
+  - 结果：新增会话对象白名单配置（application.web.session.allowed_classes，默认仍 false
+    保持加固）；__PHP_Incomplete_Class 丢弃信号升级为 error 级 + 计数可观测
+    （8d7ffb23）；迁移文档给出 admin-center IdentitySessionStorage 现成范例。
+
+- [x] #55: **rpc：错误响应的 error.data 编码格式变化与 HTTP 状态码语义**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：0.9 的 TarsHttpJsonRpcCodec::encodeException 产出
+    base64(json{class,message,code})，而 0.8 客户端按
+    base64(php-serialize) 解码——0.8 客户端解码失败后降级抛
+    ServerException(code,message)，**码与消息不变但多一条 unserialize
+    warning**，且「按 data 重建异常」的调用方拿不到原异常类型；该方法
+    是 private，业务侧无法覆写（强改需把框架逻辑复制进业务仓）。
+    另：0.9 错误路径的 HTTP 状态码从 0.8 的 500/400 变为 **200**
+    ——0.8 客户端不检查状态码，但 APISIX/监控的 5xx 告警规则会失效。
+    （common-services 迁移 pay-gateway 逐字节实测发现，成功路径与
+    资金/订单状态用例均逐字节一致，差异仅落在错误路径。）
+  - 需求：评估 ① error.data 是否提供 0.8 兼容编码（php-serialize）或
+    提供可覆写点/编码策略配置；② 错误路径的 HTTP 状态码语义（保持
+    5xx 以适配现有 5xx 告警，还是统一 200 并同步告警规则）；
+    补双栈兼容回归测试。
+  - 结果：新增 ErrorDataEncoderInterface 策略接口（默认 Json；可选 PhpSerialize 兼容 0.8
+    双栈）并将 encodeException 放开为 protected；新增 RPC_SERVER_ERROR_DATA_ENCODING
+    （默认 json）与 RPC_SERVER_ERROR_HTTP_STATUS（默认 200，可选 0.8 的 500/400 供 5xx
+    告警部署）两个独立开关，默认值与 0.9 现状逐字节一致（2829e512）。
+
+- [x] #56: **web：视图注入只对实现 ViewAwareInterface 的组件生效，缺实现时静默 500**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：kuiper/web 的 WebConfiguration::getDefinitions 只对实现了
+    ViewAwareInterface 的组件注入视图（BeanAwareInjection），而框架自带的
+    web\controller\AbstractController 仅 implements ControllerInterface——下游
+    自定义基类若未 implements ViewAwareInterface，视图**静默不注入**，
+    render()/$this->view 在运行时抛错（HTTP 500，common-services 迁移
+    weixin-platform 实测：winwin/support 0.9 的 AbstractController 即缺该
+    接口，GET /open-platform/auth 由 200 变 500）。
+  - 需求：评估 web\controller\AbstractController 是否应默认
+    implements ViewAwareInterface（对齐 0.8 行为），或至少在缺视图时给出
+    可读错误而非运行期 500；并把「自定义基类需实现 ViewAwareInterface」
+    写进 v0.8→v0.9 迁移指南。
+  - 结果：AbstractController 默认 implements ViewAwareInterface（对齐 0.8），缺视图给
+    可读错误；实现经 LazyView 延迟注入——修复直接注入真实视图导致纯 API 应用启动期
+    LoaderError 的回归（d2a1eb2a）。
+
+- [x] #57: **db：update() 的主键卫语句使唯一键更新失效**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：0.9 的 AbstractCrudRepository::update() 生成的 SQL 带主键卫语句
+    （WHERE pk = 旧值），当业务用**唯一键做业务标识变更**（如把某行的
+    unique_key 从 A 改为 B）时，卫语句按旧唯一键定位 → 更新 0 行静默失败
+    ——common-services 迁移 spider 实测（0.8 无卫语句可更新）。
+  - 需求：update() 支持显式指定定位键（主键/唯一键/复合），卫语句仅按
+    主键生成；或提供 updateByUniqueKey()；补唯一键更新回归测试。
+  - 结果：新增 updateByNaturalId()——按 #[NaturalId] 定位、跳过主键卫语句、返回受影响
+    行数使 0 行更新可观测；update() 默认行为不变（33f5fa6e）。
+
+- [x] #59: **tests：环境差异回归工序（无扩展/无外部服务形态必须绿）**（2026-12-06 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：kuiper/task 合入 v0.9 后**主 CI 12 个 job 全红**，而本机亲跑
+    全量全绿——差异在形态：task 测试引用 Swoole 类无守卫（无 ext-swoole
+    的矩阵列加载即炸）、beanstalkd 集成测试在无该 service 时未干净 skip。
+    即「本地全量零回归」不等于「CI 能过」（#43-#58 同批登记）。
+  - 需求：① 新增涉及扩展/外部服务（swoole、beanstalkd、redis、mysql、
+    pgsql 等）的包，必须证明「无扩展/无外部服务形态」与常规形态两种 CI
+    都绿：测试用 @requires extension xxx / class_exists 守卫 + 外部服务
+    不可达时 markTestSkipped 且不留未初始化的 typed property；
+    ② 合并前检查项里固定包含一列「无扩展形态」（CI 矩阵或容器），把
+    环境差异从「靠人记得」变成「必跑项」。
+  - 结果：test.yml 新增 no-extensions job（PHP 8.2/8.6 两列，无扩展无 service 全量
+    phpunit 必绿），并把无服务形态原有 116 个 "Class Redis not found" Error 按
+    #[RequiresPhpExtension]/class_exists 守卫修成干净 skip（实测 4630 tests / 0 error /
+    544 skip）；docs/CONTRIBUTING.md 加「合并前检查清单」（c192f305）。
