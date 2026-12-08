@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
+use kuiper\task\e2e\TaskE2ePorts;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -30,7 +31,8 @@ class BeanstalkPoolE2eTest extends TestCase
 
     private const PORT_DEAD = 19999;
 
-    private const PORT_HTTP = 18197;
+    /** 端口 = KUIPER_TASK_E2E_PORT_BASE（默认 18193）+ 4 */
+    private const OFFSET_HTTP = 4;
 
     /**
      * @var list<array{proc: resource, dir: string, name: string}>
@@ -61,19 +63,25 @@ class BeanstalkPoolE2eTest extends TestCase
     public function testHttpSubmitWithEndpointFailoverAndPoolConsume(): void
     {
         $dir = $this->createFixtureDir('beanstalk-pool');
+        $port = TaskE2ePorts::port(self::OFFSET_HTTP);
+        // 端口占用前置检查：直接给出可读提示（含换端口方法），免得等 15s 超时
+        if (null !== ($reason = TaskE2ePorts::unavailableReason(self::HOST, $port))) {
+            $this->fail($reason);
+        }
 
         // 1. php -S 起 HTTP 服务：主端点指向不可达端口（19999）、候选列表
         //    含真实实例——投递端 put 走多端点故障转移
-        $server = $this->spawn($dir, 'server', ['php', '-S', self::HOST.':'.self::PORT_HTTP, 'public/index.php'], [
+        $server = $this->spawn($dir, 'server', ['php', '-S', self::HOST.':'.$port, 'public/index.php'], [
             'SERVER_MODE' => 'php',
             'TASK_DRIVER' => 'beanstalkd',
             'TASK_BEANSTALK_HOST' => self::HOST,
             'TASK_BEANSTALK_PORT' => (string) self::PORT_DEAD,
             'TASK_BEANSTALK_ENDPOINTS' => self::HOST.':'.self::PORT_DEAD.','.self::HOST.':'.self::PORT_BEANSTALK,
         ]);
-        $probe = $this->pollFor(fn (): ?bool => 200 === $this->http(self::PORT_HTTP, 'GET', '/ping')['status'] ? true : null, 15.0);
+        $probe = $this->pollFor(fn (): ?bool => 200 === $this->http($port, 'GET', '/ping')['status'] ? true : null, 15.0);
         if (true !== $probe) {
-            $this->fail('php -S server 未就绪：'.$this->dumpProcessOutput($dir));
+            $output = $this->dumpProcessOutput($dir);
+            $this->fail('php -S server 未就绪：'.$output.TaskE2ePorts::bindFailureHint($output));
         }
 
         // 2. task-worker-pool 消费池（静态好端点单槽位：坏端点槽位会触发
@@ -96,7 +104,7 @@ class BeanstalkPoolE2eTest extends TestCase
         }, 15.0);
 
         // 3. HTTP 侧投递：put 先试坏端点（连接失败进冷却）再切真实实例
-        $response = $this->http(self::PORT_HTTP, 'POST', '/task');
+        $response = $this->http($port, 'POST', '/task');
         self::assertSame(200, $response['status'], '多端点故障转移投递成功');
         $body = json_decode($response['body'], true);
         self::assertSame('beanstalkd', $body['driver'] ?? null, 'beanstalkd 驱动投递');
