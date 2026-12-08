@@ -15,7 +15,7 @@ namespace kuiper\rpc\exception;
 
 use kuiper\rpc\message\RpcRequestInterface;
 
-class ResolveAddressFailedException extends \RuntimeException
+class ResolveAddressFailedException extends \RuntimeException implements RpcExceptionInterface
 {
     public function __construct(
         private readonly RpcRequestInterface $request,

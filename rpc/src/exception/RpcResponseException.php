@@ -17,7 +17,7 @@ namespace kuiper\rpc\exception;
  * Exception representing a JSON-RPC error response.
  * Preserves the full error structure including code and data fields.
  */
-class RpcResponseException extends \RuntimeException
+class RpcResponseException extends \RuntimeException implements RpcExceptionInterface
 {
     public function __construct(
         private readonly int $rpcCode,

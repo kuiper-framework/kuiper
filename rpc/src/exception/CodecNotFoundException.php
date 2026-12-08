@@ -13,7 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\exception;
 
-class CodecNotFoundException extends \RuntimeException
+class CodecNotFoundException extends \RuntimeException implements RpcExceptionInterface
 {
     public function __construct(
         private readonly string $protocol,

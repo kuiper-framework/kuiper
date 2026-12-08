@@ -19,7 +19,7 @@ namespace kuiper\rpc\exception;
  * 由服务端速率限制中间件（kuiper\rpc\server\middleware\RateLimitMiddleware）抛出，
  * 表示客户端的请求频率超过了配置的上限。
  */
-class RateLimitExceededException extends \RuntimeException
+class RateLimitExceededException extends \RuntimeException implements RpcExceptionInterface
 {
     /**
      * @param string     $message    异常描述

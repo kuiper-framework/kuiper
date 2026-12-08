@@ -18,7 +18,7 @@ use kuiper\rpc\JsonRpcErrorCode;
 /**
  * 带有 JSON-RPC 错误码的服务端异常.
  */
-class JsonRpcServerException extends \RuntimeException
+class JsonRpcServerException extends \RuntimeException implements RpcExceptionInterface
 {
     /**
      * @param array<mixed>|null $errorData 附加到 JSON-RPC error.data 成员的数据
