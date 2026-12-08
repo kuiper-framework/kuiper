@@ -27,14 +27,6 @@
   - 需求：在 runner/HttpServerConfiguration 层补 package_max_length
     配置透传，并在迁移文档标注下游部署侧过渡方案。
 
-- [ ] #43: **rpc：TarsHttpJsonRpcCodec::resolveErrorCode 对 PDOException 抛 TypeError**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：0.9.4 的 resolveErrorCode 期望 int 错误码，PDOException 的
-    SQLSTATE 是 string code → TypeError，错误退化为 Internal error，
-    错误码透传语义受损（common-services 迁移 metric-server 实测发现；
-    job-queue-server 同版同 bug）。
-  - 需求：resolveErrorCode 对非 int code 容错（保留可判别信息或按
-    字符串透传），补 PDOException 路径回归测试。
-
 - [ ] #44: **swoole：SwooleHttpRunner 的 enable_coroutine 默认值与挂死可见性**（2026-12-04 Ye Wenbin 登记）：
   - 现状：0.9 的 SwooleHttpRunner 里 `enable_coroutine` 默认 false
     （`SWOOLE_ENABLE_COROUTINE` 未设时），onRequest 在 worker 同步执行；
@@ -56,27 +48,6 @@
   - 需求：恢复 0.8 顺序语义（同 priority class 级先执行）或明确文档
     化新语义；补同 priority 组合的顺序回归测试。
 
-- [ ] #46: **serializer：CompositeType（union 类型）校验不回退**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：0.9 的 CompositeType 循环按宽松 isValid 选中首个 subtype
-    （如 int）后交给严格 validator，失败即抛 TypeException 且**不回退**
-    尝试其余 subtype（如 bool）——int|bool 这类 union 实际不可用，
-    放宽 setter 签名、调整声明顺序均无效；下游只能业务层归一化
-    （common-services 迁移 ad-server 实测：DB 存量布尔值抛
-    "Value does not match type int"）。
-  - 需求：union 分支校验失败时回退其余 subtype（或放宽 composite
-    校验），补 union 类型回归测试。
-
-- [ ] #48: **rpc：RpcArgumentResolver 不反序列化标量/enum 参数（0.8 兼容回归）**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：0.8 服务端对每个参数调 denormalize（enum 参数的枚举名字符串
-    可还原）；0.9 的 RpcArgumentResolver 只对数组值 denormalize，
-    enum 字符串原样透传到 validator → -32602 "string given"——0.8
-    调用方全部失败（tars-gen 0.7 生成的 servant 普遍带 enum 参数，
-    common-services 迁移 login-center-server 实测，AuthType/AuthScope）。
-  - 需求：RpcArgumentResolver 按方法签名对字符串参数做 enum 还原
-    （先枚举名后 backing value，位置/命名参数），对齐 0.8 语义；
-    下游可先以 EnumArgumentMiddleware 兼容层过渡
-    （login-center-server 有现成实现可提炼）。
-
 - [ ] #49: **tests：e2e 三形态矩阵与跨版本互操作的 CI 化**（2026-12-04 Ye Wenbin 登记）：
   - 现状：tests/e2e/server-modes（php -S / swoole / frankenphp 三形态，
     35 断言）与 tests/e2e/interop（v0.8↔v0.9 跨版本矩阵）已脚本化、
@@ -86,14 +57,6 @@
     三形态矩阵可在 ubuntu runner 上跑，frankenphp/caddy 与 interop 的
     minikube 多 IP 资产成本高，可按需保留人工触发），防止协议层与
     server-mode 行为回归。
-
-- [ ] #50: **di：组件扫描重建 attribute 时 X::class 常量退化为含 '::class' 的字面量**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：0.9 组件扫描的静态分析重建 attribute 参数时，`X::class`
-    常量变成字符串 "X::class"（含 '::class' 字面量），导致 handlers
-    表等按类名解析的机制**静默失效**（不报错、行为缺失）——
-    common-services 迁移 district-server 实测。
-  - 需求：静态分析阶段把 ::class 常量还原为真实 FQCN；对无法解析的
-    attribute 参数给出显式告警而非静默失效；补回归测试。
 
 - [ ] #51: **web：未认证 401 默认转 302 跳 /login（API 场景语义变化）**（2026-12-04 Ye Wenbin 登记）：
   - 现状：0.9 kuiper/web 对未认证请求默认 302 跳 /login，而 /login
@@ -153,18 +116,6 @@
   - 需求：update() 支持显式指定定位键（主键/唯一键/复合），卫语句仅按
     主键生成；或提供 updateByUniqueKey()；补唯一键更新回归测试。
 
-- [ ] #58: **rpc：异常无公共标记接口，宽 catch 的 handler 误吞连接失败**（2026-12-04 Ye Wenbin 登记）：
-  - 现状：0.9 的 rpc 客户端异常（ConnectionException/RpcResponseException/
-    TimedOutException/AuthenticationException 等）全部直接继承
-    \RuntimeException，无 RPC 公共基类/标记接口——业务 handler 里宽 catch
-    （如 catch (\RuntimeException) 区分业务错误）会把**传输层连接失败**
-    一并吞掉当作业务错误处理（common-services 迁移 open-platform 实测：
-    web 面 13/17 → 收窄重抛后 17/17 逐字一致）。
-  - 需求：提供 RpcExceptionInterface（或公共基类）让业务可精确区分
-    RPC 传输失败与业务异常；迁移指南写明「catch 面收窄」的适配方式
-    （open-platform 的 RpcResponseException + ConnectionException 重抛
-    是现成范例）。
-
 - [ ] #59: **tests：环境差异回归工序（无扩展/无外部服务形态必须绿）**（2026-12-06 Ye Wenbin 登记）：
   - 现状：kuiper/task 合入 v0.9 后**主 CI 12 个 job 全红**，而本机亲跑
     全量全绿——差异在形态：task 测试引用 Swoole 类无守卫（无 ext-swoole
@@ -176,42 +127,6 @@
     不可达时 markTestSkipped 且不留未初始化的 typed property；
     ② 合并前检查项里固定包含一列「无扩展形态」（CI 矩阵或容器），把
     环境差异从「靠人记得」变成「必跑项」。
-
-- [ ] #60: **runtime：AutoConfigurationLoader::writeCache 临时文件裸 getmypid() 命名，同进程多线程争用**（2026-12-07 Ye Wenbin 登记）：
-  - 现状：`runtime/src/AutoConfigurationLoader.php:356` 的
-    `$tmpFile = $cacheFile.'.'.getmypid().'.tmp'`——FrankenPHP worker 模式
-    同进程多线程下各线程 getmypid() 相同，并发冷启动/缓存重聚合时多线程
-    写同一 tmp 路径后各自 rename/unlink 互相踩：strace 实证同名 .tmp 的
-    open/rename 争用与 rename/unlink ENOENT（packagist-proxy #511 判定轮
-    H7，frankenphp worker=4 与 worker=1 均复现）。
-  - 影响：无功能性故障（读取端有损坏降级——json_decode 失败即重新聚合，
-    缓存终态 VALID、无残留），最坏影响是启动多一次聚合开销；但违反
-    「tmp 文件必须并发唯一」的既有约定（FileDriver 已修同款问题）。
-  - 修法：对齐 `cache/src/stash/driver/FileDriver.php:249` 的既有修法——
-    `$filePath.'.tmp.'.getmypid().'-'.bin2hex(random_bytes(8))`；补一条
-    多线程/多次并发写不同 tmp 路径不冲突的断言（单进程内模拟线程交错
-    即可）。
-
-- [ ] #62: **task：e2e 用例写死 monorepo 目录深度，拆包仓独立 CI 首跑会红**（2026-12-08 Ye Wenbin 登记）：
-  - 现状：`task/.github/workflows/ci.yml` 已按 `tools/ci/split-repo/ci.yml.tmpl`
-    原样下发（与其它 16 包同口径）。2026-12-08 本地模拟拆包仓 CI
-    （包子树 + `git init -b v0.9` + 模板等价 install/require phpunit + 无 swoole
-    形态）实测：e2e 用例（ProcessTaskE2eTest / BeanstalkPoolE2eTest）用
-    `dirname(__DIR__, 3)` 定位仓库根，拆包仓里指到仓库上一级，`php -S` fixture
-    找不到 `vendor/autoload_runtime.php`（与 README「首跑观察」记的其它包同类问题）。
-    同批发现的另两处 composer 缺口（`task/composer.json` 缺
-    `config.allow-plugins.symfony/runtime`、kuiper/db 只在 suggest 不在 require-dev
-    导致 37 个 `Class "kuiper\db\Connection" not found`）已在 fix/task-ci-coverage 修掉。
-  - 需求：e2e 改用 composer autoload 定位仓库根；属代码结构改动，另行处理。
-
-- [ ] #63: **split-release.yml 的 paths 触发清单缺 `task/**`**（2026-12-08 Ye Wenbin 登记）：
-  - 现状：`.github/workflows/split-release.yml` 的 `on.push.paths` 仍列 16 个包，
-    没有 `task/**`；`tools/bin/split.sh` 从根 composer.json 的 path repositories 推导
-    包清单（已含 task），所以只要 workflow 被触发 task 仓就会跟着推，但**只改
-    task 的提交不会触发 Split & Release**——task 拆包仓（含新加的包内 ci.yml）
-    要等其它包或 composer.json 变更才更新。
-  - 需求：paths 补 `task/**`；顺带核对 `tools/ci/split-repo/packages.txt` 与根
-    composer.json 的 path 仓集合保持一致（已补 task，17 包）。
 
 ## 已完成
 - [x] #53: **otel：logs.enabled 开启而 otel.enabled 关闭时真实容器 logger 装配失败**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
@@ -655,3 +570,107 @@
     connectToDatabase 重建容器 bean 内部句柄→重试一次」，接口零变更（4219cb0b），全量只增零回归。
     仍留一条尾巴待下批：kuiper/db 连接包装层对「只告警不抛异常」的驱动仍缺局部
     set_error_handler 防御。
+
+- [x] #43: **rpc：TarsHttpJsonRpcCodec::resolveErrorCode 对 PDOException 抛 TypeError**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：0.9.4 的 resolveErrorCode 期望 int 错误码，PDOException 的
+    SQLSTATE 是 string code → TypeError，错误退化为 Internal error，
+    错误码透传语义受损（common-services 迁移 metric-server 实测发现；
+    job-queue-server 同版同 bug）。
+  - 需求：resolveErrorCode 对非 int code 容错（保留可判别信息或按
+    字符串透传），补 PDOException 路径回归测试。
+  - 结果：resolveErrorCode 返回类型放宽 `int|string`——int 码路径一字不变；数字串
+    （SQLSTATE '23000' 等）转 int，其余非空字符串原样透传保留可判别信息，空串兜底
+    INTERNAL_ERROR，不再 TypeError 丢错误（ab2b68f4）。
+
+- [x] #46: **serializer：CompositeType（union 类型）校验不回退**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：0.9 的 CompositeType 循环按宽松 isValid 选中首个 subtype
+    （如 int）后交给严格 validator，失败即抛 TypeException 且**不回退**
+    尝试其余 subtype（如 bool）——int|bool 这类 union 实际不可用，
+    放宽 setter 签名、调整声明顺序均无效；下游只能业务层归一化
+    （common-services 迁移 ad-server 实测：DB 存量布尔值抛
+    "Value does not match type int"）。
+  - 需求：union 分支校验失败时回退其余 subtype（或放宽 composite
+    校验），补 union 类型回归测试。
+  - 结果：Serializer 新增 toCompositeType 联合类型逐成员回退——宽松 isValid 只做预筛，
+    严格校验失败回退其余成员，只吞类型不匹配（TypeException/UnexpectedValueException），
+    全部失败仍抛（0bd475ea）。
+
+- [x] #48: **rpc：RpcArgumentResolver 不反序列化标量/enum 参数（0.8 兼容回归）**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：0.8 服务端对每个参数调 denormalize（enum 参数的枚举名字符串
+    可还原）；0.9 的 RpcArgumentResolver 只对数组值 denormalize，
+    enum 字符串原样透传到 validator → -32602 "string given"——0.8
+    调用方全部失败（tars-gen 0.7 生成的 servant 普遍带 enum 参数，
+    common-services 迁移 login-center-server 实测，AuthType/AuthScope）。
+  - 需求：RpcArgumentResolver 按方法签名对字符串参数做 enum 还原
+    （先枚举名后 backing value，位置/命名参数），对齐 0.8 语义；
+    下游可先以 EnumArgumentMiddleware 兼容层过渡
+    （login-center-server 有现成实现可提炼）。
+  - 结果：RpcArgumentResolver 按方法签名对字符串参数做 enum 还原（枚举名优先、
+    backing value 兜底，位置/命名参数均覆盖），对齐 0.8 语义（e0f654b9）。
+
+- [x] #50: **di：组件扫描重建 attribute 时 X::class 常量退化为含 '::class' 的字面量**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：0.9 组件扫描的静态分析重建 attribute 参数时，`X::class`
+    常量变成字符串 "X::class"（含 '::class' 字面量），导致 handlers
+    表等按类名解析的机制**静默失效**（不报错、行为缺失）——
+    common-services 迁移 district-server 实测。
+  - 需求：静态分析阶段把 ::class 常量还原为真实 FQCN；对无法解析的
+    attribute 参数给出显式告警而非静默失效；补回归测试。
+  - 结果：根因在 reflection 静态分析而非 di——ClassNodeVisitor 数组内 `::class` 还原
+    真实 FQCN、self/static/parent::class 按当前类解析、无法静态求值的参数显式告警并
+    拒绝假值（991e2caf）；di 侧 ComponentScanner 把 logger 接入 StaticClassAnalyzer 使
+    告警走 di 既有通道（a2d513f0）。
+
+- [x] #58: **rpc：异常无公共标记接口，宽 catch 的 handler 误吞连接失败**（2026-12-04 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：0.9 的 rpc 客户端异常（ConnectionException/RpcResponseException/
+    TimedOutException/AuthenticationException 等）全部直接继承
+    \RuntimeException，无 RPC 公共基类/标记接口——业务 handler 里宽 catch
+    （如 catch (\RuntimeException) 区分业务错误）会把**传输层连接失败**
+    一并吞掉当作业务错误处理（common-services 迁移 open-platform 实测：
+    web 面 13/17 → 收窄重抛后 17/17 逐字一致）。
+  - 需求：提供 RpcExceptionInterface（或公共基类）让业务可精确区分
+    RPC 传输失败与业务异常；迁移指南写明「catch 面收窄」的适配方式
+    （open-platform 的 RpcResponseException + ConnectionException 重抛
+    是现成范例）。
+  - 结果：新增 RpcExceptionInterface，rpc 客户端 10 个异常全部 implements（不改继承链），
+    业务可精确区分传输失败与业务异常（29fdb61c）。
+
+- [x] #60: **runtime：AutoConfigurationLoader::writeCache 临时文件裸 getmypid() 命名，同进程多线程争用**（2026-12-07 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：`runtime/src/AutoConfigurationLoader.php:356` 的
+    `$tmpFile = $cacheFile.'.'.getmypid().'.tmp'`——FrankenPHP worker 模式
+    同进程多线程下各线程 getmypid() 相同，并发冷启动/缓存重聚合时多线程
+    写同一 tmp 路径后各自 rename/unlink 互相踩：strace 实证同名 .tmp 的
+    open/rename 争用与 rename/unlink ENOENT（packagist-proxy #511 判定轮
+    H7，frankenphp worker=4 与 worker=1 均复现）。
+  - 影响：无功能性故障（读取端有损坏降级——json_decode 失败即重新聚合，
+    缓存终态 VALID、无残留），最坏影响是启动多一次聚合开销；但违反
+    「tmp 文件必须并发唯一」的既有约定（FileDriver 已修同款问题）。
+  - 修法：对齐 `cache/src/stash/driver/FileDriver.php:249` 的既有修法——
+    `$filePath.'.tmp.'.getmypid().'-'.bin2hex(random_bytes(8))`；补一条
+    多线程/多次并发写不同 tmp 路径不冲突的断言（单进程内模拟线程交错
+    即可）。
+  - 结果：AutoConfigurationLoader::writeCache 临时文件在 pid 后补 random_bytes(8) 随机
+    后缀（对齐 cache FileDriver 既有修法），FrankenPHP 同进程多线程不再同名互踩（a3577253）。
+
+- [x] #62: **task：e2e 用例写死 monorepo 目录深度，拆包仓独立 CI 首跑会红**（2026-12-08 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：`task/.github/workflows/ci.yml` 已按 `tools/ci/split-repo/ci.yml.tmpl`
+    原样下发（与其它 16 包同口径）。2026-12-08 本地模拟拆包仓 CI
+    （包子树 + `git init -b v0.9` + 模板等价 install/require phpunit + 无 swoole
+    形态）实测：e2e 用例（ProcessTaskE2eTest / BeanstalkPoolE2eTest）用
+    `dirname(__DIR__, 3)` 定位仓库根，拆包仓里指到仓库上一级，`php -S` fixture
+    找不到 `vendor/autoload_runtime.php`（与 README「首跑观察」记的其它包同类问题）。
+    同批发现的另两处 composer 缺口（`task/composer.json` 缺
+    `config.allow-plugins.symfony/runtime`、kuiper/db 只在 suggest 不在 require-dev
+    导致 37 个 `Class "kuiper\db\Connection" not found`）已在 fix/task-ci-coverage 修掉。
+  - 需求：e2e 改用 composer autoload 定位仓库根；属代码结构改动，另行处理。
+  - 结果：task e2e 改用 composer 自动加载器定位 vendor 目录（新增 TaskE2eVendorDir
+    帮助类 + 用例），monorepo 与拆包仓两种形态均成立（ab409193）。
+
+- [x] #63: **split-release.yml 的 paths 触发清单缺 `task/**`**（2026-12-08 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：`.github/workflows/split-release.yml` 的 `on.push.paths` 仍列 16 个包，
+    没有 `task/**`；`tools/bin/split.sh` 从根 composer.json 的 path repositories 推导
+    包清单（已含 task），所以只要 workflow 被触发 task 仓就会跟着推，但**只改
+    task 的提交不会触发 Split & Release**——task 拆包仓（含新加的包内 ci.yml）
+    要等其它包或 composer.json 变更才更新。
+  - 需求：paths 补 `task/**`；顺带核对 `tools/ci/split-repo/packages.txt` 与根
+    composer.json 的 path 仓集合保持一致（已补 task，17 包）。
+  - 结果：split-release.yml 的 on.push.paths 补 `task/**`，与 17 包集合一致（2cd89a19）。
