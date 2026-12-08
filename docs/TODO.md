@@ -11,172 +11,6 @@
 
 ## 未完成
 
-- [x] *CI 增加 composer audit 安全公告扫描**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
-  - 现状：grep .github/workflows/*.yml 无任何 audit 步骤，依赖漏洞公告完全
-    依赖人工（本轮各次 composer update 都是 worker 手跑 audit 才发现的）。
-  - 需求：deps-weekly.yml（已在 v0.9 分支，需同步默认分支才能 cron 生效）
-    增加 `composer audit` 步骤；主 CI 加观察式 audit（可先不阻断）。
-  - 参考：deps-weekly.yml 已含失败自动开/更新 issue 的模式可复用。
-
-- [x] *开启 GitHub 仓库安全功能（Dependabot / secret scanning / dependency review）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
-  - 现状：gh api repos/kuiper-framework/kuiper 实测三项均为 null（未开启）。
-  - 需求：开启 vulnerability alerts、secret scanning、dependency review
-    （gh api -X PUT repos/kuiper-framework/kuiper/vulnerability-alerts 等，
-    需 owner 在 GitHub 设置层面确认授权）。
-
-
-- [x] *第三方 GitHub Actions 改 SHA pinning**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（13 处 uses 全部 pin 至 SHA，actionlint 零告警）：
-  - 现状：全部 workflows 用 tag 引用（actions/checkout@v4、setup-node@v4、
-    extractions/setup-just@v2、shivammathur/setup-php@v2），action 仓库被攻破时自动中毒。
-  - 需求：改 commit SHA pinning + 注释保留版本号；配合 Dependabot（#16 开启后）
-    可自动升级 SHA。权衡：维护成本略增。
-
-- [x] *框架全面安全审计**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（审计报告 docs/reviews/security-audit-2026-12-04.md：无高危，中危 2 项已文档化）：
-  - 现状（已核实的点）：会话 HttpOnly 默认 true 已核；RPC 错误报文不泄漏
-    file/line 已核；cache 序列化 allowed_classes 默认 false 已核；客户端
-    log_params 默认关已核。未核的面：web 会话 secure/SameSite 属性、
-    RPC 端点默认无认证（rpc/src/server/middleware/AuthenticationMiddleware.php
-    存在但默认链不含——部署语义需文档显式写清「/rpc 挂载即暴露，须网关限制」）、
-    SensitiveDataMaskingMiddleware 与客户端 JSONRPC_CLIENT_LOG_PARAMS 的组合
-    语义、db 包其他 SQL 拼接面（Statement::set 文档已修）、ProxyGenerator eval
-    输入来源、OIDC 端点、RPC 异常消息是否泄漏内部细节、WEB_ERROR_INCLUDE_STACKTRACE
-    生产配置核查（dev configmap 为 always）。
-  - 需求：只读审计产出报告，高危项另行立条目修复。
-
-- [x] *量化 0.8 线的安全暴露面（0.8 lock 跑 composer audit）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
-  - 现状：dev 集群大量服务仍跑 kuiper 0.8.x（audit 报告
-    /home/yewenbin/kuiper-dotenv-audit-20261203.md：develop 44 服务全 0.8.x）；
-    0.8 依赖的 symfony 6.4 老版本与 0.9.4 收紧的安全下限（6.4.40/6.4.51/7.4.24，
-    见 compatibility.md）是否覆盖 0.8 线未量化。
-  - 需求：用 0.8 lock（如 winwin-ip 的 lock）跑 composer audit，输出漏洞清单
-    与影响评级，为「0.8 服务升级到 0.9.4」的排期提供数据。
-
-- [x] *治理记录：SPLIT_TOKEN 权限范围**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
-  - 现状：Split & Release 使用的 org secret SPLIT_TOKEN 对 kuiper-framework
-    全部仓库有 contents:write，作用域较宽。
-  - 需求：不必改（既有架构），但在 tools/ci/split-repo/README.md 标注 token 权限
-    范围与最小化建议（如后续可按仓单独建 token）。
-
-- [x] *评估分支保护规则**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
-  - 现状：v0.9 与默认分支无分支保护，tag/release 由维护者直接 push
-    （单人维护 + worker 流程下实际风险低）。
-  - 需求：评估是否需要保护规则（如禁止 force push、要求 CI 过）；若团队
-    扩大再启用，先记录决策即可。
-
-- [x] *audit-test-gaps 36 条缺陷状态重新盘点**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
-  - 现状：docs/reviews/archive/audit-test-gaps-2026-12-01.md 列 36 条缺陷，
-    归档时标注「大部分仍待决策」；12-01 至今的大量修复（两层日志、线兼容、
-    死锁修复、零配置寻址、dotenv、skip 治理）可能顺带解决了其中一部分。
-  - 需求：只读盘点，逐条对照当前 v0.9.4 代码产出「已修（附 commit）/
-    仍开（优先级）/ 已过时」状态表，清出真实的剩余测试债务。
-
-- [x] *服务器形态端到端测试矩阵（php -S / swoole / frankenphp）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（35 断言×3 形态全绿，含 swoole POST /rpc 回归断言）：
-  - 现状：swoole 模式 POST /rpc 全 404 的 worker 重建缺陷（v0.9.4-RC4 已修，
-    见 docs/reviews/fix-swoole-worker-rpc-404.md）只有真实起服务器才能抓到，
-    单测/集成测试都覆盖不到 handler 链路差异。
-  - 需求：CI 加端到端 job——同一组路由 fixture 分别用 php -S / swoole /
-    frankenphp 起服务，断言路由、健康检查、错误页、访问日志行为一致。
-
-- [x] *跨版本 RPC 互操作矩阵固化（minikube 资产脚本化）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（12/12 矩阵+版本一致性 4/4；1011402 透传新语义已按断言）：
-  - 现状：v0.8 client × v0.9 server 的 4 组合互操作矩阵已手工验证两轮
-    （REPORT.md / REPORT-ZC.md），但流程是手工的，不可重复。
-  - 需求：把 client fixture + 双 server + 3 IP 矩阵固化成可重复脚本
-    （与 #24 的端到端 job 可合并设计），防止未来协议层破坏。
-
-- [x] #26: **拆包仓测试路径假设修复 + 拆包仓 CI apply 分批执行**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
-  - 现状：8/16 包的测试用 dirname(__DIR__, 2) 指向根 vendor（monorepo 路径
-    假设），拆包仓独立跑必红；tools/ci/split-repo/apply.sh 模板已就绪未执行
-    （13 包默认分支仍是 v0.6 旧结构默认隔离）。
-  - 需求：先修 8 包路径假设（分批，console/otel/runtime 三个 v0.9 仓先行），
-    再分批 apply 拆包仓 CI（apply 需 owner 批准后执行）。
-  - 执行：路径假设修复扩至 10 包（统一 ClassLoader::getRegisteredLoaders()
-    + 补 TestCase 导入缺口）；拆包仓 CI 改为**包内 .github/workflows/ci.yml**
-    随 Split & Release 分发（apply 外挂方案会被子树推送抹除）——需
-    SPLIT_TOKEN 具 workflow scope，owner 重新生成 token 后恢复（4f004ccc）。
-    首跑暴露 11 个红仓（拆包后各包测试的跨包/工具依赖未在 require-dev
-    声明、config.allow-plugins 缺失、跨包 trait 在 autoload-dev 不可下发），
-    12 个 commit 修复（9 包补 require-dev、4 包补 allow-plugins、otel 包
-    自备协程 trait、logger 用例加版本感知守卫）。
-  - 结果：**16/16 拆包仓独立 CI 全绿**（di/event/helper/http-client/logger/
-    rpc/runtime/serializer/swoole/web/console/cache/resilience/otel/db/
-    reflection 各自 success），主仓 CI 与 Split & Release 同批 success。
-  - 遗留：① logger 的 otel handler 用例在 kuiper/otel 含 logs 信号的版本
-    发布前 skip（发布后自动恢复）；② di/reflection 因跨组件契约用例而
-    require-dev 变重——是否把契约用例上移 monorepo 根 tests/ 留 owner 定；
-    ③ swoole 仓 89 个恒 skip 用例需模板层加装扩展的 job（未改 workflow）。
-
-- [x] *jsonrpc v0.9 测试补强**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（jsonrpc v0.9 19/71 全绿，合入本地 v0.9 分支）：
-  - 现状：kuiper-framework/jsonrpc v0.9 分支仅 10 tests——它承载 0.8/0.9
-    线兼容（错误报文兼容、@extended 回显）的关键职责。
-  - 需求：对齐错误报文双向兼容、codec 语义等场景补测试；依赖收敛
-    ^0.9.4@RC → ^0.9.4（stable 已发布）。
-
-- [x] *随机顺序/重复执行测试试点**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
-  - 现状：web 模块注释自认「Application 是静态单例，容器只建一次」——
-    测试间共享状态耦合风险高，从未验证过。
-  - 需求：先在一个套件（建议 runtime 或 web）跑 --order-by=random --repeat=3
-    试点暴露隐性耦合，稳定后加 CI 定期 job（非门禁）。
-
-- [x] *覆盖率报告 job（PCOV，非门禁）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
-  - 现状：CI 全部 coverage: none，未测路径不可见。
-  - 需求：加可选覆盖率 job（PCOV 快）产出报告（artifact 或本地配方），
-    用于识别盲区，不做门禁。
-
-- [x] *变异测试试点（Infection @ serializer 包）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
-  - 现状：从未做过变异测试，测试有效性（断言行为 vs 仅执行代码）无度量。
-  - 需求：serializer 包试点（错误报文兼容刚改过它），产出 mutation score
-    与幸存变异体分析，再决定是否推广。
-
-- [x] *job-queue-server 本地测试环境（docker MySQL）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
-  - 现状：3 个测试因本地缺 ci schema（DB 表不存在）报错，CI 有 MySQL
-    service 不受影响；已确认是环境问题非回归。
-  - 需求：本地 docker 起一个 MySQL 并建 ci schema（表结构来自测试 fixture），
-    或把 dbunit 初始化并入 composer test 前置。
-
-- [x] #32: **benchmark 定期趋势 job（可选）**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
-  - 现状：tools/benchmarks/ 基线与 just bench / compare 已就绪（条目 204），
-    但无定期趋势记录。
-  - 需求：（可选）每周跑 just bench 写 results/ 并保留历史，观察趋势；
-    非门禁。低优先。
-  - 产出：bench-weekly.yml 每周一 UTC 05:00（与 deps-weekly 错峰）跑三条
-    基准，快照以日期入库（results/<ISO 日期>.json，.gitignore 白名单），
-    trend.php 与上一份快照周环比（±20% 标红 + step summary，非门禁，
-    TREND_GATE 可切门禁）；run_all.php 加 --snapshot，顺修 compare.php/
-    run_all.php 的全角标点吞变量名与 getopt 双冒号丢值两类既有 bug。
-    合并进默认分支后 schedule 生效。
-
-- [x] #33: **composer.lock 提交政策的决策与落地**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
-  - 现状：lock 被 gitignore、CI 每次 update 到最新（第三方发版可让 CI
-    突然红）；deps-weekly 已落地；「提交 lock」方案的完整取舍分析已写
-    （docs/reviews/ci-dependency-strategy-2026-12-03.md）。
-  - 决策（2026-12-04）：**维持现状**——lock 不入库 + CI update +
-    deps-weekly 兜底。理由（追新是框架核心价值/锁定掩盖上游破坏/
-    deps-weekly 已兜底定期升级/提交 lock 维护成本大于收益）与重评
-    触发条件见 docs/reviews/ci-dependency-strategy-2026-12-03.md
-    「决策记录（2026-12-04）」。
-
-
-- [x] *docs：CHANGELOG [Unreleased] → [0.9.4] 发布节**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
-  - 现状：CHANGELOG.md 的 RC 期条目全在 [Unreleased] 节，v0.9.4 已 tag
-    但发布节未归档。
-  - 需求：[Unreleased] 改为 [0.9.4] - 2026-12-04；安装指南的 stable 发布
-    指引与 migration 的 tip 同步核对一遍。
-
-
-
-
-- [x] #39: **docs：文档站版本化策略评估**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
-  - 现状：Deploy Docs 每次 push v0.9 全量覆盖站点——0.10 开发期文档
-    变更会直接覆盖 stable 文档。
-  - 需求：评估 stable/dev 分离（版本选择器）或冻结窗口约定，
-    在 0.10 开发开始前定下来。
-  - 产出：docs/reviews/docs-versioning-2026-12-04.md——四方案对比
-    （冻结约定 / 双版本+选择器 / 拆站 / 快照式），推荐方案 D
-    （快照式发布：触发改 `tags: ['v*']`，结构性关闭覆盖窗口），
-    留 owner 决策；低成本部分已随分支落地（站首页版本状态提示、
-    文档维护小节过时的 Sync Docs 描述修正、editLink 404 修复、
-    README 版本行）。
-
 - [ ] #41: **otel：协程形态 CI 纳入（PoolFactoryInterface 缺 DI 绑定）**（2026-12-04 Ye Wenbin 登记）：
   - 现状：test.yml 协程步五包（logger/resilience/cache/rpc/swoole）之外，
     otel 包未纳入——RedisBeanInstrumentationTest 在协程形态暴露
@@ -192,6 +26,7 @@
     （common-services 迁移程序 image-server 实测发现）。
   - 需求：在 runner/HttpServerConfiguration 层补 package_max_length
     配置透传，并在迁移文档标注下游部署侧过渡方案。
+
 - [ ] #43: **rpc：TarsHttpJsonRpcCodec::resolveErrorCode 对 PDOException 抛 TypeError**（2026-12-04 Ye Wenbin 登记）：
   - 现状：0.9.4 的 resolveErrorCode 期望 int 错误码，PDOException 的
     SQLSTATE 是 string code → TypeError，错误退化为 Internal error，
@@ -199,6 +34,7 @@
     job-queue-server 同版同 bug）。
   - 需求：resolveErrorCode 对非 int code 容错（保留可判别信息或按
     字符串透传），补 PDOException 路径回归测试。
+
 - [ ] #44: **swoole：SwooleHttpRunner 的 enable_coroutine 默认值与挂死可见性**（2026-12-04 Ye Wenbin 登记）：
   - 现状：0.9 的 SwooleHttpRunner 里 `enable_coroutine` 默认 false
     （`SWOOLE_ENABLE_COROUTINE` 未设时），onRequest 在 worker 同步执行；
@@ -209,6 +45,7 @@
   - 需求：评估默认值是否回归 true（swoole HTTP server 自身默认 true、
     0.8 Application 行为需核实），并在协程客户端被非协程上下文调用时
     给出显式告警日志；文档补 SWOOLE_ENABLE_COROUTINE 说明。
+
 - [ ] #45: **web：同 priority 中间件执行顺序回归（0.9 与 0.8 相反）**（2026-12-04 Ye Wenbin 登记）：
   - 现状：0.9 的中间件收集序 method 级在前、排序后 array_reverse 再
     add（Slim 后进先出），同 priority 时 method 级 #[PreAuthorize] 会先
@@ -218,6 +55,7 @@
     admin-support 冒烟实测复现，下游以显式 priority=0 绕开。
   - 需求：恢复 0.8 顺序语义（同 priority class 级先执行）或明确文档
     化新语义；补同 priority 组合的顺序回归测试。
+
 - [ ] #46: **serializer：CompositeType（union 类型）校验不回退**（2026-12-04 Ye Wenbin 登记）：
   - 现状：0.9 的 CompositeType 循环按宽松 isValid 选中首个 subtype
     （如 int）后交给严格 validator，失败即抛 TypeException 且**不回退**
@@ -238,6 +76,7 @@
     （先枚举名后 backing value，位置/命名参数），对齐 0.8 语义；
     下游可先以 EnumArgumentMiddleware 兼容层过渡
     （login-center-server 有现成实现可提炼）。
+
 - [ ] #49: **tests：e2e 三形态矩阵与跨版本互操作的 CI 化**（2026-12-04 Ye Wenbin 登记）：
   - 现状：tests/e2e/server-modes（php -S / swoole / frankenphp 三形态，
     35 断言）与 tests/e2e/interop（v0.8↔v0.9 跨版本矩阵）已脚本化、
@@ -247,6 +86,7 @@
     三形态矩阵可在 ubuntu runner 上跑，frankenphp/caddy 与 interop 的
     minikube 多 IP 资产成本高，可按需保留人工触发），防止协议层与
     server-mode 行为回归。
+
 - [ ] #50: **di：组件扫描重建 attribute 时 X::class 常量退化为含 '::class' 的字面量**（2026-12-04 Ye Wenbin 登记）：
   - 现状：0.9 组件扫描的静态分析重建 attribute 参数时，`X::class`
     常量变成字符串 "X::class"（含 '::class' 字面量），导致 handlers
@@ -262,6 +102,7 @@
     才能保持 401。
   - 需求：评估 401→302 是否应可配置（或按 web/api 形态区分），
     并在迁移文档写明 API 形态服务的适配方式。
+
 - [ ] #54: **web：会话解码 allowed_classes=false 导致业务身份对象被丢弃（全员被登出）**（2026-12-04 Ye Wenbin 登记）：
   - 现状：kuiper/web 会话解码用 unserialize(allowed_classes:false)——安全
     加固（防会话 payload 触发任意类 __destruct/__wakeup）。旧格式里直存
@@ -274,6 +115,7 @@
     （业务改存数组 + 自定义 SessionStorage 工厂还原对象，admin-center 的
     IdentitySessionStorage 是现成范例）；并把该 warning 升级为可观测信号
     （避免静默全员登出）。
+
 - [ ] #55: **rpc：错误响应的 error.data 编码格式变化与 HTTP 状态码语义**（2026-12-04 Ye Wenbin 登记）：
   - 现状：0.9 的 TarsHttpJsonRpcCodec::encodeException 产出
     base64(json{class,message,code})，而 0.8 客户端按
@@ -289,6 +131,7 @@
     提供可覆写点/编码策略配置；② 错误路径的 HTTP 状态码语义（保持
     5xx 以适配现有 5xx 告警，还是统一 200 并同步告警规则）；
     补双栈兼容回归测试。
+
 - [ ] #56: **web：视图注入只对实现 ViewAwareInterface 的组件生效，缺实现时静默 500**（2026-12-04 Ye Wenbin 登记）：
   - 现状：kuiper/web 的 WebConfiguration::getDefinitions 只对实现了
     ViewAwareInterface 的组件注入视图（BeanAwareInjection），而框架自带的
@@ -301,6 +144,7 @@
     implements ViewAwareInterface（对齐 0.8 行为），或至少在缺视图时给出
     可读错误而非运行期 500；并把「自定义基类需实现 ViewAwareInterface」
     写进 v0.8→v0.9 迁移指南。
+
 - [ ] #57: **db：update() 的主键卫语句使唯一键更新失效**（2026-12-04 Ye Wenbin 登记）：
   - 现状：0.9 的 AbstractCrudRepository::update() 生成的 SQL 带主键卫语句
     （WHERE pk = 旧值），当业务用**唯一键做业务标识变更**（如把某行的
@@ -308,6 +152,7 @@
     ——common-services 迁移 spider 实测（0.8 无卫语句可更新）。
   - 需求：update() 支持显式指定定位键（主键/唯一键/复合），卫语句仅按
     主键生成；或提供 updateByUniqueKey()；补唯一键更新回归测试。
+
 - [ ] #58: **rpc：异常无公共标记接口，宽 catch 的 handler 误吞连接失败**（2026-12-04 Ye Wenbin 登记）：
   - 现状：0.9 的 rpc 客户端异常（ConnectionException/RpcResponseException/
     TimedOutException/AuthenticationException 等）全部直接继承
@@ -319,6 +164,7 @@
     RPC 传输失败与业务异常；迁移指南写明「catch 面收窄」的适配方式
     （open-platform 的 RpcResponseException + ConnectionException 重抛
     是现成范例）。
+
 - [ ] #59: **tests：环境差异回归工序（无扩展/无外部服务形态必须绿）**（2026-12-06 Ye Wenbin 登记）：
   - 现状：kuiper/task 合入 v0.9 后**主 CI 12 个 job 全红**，而本机亲跑
     全量全绿——差异在形态：task 测试引用 Swoole 类无守卫（无 ext-swoole
@@ -330,6 +176,7 @@
     不可达时 markTestSkipped 且不留未初始化的 typed property；
     ② 合并前检查项里固定包含一列「无扩展形态」（CI 矩阵或容器），把
     环境差异从「靠人记得」变成「必跑项」。
+
 - [ ] #60: **runtime：AutoConfigurationLoader::writeCache 临时文件裸 getmypid() 命名，同进程多线程争用**（2026-12-07 Ye Wenbin 登记）：
   - 现状：`runtime/src/AutoConfigurationLoader.php:356` 的
     `$tmpFile = $cacheFile.'.'.getmypid().'.tmp'`——FrankenPHP worker 模式
@@ -344,26 +191,7 @@
     `$filePath.'.tmp.'.getmypid().'-'.bin2hex(random_bytes(8))`；补一条
     多线程/多次并发写不同 tmp 路径不冲突的断言（单进程内模拟线程交错
     即可）。
-- [ ] #61: **task：DbQueue 复用的裸连接被 MySQL wait_timeout 掐断后 put 永久失败**（2026-12-07 Ye Wenbin 登记）：
-  - 现状：`task/src/db/DbTaskConfiguration::createDbQueue` 给 DbQueue 注入
-    容器级 `ConnectionInterface` bean（单例裸连接，非池化），首次 put 才
-    建连；之后空闲超过 MySQL `wait_timeout`（本机 dev = 10s）即被服务端
-    掐断，下一次 put 抛 ErrorException「Packets out of order」（PDO warning
-    被全局错误处理器转异常，不是 PDOException——既不走
-    `Connection::exec/query` 的 isRetryable 重连重试路径，bean 也不重建）
-    → 投递方捕获后回退，**该进程后续所有 put 持续失败，重启才恢复**。
-  - 复现（packagist-proxy O-1 调查，round2 S5 形态「登记静默降级到文件
-    队列」的根因）：wait_timeout=10 的 MySQL，起服 4s 内登记 → 进队列 ✓；
-    空闲 15s 后登记 → put 失败 → 此后每条登记全部回退（error 日志但
-    连接不再自愈）。与进程形态无关（swoole worker / CLI 均中招）。
-  - 影响：生产 wait_timeout 默认 28800 不易触发；低 wait_timeout 环境
-    （dev / 共享实例）或低峰期长间隔必现，表现为「第一批任务进队列、
-    之后全部静默回退到各应用自己的兜底路径」。
-  - 修法方向（任一）：① DbQueue 连接断线自愈——捕获 2006/2013/
-    「Packets out of order」后重连重试一次（与 Connection::exec 的
-    isRetryable 语义对齐）；② DbQueue 改用池化连接（put 前 checkout
-    新鲜连接）；③ 应用侧兜底：put 失败重建队列 bean（非框架侧）。
-    补回归：空闲超时后 put 自动恢复。
+
 - [ ] #62: **task：e2e 用例写死 monorepo 目录深度，拆包仓独立 CI 首跑会红**（2026-12-08 Ye Wenbin 登记）：
   - 现状：`task/.github/workflows/ci.yml` 已按 `tools/ci/split-repo/ci.yml.tmpl`
     原样下发（与其它 16 包同口径）。2026-12-08 本地模拟拆包仓 CI
@@ -375,6 +203,7 @@
     `config.allow-plugins.symfony/runtime`、kuiper/db 只在 suggest 不在 require-dev
     导致 37 个 `Class "kuiper\db\Connection" not found`）已在 fix/task-ci-coverage 修掉。
   - 需求：e2e 改用 composer autoload 定位仓库根；属代码结构改动，另行处理。
+
 - [ ] #63: **split-release.yml 的 paths 触发清单缺 `task/**`**（2026-12-08 Ye Wenbin 登记）：
   - 现状：`.github/workflows/split-release.yml` 的 `on.push.paths` 仍列 16 个包，
     没有 `task/**`；`tools/bin/split.sh` 从根 composer.json 的 path repositories 推导
@@ -637,3 +466,192 @@
     Enumerated）的参数与默认值、注解读回（EntityFixture 实体）
   - 最终：db 包 452 用例全绿，全部 TODO 优先项（QueryBuilder/Criteria、
     AbstractCrudRepository、TransactionManager、attribute）均已覆盖
+
+
+- [x] *CI 增加 composer audit 安全公告扫描**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
+  - 现状：grep .github/workflows/*.yml 无任何 audit 步骤，依赖漏洞公告完全
+    依赖人工（本轮各次 composer update 都是 worker 手跑 audit 才发现的）。
+  - 需求：deps-weekly.yml（已在 v0.9 分支，需同步默认分支才能 cron 生效）
+    增加 `composer audit` 步骤；主 CI 加观察式 audit（可先不阻断）。
+  - 参考：deps-weekly.yml 已含失败自动开/更新 issue 的模式可复用。
+
+- [x] *开启 GitHub 仓库安全功能（Dependabot / secret scanning / dependency review）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
+  - 现状：gh api repos/kuiper-framework/kuiper 实测三项均为 null（未开启）。
+  - 需求：开启 vulnerability alerts、secret scanning、dependency review
+    （gh api -X PUT repos/kuiper-framework/kuiper/vulnerability-alerts 等，
+    需 owner 在 GitHub 设置层面确认授权）。
+
+- [x] *第三方 GitHub Actions 改 SHA pinning**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（13 处 uses 全部 pin 至 SHA，actionlint 零告警）：
+  - 现状：全部 workflows 用 tag 引用（actions/checkout@v4、setup-node@v4、
+    extractions/setup-just@v2、shivammathur/setup-php@v2），action 仓库被攻破时自动中毒。
+  - 需求：改 commit SHA pinning + 注释保留版本号；配合 Dependabot（#16 开启后）
+    可自动升级 SHA。权衡：维护成本略增。
+
+- [x] *框架全面安全审计**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（审计报告 docs/reviews/security-audit-2026-12-04.md：无高危，中危 2 项已文档化）：
+  - 现状（已核实的点）：会话 HttpOnly 默认 true 已核；RPC 错误报文不泄漏
+    file/line 已核；cache 序列化 allowed_classes 默认 false 已核；客户端
+    log_params 默认关已核。未核的面：web 会话 secure/SameSite 属性、
+    RPC 端点默认无认证（rpc/src/server/middleware/AuthenticationMiddleware.php
+    存在但默认链不含——部署语义需文档显式写清「/rpc 挂载即暴露，须网关限制」）、
+    SensitiveDataMaskingMiddleware 与客户端 JSONRPC_CLIENT_LOG_PARAMS 的组合
+    语义、db 包其他 SQL 拼接面（Statement::set 文档已修）、ProxyGenerator eval
+    输入来源、OIDC 端点、RPC 异常消息是否泄漏内部细节、WEB_ERROR_INCLUDE_STACKTRACE
+    生产配置核查（dev configmap 为 always）。
+  - 需求：只读审计产出报告，高危项另行立条目修复。
+
+- [x] *量化 0.8 线的安全暴露面（0.8 lock 跑 composer audit）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
+  - 现状：dev 集群大量服务仍跑 kuiper 0.8.x（audit 报告
+    /home/yewenbin/kuiper-dotenv-audit-20261203.md：develop 44 服务全 0.8.x）；
+    0.8 依赖的 symfony 6.4 老版本与 0.9.4 收紧的安全下限（6.4.40/6.4.51/7.4.24，
+    见 compatibility.md）是否覆盖 0.8 线未量化。
+  - 需求：用 0.8 lock（如 winwin-ip 的 lock）跑 composer audit，输出漏洞清单
+    与影响评级，为「0.8 服务升级到 0.9.4」的排期提供数据。
+
+- [x] *治理记录：SPLIT_TOKEN 权限范围**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
+  - 现状：Split & Release 使用的 org secret SPLIT_TOKEN 对 kuiper-framework
+    全部仓库有 contents:write，作用域较宽。
+  - 需求：不必改（既有架构），但在 tools/ci/split-repo/README.md 标注 token 权限
+    范围与最小化建议（如后续可按仓单独建 token）。
+
+- [x] *评估分支保护规则**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
+  - 现状：v0.9 与默认分支无分支保护，tag/release 由维护者直接 push
+    （单人维护 + worker 流程下实际风险低）。
+  - 需求：评估是否需要保护规则（如禁止 force push、要求 CI 过）；若团队
+    扩大再启用，先记录决策即可。
+
+- [x] *audit-test-gaps 36 条缺陷状态重新盘点**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
+  - 现状：docs/reviews/archive/audit-test-gaps-2026-12-01.md 列 36 条缺陷，
+    归档时标注「大部分仍待决策」；12-01 至今的大量修复（两层日志、线兼容、
+    死锁修复、零配置寻址、dotenv、skip 治理）可能顺带解决了其中一部分。
+  - 需求：只读盘点，逐条对照当前 v0.9.4 代码产出「已修（附 commit）/
+    仍开（优先级）/ 已过时」状态表，清出真实的剩余测试债务。
+
+- [x] *服务器形态端到端测试矩阵（php -S / swoole / frankenphp）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（35 断言×3 形态全绿，含 swoole POST /rpc 回归断言）：
+  - 现状：swoole 模式 POST /rpc 全 404 的 worker 重建缺陷（v0.9.4-RC4 已修，
+    见 docs/reviews/fix-swoole-worker-rpc-404.md）只有真实起服务器才能抓到，
+    单测/集成测试都覆盖不到 handler 链路差异。
+  - 需求：CI 加端到端 job——同一组路由 fixture 分别用 php -S / swoole /
+    frankenphp 起服务，断言路由、健康检查、错误页、访问日志行为一致。
+
+- [x] *跨版本 RPC 互操作矩阵固化（minikube 资产脚本化）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（12/12 矩阵+版本一致性 4/4；1011402 透传新语义已按断言）：
+  - 现状：v0.8 client × v0.9 server 的 4 组合互操作矩阵已手工验证两轮
+    （REPORT.md / REPORT-ZC.md），但流程是手工的，不可重复。
+  - 需求：把 client fixture + 双 server + 3 IP 矩阵固化成可重复脚本
+    （与 #24 的端到端 job 可合并设计），防止未来协议层破坏。
+
+- [x] #26: **拆包仓测试路径假设修复 + 拆包仓 CI apply 分批执行**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
+  - 现状：8/16 包的测试用 dirname(__DIR__, 2) 指向根 vendor（monorepo 路径
+    假设），拆包仓独立跑必红；tools/ci/split-repo/apply.sh 模板已就绪未执行
+    （13 包默认分支仍是 v0.6 旧结构默认隔离）。
+  - 需求：先修 8 包路径假设（分批，console/otel/runtime 三个 v0.9 仓先行），
+    再分批 apply 拆包仓 CI（apply 需 owner 批准后执行）。
+  - 执行：路径假设修复扩至 10 包（统一 ClassLoader::getRegisteredLoaders()
+    + 补 TestCase 导入缺口）；拆包仓 CI 改为**包内 .github/workflows/ci.yml**
+    随 Split & Release 分发（apply 外挂方案会被子树推送抹除）——需
+    SPLIT_TOKEN 具 workflow scope，owner 重新生成 token 后恢复（4f004ccc）。
+    首跑暴露 11 个红仓（拆包后各包测试的跨包/工具依赖未在 require-dev
+    声明、config.allow-plugins 缺失、跨包 trait 在 autoload-dev 不可下发），
+    12 个 commit 修复（9 包补 require-dev、4 包补 allow-plugins、otel 包
+    自备协程 trait、logger 用例加版本感知守卫）。
+  - 结果：**16/16 拆包仓独立 CI 全绿**（di/event/helper/http-client/logger/
+    rpc/runtime/serializer/swoole/web/console/cache/resilience/otel/db/
+    reflection 各自 success），主仓 CI 与 Split & Release 同批 success。
+  - 遗留：① logger 的 otel handler 用例在 kuiper/otel 含 logs 信号的版本
+    发布前 skip（发布后自动恢复）；② di/reflection 因跨组件契约用例而
+    require-dev 变重——是否把契约用例上移 monorepo 根 tests/ 留 owner 定；
+    ③ swoole 仓 89 个恒 skip 用例需模板层加装扩展的 job（未改 workflow）。
+
+- [x] *jsonrpc v0.9 测试补强**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行（jsonrpc v0.9 19/71 全绿，合入本地 v0.9 分支）：
+  - 现状：kuiper-framework/jsonrpc v0.9 分支仅 10 tests——它承载 0.8/0.9
+    线兼容（错误报文兼容、@extended 回显）的关键职责。
+  - 需求：对齐错误报文双向兼容、codec 语义等场景补测试；依赖收敛
+    ^0.9.4@RC → ^0.9.4（stable 已发布）。
+
+- [x] *随机顺序/重复执行测试试点**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
+  - 现状：web 模块注释自认「Application 是静态单例，容器只建一次」——
+    测试间共享状态耦合风险高，从未验证过。
+  - 需求：先在一个套件（建议 runtime 或 web）跑 --order-by=random --repeat=3
+    试点暴露隐性耦合，稳定后加 CI 定期 job（非门禁）。
+
+- [x] *覆盖率报告 job（PCOV，非门禁）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
+  - 现状：CI 全部 coverage: none，未测路径不可见。
+  - 需求：加可选覆盖率 job（PCOV 快）产出报告（artifact 或本地配方），
+    用于识别盲区，不做门禁。
+
+- [x] *变异测试试点（Infection @ serializer 包）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
+  - 现状：从未做过变异测试，测试有效性（断言行为 vs 仅执行代码）无度量。
+  - 需求：serializer 包试点（错误报文兼容刚改过它），产出 mutation score
+    与幸存变异体分析，再决定是否推广。
+
+- [x] *job-queue-server 本地测试环境（docker MySQL）**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
+  - 现状：3 个测试因本地缺 ci schema（DB 表不存在）报错，CI 有 MySQL
+    service 不受影响；已确认是环境问题非回归。
+  - 需求：本地 docker 起一个 MySQL 并建 ci schema（表结构来自测试 fixture），
+    或把 dbunit 初始化并入 composer test 前置。
+
+- [x] #32: **benchmark 定期趋势 job（可选）**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
+  - 现状：tools/benchmarks/ 基线与 just bench / compare 已就绪（条目 204），
+    但无定期趋势记录。
+  - 需求：（可选）每周跑 just bench 写 results/ 并保留历史，观察趋势；
+    非门禁。低优先。
+  - 产出：bench-weekly.yml 每周一 UTC 05:00（与 deps-weekly 错峰）跑三条
+    基准，快照以日期入库（results/<ISO 日期>.json，.gitignore 白名单），
+    trend.php 与上一份快照周环比（±20% 标红 + step summary，非门禁，
+    TREND_GATE 可切门禁）；run_all.php 加 --snapshot，顺修 compare.php/
+    run_all.php 的全角标点吞变量名与 getopt 双冒号丢值两类既有 bug。
+    合并进默认分支后 schedule 生效。
+
+- [x] #33: **composer.lock 提交政策的决策与落地**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
+  - 现状：lock 被 gitignore、CI 每次 update 到最新（第三方发版可让 CI
+    突然红）；deps-weekly 已落地；「提交 lock」方案的完整取舍分析已写
+    （docs/reviews/ci-dependency-strategy-2026-12-03.md）。
+  - 决策（2026-12-04）：**维持现状**——lock 不入库 + CI update +
+    deps-weekly 兜底。理由（追新是框架核心价值/锁定掩盖上游破坏/
+    deps-weekly 已兜底定期升级/提交 lock 维护成本大于收益）与重评
+    触发条件见 docs/reviews/ci-dependency-strategy-2026-12-03.md
+    「决策记录（2026-12-04）」。
+
+- [x] *docs：CHANGELOG [Unreleased] → [0.9.4] 发布节**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
+  - 现状：CHANGELOG.md 的 RC 期条目全在 [Unreleased] 节，v0.9.4 已 tag
+    但发布节未归档。
+  - 需求：[Unreleased] 改为 [0.9.4] - 2026-12-04；安装指南的 stable 发布
+    指引与 migration 的 tip 同步核对一遍。
+
+- [x] #39: **docs：文档站版本化策略评估**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
+  - 现状：Deploy Docs 每次 push v0.9 全量覆盖站点——0.10 开发期文档
+    变更会直接覆盖 stable 文档。
+  - 需求：评估 stable/dev 分离（版本选择器）或冻结窗口约定，
+    在 0.10 开发开始前定下来。
+  - 产出：docs/reviews/docs-versioning-2026-12-04.md——四方案对比
+    （冻结约定 / 双版本+选择器 / 拆站 / 快照式），推荐方案 D
+    （快照式发布：触发改 `tags: ['v*']`，结构性关闭覆盖窗口），
+    留 owner 决策；低成本部分已随分支落地（站首页版本状态提示、
+    文档维护小节过时的 Sync Docs 描述修正、editLink 404 修复、
+    README 版本行）。
+
+- [x] #61: **task：DbQueue 复用的裸连接被 MySQL wait_timeout 掐断后 put 永久失败**（2026-12-07 Ye Wenbin 登记；2026-12-08，Ye Wenbin 执行）：
+  - 现状：`task/src/db/DbTaskConfiguration::createDbQueue` 给 DbQueue 注入
+    容器级 `ConnectionInterface` bean（单例裸连接，非池化），首次 put 才
+    建连；之后空闲超过 MySQL `wait_timeout`（本机 dev = 10s）即被服务端
+    掐断，下一次 put 抛 ErrorException「Packets out of order」（PDO warning
+    被全局错误处理器转异常，不是 PDOException——既不走
+    `Connection::exec/query` 的 isRetryable 重连重试路径，bean 也不重建）
+    → 投递方捕获后回退，**该进程后续所有 put 持续失败，重启才恢复**。
+  - 复现（packagist-proxy O-1 调查，round2 S5 形态「登记静默降级到文件
+    队列」的根因）：wait_timeout=10 的 MySQL，起服 4s 内登记 → 进队列 ✓；
+    空闲 15s 后登记 → put 失败 → 此后每条登记全部回退（error 日志但
+    连接不再自愈）。与进程形态无关（swoole worker / CLI 均中招）。
+  - 影响：生产 wait_timeout 默认 28800 不易触发；低 wait_timeout 环境
+    （dev / 共享实例）或低峰期长间隔必现，表现为「第一批任务进队列、
+    之后全部静默回退到各应用自己的兜底路径」。
+  - 修法方向（任一）：① DbQueue 连接断线自愈——捕获 2006/2013/
+    「Packets out of order」后重连重试一次（与 Connection::exec 的
+    isRetryable 语义对齐）；② DbQueue 改用池化连接（put 前 checkout
+    新鲜连接）；③ 应用侧兜底：put 失败重建队列 bean（非框架侧）。
+    补回归：空闲超时后 put 自动恢复。
+  - 结果：**已修并合入本地 v0.9**——kuiper/db 新增 ErrorCode::isDisconnectError
+    （2006/2013 + "Packets out of order" 消息兜底，覆盖 ErrorException），Connection/Statement
+    断连判定升级（202022a9）；DbQueue 删除裸 PDO 缓存，withReconnect 编排「断连→disconnect→
+    connectToDatabase 重建容器 bean 内部句柄→重试一次」，接口零变更（4219cb0b），全量只增零回归。
+    仍留一条尾巴待下批：kuiper/db 连接包装层对「只告警不抛异常」的驱动仍缺局部
+    set_error_handler 防御。
