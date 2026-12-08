@@ -49,6 +49,11 @@ class CacheStoreSessionFactory implements SessionFactoryInterface
     private readonly ?LoggerInterface $logger;
 
     /**
+     * @var list<string>
+     */
+    private readonly array $allowedClasses;
+
+    /**
      * @param array<mixed> $options
      */
     public function __construct(\SessionHandlerInterface&\SessionIdInterface $handler, array $options = [], ?LoggerInterface $logger = null)
@@ -82,9 +87,33 @@ class CacheStoreSessionFactory implements SessionFactoryInterface
         $this->cookieDomain = isset($options['cookie_domain']) && is_string($options['cookie_domain'])
             ? $options['cookie_domain']
             : null;
+        $this->allowedClasses = self::normalizeAllowedClasses($options['allowed_classes'] ?? null);
 
         $this->sessionHandler = $handler;
         $this->logger = $logger;
+    }
+
+    /**
+     * 归一化 allowed_classes 白名单：支持类名数组或逗号分隔字符串.
+     *
+     * @return list<string>
+     */
+    private static function normalizeAllowedClasses(mixed $value): array
+    {
+        if (is_string($value)) {
+            $value = explode(',', $value);
+        }
+        if (!is_array($value)) {
+            return [];
+        }
+        $classes = [];
+        foreach ($value as $class) {
+            if (is_string($class) && '' !== trim($class)) {
+                $classes[] = trim($class);
+            }
+        }
+
+        return array_values(array_unique($classes));
     }
 
     public function create(ServerRequestInterface $request): SessionInterface
@@ -103,6 +132,7 @@ class CacheStoreSessionFactory implements SessionFactoryInterface
             $this->cookiePath,
             $this->cookieDomain,
             $this->logger,
+            $this->allowedClasses,
         );
     }
 }

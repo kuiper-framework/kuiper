@@ -162,6 +162,21 @@ class RouteMiddlewareAttachmentTest extends TestCase
         $this->assertSame(['low(10)', 'high(20)'], RouteMiddlewareRecorder::trace());
     }
 
+    /**
+     * 同 priority 时类级中间件先执行（v0.8 语义，TODO #45）.
+     *
+     * 典型场景：类级 #[Jwt] 负责写入 SecurityContext 身份，方法级 #[PreAuthorize]
+     * 依赖它。若方法级先执行，JWT 校验永不运行、接口一律 401。
+     */
+    public function testClassLevelMiddlewareRunsBeforeMethodLevelWithSamePriority(): void
+    {
+        $app = $this->createApp(RouteMiddlewareSamePriorityController::class);
+
+        $this->dispatch($app, 'GET', '/api/same-priority/combo');
+
+        $this->assertSame(['class-level', 'method-level'], RouteMiddlewareRecorder::trace());
+    }
+
     public function testRateLimitMiddlewareAddsRateLimitHeaders(): void
     {
         $app = $this->createApp(RouteRateLimitController::class, new RouteMiddlewareFakeLimiter());
@@ -433,6 +448,19 @@ class RouteMiddlewareOverrideController extends AbstractController
     #[GetMapping('/override')]
     #[RouteMethodMiddleware]
     public function override(): ResponseInterface
+    {
+        return $this->getResponse();
+    }
+}
+
+#[Controller]
+#[RequestMapping('/api/same-priority')]
+#[RouteClassMiddleware]
+class RouteMiddlewareSamePriorityController extends AbstractController
+{
+    #[GetMapping('/combo')]
+    #[RouteMethodMiddleware]
+    public function combo(): ResponseInterface
     {
         return $this->getResponse();
     }

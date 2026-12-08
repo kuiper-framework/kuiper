@@ -13,11 +13,24 @@ declare(strict_types=1);
 
 namespace kuiper\web\controller;
 
+use kuiper\web\view\ViewAwareInterface;
+use kuiper\web\view\ViewAwareTrait;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
-abstract class AbstractController implements ControllerInterface
+/**
+ * 控制器基类.
+ *
+ * v0.9 起默认实现 {@see ViewAwareInterface}（对齐 v0.8 行为，TODO #56）：
+ * `WebConfiguration` 会为所有实现该接口的组件注入 `ViewInterface`，
+ * `ControllerTrait::render()` / `$this->view` 因此开箱可用。
+ * 自定义控制器基类若不继承本类，必须自行 `implements ViewAwareInterface`
+ * （或 use ViewAwareTrait），否则视图不会注入、render() 会抛可读的 ViewException。
+ */
+abstract class AbstractController implements ControllerInterface, ViewAwareInterface
 {
+    use ViewAwareTrait;
+
     protected ?ServerRequestInterface $request = null;
 
     /**

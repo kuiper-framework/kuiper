@@ -253,6 +253,36 @@ v0.9 起默认值改为 `false`：白名单外的对象反序列化为 `__PHP_In
 迁移动作：升级前盘点 v0.8 期间写入 Redis 的对象条目，把涉及的类（或其
 命名空间前缀）列入 `allowed_classes` 白名单。
 
+### Web 会话：对象反序列化默认禁止实例化，提供 allowed_classes 白名单
+
+v0.8 的 `CacheStoreSession` 在未配置签名/加密密钥时用 `unserialize()` 还原会话
+数据，业务可以直接把身份对象存进会话。v0.9 默认改用 `allowed_classes: false`
+加固（防会话 payload 触发任意类的 `__destruct` / `__wakeup`），旧会话里直存的对象
+会变成 `__PHP_Incomplete_Class` 并按「未登录」丢弃——**升级后已登录用户会被登出**。
+
+两种迁移路径：
+
+1. **白名单（兼容旧会话）**：把业务身份类列入
+   `application.web.session.allowed_classes`（env `WEB_SESSION_ALLOWED_CLASSES`，
+   逗号分隔）。只有显式列出的类允许还原，其余仍被丢弃；**默认不配置 = 保持加固**。
+
+   ```php
+   'web' => [
+       'session' => [
+           'allowed_classes' => [\App\security\UserIdentity::class],
+       ],
+   ],
+   ```
+
+2. **改存数组 + 自定义还原（推荐）**：登录时把身份存为标量数组，读取时自行组装对象，
+   不必开放反序列化白名单。common-services 的 admin-center 中的 `IdentitySessionStorage`
+   就是这种写法的现成范例（会话只存数组，业务身份由 storage 还原）。
+
+可观测性：被丢弃的键以 **error** 级日志记录（未配置 logger 时降级写 `error_log`），
+并通过 `kuiper\web\session\CacheStoreSession::getDiscardedIncompleteEntryCount()`
+暴露进程内累计计数——数值增长即说明有用户因白名单限制被登出，应接入监控告警，
+避免静默全员登出。
+
 ### Swoole 运行环境变量
 
 | v0.8 | v0.9 |
@@ -297,6 +327,10 @@ codec 配置只接受 `tars`（v0.9 曾提供 `v08` / `legacy-v08` 别名，已�
 | `kuiper\rpc\client\RpcExecutorInterface::execute()` | 只返回方法返回值 | 保持不变；需要 out 参数时用新增的 `executeAll()`（返回 `[返回值, ...out 参数]`） |
 | `kuiper\rpc\client\ProxyGenerator` 生成的返回值类型 | 丢掉 `?`（可空返回值被声明成非可空） | 保留 `?` |
 | 实现了 `kuiper\web\view\ViewAwareInterface` 的组件 | 视图不会被注入，`ControllerTrait::render()` 调用即报错 | 容器配置里有 `WebConfiguration` 时自动注入 `ViewInterface` |
+| 路由中间件排序（相同 priority） | v0.9 早期版本按「方法级先于类级」执行，与 v0.8 相反：类级 `#[Jwt]` 晚于方法级 `#[PreAuthorize]` 执行，导致 JWT 校验不生效、接口一律 401 | 恢复 v0.8 语义：**同 priority 时类级先执行**，方法级 `#[PreAuthorize]` 能拿到类级 `#[Jwt]` 写入的身份；priority 数值小仍先执行 |
+| 未认证请求的处理 | v0.9 早期对 HTML 形态请求（多数 API 客户端不带 `Accept` 头）一律 **302 跳 `/login`**——API 形态服务里 `/login` 路由通常不存在，跳转即死链；v0.8 是 401 | 默认恢复 **401**（业务异常 `UnauthorizedException` 也从 500 统一为 401）；浏览器表单场景显式配置 `application.web.login.redirect = true`（env `WEB_LOGIN_REDIRECT`）恢复 302 跳登录页，跳转地址由 `application.web.login.url` 指定，JSON 等 API 请求不受影响仍 401 |
+| Web 会话对象反序列化 | v0.8 无限制（会话可直接存业务身份对象，`unserialize()` 允许任意类实例化） | 默认 `allowed_classes=false`（对象变 `__PHP_Incomplete_Class` 被丢弃、用户被判未登录）；把类列入 `application.web.session.allowed_classes` 白名单即可还原，被丢弃的键有 error 日志与进程内计数可观测。详见上文「Web 会话」一节 |
+| 控制器视图注入 | v0.9 早期只注入给**显式实现** `kuiper\web\view\ViewAwareInterface` 的组件；框架 `web\controller\AbstractController` 没有实现该接口，下游自定义基类未实现时视图静默不注入、`render()`/`$this->view` 运行期抛错（HTTP 500） | `AbstractController` 默认 `implements ViewAwareInterface`（对齐 v0.8）：继承框架基类的控制器**无需改动**即可注入视图；**不继承框架基类的自定义控制器基类必须自行 `implements ViewAwareInterface`**（或 use `ViewAwareTrait`），缺视图时 `render()` 抛出带指引的可读 `ViewException` 而非运行期空指针。注入的是延迟解析的 `LazyView` 占位（首次渲染才解析真实视图），API 形态应用不在启动期构造视图环境 |
 | RPC 服务端默认报文格式 | v0.8 的 JSON-RPC 服务端即 TARS 报文，部署无需任何 codec 配置 | 默认 `tars`（v0.8 兼容，无需配置）；需要严格 JSON-RPC 2.0 时显式设 `RPC_SERVER_CODEC=default` |
 | RPC 报文细节 | v0.8：请求带 `@extended: "1.0"`、`id` 为整数；响应回显 `@extended` 并返回 `[返回值, ...out 参数]`，以 `\r\n` 结尾；错误带 `error.data`（base64 异常） | 完全沿用 v0.8 报文：TARS 客户端请求总是带 `@extended`、id 为整数；服务端按 `@extended` 决定返回完整数组还是单值；错误带 `error.data` |
 | RPC 错误响应的 HTTP 状态码 | v0.8：请求级错误 400、业务异常 500 | 统一 200（错误在响应体的 `error` 结构里），两端客户端都不依赖状态码 |

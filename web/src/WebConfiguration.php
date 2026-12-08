@@ -66,6 +66,7 @@ use kuiper\web\session\CacheSessionHandler;
 use kuiper\web\session\CacheStoreSession;
 use kuiper\web\session\CacheStoreSessionFactory;
 use kuiper\web\session\SessionFactoryInterface;
+use kuiper\web\view\LazyView;
 use kuiper\web\view\PhpView;
 use kuiper\web\view\TwigView;
 use kuiper\web\view\ViewAwareInterface;
@@ -152,12 +153,23 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
                 throw new \InvalidArgumentException('配置项 application.web.session.signing_key 必须至少 32 字节的字符串');
             }
         }
+
+        // 会话反序列化白名单（TODO #54）：类名数组或逗号分隔字符串
+        if (isset($sessionConfig['allowed_classes'])) {
+            $allowedClasses = $sessionConfig['allowed_classes'];
+            if (!is_string($allowedClasses) && !is_array($allowedClasses)) {
+                throw new \InvalidArgumentException('配置项 application.web.session.allowed_classes 必须是类名数组或逗号分隔的字符串');
+            }
+        }
     }
 
     public function getDefinitions(): array
     {
         // 实现了 ViewAwareInterface 的组件（控制器等）自动注入视图，
-        // 这样 ControllerTrait::render() / $this->view 才能使用
+        // 这样 ControllerTrait::render() / $this->view 才能使用。
+        // 注入的是 LazyView 占位（独立 bean，注入参数必须是 Reference 而非
+        // factory helper）：真实视图延迟到首次 render 才解析，避免未配置模板
+        // 目录的 API 形态应用在控制器创建期就因构造 Twig 环境抛 LoaderError
         if (null === $this->containerBuilder) {
             throw new \LogicException('ContainerBuilder is not injected');
         }
@@ -165,7 +177,7 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
             ViewAwareInterface::class,
             'setView',
             static function (): array {
-                return [get(ViewInterface::class)];
+                return [get(LazyView::class)];
             }
         ));
         $this->config->mergeWhenAbsent([
@@ -199,6 +211,15 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
                         'engine' => env('WEB_VIEW_ENGINE'),
                         'path' => env('WEB_VIEW_PATH', '{application.base_path}/resources/views'),
                     ],
+                    // 未认证请求的处理方式（TODO #51）：
+                    // redirect=false（默认）返回 401，适配 API 形态服务；
+                    // redirect=true 时 302 跳转 login.url（浏览器表单场景），
+                    // 跳转地址附带 redirect_param 查询参数记录来源页面
+                    'login' => [
+                        'redirect' => env_bool('WEB_LOGIN_REDIRECT'),
+                        'url' => env('WEB_LOGIN_URL', '/login'),
+                        'redirect_param' => env('WEB_LOGIN_REDIRECT_PARAM', 'redirect'),
+                    ],
                     'session' => [
                         'enabled' => env_bool('WEB_SESSION_ENABLED'),
                         'prefix' => env('WEB_SESSION_PREFIX'),
@@ -213,6 +234,11 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
                         'cookie_samesite' => env('WEB_SESSION_COOKIE_SAMESITE', 'Lax'),
                         'cookie_path' => env('WEB_SESSION_COOKIE_PATH', '/'),
                         'cookie_domain' => env('WEB_SESSION_COOKIE_DOMAIN'),
+                        // 会话数据反序列化白名单（TODO #54）：仅显式列出的类允许还原，
+                        // 空/未配置等价于 false（禁止一切对象实例化，默认加固）。
+                        // 旧格式直存业务身份对象时，把该类加入白名单，否则对象会变成
+                        // __PHP_Incomplete_Class 被丢弃（用户被判未登录）。
+                        'allowed_classes' => env('WEB_SESSION_ALLOWED_CLASSES'),
                     ],
                     'rate_limit' => [
                         'enabled' => env_bool('WEB_RATE_LIMIT_ENABLED'),
@@ -279,6 +305,18 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
             AttributeProcessorInterface::class => autowire(AttributeProcessor::class)
                 ->constructorParameter('contextUrl', get('application.web.context_url'))
                 ->constructorParameter('namespace', get('application.web.namespace')),
+            // 未认证请求默认 401；application.web.login.redirect=true 时才 302 跳登录页
+            UnauthorizedErrorHandler::class => autowire(UnauthorizedErrorHandler::class)
+                ->constructorParameter('redirectToLogin', get('application.web.login.redirect')),
+            // 控制器视图注入的延迟占位：真实视图首次 render 才解析
+            LazyView::class => factory(static function (ContainerInterface $container): LazyView {
+                return new LazyView(static function () use ($container): ViewInterface {
+                    $view = $container->get(ViewInterface::class);
+                    \assert($view instanceof ViewInterface);
+
+                    return $view;
+                });
+            }),
         ];
         if (class_exists(Twig::class) && 'twig' === $this->config->getString('application.web.view.engine', 'twig')) {
             $definitions[ViewInterface::class] = factory([$this, 'twigView'])

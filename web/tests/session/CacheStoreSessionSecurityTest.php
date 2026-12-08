@@ -394,6 +394,7 @@ class CacheStoreSessionSecurityTest extends WebTestCase
         // 加固后 allowed_classes=false 会把它反序列化成 __PHP_Incomplete_Class：
         // 若原样交给调用方，Auth::getIdentity() 既拿不到对象也不是数组，只能抛
         // UnauthorizedException。行为应为：丢弃该键（登出）、其余键保留。
+        // 同时该路径意味着全员登出，必须可观测：error 级日志 + 进程内计数（TODO #54）。
 
         $this->sessionHandler->method('read')->willReturn(serialize([
             'auth' => new LegacySessionIdentity('legacy-user'),
@@ -402,10 +403,14 @@ class CacheStoreSessionSecurityTest extends WebTestCase
         ]));
 
         $logger = $this->createMock(\Psr\Log\LoggerInterface::class);
-        $warnedKeys = [];
-        $logger->method('warning')->willReturnCallback(function (string $message, array $context) use (&$warnedKeys): void {
+        $erroredKeys = [];
+        $logger->method('error')->willReturnCallback(function (string $message, array $context) use (&$erroredKeys): void {
             $this->assertStringContainsString('会话数据包含被禁止实例化的对象', $message);
-            $warnedKeys[] = $context['key'];
+            $this->assertStringContainsString('allowed_classes', $message, '错误信息应提示白名单配置');
+            $erroredKeys[] = $context['key'];
+        });
+        $logger->method('warning')->willReturnCallback(function (string $message): void {
+            $this->fail('丢弃会话对象不应再降级为 warning：'.$message);
         });
 
         $request = $this->createServerRequest()->withCookieParams(['TESTSESSION' => 'aaaaaaaaaaaaaaaaaaaaaaaa']);
@@ -424,12 +429,102 @@ class CacheStoreSessionSecurityTest extends WebTestCase
             null,
             $logger
         );
+
+        $countBefore = CacheStoreSession::getDiscardedIncompleteEntryCount();
         $session->start();
 
         $this->assertFalse($session->has('auth'), '对象 payload 的键应被丢弃');
         $this->assertFalse($session->has('nested'), '嵌套对象 payload 的键应被丢弃');
         $this->assertSame('kept', $session->get('plain'), '不含对象的键应保留');
-        $this->assertSame(['auth', 'nested'], $warnedKeys);
+        $this->assertSame(['auth', 'nested'], $erroredKeys);
+        $this->assertSame(
+            $countBefore + 2,
+            CacheStoreSession::getDiscardedIncompleteEntryCount(),
+            '进程内计数应累加，作为可观测信号'
+        );
+    }
+
+    /**
+     * 白名单内的类正常还原（TODO #54）：旧格式直存的身份对象升级后不再被丢弃.
+     */
+    public function testWhitelistedIdentityObjectIsRestored(): void
+    {
+        $this->sessionHandler->method('read')->willReturn(serialize([
+            'auth' => new LegacySessionIdentity('legacy-user'),
+            'plain' => 'kept',
+        ]));
+
+        $logger = $this->createMock(\Psr\Log\LoggerInterface::class);
+        $logger->expects($this->never())->method('error');
+
+        $request = $this->createServerRequest()->withCookieParams(['TESTSESSION' => 'aaaaaaaaaaaaaaaaaaaaaaaa']);
+        $session = new CacheStoreSession(
+            $this->sessionHandler,
+            $request,
+            'TESTSESSION',
+            1800,
+            true,
+            null,
+            null,
+            null,
+            true,
+            'Lax',
+            '/',
+            null,
+            $logger,
+            [LegacySessionIdentity::class]
+        );
+        $countBefore = CacheStoreSession::getDiscardedIncompleteEntryCount();
+        $session->start();
+
+        $identity = $session->get('auth');
+        $this->assertInstanceOf(LegacySessionIdentity::class, $identity, '白名单内的类应正常还原');
+        $this->assertSame('legacy-user', $identity->getUsername());
+        $this->assertSame('kept', $session->get('plain'));
+        $this->assertSame($countBefore, CacheStoreSession::getDiscardedIncompleteEntryCount());
+    }
+
+    /**
+     * 白名单配置不影响加固：不在白名单里的类仍被丢弃并记 error + 计数.
+     */
+    public function testNonWhitelistedObjectStillDroppedWhenWhitelistConfigured(): void
+    {
+        $this->sessionHandler->method('read')->willReturn(serialize([
+            'auth' => new \DateTimeImmutable('2026-01-01 00:00:00'),
+            'allowed' => new LegacySessionIdentity('legacy-user'),
+        ]));
+
+        $logger = $this->createMock(\Psr\Log\LoggerInterface::class);
+        $droppedKeys = [];
+        $logger->method('error')->willReturnCallback(function (string $message, array $context) use (&$droppedKeys): void {
+            $this->assertStringContainsString('会话数据包含被禁止实例化的对象', $message);
+            $droppedKeys[] = $context['key'];
+        });
+
+        $request = $this->createServerRequest()->withCookieParams(['TESTSESSION' => 'aaaaaaaaaaaaaaaaaaaaaaaa']);
+        $session = new CacheStoreSession(
+            $this->sessionHandler,
+            $request,
+            'TESTSESSION',
+            1800,
+            true,
+            null,
+            null,
+            null,
+            true,
+            'Lax',
+            '/',
+            null,
+            $logger,
+            [LegacySessionIdentity::class]
+        );
+        $countBefore = CacheStoreSession::getDiscardedIncompleteEntryCount();
+        $session->start();
+
+        $this->assertFalse($session->has('auth'), '非白名单类应被丢弃');
+        $this->assertInstanceOf(LegacySessionIdentity::class, $session->get('allowed'), '白名单内的类应还原');
+        $this->assertSame(['auth'], $droppedKeys);
+        $this->assertSame($countBefore + 1, CacheStoreSession::getDiscardedIncompleteEntryCount());
     }
 }
 

@@ -144,10 +144,19 @@ class AttributeProcessor implements AttributeProcessorInterface
     /**
      * 收集路由的中间件工厂.
      *
-     * 优先级：方法级 > 控制器自身类级 > 方法声明类类级。
+     * 收集顺序：方法级 > 控制器自身类级 > 方法声明类类级（同类型 attribute
+     * 方法级覆盖类级）。控制器自身的类级中间件对继承来的方法同样生效
+     * （与类级前缀的取法保持一致），而方法声明类的类级中间件继续保留，
+     * 避免继承关系上的中间件丢失。
      *
-     * 控制器自身的类级中间件对继承来的方法同样生效（与类级前缀的取法保持一致），
-     * 而方法声明类的类级中间件继续保留，避免继承关系上的中间件丢失。
+     * 执行顺序（恢复 v0.8 语义，见 TODO #45）：
+     * - priority 数值小的先执行（`MiddlewareFactory::getPriority()` 约定）；
+     * - 同 priority 时类级中间件先于方法级执行。典型场景：类级 `#[Jwt]` 先于
+     *   方法级 `#[PreAuthorize]` 执行，后者依赖前者设置的 SecurityContext 身份；
+     *   v0.9 早期实现反转后把方法级排到了前面，导致 JWT 校验永不运行、一律 401。
+     *
+     * 返回值是压栈顺序：Slim 的路由中间件栈后进先出，所以按执行顺序逆序返回，
+     * 使最后 add 的（priority 最小、且同 priority 的类级）最先执行。
      *
      * @param \ReflectionClass<object> $controllerClass
      *
@@ -155,32 +164,34 @@ class AttributeProcessor implements AttributeProcessorInterface
      */
     private function collectRouteMiddleware(\ReflectionMethod $method, \ReflectionClass $controllerClass): array
     {
-        /** @var array<string, MiddlewareFactory> $filters */
-        $filters = [];
+        // entries: attribute 类名 => [level, factory]，level 0 为类级、1 为方法级。
+        // 同 priority 时 level 小的排在执行顺序前面，即类级先执行。
+        /** @var array<string, array{0: int, 1: MiddlewareFactory}> $entries */
+        $entries = [];
         foreach ($method->getAttributes(MiddlewareFactory::class, \ReflectionAttribute::IS_INSTANCEOF) as $attribute) {
             $attr = $attribute->newInstance();
-            $filters[get_class($attr)] = $attr;
+            $entries[get_class($attr)] = [1, $attr];
         }
         foreach ([$controllerClass, $method->getDeclaringClass()] as $class) {
             foreach ($class->getAttributes(MiddlewareFactory::class, \ReflectionAttribute::IS_INSTANCEOF) as $attribute) {
                 $attr = $attribute->newInstance();
-                if (!isset($filters[get_class($attr)])) {
-                    $filters[get_class($attr)] = $attr;
+                if (!isset($entries[get_class($attr)])) {
+                    $entries[get_class($attr)] = [0, $attr];
                 }
             }
         }
-        if (empty($filters)) {
+        if (empty($entries)) {
             return [];
         }
-        $sorted = array_values($filters);
-        usort($sorted, static function (MiddlewareFactory $a, MiddlewareFactory $b): int {
-            return $a->getPriority() - $b->getPriority();
+        $sorted = array_values($entries);
+        usort($sorted, static function (array $a, array $b): int {
+            $order = $a[1]->getPriority() <=> $b[1]->getPriority();
+
+            return 0 !== $order ? $order : $a[0] <=> $b[0];
         });
 
-        // Slim 的路由中间件栈是后进先出：后 add 的先执行。
-        // 与 WebConfiguration 处理全局中间件一致，反转后压栈，保证 priority 数值小的先执行
-        // （见 MiddlewareFactory::getPriority() 的约定 "the smaller one run first"）。
-        return array_reverse($sorted);
+        // $sorted 为执行顺序；反转后返回即压栈顺序（后 add 的先执行）
+        return array_reverse(array_map(static fn (array $entry): MiddlewareFactory => $entry[1], $sorted));
     }
 
     /**

@@ -32,9 +32,20 @@ interface ViewInterface
 容器配置里加上 `WebConfiguration` 后，**实现了 `ViewAwareInterface` 的组件（控制器等）会自动注入视图**，
 视图按 `application.web.view` 配置创建，控制器里不需要自己 `new PhpView()`。
 
-控制器需要同时满足三个条件：继承 `AbstractController`、使用 `ControllerTrait`
-（它内部使用了 `ViewAwareTrait`，提供 `render()` / `renderAsString()` 和 `$view` 属性）、
-**实现 `kuiper\web\view\ViewAwareInterface`**——容器靠这个接口做自动注入：
+控制器需要满足两个条件：继承 `AbstractController`、使用 `ControllerTrait`
+（它内部使用了 `ViewAwareTrait`，提供 `render()` / `renderAsString()` 和 `$view` 属性）。
+框架基类 `AbstractController` **默认实现 `kuiper\web\view\ViewAwareInterface`**（容器靠
+这个接口做自动注入），所以常规写法无需显式声明接口；示例中的 `implements ViewAwareInterface`
+仍然合法但已非必需。**自定义控制器基类**（不继承框架 `AbstractController` 的）必须自行
+实现该接口（或 use `ViewAwareTrait`），否则视图不会注入，`render()` 会抛出可读的
+`ViewException`（提示缺少 `ViewAwareInterface`），而不是运行期空指针错误。
+
+::: tip 注入的是延迟解析的视图占位
+所有控制器注入的是 `LazyView` 占位：真实视图（Twig 环境 / PhpView）推迟到**首次
+`render()` 时才从容器解析**。API 形态应用（不渲染模板）因此不会在启动期构造视图，
+即使未配置模板目录也能正常启动；渲染应用在首次渲染时才按 `application.web.view`
+配置解析视图，模板目录缺失的报错发生在语义正确的位置（渲染调用处）。
+:::
 
 ```php
 <?php

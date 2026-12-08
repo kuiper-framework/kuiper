@@ -8,6 +8,7 @@ use kuiper\web\session\CacheStoreSessionFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
+use Slim\Psr7\Factory\ServerRequestFactory;
 
 class CacheStoreSessionFactoryTest extends TestCase
 {
@@ -48,6 +49,36 @@ class CacheStoreSessionFactoryTest extends TestCase
                 str_contains($cookies[0], 'HttpOnly'),
                 "用例 $name"
             );
+        }
+    }
+
+    /**
+     * allowed_classes 白名单（TODO #54）：类名数组与逗号分隔字符串都应生效，
+     * 未配置时保持默认加固（对象被丢弃）.
+     */
+    public function testAllowedClassesOptionAcceptsArrayAndCommaString(): void
+    {
+        $payload = serialize(['auth' => new \DateTimeImmutable('2026-01-01 00:00:00')]);
+        $this->handler->method('read')->willReturn($payload);
+
+        $cases = [
+            '类名数组' => [\DateTimeImmutable::class],
+            '逗号分隔字符串' => ' '.\DateTimeImmutable::class.' , ',
+            '未配置（默认加固）' => null,
+        ];
+
+        foreach ($cases as $name => $allowedClasses) {
+            $options = null === $allowedClasses ? [] : ['allowed_classes' => $allowedClasses];
+            $session = (new CacheStoreSessionFactory($this->handler, $options))
+                ->create((new ServerRequestFactory())->createServerRequest('GET', '/')
+                    ->withCookieParams(['PHPSESSIONID' => 'aaaaaaaaaaaaaaaaaaaaaaaa']));
+            $session->start();
+
+            if (null === $allowedClasses) {
+                $this->assertFalse($session->has('auth'), "用例 $name 应保持默认加固");
+            } else {
+                $this->assertInstanceOf(\DateTimeImmutable::class, $session->get('auth'), "用例 $name 应还原白名单类");
+            }
         }
     }
 }
