@@ -66,6 +66,7 @@ use kuiper\web\session\CacheSessionHandler;
 use kuiper\web\session\CacheStoreSession;
 use kuiper\web\session\CacheStoreSessionFactory;
 use kuiper\web\session\SessionFactoryInterface;
+use kuiper\web\view\LazyView;
 use kuiper\web\view\PhpView;
 use kuiper\web\view\TwigView;
 use kuiper\web\view\ViewAwareInterface;
@@ -165,7 +166,10 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
     public function getDefinitions(): array
     {
         // 实现了 ViewAwareInterface 的组件（控制器等）自动注入视图，
-        // 这样 ControllerTrait::render() / $this->view 才能使用
+        // 这样 ControllerTrait::render() / $this->view 才能使用。
+        // 注入的是 LazyView 占位（独立 bean，注入参数必须是 Reference 而非
+        // factory helper）：真实视图延迟到首次 render 才解析，避免未配置模板
+        // 目录的 API 形态应用在控制器创建期就因构造 Twig 环境抛 LoaderError
         if (null === $this->containerBuilder) {
             throw new \LogicException('ContainerBuilder is not injected');
         }
@@ -173,7 +177,7 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
             ViewAwareInterface::class,
             'setView',
             static function (): array {
-                return [get(ViewInterface::class)];
+                return [get(LazyView::class)];
             }
         ));
         $this->config->mergeWhenAbsent([
@@ -304,6 +308,15 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
             // 未认证请求默认 401；application.web.login.redirect=true 时才 302 跳登录页
             UnauthorizedErrorHandler::class => autowire(UnauthorizedErrorHandler::class)
                 ->constructorParameter('redirectToLogin', get('application.web.login.redirect')),
+            // 控制器视图注入的延迟占位：真实视图首次 render 才解析
+            LazyView::class => factory(static function (ContainerInterface $container): LazyView {
+                return new LazyView(static function () use ($container): ViewInterface {
+                    $view = $container->get(ViewInterface::class);
+                    \assert($view instanceof ViewInterface);
+
+                    return $view;
+                });
+            }),
         ];
         if (class_exists(Twig::class) && 'twig' === $this->config->getString('application.web.view.engine', 'twig')) {
             $definitions[ViewInterface::class] = factory([$this, 'twigView'])

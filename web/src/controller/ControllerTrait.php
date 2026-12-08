@@ -15,10 +15,13 @@ namespace kuiper\web\controller;
 
 use DI\Attribute\Inject;
 use kuiper\web\exception\RedirectException;
+use kuiper\web\exception\ViewException;
 use kuiper\web\security\SecurityContext;
 use kuiper\web\session\FlashInterface;
 use kuiper\web\session\SessionInterface;
+use kuiper\web\view\ViewAwareInterface;
 use kuiper\web\view\ViewAwareTrait;
+use kuiper\web\view\ViewInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Slim\App;
@@ -86,7 +89,7 @@ trait ControllerTrait
     {
         $response = $this->getResponse();
         $response->getBody()->write(
-            $this->view->render($page, $context + $this->getDefaultContext())
+            $this->getView()->render($page, $context + $this->getDefaultContext())
         );
 
         return $response;
@@ -94,7 +97,24 @@ trait ControllerTrait
 
     protected function renderAsString(string $page, array $context = []): string
     {
-        return $this->view->render($page, $context + $this->getDefaultContext());
+        return $this->getView()->render($page, $context + $this->getDefaultContext());
+    }
+
+    /**
+     * 取注入的视图，缺失时给出可读错误而不是运行期 "call on null".
+     *
+     * 视图只注入给实现了 {@see ViewAwareInterface} 的组件
+     * （见 `WebConfiguration::getDefinitions()`）；框架基类
+     * {@see AbstractController} 已默认实现该接口，自定义控制器基类需自行
+     * `implements ViewAwareInterface`（TODO #56）。
+     */
+    protected function getView(): ViewInterface
+    {
+        if (null === $this->view) {
+            throw new ViewException(sprintf('视图未注入：控制器 %s 没有可用的 view。v0.9 起框架基类 %s 已实现 %s 并自动注入视图；自定义控制器基类必须 implements %s（或 use ViewAwareTrait）才会注入，同时确认容器装配了 WebConfiguration 与 ViewInterface', static::class, AbstractController::class, ViewAwareInterface::class, ViewAwareInterface::class));
+        }
+
+        return $this->view;
     }
 
     protected function getDefaultContext(): array
