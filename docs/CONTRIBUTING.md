@@ -7,7 +7,7 @@
 
 | 项 | 要求 | 说明 |
 |---|---|---|
-| PHP | **8.2+** | 见[版本兼容矩阵](docs/guide/compatibility.md)；8.0 / 8.1 不可用 |
+| PHP | **8.2+** | 见[版本兼容矩阵](guide/compatibility.md)；8.0 / 8.1 不可用 |
 | 必需扩展 | `ext-json`、`ext-pcntl`、`ext-pdo`、`ext-posix` | 见 compatibility.md 第六节 |
 | 可选扩展 | `ext-redis`（cache L3）、`ext-swoole`（SERVER_MODE=swoole / 协程） | 无扩展时相关用例自动 skip |
 | Composer | 2.x | 仓库无 `composer.lock`（见下文「依赖策略」），首次安装直接 `composer install` |
@@ -49,9 +49,9 @@ just test-filter testMethodName di/tests/ConfigurationTest.php
 - **`composer.lock` 不入库**（`.gitignore` 忽略，owner 既有决策）：本地 `composer install`
   每次解析最新可用版本；依赖巡检由每周 `deps-weekly` workflow 承担（`composer update`
   + audit，失败自动开 issue）。取舍分析见
-  [CI 依赖策略审查](docs/reviews/ci-dependency-strategy-2026-12-03.md)；
+  [CI 依赖策略审查](reviews/ci-dependency-strategy-2026-12-03.md)；
 - 改动各包 `composer.json` 后**必须**跑 `just composer-normalize`
-  （同步工具是 `bin/composer-json-fixer`，根文件以子包为源；CI 用 `--check` 校验）。
+  （同步工具是 `tools/bin/composer-json-fixer`，根文件以子包为源；CI 用 `--check` 校验）。
 
 ## 拆包机制
 
@@ -60,10 +60,10 @@ monorepo 里每个组件是独立 Composer 包（`<包>/src/` + 各自 `composer
 
 | 环节 | 工具 | 说明 |
 |---|---|---|
-| 拆分 | `bin/split.sh`（封装 `bin/splitsh-lite`） | 子树历史拆分，推 `kuiper-framework/<包>` 的目标分支 |
-| 打 tag | `bin/release.sh` | 要求 monorepo HEAD 已打版本 tag |
-| 包清单 | 根 `composer.json` 的 path repositories | `just packages` 列出（16 包）；`ci/split-repo/packages.txt` 同源 |
-| 拆包仓 CI | `ci/split-repo/`（模板 + apply 脚本） | 用法见该目录 `README.md` |
+| 拆分 | `tools/bin/split.sh`（封装 `tools/bin/splitsh-lite`） | 子树历史拆分，推 `kuiper-framework/<包>` 的目标分支 |
+| 打 tag | `tools/bin/release.sh` | 要求 monorepo HEAD 已打版本 tag |
+| 包清单 | 根 `composer.json` 的 path repositories | `just packages` 列出（16 包）；`tools/ci/split-repo/packages.txt` 同源 |
+| 拆包仓 CI | `tools/ci/split-repo/`（模板 + apply 脚本） | 用法见该目录 `README.md` |
 
 ## 发版流程
 
@@ -79,7 +79,7 @@ just publish v0.9.5        # verify → git tag → 拆分推送 → 拆包仓�
 
 - **packagist**：拆包仓的 webhook 自动抓取，无需手动同步；
 - **下游部署**：以 `winwin-jsonrpc-app` helm chart 部署的服务随 packagist 新版本升级；
-- 发布前核对[版本兼容矩阵](docs/guide/compatibility.md)与 CHANGELOG。
+- 发布前核对[版本兼容矩阵](guide/compatibility.md)与 CHANGELOG。
 
 ## 测试约定
 
@@ -103,9 +103,9 @@ just publish v0.9.5        # verify → git tag → 拆分推送 → 拆包仓�
   `Deploy Docs` workflow 发布到 kuiper-framework.github.io；
 - 改动行为请同步更新 `docs/modules/<包>/` 对应页面；
 - 本地预览：`just docs-dev`；构建校验：`just docs-build`；
-- 类/方法级 API 参考可本地生成（`bin/generate-phpdoc.sh`，产物不进 git），
+- 类/方法级 API 参考可本地生成（`tools/bin/generate-phpdoc.sh`，产物不进 git），
   配置与状态见
-  [phpDocumentor 落地说明](docs/reviews/api-docs-phpdocumentor-2026-12-04.md)。
+  [phpDocumentor 落地说明](reviews/api-docs-phpdocumentor-2026-12-04.md)。
 
 ## AI worker 协作约定
 

@@ -4,6 +4,11 @@
 > 环境：PHP 8.2.35（xdebug 3.5.3 关闭协程干扰）、PHPUnit 11.5.58、22 核
 > 局限：本机无 pdo_sqlite，db 包 Sqlite 用例的 158 个错误与试点无关（顺序/随机两种跑法错误集合完全一致，恰证其为确定性环境问题）
 
+> **2026-12-08 补记（根目录清理）**：本报告原位于 `reports/quality-pilots/`，现归档到 `docs/reviews/`；
+> 报告涉及的 `infection.json5` 与 `phpunit.pilot-serializer.xml` 因全仓零引用已删除，
+> 下方「入仓」表述与 `-c phpunit.pilot-serializer.xml` 配方需按需恢复配置后才能重跑。
+> 结论（随机顺序未启用、变异测试仅试点）不受影响。
+
 ---
 
 ## 一、#28 随机顺序/重复执行试点

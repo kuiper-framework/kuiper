@@ -14,7 +14,7 @@
 > 收到针对 RC 线的漏洞报告时，仍会评估影响，并在正式版中修复。
 
 各版本的具体 PHP / Symfony / 依赖约束见
-[版本兼容矩阵](docs/guide/compatibility.md)。
+[版本兼容矩阵](guide/compatibility.md)。
 
 ## 报告漏洞
 
@@ -75,7 +75,7 @@
 
 kuiper 自身的漏洞往往来自第三方依赖。仓库已按「装到的版本就是有补丁的版本」
 这一原则收紧依赖约束，具体见
-[版本兼容矩阵 · 已知安全公告与不可用版本](docs/guide/compatibility.md#已知安全公告与不可用版本)。
+[版本兼容矩阵 · 已知安全公告与不可用版本](guide/compatibility.md#已知安全公告与不可用版本)。
 
 要点：
 
@@ -102,7 +102,7 @@ composer why symfony/serializer
 ```
 
 > 依赖安全公告的定期巡检由 `deps-weekly` 工作流承担（见
-> [CI 依赖策略](docs/reviews/ci-dependency-strategy-2026-12-03.md)）。
+> [CI 依赖策略](reviews/ci-dependency-strategy-2026-12-03.md)）。
 > 若公告只影响依赖、不影响 kuiper 适配逻辑，通常在依赖升级中修复，无需走漏洞报告流程。
 
 ## 负责任披露

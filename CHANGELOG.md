@@ -8,6 +8,19 @@
 本项目是 monorepo，按组件独立发包（`kuiper/web`、`kuiper/db`、`kuiper/rpc` 等）。
 版本号对**所有子包统一**；各子包的 changelog 以本文件为准。
 
+## [Unreleased]
+
+### 变更
+- **仓库布局**：根目录清理重组——`benchmarks/`、`ci/`、`bin/`、`scripts/` 集中到 `tools/`，
+  `phpdoc.dist.xml` 随迁 `tools/`；`CONTRIBUTING.md`、`SECURITY.md` 移入 `docs/`，
+  一次性历史报告 `reports/quality-pilots/` 归档到 `docs/reviews/`。引用已同步更新
+  （workflows、`Justfile`、`composer.json` scripts、`.gitattributes`、`.gitignore`、
+  CLAUDE.md 与文档）；模块包目录与工具自动发现约定的配置（`phpunit.xml`、
+  `phpstan.neon.dist`、`.php-cs-fixer.dist.php`、`.php-version`）位置不变
+- **删除零引用开发工具配置**：`infection.json5`、`phpunit.pilot-serializer.xml`、
+  `.docreader` + `.githooks/`（版权头 hook 无 CI / php-cs-fixer 强制，随附
+  `bin/add-docreader.php` 与 `just hooks` 一并移除）、`.gitignore` 的 infection 死条目
+
 ## [0.9.5-RC1] - 2026-12-05（预发布）
 
 ### 新增
