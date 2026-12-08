@@ -28,6 +28,7 @@ on:
       - 'runtime/**'
       - 'serializer/**'
       - 'swoole/**'
+      - 'task/**'
       - 'web/**'
       - 'composer.json'
       - '.github/workflows/split-release.yml'

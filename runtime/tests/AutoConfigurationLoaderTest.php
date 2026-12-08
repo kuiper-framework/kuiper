@@ -237,8 +237,11 @@ class AutoConfigurationLoaderTest extends TestCase
             (new AutoConfigurationLoader())->load($projectDir);
 
             $this->assertFileExists($cacheFile);
-            // 临时文件已经 rename 掉，不应残留
-            $this->assertSame([], glob($cacheFile.'.*.tmp') ?: []);
+            // 临时文件已经 rename 掉，不应残留（旧命名与新命名两种后缀都查）
+            $this->assertSame([], array_merge(
+                glob($cacheFile.'.*.tmp') ?: [],
+                glob($cacheFile.'.tmp.*') ?: []
+            ));
             $this->assertSame(0600, fileperms($cacheFile) & 0777);
             $this->assertSame(0700, fileperms(dirname($cacheFile)) & 0777);
             /** @var mixed $cached */
@@ -247,6 +250,70 @@ class AutoConfigurationLoaderTest extends TestCase
             $this->assertSame(['Acme\\Greeting'], $cached['configuration']);
         } finally {
             @unlink($cacheFile);
+        }
+    }
+
+    public function testTemporaryFilePathIsUniquePerWrite(): void
+    {
+        // 单进程内模拟多线程：同进程各线程 getmypid() 相同，裸 pid 命名下所有
+        // 写入的临时路径完全相同；连续生成 64 个临时路径模拟 64 个并发写入
+        $cacheFile = sys_get_temp_dir().'/kuiper-auto-config-tmp-'.getmypid().'-'.mt_rand().'.json';
+        $tempFile = new \ReflectionMethod(AutoConfigurationLoader::class, 'tempFile');
+
+        $paths = [];
+        for ($i = 0; $i < 64; ++$i) {
+            $paths[] = $tempFile->invoke(null, $cacheFile);
+        }
+
+        $this->assertCount(64, array_unique($paths));
+        foreach ($paths as $path) {
+            $this->assertStringStartsWith($cacheFile.'.tmp.'.getmypid().'-', $path);
+            // 旧命名（裸 getmypid()）在同进程内恒定，不能再被用作临时路径
+            $this->assertNotSame($cacheFile.'.'.getmypid().'.tmp', $path);
+            $this->assertFileDoesNotExist($path);
+        }
+    }
+
+    public function testConcurrentWritesDoNotShareTemporaryFile(): void
+    {
+        // 单进程内模拟两个线程交错：线程 A 已写好临时文件、尚未 rename，
+        // 线程 B 紧接着完整写一次缓存。两者临时路径必须不同——旧命名下
+        // B 的写入会截断 A 写到一半的内容
+        $projectDir = $this->makeProjectDir([], [
+            ['name' => 'acme/greeting', 'extra' => ['kuiper' => ['configuration' => ['Acme\\Greeting']]]],
+        ]);
+        $cacheFile = $this->cacheFile($projectDir);
+        @mkdir(dirname($cacheFile), 0700, true);
+
+        $tempFile = new \ReflectionMethod(AutoConfigurationLoader::class, 'tempFile');
+        $writeCache = new \ReflectionMethod(AutoConfigurationLoader::class, 'writeCache');
+        $inFlight = $tempFile->invoke(null, $cacheFile);
+        $halfWritten = '{"project": "thread-a-half-writ';
+        file_put_contents($inFlight, $halfWritten);
+
+        try {
+            $writeCache->invoke(
+                new AutoConfigurationLoader(),
+                $cacheFile,
+                ['configuration' => ['Acme\\Greeting'], 'component_scan' => []],
+                'project-hash-b'
+            );
+
+            // 线程 B 的写入不碰线程 A 的临时文件
+            $this->assertFileExists($inFlight);
+            $this->assertSame($halfWritten, file_get_contents($inFlight));
+            // 线程 B 自己的临时文件已 rename 成缓存文件，目录里只剩 A 那份
+            $this->assertSame([$inFlight], glob($cacheFile.'.tmp.*') ?: []);
+            /** @var mixed $cached */
+            $cached = json_decode((string) file_get_contents($cacheFile), true);
+            $this->assertIsArray($cached);
+            $this->assertSame('project-hash-b', $cached['project']);
+            $this->assertSame(['Acme\\Greeting'], $cached['configuration']);
+        } finally {
+            @unlink($inFlight);
+            @unlink($cacheFile);
+            @rmdir(dirname($cacheFile));
+            $this->removeProjectDir($projectDir);
         }
     }
 

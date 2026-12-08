@@ -353,12 +353,25 @@ final class AutoConfigurationLoader
         // 缓存文件只是聚合清单的镜像（不含任何用户数据），失败时降级为不缓存。
         // 先写临时文件再 rename：同一文件系统上的 rename 是原子操作，
         // 并发冷启动时不会读到写了一半的缓存文件
-        $tmpFile = $cacheFile.'.'.getmypid().'.tmp';
+        $tmpFile = self::tempFile($cacheFile);
         if (false === @file_put_contents($tmpFile, $content)
             || !@chmod($tmpFile, 0600)
             || !@rename($tmpFile, $cacheFile)
         ) {
             @unlink($tmpFile);
         }
+    }
+
+    /**
+     * 缓存写入用的临时文件路径：每次写入唯一.
+     *
+     * FrankenPHP worker 模式是同进程多线程，各线程 getmypid() 相同——裸 pid
+     * 命名会让并发冷启动的多个线程写同一个临时文件，再各自 rename/unlink
+     * 互相踩踏（与 cache 的 FileDriver 同款问题）。pid 之后补随机后缀保证
+     * 每次写入有独立的临时路径.
+     */
+    private static function tempFile(string $cacheFile): string
+    {
+        return $cacheFile.'.tmp.'.getmypid().'-'.bin2hex(random_bytes(8));
     }
 }
