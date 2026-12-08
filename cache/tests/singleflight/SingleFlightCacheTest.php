@@ -15,13 +15,17 @@ namespace kuiper\cache\singleflight;
 
 use kuiper\cache\ArrayCache;
 use kuiper\cache\support\SingleFlightFakeRedis;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use Psr\SimpleCache\CacheInterface;
 
 /**
  * 单飞（防击穿）行为固化：
  * 占位锁 TTL、超时自回源、崩溃后锁自动过期、释放锁不误删他人锁。
+ *
+ * 替身 SingleFlightFakeRedis 继承 \Redis，无 redis 扩展时整类 skip（TODO #59）。
  */
+#[RequiresPhpExtension('redis')]
 class SingleFlightCacheTest extends TestCase
 {
     /**

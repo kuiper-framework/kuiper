@@ -245,3 +245,50 @@ jobs:
         run: |
           php tests/run-with-coroutine.php --no-coverage --testsuite integration
           php tests/run-with-coroutine.php --no-coverage logger/tests resilience/tests cache/tests rpc/tests swoole/tests otel/tests
+
+  # 无扩展 / 无外部服务形态（TODO #59）：不装 swoole/redis 扩展、不起任何
+  # service（MySQL/PostgreSQL/Redis/beanstalkd），全量 phpunit 必须绿——
+  # 用例全部 skip 是合法结果，但不得出现 fatal/error。
+  #
+  # 背景：kuiper/task 合入 v0.9 时主 CI 12 个 job 全红而本机全绿，差异正是
+  # 形态——测试引用 Swoole 类无守卫（无扩展列加载即炸）、beanstalkd 用例在
+  # 无 service 时未干净 skip。此前这类差异只能靠人记得在本机验证，本 job
+  # 把它变成固定必跑项（合并前检查清单见 docs/CONTRIBUTING.md「测试约定」）。
+  no-extensions:
+    name: "PHP ${{ matrix.php }} / no extensions & no services"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 取支持范围两端（8.2 下限 / 8.6 上限）：无扩展形态与 PHP 版本正交，
+        # 不需要每列都跑。
+        php: ['8.2', '8.6']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2 (2.40.0)
+        with:
+          php-version: ${{ matrix.php }}
+          # 刻意不装 swoole/redis：本 job 的回归对象就是这两个扩展缺失时的
+          # 守卫路径。pcntl/posix 是 require-dev 平台依赖（缺失时 composer
+          # 直接拒绝解析），sqlite 供 pdo_sqlite 用例；pdo_mysql / pdo_pgsql
+          # 随 setup-php 默认安装——扩展在但无 service，连接失败由用例
+          # 自己的 skip 守卫兜底。
+          extensions: pcntl, posix, sqlite
+          coverage: none
+
+      - name: Composer manifest consistency check
+        run: php tools/bin/composer-json-fixer --check
+
+      # ext-redis 在 require-dev 的平台依赖里，不装扩展时 composer update
+      # 会因平台校验失败；只忽略这一个（其余 ext-* 仍严格校验）。
+      - name: Install dependencies (without ext-redis)
+        run: |
+          composer update --prefer-dist --no-interaction --no-progress \
+            --ignore-platform-req=ext-redis
+
+      # vendor/bin/phpunit 默认跑 unit + integration 两个 suite。
+      # 不注入 KUIPER_TEST_* 环境变量、不声明 services：DB/Redis/beanstalkd
+      # 用例按各自守卫自动 skip，绿灯即"无扩展/无外部服务形态干净通过"。
+      - name: Full test suite (no extensions / no services)
+        run: vendor/bin/phpunit --no-coverage

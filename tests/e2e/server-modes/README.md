@@ -84,5 +84,19 @@ server-modes/
 ## CI 可行性（评估结论，2026-12-04）
 
 - **php 形态**：CI 零额外成本（GitHub Actions ubuntu-latest 自带 PHP 8.x，`composer install` 已有缓存链路）。
-- **swoole 形态**：需要 `pecl install swoole`（约 2-3 分钟编译）或预编译扩展。当前 CI 的 `test.yml` 未装 swoole（swoole 相关单测在 CI skip，见 `tests/` 里 swoole skip 治理），为 e2e 单独引入扩展安装成本不划算，且与「不依赖 CI 也能本地跑」的定位冲突。
-- **frankenphp 形态**：需要安装 frankenphp 二进制（静态单文件，下载即用，无系统依赖）。CI 无官方 frankenphp 镜像，但 `curl -L` 下载二进制可行。综合评估：**本地为权威验证环境，CI job 暂不引入**——等下游对 e2e 矩阵的 CI 化有明确诉求后再补 `.github/workflows/e2e.yml`（避免动 `test.yml` / `deps-weekly.yml`）。本脚本的单形态 `--modes` 设计即为将来 CI 分形态执行预留。
+- **swoole 形态**：需要 `pecl install swoole`（约 2-3 分钟编译）或预编译扩展。当前 CI 的 `test.yml` 未装 swoole（swoole 相关单测在 CI skip，见 `tests/` 里 swoole skip 治理）；为 e2e 单独引入扩展安装成本不划算，故放在**独立的手动触发 workflow** 里，不进主 CI 门禁。
+- **frankenphp 形态**：需要安装 frankenphp 二进制（静态单文件，下载即用，无系统依赖）。CI 未安装该二进制，保留本地人工执行。
+- **结论**：最小集为 workflow_dispatch 手动触发（`php -S` + `swoole` 两形态）；frankenphp 与跨版本互操作矩阵资产成本高，保留人工触发说明。本脚本的单形态 `--modes` 设计即为分形态执行预留。
+
+## CI 化（2026-12-08，TODO #49）
+
+`.github/workflows/e2e.yml` 提供手动触发（`workflow_dispatch`）的最小集：
+ubuntu-latest 上装 `ext-swoole`，`composer update` 后执行
+`php tests/e2e/server-modes/run.php --modes=php,swoole`（默认两形态，也可只跑单形态）。
+该 workflow **不进主 CI 门禁**（`test.yml`），避免每次 push 都付出扩展安装与真实起服务的成本。
+
+- **frankenphp 形态**：CI 未安装 frankenphp 二进制，保留本地人工执行
+  `php tests/e2e/server-modes/run.php --modes=frankenphp`；
+- **跨版本互操作矩阵**（`tests/e2e/interop`）：需 ip-server / ip-server-client
+  两个下游仓库 checkout 与真实 redis，资产不在 CI 可达范围，保留本地人工执行，
+  见该目录 README。

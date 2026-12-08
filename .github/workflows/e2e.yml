@@ -1,0 +1,61 @@
+name: E2E (manual)
+
+# 服务器形态端到端矩阵的 CI 化（TODO #49）。
+#
+# tests/e2e/server-modes 用同一份 fixture 应用分别以 php -S / swoole /
+# frankenphp 三种真实服务器形态启动并断言行为一致，核心回归是
+# 「swoole 形态 POST /rpc 全 404」这一类只有真实起服务器才能抓到的缺陷。
+#
+# CI 只覆盖 php -S 与 swoole 两形态（ubuntu runner 上零外部资产）；
+# 另外两项资产成本高、保留本地人工执行，不进 CI：
+#   - frankenphp 形态：需额外下载 frankenphp/caddy 二进制；
+#     php tests/e2e/server-modes/run.php --modes=frankenphp
+#   - v0.8 ↔ v0.9 跨版本互操作矩阵：需 ip-server / ip-server-client 两个下游
+#     仓库 checkout、真实 redis 与 swoole，且本机 docker/compose 端口约定不同；
+#     php tests/e2e/interop/run.php --ip-server=… --ip-client=…
+#
+# 手动触发（不进主 CI 门禁，避免每次 push 都付出扩展安装与真实起服务的成本）。
+on:
+  workflow_dispatch:
+    inputs:
+      modes:
+        description: '服务器形态（逗号分隔，CI 支持：php,swoole）'
+        required: true
+        default: 'php,swoole'
+      php-version:
+        description: 'PHP 版本（php -S 与 swoole 两形态共用同一版本，便于逐字节比较 body）'
+        required: true
+        default: '8.2'
+
+permissions:
+  contents: read
+
+jobs:
+  server-modes:
+    name: Server modes (${{ inputs.modes }}) / PHP ${{ inputs.php-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2 (2.40.0)
+        with:
+          php-version: ${{ inputs.php-version }}
+          # swoole 形态需要 ext-swoole（setup-php 预编译/pecl 安装）；
+          # 其余扩展用 setup-php 默认集，php -S 形态不依赖额外扩展。
+          extensions: swoole
+          coverage: none
+
+      - name: Install dependencies
+        run: composer update --prefer-dist --no-interaction --no-progress
+
+      # 一次运行内同时跑 php 与 swoole 两形态，跨形态一致性断言
+      # （状态码 / JSON 语义 / 同 PHP 版本下 body 逐字节一致）才有意义，
+      # 因此不拆成两个 job。modes 经 env 传入，避免表达式直接拼进 shell。
+      - name: Run server-mode matrix
+        env:
+          MODES: ${{ inputs.modes }}
+        run: php tests/e2e/server-modes/run.php --modes="$MODES"

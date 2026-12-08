@@ -377,6 +377,10 @@ class CrossDriverConsistencyTest extends TestCase
         }
         $host = (string) (getenv('KUIPER_TEST_REDIS_HOST') ?: '127.0.0.1');
         $port = (int) (getenv('KUIPER_TEST_REDIS_PORT') ?: 6379);
+        // 无 redis 扩展时 new \Redis() 抛 Error（非 RedisException），先显式跳过（TODO #59）
+        if (!class_exists(\Redis::class)) {
+            $this->markTestSkipped('需要 redis 扩展（\Redis 类不存在）');
+        }
         try {
             $redis = new \Redis();
             $connected = $redis->connect($host, $port, 2.0);

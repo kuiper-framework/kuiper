@@ -12,6 +12,7 @@ use kuiper\cache\stash\driver\RedisDriver;
 use kuiper\cache\support\FakeRedis;
 use kuiper\cache\support\RecordingLogger;
 use kuiper\helper\Config;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\Container\ContainerInterface;
@@ -210,7 +211,10 @@ class CacheConfigurationTest extends TestCase
     /**
      * Composite / RedisDriver 是 LoggerAwareInterface：装配时必须注入 logger，
      * 否则读失败、__PHP_Incomplete_Class 降级等告警永远不会出现.
+     *
+     * 需要 FakeRedis（继承 \Redis）：无 redis 扩展时 skip（TODO #59）。
      */
+    #[RequiresPhpExtension('redis')]
     public function testCacheItemPoolInjectsLoggerIntoDrivers(): void
     {
         $logger = new RecordingLogger();
@@ -285,6 +289,7 @@ class CacheConfigurationTest extends TestCase
      * CACHE_LIFETIME 未设（或 0）时，池不覆盖默认 TTL，
      * 回落 CacheItemPool::DEFAULT_TTL = 300 秒（非永久）.
      */
+    #[RequiresPhpExtension('redis')]
     public function testCacheItemPoolFallsBackToDefaultTtlWhenLifetimeUnset(): void
     {
         $pool = $this->buildPool([
@@ -300,6 +305,7 @@ class CacheConfigurationTest extends TestCase
     /**
      * CACHE_LIFETIME > 0 时写入 setDefaultTtl，PSR-16 set() 不传 TTL 时生效.
      */
+    #[RequiresPhpExtension('redis')]
     public function testCacheItemPoolAppliesConfiguredLifetime(): void
     {
         $pool = $this->buildPool([
@@ -316,6 +322,7 @@ class CacheConfigurationTest extends TestCase
      * CACHE_IMPLEMENTATION 简写（memory,file,redis）按固定顺序
      * memory → file → redis 组装 Composite 驱动链.
      */
+    #[RequiresPhpExtension('redis')]
     public function testImplementationShorthandAssemblesDriversInMemoryFileRedisOrder(): void
     {
         $pool = $this->buildPool([
@@ -334,6 +341,7 @@ class CacheConfigurationTest extends TestCase
     /**
      * 只启用部分驱动时按剩余顺序组链（如 memory,redis：L1 → L3）.
      */
+    #[RequiresPhpExtension('redis')]
     public function testImplementationShorthandKeepsOrderForPartialDrivers(): void
     {
         $pool = $this->buildPool([

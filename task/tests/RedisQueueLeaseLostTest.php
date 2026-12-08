@@ -16,6 +16,7 @@ namespace kuiper\task;
 use kuiper\task\exception\RetryException;
 use kuiper\task\fixture\FooTask;
 use kuiper\task\redis\RedisQueue;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
 
@@ -32,7 +33,10 @@ use Psr\Log\AbstractLogger;
  *  - 修复后：retry()/bury() 检查返回值，为 0 时按 id（index HASH）重新
  *    定位任务当前所在结构并覆盖写回 delayed / buried，计数照常推进
  *    （对齐 db 驱动 requeue() 无条件 UPDATE 的语义）.
+ *
+ * 无 redis 扩展时整类 skip（setUp 前的 \Redis 实例化即 fatal，TODO #59）。
  */
+#[RequiresPhpExtension('redis')]
 class RedisQueueLeaseLostTest extends TestCase
 {
     private const DEFAULT_HOST = '127.0.0.1';

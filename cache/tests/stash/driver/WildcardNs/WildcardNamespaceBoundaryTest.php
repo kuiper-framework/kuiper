@@ -27,6 +27,7 @@ namespace kuiper\cache\tests\stash\driver\WildcardNs {
     use kuiper\cache\support\FakeRedis;
     use kuiper\cache\support\RecordingLogger;
     use kuiper\cache\tests\stash\driver\WildcardNsBoundaryProbe;
+    use PHPUnit\Framework\Attributes\RequiresPhpExtension;
     use PHPUnit\Framework\TestCase;
 
     class ChildFixture
@@ -37,7 +38,10 @@ namespace kuiper\cache\tests\stash\driver\WildcardNs {
     /**
      * 通配前缀的命名空间边界（driver 端到端）："WildcardNs\*" 只放行
      * WildcardNs\ 命名空间内的类，不误伤仅共享前缀字符的类名.
+     *
+     * 用例经 FakeRedis（继承 \Redis）驱动，无 redis 扩展时整类 skip（TODO #59）。
      */
+    #[RequiresPhpExtension('redis')]
     class WildcardNamespaceBoundaryTest extends TestCase
     {
         public function testWildcardMatchesClassesInsideTheNamespace(): void

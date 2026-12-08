@@ -29,6 +29,7 @@ use kuiper\di\ComponentCollection;
 use kuiper\di\ContainerBuilder;
 use kuiper\helper\Config;
 use kuiper\reflection\analysis\ClassMetadata;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\Container\ContainerInterface;
@@ -41,7 +42,11 @@ use Psr\Log\LoggerInterface;
  * 标注类由 ComponentScanner 通过 component_scan 命名空间的 AST 分析
  * 发现（ClassMetadata 携带属性元数据），不依赖 PHP 8.6 的运行时反射
  * 差异；本套用例在 8.2 / 8.4 双版本下均需通过.
+ *
+ * 全部用例经 buildScannedPool / buildUnitPool 走 FakeRedis（继承 \Redis），
+ * 无 redis 扩展时整类 skip（无扩展形态必须绿，TODO #59）。
  */
+#[RequiresPhpExtension('redis')]
 class CacheableAttributeTest extends TestCase
 {
     private const FIXTURE_NS = 'kuiper\cache\fixture\cacheable';

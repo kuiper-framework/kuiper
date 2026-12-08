@@ -28,9 +28,15 @@ final class RedisTestSupport
 
     /**
      * 创建真实 \Redis 连接；连不上返回 null（调用方 markTestSkipped）.
+     *
+     * 无 redis 扩展时 \Redis 类不存在（new 会抛 Error 而非 RedisException），
+     * 同样返回 null——无扩展形态必须干净 skip 而不是 fatal（TODO #59）。
      */
     public static function createRedis(): ?\Redis
     {
+        if (!class_exists(\Redis::class)) {
+            return null;
+        }
         try {
             return self::newRedis();
         } catch (\RedisException) {
