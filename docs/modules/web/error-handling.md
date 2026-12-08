@@ -24,18 +24,35 @@
 | 异常 | HTTP 状态码 |
 |---|---|
 | `Slim\Exception\HttpBadRequestException` | 400 |
-| `Slim\Exception\HttpUnauthorizedException` | 401（默认映射，实际被覆盖为 302，见下文） |
+| `Slim\Exception\HttpUnauthorizedException` | 401 |
 | `Slim\Exception\HttpForbiddenException` | 403 |
 | `Slim\Exception\HttpNotFoundException` | 404 |
 | `Slim\Exception\HttpMethodNotAllowedException` | 405 |
 | `Slim\Exception\HttpNotImplementedException` | 501 |
 | 其它 `Throwable` | 500 |
 
-::: warning 未授权异常默认跳转登录页
+::: tip 未认证异常默认返回 401，可选 302 跳转登录页
 `WebConfiguration` 默认把 `kuiper\web\exception\UnauthorizedException` 和
 `Slim\Exception\HttpUnauthorizedException` 都交给 `UnauthorizedErrorHandler` 处理，
-实际行为是 **302** 跳转到登录页（地址由 `application.web.login.url` 配置，默认 `/login`，
-跳转地址会附带 `redirect` 查询参数记录来源页面），而不是返回 401。
+默认返回 **401**（API 形态服务；`UnauthorizedException` 会被包装成 401，而不是 500）。
+浏览器表单场景如需跳转登录页，显式开启：
+
+```php
+return [
+    'application' => [
+        'web' => [
+            'login' => [
+                'redirect' => true,        // env: WEB_LOGIN_REDIRECT=true
+                'url' => '/login',         // env: WEB_LOGIN_URL
+                'redirect_param' => 'redirect', // env: WEB_LOGIN_REDIRECT_PARAM
+            ],
+        ],
+    ],
+];
+```
+
+开启后 HTML 形态请求 302 跳转到 `login.url`，并附带 `redirect` 参数记录来源页面；
+JSON 等 API 形态请求仍返回 401（不跳转）。
 :::
 
 ### 内置错误处理器
@@ -46,7 +63,7 @@
 |---|---|
 | `ErrorHandler` | 默认的通用处理器，按请求的 `Accept` 头渲染 HTML / XML / JSON 错误响应 |
 | `AbstractErrorHandler` | 自定义处理器基类，按内容类型分派到 `respondHtml()` / `respondApi()` |
-| `UnauthorizedErrorHandler` | 处理未授权异常，302 跳转登录页 |
+| `UnauthorizedErrorHandler` | 处理未授权异常，默认 401；`application.web.login.redirect=true` 时 302 跳登录页 |
 | `HttpRedirectHandler` | 处理 `RedirectException`，按异常携带的 URL 重定向 |
 | `LoginUrlBuilderInterface` / `DefaultLoginUrlBuilder` | 构造登录页跳转地址 |
 | `IncludeStacktrace` | 堆栈跟踪策略常量（`never` / `always` / `on_trace_param`） |
@@ -59,7 +76,7 @@
 | `HttpCsrfTokenException` | CSRF 校验失败，继承 `HttpBadRequestException` | 通用处理器（400） |
 | `HttpRateLimitExceededException` | 请求超过速率限制（429） | 通用处理器（429） |
 | `RedirectException` | 控制器重定向，`ControllerTrait::redirect()` 抛出 | `HttpRedirectHandler`（302） |
-| `UnauthorizedException` | 业务未授权 | `UnauthorizedErrorHandler`（302 跳登录页） |
+| `UnauthorizedException` | 业务未授权 | `UnauthorizedErrorHandler`（401；redirect=true 时 302 跳登录页） |
 | `SessionNotStartException` | 会话未启动 | 通用处理器（500） |
 | `ViewException` | 视图渲染失败 | 通用处理器（500） |
 | `WebRequestException` | Web 请求异常基类 | 通用处理器（500） |
@@ -696,7 +713,7 @@ throw new \Exception('Payment gateway timeout: ' . $e->getMessage());
 <?php
 // 常用状态码
 // 400 Bad Request             请求参数错误
-// 401 Unauthorized            未认证（默认 302 跳登录页）
+// 401 Unauthorized            未认证（login.redirect=true 时 302 跳登录页）
 // 403 Forbidden               无权限
 // 404 Not Found               资源不存在
 // 422 Unprocessable Entity    验证失败

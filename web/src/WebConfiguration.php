@@ -199,6 +199,15 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
                         'engine' => env('WEB_VIEW_ENGINE'),
                         'path' => env('WEB_VIEW_PATH', '{application.base_path}/resources/views'),
                     ],
+                    // 未认证请求的处理方式（TODO #51）：
+                    // redirect=false（默认）返回 401，适配 API 形态服务；
+                    // redirect=true 时 302 跳转 login.url（浏览器表单场景），
+                    // 跳转地址附带 redirect_param 查询参数记录来源页面
+                    'login' => [
+                        'redirect' => env_bool('WEB_LOGIN_REDIRECT'),
+                        'url' => env('WEB_LOGIN_URL', '/login'),
+                        'redirect_param' => env('WEB_LOGIN_REDIRECT_PARAM', 'redirect'),
+                    ],
                     'session' => [
                         'enabled' => env_bool('WEB_SESSION_ENABLED'),
                         'prefix' => env('WEB_SESSION_PREFIX'),
@@ -279,6 +288,9 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
             AttributeProcessorInterface::class => autowire(AttributeProcessor::class)
                 ->constructorParameter('contextUrl', get('application.web.context_url'))
                 ->constructorParameter('namespace', get('application.web.namespace')),
+            // 未认证请求默认 401；application.web.login.redirect=true 时才 302 跳登录页
+            UnauthorizedErrorHandler::class => autowire(UnauthorizedErrorHandler::class)
+                ->constructorParameter('redirectToLogin', get('application.web.login.redirect')),
         ];
         if (class_exists(Twig::class) && 'twig' === $this->config->getString('application.web.view.engine', 'twig')) {
             $definitions[ViewInterface::class] = factory([$this, 'twigView'])
