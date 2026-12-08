@@ -51,7 +51,7 @@ class AttributeMetadata implements ReflectionAttributeInterface
             throw new \ReflectionException("Attribute class '{$this->name}' does not exist");
         }
 
-        // Convert arguments to actual values
+        // Convert arguments to actual values（无法静态求值的参数显式报错）
         $args = $this->prepareConstructorArguments();
 
         // Use reflection to create instance with named parameters
@@ -77,7 +77,8 @@ class AttributeMetadata implements ReflectionAttributeInterface
     private function prepareConstructorArguments(): array
     {
         $args = [];
-        foreach ($this->arguments as $arg) {
+        foreach ($this->arguments as $index => $arg) {
+            $this->assertResolvable($arg, $index);
             $value = $this->convertArgumentValue($arg);
             $paramName = $arg['name'] ?? null;
 
@@ -158,6 +159,56 @@ class AttributeMetadata implements ReflectionAttributeInterface
         }
 
         return $argList;
+    }
+
+    /**
+     * 静态分析阶段无法求值的参数必须显式报错，不能把假值交给 attribute 构造器.
+     *
+     * 解析器（ClassNodeVisitor）会给这类参数打上 unresolved 标记；手工构造或
+     * 旧缓存里没有标记的，按参数形态同样判定：表达式、true/false/null 之外的
+     * 常量、类名为空的类常量。
+     *
+     * @param array<string, mixed> $arg
+     *
+     * @throws \ReflectionException
+     */
+    private function assertResolvable(array $arg, int $index): void
+    {
+        $reasons = [];
+        $unresolved = $arg['unresolved'] ?? null;
+        if (is_array($unresolved)) {
+            foreach ($unresolved as $item) {
+                if (!is_array($item) || !is_string($item['reason'] ?? null)) {
+                    continue;
+                }
+                $path = is_string($item['path'] ?? null) ? $item['path'] : '';
+                $reasons[] = '' === $path ? $item['reason'] : $path.': '.$item['reason'];
+            }
+        }
+
+        $type = $arg['type'] ?? '';
+        if ('expression' === $type) {
+            $reasons[] = sprintf('expression of type %s cannot be evaluated statically', is_string($arg['expr_type'] ?? null) ? $arg['expr_type'] : 'unknown');
+        } elseif ('constant' === $type) {
+            $value = $arg['value'] ?? null;
+            if (!is_string($value) || !in_array(strtolower($value), ['true', 'false', 'null'], true)) {
+                $reasons[] = sprintf('global constant %s cannot be evaluated statically', is_scalar($value) ? (string) $value : get_debug_type($value));
+            }
+        } elseif ('class_constant' === $type) {
+            $class = $arg['class'] ?? null;
+            if (!is_string($class) || '' === $class) {
+                $reasons[] = 'class name cannot be resolved statically';
+            }
+        }
+
+        if ([] === $reasons) {
+            return;
+        }
+
+        $name = $arg['name'] ?? null;
+        $label = is_string($name) && '' !== $name ? $name : '#'.$index;
+
+        throw new \ReflectionException(sprintf("Cannot resolve argument '%s' of attribute '%s' statically: %s", $label, $this->name, implode('; ', array_unique($reasons))));
     }
 
     /**

@@ -22,7 +22,11 @@ use Psr\Log\NullLogger;
  */
 class StaticClassAnalyzer
 {
-    private const AST_CACHE_VERSION = 'v1';
+    /**
+     * v2：attribute 数组参数内的 ::class 还原为 FQCN，无法静态求值的参数打上
+     * unresolved 标记——v1 缓存里的假值必须失效.
+     */
+    private const AST_CACHE_VERSION = 'v2';
     private const ALLOWED_EXTENSIONS = ['php'];
 
     private Parser $parser;
@@ -128,7 +132,7 @@ class StaticClassAnalyzer
 
             // Traverse AST and extract class info
             $traverser = new NodeTraverser();
-            $visitor = new ClassNodeVisitor($realPath);
+            $visitor = new ClassNodeVisitor($realPath, $this->logger);
             $traverser->addVisitor($visitor);
             $traverser->traverse($ast);
 
