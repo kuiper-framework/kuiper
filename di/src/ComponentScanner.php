@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\di;
 
 use Composer\Autoload\ClassLoader;
+use kuiper\reflection\analysis\StaticClassAnalyzer;
 use kuiper\reflection\ReflectionClassInterface;
 use kuiper\reflection\ReflectionNamespace;
 use Psr\Cache\CacheItemPoolInterface;
@@ -71,7 +72,15 @@ class ComponentScanner implements LoggerAwareInterface
         }
         $namespaces = array_reverse($this->namespacesToScan);
         $this->logger?->debug('Scanning components in namespaces', ['namespaces' => $namespaces]);
-        $ns = new ReflectionNamespace($this->classLoader, $this->cache, logger: $this->logger);
+        // 静态分析阶段的告警（如无法静态求值的 attribute 参数）必须走扫描器
+        // 自己的 logger：ReflectionNamespace 默认给 StaticClassAnalyzer 的是
+        // NullLogger，不显式传入就会静默
+        $ns = new ReflectionNamespace(
+            $this->classLoader,
+            $this->cache,
+            new StaticClassAnalyzer(logger: $this->logger),
+            $this->logger,
+        );
         $scannedCount = 0;
         $registeredCount = 0;
         foreach ($ns->getClasses($namespaces) as $className => $reflectionClass) {
