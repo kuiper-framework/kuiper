@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\task;
 
 use kuiper\task\e2e\TaskE2ePorts;
+use kuiper\task\e2e\TaskE2eVendorDir;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -142,7 +143,8 @@ class BeanstalkPoolE2eTest extends TestCase
      */
     private function createFixtureDir(string $label): string
     {
-        $repoRoot = dirname(__DIR__, 3);
+        // vendor 目录由 composer 自动加载器给出，monorepo 与拆包仓布局通用
+        $vendorDir = TaskE2eVendorDir::resolve();
         $dir = sys_get_temp_dir().'/kuiper-task-beanstalk-e2e-'.$label.'-'.getmypid();
         $this->removeDir($dir);
         foreach (['public', 'bin', 'src', 'vendor', 'logs'] as $sub) {
@@ -161,14 +163,14 @@ class BeanstalkPoolE2eTest extends TestCase
         // 转发到仓库 autoloader，并补 fixture 类的 psr-4 映射
         file_put_contents($dir.'/vendor/autoload.php', sprintf(
             "<?php\n\n\$loader = require %s;\n\$loader->addPsr4('E2eProcess\\\\', %s);\n\nreturn \$loader;\n",
-            var_export($repoRoot.'/vendor/autoload.php', true),
+            var_export($vendorDir.'/autoload.php', true),
             var_export($dir.'/src/E2eProcess', true)
         ));
         // 引导模板：固定 kuiper Runtime 与 project_dir
         file_put_contents($dir.'/vendor/autoload_runtime.php', sprintf(
             "<?php\n\n\$_SERVER['APP_RUNTIME'] ??= \$_ENV['APP_RUNTIME'] ?? 'kuiper\\\\runtime\\\\Runtime';\n\$_SERVER['APP_RUNTIME_OPTIONS'] ??= \$_ENV['APP_RUNTIME_OPTIONS'] ?? [];\n\$_SERVER['APP_RUNTIME_OPTIONS'] = array_merge(\$_SERVER['APP_RUNTIME_OPTIONS'], ['project_dir' => %s]);\n\nreturn require %s;\n",
             var_export($dir, true),
-            var_export($repoRoot.'/vendor/autoload_runtime.php', true)
+            var_export($vendorDir.'/autoload_runtime.php', true)
         ));
         touch($dir.'/logs/.gitkeep');
 
