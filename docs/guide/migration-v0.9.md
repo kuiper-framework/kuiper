@@ -259,8 +259,16 @@ v0.9 起默认值改为 `false`：白名单外的对象反序列化为 `__PHP_In
 |---|---|
 | `SERVER_PORT` | `SWOOLE_PORT` |
 | `SERVER_WORKER_NUM` | `SWOOLE_WORKER_NUM` |
+| `application.server.settings.package_max_length`（默认 `10485760`，10MB） | `SWOOLE_PACKAGE_MAX_LENGTH`（默认不设置，Swoole 自身默认 2MB） |
 
 变量名改动后，若沿用旧变量名服务会**静默监听 8080** 而不是原端口——部署配置需同步改名。
+
+**请求体上限（`package_max_length`）**：v0.8 的 HTTP server 固定 10MB，
+v0.9 不预设、回落到 Swoole 默认的 2MB。大请求体服务（图片上传等）升级后
+超限连接会被 Swoole 直接断开（客户端看到连接被重置，服务端无业务日志）。
+过渡方案：部署侧显式设置 `SWOOLE_PACKAGE_MAX_LENGTH` 为业务所需上限，例如
+沿用 v0.8 行为设 `10485760`（10MB），或按实际最大请求体放大。该值在 worker
+启动前读取一次，改后需重启进程。
 
 ### RPC 服务定位
 

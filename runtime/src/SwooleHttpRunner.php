@@ -69,6 +69,32 @@ final class SwooleHttpRunner implements RunnerInterface
      */
     private ?ContainerInterface $workerContainer = null;
 
+    /**
+     * 从环境变量构建 swoole HTTP server 设置.
+     *
+     * `SWOOLE_PACKAGE_MAX_LENGTH` 未设置时不写入 settings，保持 Swoole 自身
+     * 默认（2MB）——避免静默放大请求体上限带来的内存压力。下游有大请求体
+     * （图片上传等）时需显式设置该变量，否则超限连接会被 Swoole 直接断开
+     * （v0.8 默认 10MB，迁移时需按业务上限显式配置）。
+     *
+     * @return array<string, mixed>
+     */
+    public static function serverSettings(): array
+    {
+        $settings = [
+            'worker_num' => (int) env('SWOOLE_WORKER_NUM', '4'),
+            'enable_coroutine' => 'true' === env('SWOOLE_ENABLE_COROUTINE', 'false'),
+            'max_request' => (int) env('SWOOLE_MAX_REQUEST', '0'),
+            'log_level' => (int) env('SWOOLE_LOG_LEVEL', '4'),
+        ];
+        $packageMaxLength = env('SWOOLE_PACKAGE_MAX_LENGTH');
+        if (null !== $packageMaxLength) {
+            $settings['package_max_length'] = (int) $packageMaxLength;
+        }
+
+        return $settings;
+    }
+
     public function run(): int
     {
         if (!extension_loaded('swoole')) {
@@ -82,13 +108,8 @@ final class SwooleHttpRunner implements RunnerInterface
             SWOOLE_SOCK_TCP
         );
 
-        $coroutineEnabled = 'true' === env('SWOOLE_ENABLE_COROUTINE', 'false');
-        $settings = [
-            'worker_num' => (int) env('SWOOLE_WORKER_NUM', '4'),
-            'enable_coroutine' => $coroutineEnabled,
-            'max_request' => (int) env('SWOOLE_MAX_REQUEST', '0'),
-            'log_level' => (int) env('SWOOLE_LOG_LEVEL', '4'),
-        ];
+        $settings = self::serverSettings();
+        $coroutineEnabled = (bool) $settings['enable_coroutine'];
         // 扩展点的附加设置（如 task_worker_num）后并入：扩展点只在
         // 显式启用（SWOOLE_TASK_WORKER_NUM>0）时存在，默认 0 时与现状一致
         if (null !== $this->serverExtension) {
