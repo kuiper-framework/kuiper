@@ -88,11 +88,6 @@ fix:
 autoload:
     composer dump-autoload
 
-# 启用仓库内 git hooks：提交前自动补 docreader 头部 + php-cs-fixer
-hooks:
-    git config core.hooksPath .githooks
-    @echo "已启用 .githooks/pre-commit（git config core.hooksPath）"
-
 # 同步根 composer.json（autoload / 配置清单以各包 composer.json 为源）
 composer-sync:
     php bin/composer-json-fixer

@@ -409,17 +409,6 @@ return [
   `tests/TestCase.php`（`kuiper\TestCase`）；Web 测试用
   `kuiper\web\test\WebTestCase`（`web/tests/test/WebTestCase.php`）
 
-### Git hooks
-
-`.githooks/` 随仓库分发，`just hooks`（等价 `git config core.hooksPath .githooks`）启用后，
-`pre-commit` 会对**暂存的 PHP 文件**依次执行：
-
-1. `bin/add-docreader.php` 补齐 `.docreader` 版权头（仅 `<包>/src/`）
-2. `php-cs-fixer` 格式化（配置缺失或未安装时跳过）
-
-跳过检查用 `git commit --no-verify`。全量补头部可手动跑
-`php bin/add-docreader.php`（不传参数时扫描所有包 `src/`）。
-
 
 ## 组件扫描缓存配置
 
