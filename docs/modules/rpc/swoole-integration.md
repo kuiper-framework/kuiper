@@ -152,7 +152,7 @@ SERVER_MODE=swoole SWOOLE_WORKER_NUM=4 SWOOLE_PORT=8080 php public/index.php
 | `SWOOLE_HOST` | `0.0.0.0` | 监听地址 |
 | `SWOOLE_PORT` | `8080` | 监听端口 |
 | `SWOOLE_WORKER_NUM` | `4` | worker 进程数 |
-| `SWOOLE_ENABLE_COROUTINE` | `false` | 请求回调是否运行在协程中 |
+| `SWOOLE_ENABLE_COROUTINE` | `true` | 请求回调是否运行在协程中（默认开启：协程客户端在非协程 worker 中执行 IO 会永久挂起） |
 | `SWOOLE_MAX_REQUEST` | `0` | 单 worker 请求上限，`0` 不限制 |
 | `SWOOLE_LOG_LEVEL` | `4` | Swoole 日志等级 |
 
