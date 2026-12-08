@@ -13,6 +13,6 @@ declare(strict_types=1);
 
 namespace kuiper\rpc\exception;
 
-class UnsupportedTransportException extends \RuntimeException
+class UnsupportedTransportException extends \RuntimeException implements RpcExceptionInterface
 {
 }

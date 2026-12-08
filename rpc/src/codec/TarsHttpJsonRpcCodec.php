@@ -37,6 +37,8 @@ use kuiper\rpc\transporter\message\TransportResponseInterface;
  *  - **二进制字段（vector<byte>）**：TARS 生成的结构体用
  *    {@see \kuiper\serializer\BinaryString} 承载二进制，JSON 中以 base64 字符串传输。
  *  - **业务错误码**：`error.code` 使用业务异常的 code（如 `1011400`），而非 JSON-RPC 标准码。
+ *    异常码不是 int 时（PDOException 的 code 是 SQLSTATE 字符串）不抛 TypeError：
+ *    数字串转成 int，其余字符串原样透传。
  *
  *  - **@extended**：请求中携带的 `@extended` 原样回显到响应，供客户端透传上下文。
  *
@@ -235,18 +237,46 @@ class TarsHttpJsonRpcCodec extends HttpJsonRpcCodec
 
     /**
      * TARS 用业务错误码传递失败原因，标准 JSON-RPC 码仅在业务码缺失时兜底.
+     *
+     * 错误码不一定是 int：PDOException 的 code 是 SQLSTATE 字符串（如 '42S02'），
+     * 直接返回会撞 `int` 返回类型抛 TypeError，整个错误响应被上层兜底成
+     * Internal error（业务码与异常信息全丢）。非 int 码按 {@see normalizeErrorCode}
+     * 处理；int 码（含 0 兜底）的行为不变。
+     *
+     * @return int|string
      */
-    private function resolveErrorCode(\Throwable $error): int
+    private function resolveErrorCode(\Throwable $error): int|string
     {
         if ($error instanceof JsonRpcServerException) {
             $previous = $error->getPrevious();
             if (null !== $previous && 0 !== $previous->getCode()) {
-                return $previous->getCode();
+                return $this->normalizeErrorCode($previous->getCode());
             }
 
             return $error->getErrorCode()->value;
         }
 
-        return 0 !== $error->getCode() ? $error->getCode() : JsonRpcErrorCode::INTERNAL_ERROR->value;
+        return 0 !== $error->getCode() ? $this->normalizeErrorCode($error->getCode()) : JsonRpcErrorCode::INTERNAL_ERROR->value;
+    }
+
+    /**
+     * 把异常的错误码规整成可放进 `error.code` 的值.
+     *
+     * - int：原样返回（业务错误码透传语义不变）
+     * - 可无损转成 int 的数字串（SQLSTATE '23000'、'HY000' 等）：转成 int，
+     *   客户端仍能按数字码判别
+     * - 其余非空字符串（'42S02' 等）：原样透传为字符串码，保留可判别信息
+     * - 空串等不带可判别信息的值：与 int 0 一致，按「业务码缺失」兜底
+     */
+    private function normalizeErrorCode(mixed $code): int|string
+    {
+        if (is_int($code)) {
+            return $code;
+        }
+        if (is_string($code) && '' !== $code) {
+            return is_numeric($code) && (string) (int) $code === $code ? (int) $code : $code;
+        }
+
+        return JsonRpcErrorCode::INTERNAL_ERROR->value;
     }
 }

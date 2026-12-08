@@ -19,7 +19,7 @@ namespace kuiper\rpc\exception;
  * 由服务端认证中间件（kuiper\rpc\server\middleware\AuthenticationMiddleware）抛出，
  * 表示请求缺少凭据或凭据校验未通过。
  */
-class AuthenticationException extends \RuntimeException
+class AuthenticationException extends \RuntimeException implements RpcExceptionInterface
 {
     public function __construct(
         string $message = '',

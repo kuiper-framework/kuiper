@@ -15,7 +15,7 @@ namespace kuiper\rpc\exception;
 
 use kuiper\rpc\transporter\TransporterInterface;
 
-class RequestException extends \RuntimeException
+class RequestException extends \RuntimeException implements RpcExceptionInterface
 {
     public function __construct(
         private readonly TransporterInterface $transporter,
