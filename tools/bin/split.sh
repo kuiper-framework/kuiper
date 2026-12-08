@@ -7,7 +7,10 @@
 #
 # 环境变量：
 #   BRANCH      推送目标分支名（默认：当前分支名）
-#   FROM        拆分来源 ref（默认：HEAD）
+#   FROM        拆分来源 ref（默认：HEAD）。splitsh-lite v1.0.1 的 --origin 只接受
+#               HEAD、refs/heads/<本地分支>、origin/<远端跟踪分支>（含 "/" 的引用名）；
+#               裸分支名（v0.9）、裸提交 SHA 会报 "The origin is not a valid Git reference"，
+#               引用不存在则报 "Bad revision for origin: revspec '…' not found"
 #   REPO_OWNER  GitHub 组织/用户名（默认：kuiper-framework）
 #   FORCE       目标分支不是 v* 形式时，设为 1 强制继续
 #   DRY_RUN     设为 1 时只做本地拆分与 LICENSE 提交，不推送（验证用）
@@ -15,10 +18,14 @@
 # 拆分结果会在 splitsh 生成的子树提交之上再追加一个只含根 LICENSE 的提交，
 # 推送的是这个新提交（子树本身不含根 LICENSE）。
 #
-# 示例：在开发分支上把 v0.9 内容拆到各仓的 v0.9 分支：
-#   BRANCH=v0.9 FROM=origin/v0.9 tools/bin/split.sh
+# 本地验证需在普通 clone 里执行：splitsh 在 git worktree（.git 是 gitdir 指针文件）下
+# 会报 "could not find repository from '.'"。CI 为完整 clone，不受影响。
+#
+# 示例：在开发分支上把 v0.9 内容拆到各仓的 v0.9 分支（refs/heads/v0.9 需为本地分支，
+#       或用 origin/v0.9 指向已 fetch 的远端跟踪分支）：
+#   BRANCH=v0.9 FROM=refs/heads/v0.9 tools/bin/split.sh
 # 示例：本地验证，不推送
-#   DRY_RUN=1 BRANCH=v0.9 FROM=v0.9 tools/bin/split.sh task
+#   DRY_RUN=1 BRANCH=v0.9 FROM=refs/heads/v0.9 tools/bin/split.sh task
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
