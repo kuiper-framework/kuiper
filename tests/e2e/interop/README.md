@@ -7,6 +7,11 @@ v0.8 master / v0.9 feat 分支）× 3 IP，共 4 组合 × 3 IP = 12 case + 4 �
 
 ## 运行方式
 
+> **CI 状态（TODO #49）**：不进 CI——需要 ip-server / ip-server-client 两个下游
+> 仓库 checkout、真实 redis 与 swoole，资产不在 GitHub runner 可达范围，
+> 保留本机人工执行。服务器形态矩阵（`tests/e2e/server-modes`）的 php/swoole
+> 两形态已由 `.github/workflows/e2e.yml` 手动触发覆盖。
+
 ```bash
 # 默认参数（两仓在默认位置、端口 18101-18103、本机 redis）
 php tests/e2e/interop/run.php
