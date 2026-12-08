@@ -62,6 +62,11 @@ final class Coroutine
         self::$HOOK_FLAGS = $flags;
     }
 
+    public static function getHookFlags(): int
+    {
+        return self::$HOOK_FLAGS;
+    }
+
     public static function getContext(int $coroutineId = null): ArrayObject
     {
         if (self::isEnabled()) {
