@@ -224,12 +224,7 @@ class Serializer implements SerializerInterface
         }
 
         if ($type instanceof CompositeType) {
-            foreach ($type->getTypes() as $subtype) {
-                if (($subtype->isArray() && is_array($value)) || $subtype->isValid($value)) {
-                    return $this->toType($value, $subtype);
-                }
-            }
-            throw new UnexpectedValueException("Expects '$type', got ".ReflectionType::describe($value));
+            return $this->toCompositeType($value, $type);
         }
 
         if ($type->isArray()) {
@@ -256,6 +251,41 @@ class Serializer implements SerializerInterface
         // Handle mixed and other pseudo types - accept any value
         if ($type->isPseudo()) {
             return $value;
+        }
+
+        throw new UnexpectedValueException("Expects '$type', got ".ReflectionType::describe($value));
+    }
+
+    /**
+     * 联合类型逐成员尝试：成员严格校验失败时回退到其余成员.
+     *
+     * 成员的宽松 isValid 只做预筛（与旧行为一致，明显不匹配的成员直接跳过），
+     * 真正的校验在 toType 里由严格 validator 完成。宽松 isValid 会让 int 成员
+     * 「匹配」布尔值（filter_var(true, FILTER_VALIDATE_INT) === 1），旧的实现
+     * 选中首个宽松匹配的成员后失败即抛，int|bool 这类 union 实际不可用。
+     *
+     * 回退只吞「值不匹配该成员」的类型错误（TypeException /
+     * UnexpectedValueException）；其他异常（类不存在、白名单拦截、normalizer
+     * 内部错误等）照常抛出。全部成员都失败时仍抛类型错误，不会因为回退而
+     * 静默接受不匹配的值。
+     */
+    private function toCompositeType(mixed $value, CompositeType $type): mixed
+    {
+        $firstError = null;
+        foreach ($type->getTypes() as $subtype) {
+            if (!($subtype->isArray() && is_array($value)) && !$subtype->isValid($value)) {
+                continue;
+            }
+
+            try {
+                return $this->toType($value, $subtype);
+            } catch (TypeException|UnexpectedValueException $e) {
+                $firstError ??= $e;
+            }
+        }
+
+        if (null !== $firstError) {
+            throw new TypeException('Value does not match type '.$type->getName(), 0, $firstError);
         }
 
         throw new UnexpectedValueException("Expects '$type', got ".ReflectionType::describe($value));

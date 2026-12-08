@@ -26,6 +26,8 @@ use PhpParser\Node\Stmt\Trait_;
 use PhpParser\Node\Stmt\TraitUse;
 use PhpParser\Node\Stmt\Use_;
 use PhpParser\NodeVisitorAbstract;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 /**
  * AST visitor to extract class information.
@@ -34,14 +36,20 @@ class ClassNodeVisitor extends NodeVisitorAbstract
 {
     private string $currentNamespace = '';
     private string $currentFile = '';
+    /** 当前正在提取的类（self::class / static::class 的解析目标） */
+    private string $currentClass = '';
+    /** 当前类的父类（parent::class 的解析目标），无父类时为 null */
+    private ?string $currentParent = null;
     /** @var ReflectionClassInterface[] */
     private array $classes = [];
     /** @var array<string, string> Map of alias => fully qualified name */
     private array $useStatements = [];
+    private LoggerInterface $logger;
 
-    public function __construct(string $fileName = '')
+    public function __construct(string $fileName = '', ?LoggerInterface $logger = null)
     {
         $this->currentFile = $fileName;
+        $this->logger = $logger ?? new NullLogger();
     }
 
     public function enterNode(Node $node): ?int
@@ -140,6 +148,10 @@ class ClassNodeVisitor extends NodeVisitorAbstract
         $final = $node instanceof Class_ && $node->isFinal();
         $readonly = $node instanceof Class_ && $node->isReadonly();
 
+        // self::class / static::class / parent::class 的解析目标
+        $this->currentClass = $fullyQualifiedName;
+        $this->currentParent = $parentClass;
+
         // Extract attributes
         $attributes = [];
         if (isset($node->attrGroups)) {
@@ -210,8 +222,8 @@ class ClassNodeVisitor extends NodeVisitorAbstract
 
         // Parse arguments
         $arguments = [];
-        foreach ($attrNode->args as $arg) {
-            $arguments[] = $this->parseArgument($arg);
+        foreach ($attrNode->args as $index => $arg) {
+            $arguments[] = $this->parseArgument($arg, $name, $index);
         }
 
         return new AttributeMetadata($name, $arguments);
@@ -220,11 +232,15 @@ class ClassNodeVisitor extends NodeVisitorAbstract
     /**
      * Parses attribute argument from AST node.
      *
+     * 无法静态求值的参数（表达式、全局常量、数组内的类常量、无法解析的类名）
+     * 一律标记 unresolved 并显式告警，AttributeMetadata::newInstance() 会显式
+     * 报错，而不是把常量名 / 类型名 / "Ns\self" 之类的假值交给 attribute 构造器。
+     *
      * @param Arg $arg
      *
-     * @return array{type: string, value?: mixed, name: string|null, class?: string, constant?: string, expr_type?: string}
+     * @return array{type: string, value?: mixed, name: string|null, class?: string, constant?: string, expr_type?: string, unresolved?: list<array{path: string, reason: string}>}
      */
-    private function parseArgument(Arg $arg): array
+    private function parseArgument(Arg $arg, string $attributeName, int $index): array
     {
         $value = $arg->value;
         $paramName = $arg->name ? $arg->name->toString() : null;
@@ -240,38 +256,135 @@ class ClassNodeVisitor extends NodeVisitorAbstract
 
         // Handle arrays
         if ($value instanceof Array_) {
-            return [
+            $unresolved = [];
+            $result = [
                 'type' => 'array',
-                'value' => $this->parseArray($value),
+                'value' => $this->parseArray($value, $unresolved, ''),
                 'name' => $paramName,
             ];
+            if ([] !== $unresolved) {
+                $result['unresolved'] = $unresolved;
+            }
+            $this->logUnresolved($attributeName, $paramName, $index, $unresolved);
+
+            return $result;
         }
 
         // Handle constants (true, false, null)
         if ($value instanceof ConstFetch) {
-            return [
+            $constName = $value->name->toString();
+            $unresolved = [];
+            if (!self::isLiteralConstant($constName)) {
+                $unresolved[] = [
+                    'path' => '',
+                    'reason' => sprintf('global constant %s cannot be evaluated statically', $constName),
+                ];
+            }
+            $this->logUnresolved($attributeName, $paramName, $index, $unresolved);
+
+            $result = [
                 'type' => 'constant',
-                'value' => $value->name->toString(),
+                'value' => $constName,
                 'name' => $paramName,
             ];
+            if ([] !== $unresolved) {
+                $result['unresolved'] = $unresolved;
+            }
+
+            return $result;
         }
 
         // Handle class constants (ClassName::CONSTANT)
         if ($value instanceof ClassConstFetch) {
-            return [
+            $class = $this->resolveClassName($value->class);
+            $unresolved = [];
+            if (null === $class) {
+                $unresolved[] = [
+                    'path' => '',
+                    'reason' => sprintf('%s::%s: class name cannot be resolved statically', $this->describeClassNode($value->class), $this->resolveConstName($value->name)),
+                ];
+            }
+            $this->logUnresolved($attributeName, $paramName, $index, $unresolved);
+
+            $result = [
                 'type' => 'class_constant',
-                'class' => $this->resolveName($value->class),
+                'class' => $class ?? '',
                 'constant' => $this->resolveConstName($value->name),
                 'name' => $paramName,
             ];
+            if ([] !== $unresolved) {
+                $result['unresolved'] = $unresolved;
+            }
+
+            return $result;
         }
 
         // For complex expressions we can't evaluate statically
+        $unresolved = [[
+            'path' => '',
+            'reason' => sprintf('expression of type %s cannot be evaluated statically', $value->getType()),
+        ]];
+        $this->logUnresolved($attributeName, $paramName, $index, $unresolved);
+
         return [
             'type' => 'expression',
             'expr_type' => $value->getType(),
             'name' => $paramName,
+            'unresolved' => $unresolved,
         ];
+    }
+
+    /**
+     * 解析 ::class / 类常量左侧的类名；无法静态解析时返回 null.
+     *
+     * self / static 还原为当前类，parent 还原为父类（无父类时不可解析），
+     * 其余走 {@see resolveName()}（use 别名、相对命名空间、完全限定名）。
+     */
+    private function resolveClassName(Name|Expr $class): ?string
+    {
+        if (!$class instanceof Name) {
+            return null;
+        }
+
+        $name = strtolower($class->toString());
+        if ('self' === $name || 'static' === $name) {
+            return '' !== $this->currentClass ? $this->currentClass : null;
+        }
+        if ('parent' === $name) {
+            return $this->currentParent;
+        }
+
+        return $this->resolveName($class);
+    }
+
+    private function describeClassNode(Node $class): string
+    {
+        return $class instanceof Name ? $class->toString() : $class->getType();
+    }
+
+    private static function isLiteralConstant(string $name): bool
+    {
+        return in_array(strtolower($name), ['true', 'false', 'null'], true);
+    }
+
+    /**
+     * @param list<array{path: string, reason: string}> $unresolved
+     */
+    private function logUnresolved(string $attributeName, ?string $paramName, int $index, array $unresolved): void
+    {
+        foreach ($unresolved as $item) {
+            $context = [
+                'file' => $this->currentFile,
+                'class' => $this->currentClass,
+                'attribute' => $attributeName,
+                'argument' => $paramName ?? '#'.$index,
+                'reason' => $item['reason'],
+            ];
+            if ('' !== $item['path']) {
+                $context['path'] = $item['path'];
+            }
+            $this->logger->warning('Cannot resolve attribute argument statically', $context);
+        }
     }
 
     private function resolveConstName(Node $name): string
@@ -285,26 +398,27 @@ class ClassNodeVisitor extends NodeVisitorAbstract
     /**
      * Parses array node into PHP array.
      *
-     * @param Array_ $array
+     * @param Array_                                    $array
+     * @param list<array{path: string, reason: string}> $unresolved 无法静态求值的项（path 为数组内路径）
      *
      * @return array<mixed> 仅支持标量键，非标量键的数组项被跳过
      */
-    private function parseArray(Array_ $array): array
+    private function parseArray(Array_ $array, array &$unresolved, string $path): array
     {
         $result = [];
-        foreach ($array->items as $item) {
+        foreach ($array->items as $index => $item) {
             if (null === $item) {
                 continue;
             }
 
-            $value = $this->parseArrayValue($item->value);
+            $itemPath = '' === $path ? (string) $index : $path.'.'.$index;
+            $value = $this->parseArrayValue($item->value, $unresolved, $itemPath);
 
             if (null === $item->key) {
                 // Indexed array item
                 $result[] = $value;
             } else {
-                // Associative array item
-                $key = $this->parseArrayValue($item->key);
+                $key = $this->parseArrayValue($item->key, $unresolved, $itemPath.'.<key>');
                 if (!is_int($key) && !is_string($key)) {
                     continue;
                 }
@@ -318,11 +432,13 @@ class ClassNodeVisitor extends NodeVisitorAbstract
     /**
      * Parses a value from an array item.
      *
-     * @param Expr $value
+     * ::class 按 PHP 语义还原为真实 FQCN（use 别名、相对命名空间、self /
+     * static / parent 均处理）；无法静态求值的项记入 $unresolved 并返回 null，
+     * 不用 "X::CONST" / "X::class" / 类型名之类的假值填充。
      *
-     * @return mixed
+     * @param list<array{path: string, reason: string}> $unresolved
      */
-    private function parseArrayValue(Expr $value): mixed
+    private function parseArrayValue(Expr $value, array &$unresolved, string $path): mixed
     {
         // Handle scalar values
         if ($value instanceof String_ || $value instanceof Int_ || $value instanceof Float_) {
@@ -331,27 +447,52 @@ class ClassNodeVisitor extends NodeVisitorAbstract
 
         // Handle nested arrays
         if ($value instanceof Array_) {
-            return $this->parseArray($value);
+            return $this->parseArray($value, $unresolved, $path);
         }
 
         // Handle constants
         if ($value instanceof ConstFetch) {
             $constName = $value->name->toString();
+            if (self::isLiteralConstant($constName)) {
+                return match (strtolower($constName)) {
+                    'true' => true,
+                    'false' => false,
+                    default => null,
+                };
+            }
 
-            return match ($constName) {
-                'true', 'TRUE' => true,
-                'false', 'FALSE' => false,
-                'null', 'NULL' => null,
-                default => $constName,
-            };
+            $unresolved[] = [
+                'path' => $path,
+                'reason' => sprintf('global constant %s cannot be evaluated statically', $constName),
+            ];
+
+            return null;
         }
 
         // Handle class constants
         if ($value instanceof ClassConstFetch) {
-            return $this->resolveName($value->class).'::'.$this->resolveConstName($value->name);
+            $class = $this->resolveClassName($value->class);
+            $constant = $this->resolveConstName($value->name);
+            if (null !== $class && 'class' === strtolower($constant)) {
+                return $class;
+            }
+
+            $unresolved[] = [
+                'path' => $path,
+                'reason' => null === $class
+                    ? sprintf('%s::%s: class name cannot be resolved statically', $this->describeClassNode($value->class), $constant)
+                    : sprintf('class constant %s::%s cannot be evaluated statically', $class, $constant),
+            ];
+
+            return null;
         }
 
-        // For other types, return as string representation
-        return $value->getType();
+        // For other types, record as unresolved
+        $unresolved[] = [
+            'path' => $path,
+            'reason' => sprintf('expression of type %s cannot be evaluated statically', $value->getType()),
+        ];
+
+        return null;
     }
 }
