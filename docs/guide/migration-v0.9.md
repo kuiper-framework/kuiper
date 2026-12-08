@@ -125,15 +125,20 @@ v0.8 的 `AbstractCrudRepository::update()` / `delete()` 在主键未赋值时�
 不受影响的路径：`save()` / `batchSave()` 对主键未赋值的实体仍走 `insert()`，
 `insert()` / `batchInsert()` 会跳过未赋值的自增列并回填数据库生成的主键；
 `#[NaturalId]` 仍可用于查询（`findByNaturalId()` / `findAllByNaturalId()`）。
+仅凭唯一键更新实体时用新增的 `updateByNaturalId()`（按全部 `#[NaturalId]`
+定位、跳过主键卫语句、返回受影响行数，0 行可观测），`update()` 的默认行为不变。
 
-迁移动作：需要按自然键（或其他条件）更新/删除时，改用 criteria 接口显式定位：
+迁移动作：需要按自然键（或其他条件）更新/删除时，改用显式接口定位：
 
 ```php
 // v0.8：主键未赋值时按 #[NaturalId] 兜底
 $repository->update($entity);
 $repository->delete($entity);
 
-// v0.9：改用 criteria 接口
+// v0.9：按唯一键更新实体
+$affected = $repository->updateByNaturalId($entity);
+
+// v0.9：需要改唯一键本身或任意条件时，改用 criteria 接口
 $repository->updateBy(
     fn (StatementInterface $stmt) => $stmt->where('code = :code', ['code' => $entity->code]),
     ['status' => 42]

@@ -87,6 +87,24 @@ interface CrudRepositoryInterface
     public function updateBy(mixed $criteria, array|callable $update): void;
 
     /**
+     * Update the entity located by fields annotated with @{@see NaturalId}.
+     *
+     * 与 {@see update()} 的分工：update() 优先按主键定位，主键仍是声明默认值
+     * 时抛异常（防止 WHERE id = 0 误更新）；本方法**始终按 #[NaturalId]
+     * 唯一键定位，不做主键卫语句检查**——适合「仅含唯一键的实体更新」
+     * （如事件处理器按业务标识回写）或主键未赋值的更新场景。
+     *
+     * 需要把唯一键的值本身从 A 改成 B 时，用 {@see updateBy()}：
+     * 以旧值作定位条件、新值进更新列。
+     *
+     * @param object $entity
+     *
+     * @return int 受影响的行数；0 表示唯一键没有命中任何行（{@see update()}
+     *             不返回行数，静默 0 行更新需要感知时用本方法）
+     */
+    public function updateByNaturalId(object $entity): int;
+
+    /**
      * Finds the entity by id.
      *
      * @param mixed $id

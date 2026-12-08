@@ -665,6 +665,84 @@ class AbstractCrudRepositorySqliteTest extends TestCase
         $this->assertSame([['id' => $user->id, 'name' => 'foo2', 'status' => 42, 'meta' => '[]']], $rows);
     }
 
+    // --- updateByNaturalId：只凭唯一键定位（TODO #57） ---
+
+    public function testUpdateByNaturalIdLocatesRowWithoutPrimaryKey(): void
+    {
+        $repository = $this->createUserRepository();
+        $user = self::makeUser('foo', 1);
+        $repository->insert($user);
+
+        // 事件处理器/业务标识场景：实体只有唯一键，没有主键值
+        $update = new SqliteUser();
+        $update->name = 'foo';
+        $update->status = 42;
+
+        // 默认 update() 仍按原语义拒绝主键未赋值的实体（行为不变）
+        try {
+            $repository->update($update);
+            $this->fail('update() must still reject an entity whose primary key is not assigned');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('is not assigned', $e->getMessage());
+        }
+
+        // 显式入口按 #[NaturalId] 定位，跳过主键卫语句
+        $this->assertSame(1, $repository->updateByNaturalId($update));
+
+        $this->assertSame(
+            [['id' => $user->id, 'name' => 'foo', 'status' => 42, 'meta' => '[]']],
+            $repository->query(fn (StatementInterface $stmt) => $stmt->where('id = :id', ['id' => $user->id]))
+        );
+    }
+
+    public function testUpdateByNaturalIdLocatesRowEvenWhenPrimaryKeyIsAssigned(): void
+    {
+        // 主键与唯一键同时存在时，显式入口仍按唯一键定位（主键只作为普通列不参与 SET）
+        $repository = $this->createUserRepository();
+        $user = self::makeUser('foo', 1);
+        $repository->insert($user);
+        $other = self::makeUser('bar', 2);
+        $repository->insert($other);
+
+        $update = new SqliteUser();
+        $update->id = 999;          // 与唯一键指向的行不一致的主键值
+        $update->name = 'foo';
+        $update->status = 42;
+
+        $this->assertSame(1, $repository->updateByNaturalId($update));
+
+        $rows = $repository->query(fn (StatementInterface $stmt) => $stmt->where('1 = 1')->orderBy(['id' => 'ASC']));
+        $this->assertSame(
+            [
+                ['id' => $user->id, 'name' => 'foo', 'status' => 42, 'meta' => '[]'],
+                ['id' => $other->id, 'name' => 'bar', 'status' => 2, 'meta' => '[]'],
+            ],
+            $rows
+        );
+    }
+
+    public function testUpdateByNaturalIdReturnsZeroWhenUniqueKeyMisses(): void
+    {
+        $repository = $this->createUserRepository();
+        $repository->insert(self::makeUser('foo', 1));
+
+        $update = new SqliteUser();
+        $update->name = 'nobody';
+        $update->status = 42;
+
+        // 0 行更新可观测（update() 不返回行数，静默失败无法感知）
+        $this->assertSame(0, $repository->updateByNaturalId($update));
+    }
+
+    public function testUpdateByNaturalIdRejectsEntityWithoutNaturalId(): void
+    {
+        // SqliteLog 没有 #[NaturalId] 属性，也没有可用的定位键
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Natural id of '.SqliteLog::class.' is not set');
+
+        $this->createLogRepository()->updateByNaturalId(new SqliteLog());
+    }
+
     public function testFindByNaturalId(): void
     {
         $repository = $this->createUserRepository();
