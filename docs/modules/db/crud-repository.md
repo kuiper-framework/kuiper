@@ -75,6 +75,26 @@ class User
 - **update**: 主键值就是声明默认值（如 `public int $id = 0`）时抛 `InvalidArgumentException`——不能生成 `WHERE id = 0` 的更新
 - **save**: 主键未赋值 → `insert()`；已赋值 → `update()`
 
+### 按唯一键更新
+
+`update()` 优先按主键定位，主键未赋值时直接抛异常。只有唯一键、没有主键值的更新场景
+（如事件处理器按业务标识回写）用显式入口 `updateByNaturalId()`：
+
+```php
+$update = new User();
+$update->userName = 'foo';   // #[NaturalId]，定位键
+$update->email = 'new@example.com';
+$affected = $repository->updateByNaturalId($update);   // WHERE user_name = 'foo'
+```
+
+- 定位键**始终是全部 `#[NaturalId]` 属性**（复合唯一键按 AND 组合），不做主键卫语句检查
+- 主键列不进 `SET` 段：实体上的主键值（含已赋值的情况）不影响落库内容
+- 返回受影响行数：`0` 表示唯一键没有命中任何行——`update()` 不返回行数，
+  需要观测「静默 0 行更新」时用本方法
+- 缺少 `#[NaturalId]` 注解或唯一键值含 null 时抛 `InvalidArgumentException`；
+  `update()` 的默认行为（主键定位/主键未赋值抛异常）保持不变
+- 需要把唯一键的值本身从 A 改成 B 时用 `updateBy()`：以旧值作定位条件、新值进更新列
+
 ### 时间戳填充
 
 `#[CreationTimestamp]` / `#[UpdateTimestamp]` 由仓储在构建 INSERT / UPDATE 语句时自动填充，填充值是 `DateTimeFactoryInterface::currentTimeString()` 产出的字符串（`Y-m-d H:i:s`）；写回实体属性时经该列的转换器（`DateTimeConverter`）解析成日期时间对象——装了 Carbon 得到 `\Carbon\CarbonImmutable`，否则得到原生 `\DateTimeImmutable`。
@@ -123,6 +143,7 @@ class Customer
 | `save(object $entity): object` | 主键未赋值 insert，否则 update |
 | `batchSave(array $entities): array` | 逐个 save |
 | `updateBy(mixed $criteria, array\|callable $update): void` | 按条件更新（`$update` 为列值数组或接收 Statement 的 callable） |
+| `updateByNaturalId(object $entity): int` | 按全部 `#[NaturalId]` 唯一键定位更新实体（跳过主键卫语句）；返回受影响行数，0 表示唯一键未命中 |
 | `findById(mixed $id): ?object` | 按主键查，找不到返回 null |
 | `existsById(mixed $id): bool` | 主键存在性 |
 | `findFirstBy(mixed $criteria): ?object` | 条件查询，`LIMIT 1` |

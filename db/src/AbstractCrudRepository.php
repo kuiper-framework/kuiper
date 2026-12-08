@@ -240,6 +240,25 @@ abstract class AbstractCrudRepository implements CrudRepositoryInterface
     /**
      * {@inheritdoc}
      */
+    public function updateByNaturalId(object $entity): int
+    {
+        $this->checkEntityClassMatch($entity);
+
+        $naturalIdValues = $this->metaModel->getNaturalIdValues($entity);
+        if (null === $naturalIdValues) {
+            throw new \InvalidArgumentException('Natural id of '.get_class($entity).' is not set');
+        }
+        // 与 update() 的差异：不做 isIdUnset 主键卫语句检查，定位键只有唯一键
+        // （主键列不在 SET 段里，实体上的主键值不影响落库内容）
+        $stmt = $this->buildUpdateStatement($entity, $naturalIdValues);
+        $this->doExecute($stmt);
+
+        return $stmt->rowCount();
+    }
+
+    /**
+     * {@inheritdoc}
+     */
     public function findById(mixed $id): ?object
     {
         return $this->findFirstBy($this->metaModel->idToPrimaryKey($id));

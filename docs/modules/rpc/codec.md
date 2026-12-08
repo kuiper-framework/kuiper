@@ -133,15 +133,44 @@ $users = $client->findAllUser($total);   // $total 被写成 3
 **业务错误码**：`error.code` 使用业务异常 `getCode()`（如 `1011400`），
 没有业务码时回退 `-32603`。
 
-**error.data**：与 v0.8 一致，错误响应带 `data` 字段（base64 的异常信息），
-v0.8 客户端会把它反序列化成原始异常后抛出。
+**error.data**：错误响应带 `data` 字段，v0.9 默认是 `base64(json{class,message,code})`。
+v0.9 客户端不解析该字段（错误码与消息在 `error.code` / `error.message`），
+需要原始异常类型的调用方可以解出 `class` / `message` / `code`。
 
 ```json
 {"jsonrpc":"2.0","id":1,"error":{"code":1011400,"message":"...","data":"eyJjbGFzcyI6..."}}
 ```
 
-> HTTP 状态码：v0.8 服务端用 400（请求非法）/ 500（业务异常），v0.9 统一用 200，
-> 错误信息都在响应体的 `error` 里；v0.8 与 v0.9 的客户端都不依赖状态码。
+**双栈兼容（v0.8 客户端调用 v0.9 服务端）**：v0.8 客户端把 `error.data` 当作
+`base64(php-serialize)` 解码并重建异常对象；用 v0.9 默认的 json 编码时它解码失败，
+降级成按 `error.code` / `error.message` 抛 `ServerException`（错误码与消息不变，
+但拿不到原异常类型）。需要让 v0.8 客户端重建原始异常时，把编码切到
+`php-serialize`（与 v0.8 `ExceptionNormalizer::normalize()` 的输出一致）：
+
+```bash
+RPC_SERVER_ERROR_DATA_ENCODING=php-serialize
+```
+
+对应配置项 `application.rpc.server.error_data_encoding`，取值 `json`（默认）或
+`php-serialize`。这是**服务端输出**的格式，与 `#[RpcClient(serialization: ...)]`
+无关；只在存在 v0.8 客户端、或调用方依赖 `error.data` 重建异常时启用。
+
+**HTTP 状态码**：v0.8 服务端用 400（请求非法）/ 500（业务异常），v0.9 默认统一
+200，错误信息都在响应体的 `error` 里；v0.8 与 v0.9 的客户端都不依赖状态码。
+依赖 5xx 告警规则、或需要按 4xx/5xx 区分客户端/服务端错误的部署，可切换回
+v0.8 语义：
+
+```bash
+RPC_SERVER_ERROR_HTTP_STATUS=v08
+```
+
+对应配置项 `application.rpc.server.error_http_status`，取值 `200`（默认）或 `v08`
+（请求非法 400、业务异常 500）。成功响应始终是 200。
+
+::: tip 编码格式与状态码是两个独立开关
+两个配置互不影响：默认（`json` + `200`）与 v0.9 现状完全一致，不配置任何环境变量
+即可保持。只有明确需要 v0.8 兼容时才逐个打开。
+:::
 
 启用：
 

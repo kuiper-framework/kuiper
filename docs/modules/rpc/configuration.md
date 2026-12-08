@@ -249,6 +249,12 @@ return [
 |----------|------|
 | `RPC_SERVER_CODEC` | 服务端 codec，默认 `tars`（v0.8 兼容，无需配置）；`default` 表示严格 JSON-RPC 2.0 |
 | `RPC_SERVER_PATH` | 兼容字段，设置 `application.rpc.server.path` |
+| `RPC_SERVER_ERROR_DATA_ENCODING` | 错误响应 `error.data` 编码，默认 `json`（v0.9 行为）；`php-serialize` 恢复 v0.8 的 `base64(php-serialize)`，让 v0.8 客户端重建原始异常 |
+| `RPC_SERVER_ERROR_HTTP_STATUS` | 错误响应 HTTP 状态码，默认 `200`（v0.9 行为）；`v08` 恢复 v0.8 语义（请求非法 400、业务异常 500），适配现有 5xx 告警规则 |
+
+> 错误编码与状态码只在 `codec=tars` 时生效；两项均**默认关闭兼容模式**，
+> 不配置环境变量即与 v0.9 现状一致。详见[编解码](codec) 的
+> `TarsHttpJsonRpcCodec` 一节。
 
 > `JsonRpcHttpApplication` 的 POST 路径限制使用 `paths`，而不是 `path`。
 

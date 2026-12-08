@@ -36,7 +36,10 @@ use kuiper\otel\TelemetryMetrics;
 use kuiper\reflection\ReflectionDocBlockFactoryInterface;
 use kuiper\rpc\attribute\RpcService;
 use kuiper\rpc\codec\CodecRegistry;
+use kuiper\rpc\codec\ErrorDataEncoderInterface;
 use kuiper\rpc\codec\HttpJsonRpcCodec;
+use kuiper\rpc\codec\JsonErrorDataEncoder;
+use kuiper\rpc\codec\PhpSerializeErrorDataEncoder;
 use kuiper\rpc\codec\TarsHttpJsonRpcCodec;
 use kuiper\rpc\codec\TcpJsonRpcCodec;
 use kuiper\rpc\message\ServiceLocatorImpl;
@@ -87,6 +90,12 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
                         // 默认用 v0.8 服务协议的 TARS 报文（kuiper v0.8 的 JSON-RPC 服务端就是这个格式），
                         // 旧部署不新增任何环境变量即可保持兼容；需要严格 JSON-RPC 2.0 时设 RPC_SERVER_CODEC=default
                         'codec' => env('RPC_SERVER_CODEC', 'tars'),
+                        // error.data 编码：json（默认，v0.9 的 base64(json{...})）或
+                        // php-serialize（恢复 v0.8 的 base64(php-serialize)，让 v0.8 客户端能重建原异常）
+                        'error_data_encoding' => env('RPC_SERVER_ERROR_DATA_ENCODING', 'json'),
+                        // 错误响应 HTTP 状态码：200（默认，v0.9 行为）或 v08（恢复 v0.8 的
+                        // 业务异常 500 / 请求非法 400，供依赖 5xx 告警的部署使用）
+                        'error_http_status' => env('RPC_SERVER_ERROR_HTTP_STATUS', '200'),
                         'services' => [],
                     ],
                 ],
@@ -194,7 +203,10 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
         $codec = self::configString($this->config->get('application.rpc.server.codec', 'tars'), 'tars');
         // default 表示严格 JSON-RPC 2.0，tars 表示 v0.8 服务协议的 TARS 报文
         $httpCodec = 'tars' === $codec
-            ? new TarsHttpJsonRpcCodec()
+            ? new TarsHttpJsonRpcCodec(
+                self::createErrorDataEncoder($this->config->get('application.rpc.server.error_data_encoding', 'json')),
+                $this->errorStatusCode()
+            )
             : new HttpJsonRpcCodec();
         // 严格 JSON-RPC codec 需要探测 v0.8 客户端特征并告警（codec 误配是静默失败，
         // 见互操作验证报告 §7）；TARS codec 覆写了探测开关，@extended 属于正常协议，
@@ -205,6 +217,31 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
             $httpCodec,
             new TcpJsonRpcCodec(),
         ]);
+    }
+
+    /**
+     * error.data 编码策略：默认 json（v0.9 行为），php-serialize 恢复 v0.8 格式.
+     *
+     * 未知取值按默认处理（保持向后兼容，不因配置写错导致服务端启动失败）。
+     */
+    private static function createErrorDataEncoder(mixed $encoding): ErrorDataEncoderInterface
+    {
+        return 'php-serialize' === self::configString($encoding)
+            ? new PhpSerializeErrorDataEncoder()
+            : new JsonErrorDataEncoder();
+    }
+
+    /**
+     * 错误响应的 HTTP 状态码：200（默认，v0.9 行为）或 500（v0.8 业务异常语义）.
+     *
+     * 仅作用于 TARS codec 的 error 响应；请求非法（400）由
+     * {@see JsonRpcHttpRequestHandler} 按同一配置处理。
+     */
+    private function errorStatusCode(): int
+    {
+        return 'v08' === self::configString($this->config->get('application.rpc.server.error_http_status', '200'))
+            ? TarsHttpJsonRpcCodec::ERROR_STATUS_SERVER_ERROR
+            : TarsHttpJsonRpcCodec::ERROR_STATUS_OK;
     }
 
     public function createRpcServer(
@@ -328,7 +365,12 @@ class RpcServerConfiguration implements DefinitionConfiguration, ConfigAwareInte
         ResponseFactoryInterface $responseFactory,
         ?LoggerInterface $logger = null,
     ): JsonRpcHttpRequestHandler {
-        return new JsonRpcHttpRequestHandler($rpcServer, $responseFactory, $logger);
+        return new JsonRpcHttpRequestHandler(
+            $rpcServer,
+            $responseFactory,
+            $logger,
+            'v08' === self::configString($this->config->get('application.rpc.server.error_http_status', '200'))
+        );
     }
 
     public function createHttpApplication(

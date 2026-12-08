@@ -125,15 +125,20 @@ v0.8 的 `AbstractCrudRepository::update()` / `delete()` 在主键未赋值时�
 不受影响的路径：`save()` / `batchSave()` 对主键未赋值的实体仍走 `insert()`，
 `insert()` / `batchInsert()` 会跳过未赋值的自增列并回填数据库生成的主键；
 `#[NaturalId]` 仍可用于查询（`findByNaturalId()` / `findAllByNaturalId()`）。
+仅凭唯一键更新实体时用新增的 `updateByNaturalId()`（按全部 `#[NaturalId]`
+定位、跳过主键卫语句、返回受影响行数，0 行可观测），`update()` 的默认行为不变。
 
-迁移动作：需要按自然键（或其他条件）更新/删除时，改用 criteria 接口显式定位：
+迁移动作：需要按自然键（或其他条件）更新/删除时，改用显式接口定位：
 
 ```php
 // v0.8：主键未赋值时按 #[NaturalId] 兜底
 $repository->update($entity);
 $repository->delete($entity);
 
-// v0.9：改用 criteria 接口
+// v0.9：按唯一键更新实体
+$affected = $repository->updateByNaturalId($entity);
+
+// v0.9：需要改唯一键本身或任意条件时，改用 criteria 接口
 $repository->updateBy(
     fn (StatementInterface $stmt) => $stmt->where('code = :code', ['code' => $entity->code]),
     ['status' => 42]
@@ -350,8 +355,8 @@ codec 配置只接受 `tars`（v0.9 曾提供 `v08` / `legacy-v08` 别名，已�
 | Web 会话对象反序列化 | v0.8 无限制（会话可直接存业务身份对象，`unserialize()` 允许任意类实例化） | 默认 `allowed_classes=false`（对象变 `__PHP_Incomplete_Class` 被丢弃、用户被判未登录）；把类列入 `application.web.session.allowed_classes` 白名单即可还原，被丢弃的键有 error 日志与进程内计数可观测。详见上文「Web 会话」一节 |
 | 控制器视图注入 | v0.9 早期只注入给**显式实现** `kuiper\web\view\ViewAwareInterface` 的组件；框架 `web\controller\AbstractController` 没有实现该接口，下游自定义基类未实现时视图静默不注入、`render()`/`$this->view` 运行期抛错（HTTP 500） | `AbstractController` 默认 `implements ViewAwareInterface`（对齐 v0.8）：继承框架基类的控制器**无需改动**即可注入视图；**不继承框架基类的自定义控制器基类必须自行 `implements ViewAwareInterface`**（或 use `ViewAwareTrait`），缺视图时 `render()` 抛出带指引的可读 `ViewException` 而非运行期空指针。注入的是延迟解析的 `LazyView` 占位（首次渲染才解析真实视图），API 形态应用不在启动期构造视图环境 |
 | RPC 服务端默认报文格式 | v0.8 的 JSON-RPC 服务端即 TARS 报文，部署无需任何 codec 配置 | 默认 `tars`（v0.8 兼容，无需配置）；需要严格 JSON-RPC 2.0 时显式设 `RPC_SERVER_CODEC=default` |
-| RPC 报文细节 | v0.8：请求带 `@extended: "1.0"`、`id` 为整数；响应回显 `@extended` 并返回 `[返回值, ...out 参数]`，以 `\r\n` 结尾；错误带 `error.data`（base64 异常） | 完全沿用 v0.8 报文：TARS 客户端请求总是带 `@extended`、id 为整数；服务端按 `@extended` 决定返回完整数组还是单值；错误带 `error.data` |
-| RPC 错误响应的 HTTP 状态码 | v0.8：请求级错误 400、业务异常 500 | 统一 200（错误在响应体的 `error` 结构里），两端客户端都不依赖状态码 |
+| RPC 报文细节 | v0.8：请求带 `@extended: "1.0"`、`id` 为整数；响应回显 `@extended` 并返回 `[返回值, ...out 参数]`，以 `\r\n` 结尾；错误带 `error.data`（base64 异常） | 完全沿用 v0.8 报文：TARS 客户端请求总是带 `@extended`、id 为整数；服务端按 `@extended` 决定返回完整数组还是单值；错误带 `error.data`（默认 `base64(json{...})`，设 `RPC_SERVER_ERROR_DATA_ENCODING=php-serialize` 可恢复 v0.8 的 `base64(php-serialize)`） |
+| RPC 错误响应的 HTTP 状态码 | v0.8：请求级错误 400、业务异常 500 | 统一 200（错误在响应体的 `error` 结构里），两端客户端都不依赖状态码；依赖 5xx 告警的部署可设 `RPC_SERVER_ERROR_HTTP_STATUS=v08` 恢复 400/500 语义 |
 | RPC 客户端默认 `serialization` | `jsonrpc` | `tars`（v0.8 兼容，与服务端默认一致）；需要严格 JSON-RPC 2.0 时配置 `application.rpc.default.serialization = jsonrpc` |
 | RPC 客户端地址环境变量 | `JSONRPC_CLIENT_{接口全类名大写}__ENDPOINT` 等（`JsonRpcClientFactory::envOptions()` 只读 `$_ENV`） | 新前缀 `RPC_{NS}_{SERVICE}__HOST` / `__PORT` / `__PATH` / `__SERIALIZATION`（前缀由 `#[RpcClient(service, ns)]` 决定）；**v0.8 的旧前缀仍然生效**（旧的 `.env` 与部署环境变量无需改动）。读取合并 `getenv()` 与 `$_ENV`，`php -S` 默认 `variables_order=GPCS` 下进程环境变量不可见，需要 `.env` 或 `EGPCS`。生效优先级：环境变量 > attribute 上的 `endpoint` > `application.rpc.services` > `application.rpc.default` |
 | 同一接口既做客户端又做服务端 | **互斥**：`JsonRpcClientConfiguration` 跳过 `#[JsonRpcService]` 标注的接口，客户端 definition 不会生成，需改用 `application.jsonrpc.server.services` 配置注册服务端 | 可共存：`#[RpcClient]` 接口与 `#[RpcService]` 实现（`IS_INSTANCEOF` 扫描）互不干扰，同一份生成代码可同时用于两端 |
