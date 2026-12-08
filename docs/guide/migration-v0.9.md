@@ -260,8 +260,18 @@ v0.9 起默认值改为 `false`：白名单外的对象反序列化为 `__PHP_In
 | `SERVER_PORT` | `SWOOLE_PORT` |
 | `SERVER_WORKER_NUM` | `SWOOLE_WORKER_NUM` |
 | `application.server.settings.package_max_length`（默认 `10485760`，10MB） | `SWOOLE_PACKAGE_MAX_LENGTH`（默认不设置，Swoole 自身默认 2MB） |
+| `application.swoole.enable_coroutine`（默认 `true`） | `SWOOLE_ENABLE_COROUTINE`（默认 `true`，行为对齐 v0.8） |
 
 变量名改动后，若沿用旧变量名服务会**静默监听 8080** 而不是原端口——部署配置需同步改名。
+
+**协程开关（`SWOOLE_ENABLE_COROUTINE`）**：v0.9 预览版（≤0.9.4-RC4）默认关闭，
+`Swoole\Coroutine\*` 协程客户端（如 PostgreSQL/MySQL/Redis 协程客户端）在
+非协程 worker 中执行 IO 会**永久挂起**（请求超时且无任何错误日志，挂起链如
+`SingleConnectionPool` → `CoroutineAwareLock` → `PG::connect`）。当前已恢复
+默认开启（对齐 v0.8 与 Swoole 自身默认）；显式设 `SWOOLE_ENABLE_COROUTINE=false`
+可关闭（布尔语义，非法值启动即抛异常），关闭时启动日志输出告警提示。
+注意协程模式下多个请求交错执行，runner 不改写 `$_GET`/`$_POST` 等超全局变量——
+依赖超全局变量的旧代码需改从 PSR-7 请求对象取值。
 
 **请求体上限（`package_max_length`）**：v0.8 的 HTTP server 固定 10MB，
 v0.9 不预设、回落到 Swoole 默认的 2MB。大请求体服务（图片上传等）升级后

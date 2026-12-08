@@ -15,6 +15,7 @@ namespace kuiper\runtime;
 
 use function kuiper\helper\describe_error;
 use function kuiper\helper\env;
+use function kuiper\helper\env_bool;
 
 use kuiper\runtime\event\WorkerStartEvent;
 use kuiper\runtime\event\WorkerStopEvent;
@@ -72,6 +73,11 @@ final class SwooleHttpRunner implements RunnerInterface
     /**
      * 从环境变量构建 swoole HTTP server 设置.
      *
+     * `SWOOLE_ENABLE_COROUTINE` 默认 **true**：与 v0.8（`application.swoole.
+     * enable_coroutine` 默认 true）及 Swoole HTTP server 自身默认一致。协程
+     * 客户端（`Swoole\Coroutine\*`）在非协程 worker 中执行 IO 会永久挂起，
+     * 默认开启避免下游沿用连接池 + 协程客户端时静默挂死 worker。
+     *
      * `SWOOLE_PACKAGE_MAX_LENGTH` 未设置时不写入 settings，保持 Swoole 自身
      * 默认（2MB）——避免静默放大请求体上限带来的内存压力。下游有大请求体
      * （图片上传等）时需显式设置该变量，否则超限连接会被 Swoole 直接断开
@@ -83,7 +89,7 @@ final class SwooleHttpRunner implements RunnerInterface
     {
         $settings = [
             'worker_num' => (int) env('SWOOLE_WORKER_NUM', '4'),
-            'enable_coroutine' => 'true' === env('SWOOLE_ENABLE_COROUTINE', 'false'),
+            'enable_coroutine' => env_bool('SWOOLE_ENABLE_COROUTINE', true),
             'max_request' => (int) env('SWOOLE_MAX_REQUEST', '0'),
             'log_level' => (int) env('SWOOLE_LOG_LEVEL', '4'),
         ];
@@ -110,6 +116,18 @@ final class SwooleHttpRunner implements RunnerInterface
 
         $settings = self::serverSettings();
         $coroutineEnabled = (bool) $settings['enable_coroutine'];
+        if (!$coroutineEnabled) {
+            // 非协程 worker 里调用 Swoole 协程客户端会在 IO 上永久挂起且
+            // 不产生任何异常日志（挂起链如 SingleConnectionPool →
+            // CoroutineAwareLock → PG::connect）——启动时显式提示，避免
+            // 下游把「请求超时、无日志」误判为其它故障
+            error_log(
+                '[kuiper\runtime] SWOOLE_ENABLE_COROUTINE=false：worker 以非协程模式同步执行请求。'
+                .'Swoole 协程客户端（Swoole\Coroutine\*，如 PostgreSQL/MySQL/Redis 协程客户端）'
+                .'在非协程上下文执行 IO 会永久挂起（请求超时且无错误日志）；使用此类客户端或'
+                .'依赖协程的连接池时必须设置 SWOOLE_ENABLE_COROUTINE=true（或删除该变量使用默认开启）'
+            );
+        }
         // 扩展点的附加设置（如 task_worker_num）后并入：扩展点只在
         // 显式启用（SWOOLE_TASK_WORKER_NUM>0）时存在，默认 0 时与现状一致
         if (null !== $this->serverExtension) {

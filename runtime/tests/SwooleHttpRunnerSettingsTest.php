@@ -66,9 +66,34 @@ class SwooleHttpRunnerSettingsTest extends TestCase
         $settings = SwooleHttpRunner::serverSettings();
 
         $this->assertSame(4, $settings['worker_num']);
-        $this->assertFalse($settings['enable_coroutine']);
+        // 默认开启协程：对齐 v0.8 与 Swoole HTTP server 自身默认（TODO #44）
+        $this->assertTrue($settings['enable_coroutine']);
         $this->assertSame(0, $settings['max_request']);
         $this->assertSame(4, $settings['log_level']);
+    }
+
+    public function testCoroutineCanBeExplicitlyDisabled(): void
+    {
+        $_ENV['SWOOLE_ENABLE_COROUTINE'] = 'false';
+
+        $this->assertFalse(SwooleHttpRunner::serverSettings()['enable_coroutine']);
+    }
+
+    public function testCoroutineAcceptsBooleanLiterals(): void
+    {
+        $_ENV['SWOOLE_ENABLE_COROUTINE'] = '1';
+        $this->assertTrue(SwooleHttpRunner::serverSettings()['enable_coroutine']);
+
+        $_ENV['SWOOLE_ENABLE_COROUTINE'] = 'off';
+        $this->assertFalse(SwooleHttpRunner::serverSettings()['enable_coroutine']);
+    }
+
+    public function testInvalidCoroutineValueThrows(): void
+    {
+        $_ENV['SWOOLE_ENABLE_COROUTINE'] = 'maybe';
+
+        $this->expectException(\InvalidArgumentException::class);
+        SwooleHttpRunner::serverSettings();
     }
 
     public function testPackageMaxLengthIsOmittedWhenEnvNotSet(): void

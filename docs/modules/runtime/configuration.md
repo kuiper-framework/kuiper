@@ -66,7 +66,7 @@ runtime 的配置有两层：**环境变量**（在 Symfony Runtime 的 dotenv �
 |----------|--------|------|
 | `SWOOLE_HOST` | `0.0.0.0` | 监听地址 |
 | `SWOOLE_PORT` | `8080` | 监听端口 |
-| `SWOOLE_ENABLE_COROUTINE` | `false` | 开启协程（**严格字面量** `'true'`，其余视为 false） |
+| `SWOOLE_ENABLE_COROUTINE` | `true` | 请求回调是否运行在协程中（布尔语义：`1/true/on/yes` 为开，`0/false/off/no` 为关，非法值启动即抛异常）。默认开启，与 v0.8 及 Swoole 自身默认一致——协程客户端（`Swoole\Coroutine\*`）在非协程 worker 中执行 IO 会永久挂起（请求超时且无错误日志）；显式关闭后启动日志会输出告警提示 |
 | `SWOOLE_WORKER_NUM` | `4` | worker 进程数 |
 | `SWOOLE_TASK_WORKER_NUM` | `0` | task worker 进程数（需安装 `kuiper/task` 组件；0 表示不启用 task 体系，行为与未装组件一致）。见 [Task 组件文档](/modules/task/) |
 | `SWOOLE_MAX_REQUEST` | `0` | worker 处理的最大请求数（0 表示不限制） |
