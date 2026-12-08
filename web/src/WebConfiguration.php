@@ -152,6 +152,14 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
                 throw new \InvalidArgumentException('配置项 application.web.session.signing_key 必须至少 32 字节的字符串');
             }
         }
+
+        // 会话反序列化白名单（TODO #54）：类名数组或逗号分隔字符串
+        if (isset($sessionConfig['allowed_classes'])) {
+            $allowedClasses = $sessionConfig['allowed_classes'];
+            if (!is_string($allowedClasses) && !is_array($allowedClasses)) {
+                throw new \InvalidArgumentException('配置项 application.web.session.allowed_classes 必须是类名数组或逗号分隔的字符串');
+            }
+        }
     }
 
     public function getDefinitions(): array
@@ -222,6 +230,11 @@ class WebConfiguration implements DefinitionConfiguration, ConfigAwareInterface,
                         'cookie_samesite' => env('WEB_SESSION_COOKIE_SAMESITE', 'Lax'),
                         'cookie_path' => env('WEB_SESSION_COOKIE_PATH', '/'),
                         'cookie_domain' => env('WEB_SESSION_COOKIE_DOMAIN'),
+                        // 会话数据反序列化白名单（TODO #54）：仅显式列出的类允许还原，
+                        // 空/未配置等价于 false（禁止一切对象实例化，默认加固）。
+                        // 旧格式直存业务身份对象时，把该类加入白名单，否则对象会变成
+                        // __PHP_Incomplete_Class 被丢弃（用户被判未登录）。
+                        'allowed_classes' => env('WEB_SESSION_ALLOWED_CLASSES'),
                     ],
                     'rate_limit' => [
                         'enabled' => env_bool('WEB_RATE_LIMIT_ENABLED'),
