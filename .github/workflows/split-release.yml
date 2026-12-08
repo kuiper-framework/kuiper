@@ -116,7 +116,7 @@ jobs:
         run: |
           set -euo pipefail
           # shellcheck disable=SC2086  # PACKAGES 需按空格拆成多个参数
-          BRANCH="$BRANCH" bin/split.sh $PACKAGES
+          BRANCH="$BRANCH" tools/bin/split.sh $PACKAGES
 
       - name: Tag split repositories
         if: steps.resolve.outputs.tag_mode == '1'
@@ -127,7 +127,7 @@ jobs:
         run: |
           set -euo pipefail
           # shellcheck disable=SC2086
-          BRANCH="$BRANCH" RETAG="$RETAG" bin/release.sh $PACKAGES
+          BRANCH="$BRANCH" RETAG="$RETAG" tools/bin/release.sh $PACKAGES
 
       - name: Summary
         if: always()

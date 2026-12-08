@@ -1,8 +1,8 @@
 name: CI
 
-# 由 monorepo ci/split-repo/apply.sh 从 ci.yml.tmpl 渲染生成（包名：reflection）。
-# 模板更新流程：修改 monorepo 的 ci/split-repo/ci.yml.tmpl，
-# 然后在 monorepo 执行 ci/split-repo/apply.sh --force 重新下发。
+# 由 monorepo tools/ci/split-repo/apply.sh 从 ci.yml.tmpl 渲染生成（包名：reflection）。
+# 模板更新流程：修改 monorepo 的 tools/ci/split-repo/ci.yml.tmpl，
+# 然后在 monorepo 执行 tools/ci/split-repo/apply.sh --force 重新下发。
 
 on:
   push:

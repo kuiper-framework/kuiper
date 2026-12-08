@@ -29,9 +29,9 @@
 ## 运行
 
 ```sh
-just bench                 # 跑全部三条路径（结果写 benchmarks/results/*.json）
-just bench proxy           # 只跑单路径（proxy|di|cache）
-php benchmarks/bench_proxy.php --iterations 200   # 手动调参数试跑
+just bench                                       # 跑全部三条路径（结果写 tools/benchmarks/results/*.json）
+just bench proxy                                 # 只跑单路径（proxy|di|cache）
+php tools/benchmarks/bench_proxy.php --iterations 200   # 手动调参数试跑
 ```
 
 要求：
@@ -48,10 +48,10 @@ php benchmarks/bench_proxy.php --iterations 200   # 手动调参数试跑
 ## 与基线对比
 
 ```sh
-just bench-compare                     # 跑缺失的基准并与 baseline.json 对比
-just bench-compare proxy               # 只对比单路径
-just bench-compare '' 10               # 阈值改 ±10%（默认 ±20%）
-php benchmarks/compare.php --no-run    # 只对比已有 results/*.json，不现场跑
+just bench-compare                           # 跑缺失的基准并与 baseline.json 对比
+just bench-compare proxy                     # 只对比单路径
+just bench-compare '' 10                     # 阈值改 ±10%（默认 ±20%）
+php tools/benchmarks/compare.php --no-run    # 只对比已有 results/*.json，不现场跑
 ```
 
 判定规则（阈值 T）：
@@ -66,7 +66,7 @@ php benchmarks/compare.php --no-run    # 只对比已有 results/*.json，不现
 `.github/workflows/bench-weekly.yml` 每周一 05:00 UTC（北京时间 13:00）自动
 跑一轮三路径基准（也支持 workflow_dispatch 手动触发），与本地运行互补：
 
-- **快照入库**：三份结果合并为 `benchmarks/results/<ISO 日期>.json`
+- **快照入库**：三份结果合并为 `tools/benchmarks/results/<ISO 日期>.json`
   （`run_all.php --snapshot`，baseline.json 同构）提交回仓
   （committer 为 github-actions[bot]；`results/.gitignore` 只放行 ISO 日期
   命名的快照，本地产物仍忽略）。同日重跑覆盖同日文件，无变化跳过提交。
@@ -84,9 +84,9 @@ php benchmarks/compare.php --no-run    # 只对比已有 results/*.json，不现
 本地复现 CI 流程：
 
 ```sh
-php benchmarks/run_all.php --snapshot benchmarks/results/$(date -u +%F).json
-php benchmarks/trend.php --current benchmarks/results/<日期>.json \
-  --previous benchmarks/results/<上一日期>.json --threshold 20
+php tools/benchmarks/run_all.php --snapshot tools/benchmarks/results/$(date -u +%F).json
+php tools/benchmarks/trend.php --current tools/benchmarks/results/<日期>.json \
+  --previous tools/benchmarks/results/<上一日期>.json --threshold 20
 ```
 
 `trend.php` 与 `compare.php` 的判定规则共享 `lib/Diff.php`（吞吐跌超阈值 /
@@ -94,7 +94,7 @@ php benchmarks/trend.php --current benchmarks/results/<日期>.json \
 
 ## 基线刷新
 
-`benchmarks/baseline.json` 只记录一次「当前性能」快照（含 git HEAD、
+`tools/benchmarks/baseline.json` 只记录一次「当前性能」快照（含 git HEAD、
 PHP/swoole 版本、日期、CPU），默认随仓库保留，**不会自动更新**。有意刷新时：
 
 ```sh

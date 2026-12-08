@@ -9,7 +9,7 @@
  * 都走 generate + eval 全路径。cached 组则对同一接口重复 generate
  * （eval 跳过），衡量生成器本身的纯成本。
  *
- * 用法：php benchmarks/bench_proxy.php [--warmup N] [--iterations N] [--json PATH]
+ * 用法：php tools/benchmarks/bench_proxy.php [--warmup N] [--iterations N] [--json PATH]
  */
 
 declare(strict_types=1);
@@ -18,7 +18,7 @@ use kuiper\benchmarks\Stats;
 use kuiper\benchmarks\fixtures\rpc\BenchServiceInterface;
 use kuiper\rpc\client\ProxyGenerator;
 
-require __DIR__.'/../vendor/autoload.php';
+require __DIR__.'/../../vendor/autoload.php';
 require __DIR__.'/lib/Stats.php';
 require __DIR__.'/fixtures/rpc/BenchServiceInterface.php';
 

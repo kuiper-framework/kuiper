@@ -54,7 +54,7 @@
 - [x] *治理记录：SPLIT_TOKEN 权限范围**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
   - 现状：Split & Release 使用的 org secret SPLIT_TOKEN 对 kuiper-framework
     全部仓库有 contents:write，作用域较宽。
-  - 需求：不必改（既有架构），但在 ci/split-repo/README.md 标注 token 权限
+  - 需求：不必改（既有架构），但在 tools/ci/split-repo/README.md 标注 token 权限
     范围与最小化建议（如后续可按仓单独建 token）。
 
 - [x] *评估分支保护规则**（2026-12-04 Ye Wenbin 登记）；2026-12-04，Ye Wenbin 执行：
@@ -85,7 +85,7 @@
 
 - [x] #26: **拆包仓测试路径假设修复 + 拆包仓 CI apply 分批执行**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
   - 现状：8/16 包的测试用 dirname(__DIR__, 2) 指向根 vendor（monorepo 路径
-    假设），拆包仓独立跑必红；ci/split-repo/apply.sh 模板已就绪未执行
+    假设），拆包仓独立跑必红；tools/ci/split-repo/apply.sh 模板已就绪未执行
     （13 包默认分支仍是 v0.6 旧结构默认隔离）。
   - 需求：先修 8 包路径假设（分批，console/otel/runtime 三个 v0.9 仓先行），
     再分批 apply 拆包仓 CI（apply 需 owner 批准后执行）。
@@ -134,7 +134,7 @@
     或把 dbunit 初始化并入 composer test 前置。
 
 - [x] #32: **benchmark 定期趋势 job（可选）**（2026-12-04 Ye Wenbin 登记；2026-12-04，Ye Wenbin 执行）：
-  - 现状：benchmarks/ 基线与 just bench / compare 已就绪（条目 204），
+  - 现状：tools/benchmarks/ 基线与 just bench / compare 已就绪（条目 204），
     但无定期趋势记录。
   - 需求：（可选）每周跑 just bench 写 results/ 并保留历史，观察趋势；
     非门禁。低优先。
@@ -365,7 +365,7 @@
     新鲜连接）；③ 应用侧兜底：put 失败重建队列 bean（非框架侧）。
     补回归：空闲超时后 put 自动恢复。
 - [ ] #62: **task：e2e 用例写死 monorepo 目录深度，拆包仓独立 CI 首跑会红**（2026-12-08 Ye Wenbin 登记）：
-  - 现状：`task/.github/workflows/ci.yml` 已按 `ci/split-repo/ci.yml.tmpl`
+  - 现状：`task/.github/workflows/ci.yml` 已按 `tools/ci/split-repo/ci.yml.tmpl`
     原样下发（与其它 16 包同口径）。2026-12-08 本地模拟拆包仓 CI
     （包子树 + `git init -b v0.9` + 模板等价 install/require phpunit + 无 swoole
     形态）实测：e2e 用例（ProcessTaskE2eTest / BeanstalkPoolE2eTest）用
@@ -377,11 +377,11 @@
   - 需求：e2e 改用 composer autoload 定位仓库根；属代码结构改动，另行处理。
 - [ ] #63: **split-release.yml 的 paths 触发清单缺 `task/**`**（2026-12-08 Ye Wenbin 登记）：
   - 现状：`.github/workflows/split-release.yml` 的 `on.push.paths` 仍列 16 个包，
-    没有 `task/**`；`bin/split.sh` 从根 composer.json 的 path repositories 推导
+    没有 `task/**`；`tools/bin/split.sh` 从根 composer.json 的 path repositories 推导
     包清单（已含 task），所以只要 workflow 被触发 task 仓就会跟着推，但**只改
     task 的提交不会触发 Split & Release**——task 拆包仓（含新加的包内 ci.yml）
     要等其它包或 composer.json 变更才更新。
-  - 需求：paths 补 `task/**`；顺带核对 `ci/split-repo/packages.txt` 与根
+  - 需求：paths 补 `task/**`；顺带核对 `tools/ci/split-repo/packages.txt` 与根
     composer.json 的 path 仓集合保持一致（已补 task，17 包）。
 
 ## 已完成

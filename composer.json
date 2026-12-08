@@ -315,7 +315,7 @@
         "test:without-swoole": "php -n -c tests/fixtures/php.ini vendor/bin/phpunit --testsuite unit",
         "lint": "vendor/bin/phpstan analyse",
         "fix": "vendor/bin/php-cs-fixer fix",
-        "docs:api": "php scripts/generate-api-docs.php",
+        "docs:api": "php tools/scripts/generate-api-docs.php",
         "docs:dev": "cd docs && npm run dev",
         "docs:build": "cd docs && npm run build"
     }

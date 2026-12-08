@@ -3,7 +3,7 @@
 # 将 monorepo 各包子树拆分成独立历史，推送到 git@github.com:<owner>/<包>.git
 #
 # 用法：
-#   bin/split.sh [包名 ...]        # 缺省拆分 composer.json repositories 里的全部 path 包
+#   tools/bin/split.sh [包名 ...]      # 缺省拆分 composer.json repositories 里的全部 path 包
 #
 # 环境变量：
 #   BRANCH      推送目标分支名（默认：当前分支名）
@@ -12,10 +12,10 @@
 #   FORCE       目标分支不是 v* 形式时，设为 1 强制继续
 #
 # 示例：在开发分支上把 v0.9 内容拆到各仓的 v0.9 分支：
-#   BRANCH=v0.9 FROM=origin/v0.9 bin/split.sh
+#   BRANCH=v0.9 FROM=origin/v0.9 tools/bin/split.sh
 set -euo pipefail
 
-REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$REPO_ROOT"
 
 REPO_OWNER=${REPO_OWNER:-kuiper-framework}
@@ -43,9 +43,9 @@ if ! [[ $BRANCH =~ ^v?[0-9] ]] && [ "${FORCE:-0}" != "1" ]; then
 fi
 
 if uname | grep -q Darwin; then
-    SPLITSH=bin/splitsh-lite
+    SPLITSH=tools/bin/splitsh-lite
 else
-    SPLITSH=bin/splitsh-lite-linux
+    SPLITSH=tools/bin/splitsh-lite-linux
 fi
 
 split() {

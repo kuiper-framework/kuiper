@@ -8,7 +8,7 @@
 | 文件 | 用途 |
 |------|------|
 | `ci.yml.tmpl` | workflow 模板，`{{PACKAGE}}` 占位符由 apply.sh 渲染时替换为实际包名 |
-| `packages.txt` | 拆包仓清单（与根 composer.json 的 path repositories、bin/split.sh 同源） |
+| `packages.txt` | 拆包仓清单（与根 composer.json 的 path repositories、tools/bin/split.sh 同源） |
 | `apply.sh` | 应用脚本：遍历包清单，检查/创建各拆包仓的 ci.yml（幂等） |
 
 ## 模板要点（ci.yml.tmpl）

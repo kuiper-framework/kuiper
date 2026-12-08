@@ -8,6 +8,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 本仓库是**唯一的开发来源**，采用 monorepo 布局：每个组件一个独立包（`<包>/src/`，
 各自 `composer.json`，可拆包发布到 `kuiper-framework/<包>`），测试在 `<包>/tests/`。
 
+- **非模块目录集中在 `tools/`**：`tools/bin/`（发布/维护脚本）、`tools/ci/`（拆包仓 CI 模板）、
+  `tools/benchmarks/`（性能基准）、`tools/scripts/`（文档生成脚本）、`tools/phpdoc.dist.xml`。
+  根目录只保留模块包目录与工具自动发现约定的配置（`phpunit.xml`、`phpstan.neon.dist`、
+  `.php-cs-fixer.dist.php`、`.php-version`）
+
 - **文档**：`docs/`（VitePress），与代码同仓。改文档后推 `v0.9`，
   `Deploy Docs` workflow 会构建并把产物推送到
   [kuiper-framework.github.io](https://github.com/kuiper-framework/kuiper-framework.github.io)，
@@ -116,14 +121,14 @@ just composer-normalize  # 同步 + 规范化各 composer.json（键序/排序�
 
 ### composer.json 维护
 
-`bin/composer-json-fixer` 是唯一的 composer.json 维护工具（根文件 + 16 个子包）：
+`tools/bin/composer-json-fixer` 是唯一的 composer.json 维护工具（根文件 + 16 个子包）：
 
 ```bash
-php bin/composer-json-fixer              # 同步：根 autoload / 配置清单以子包为准
-php bin/composer-json-fixer --normalize  # 同步 + 规范化：按 composer schema 排顶层键序，
+php tools/bin/composer-json-fixer              # 同步：根 autoload / 配置清单以子包为准
+php tools/bin/composer-json-fixer --normalize  # 同步 + 规范化：按 composer schema 排顶层键序，
                                          #   排序 require/require-dev/keywords/psr-4
-php bin/composer-json-fixer --check      # 校验是否已同步且已规范化（CI 用，退出码 1）
-php bin/composer-json-fixer --dry-run    # 只看将要发生的变更
+php tools/bin/composer-json-fixer --check      # 校验是否已同步且已规范化（CI 用，退出码 1）
+php tools/bin/composer-json-fixer --dry-run    # 只看将要发生的变更
 ```
 
 - 根 `autoload-dev` 里 `kuiper\` → `tests/` 由脚本内的 `ROOT_PSR4` 常量登记——
@@ -195,7 +200,7 @@ composer fix
 ```bash
 composer docs:dev     # 本地起 VitePress（cd docs && npm run dev）
 composer docs:build   # 构建静态站
-composer docs:api     # 生成 API 文档（scripts/generate-api-docs.php → docs/api/）
+composer docs:api     # 生成 API 文档（tools/scripts/generate-api-docs.php → docs/api/）
 ```
 
 > `composer docs:api` 扫描各包 `src/` 生成 `docs/api/{attributes,interfaces,exceptions}.md`，

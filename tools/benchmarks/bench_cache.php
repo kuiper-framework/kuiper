@@ -13,7 +13,7 @@
  * 每 op 独立计时：set 3000 次 / get（全命中）3000 次 / delete 1000 次，
  * 键集 1000 个轮转，值 256 字节。
  *
- * 用法：php benchmarks/bench_cache.php [--ops N] [--json PATH]
+ * 用法：php tools/benchmarks/bench_cache.php [--ops N] [--json PATH]
  */
 
 declare(strict_types=1);
@@ -26,7 +26,7 @@ use kuiper\cache\stash\driver\Ephemeral;
 use kuiper\cache\stash\driver\FileDriver;
 use kuiper\cache\stash\driver\RedisDriver;
 
-require __DIR__.'/../vendor/autoload.php';
+require __DIR__.'/../../vendor/autoload.php';
 require __DIR__.'/lib/Stats.php';
 
 $options = getopt('', ['ops:', 'json:']);

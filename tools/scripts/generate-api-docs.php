@@ -11,10 +11,10 @@ declare(strict_types=1);
  *   - interfaces.md 接口参考
  *   - exceptions.md 异常类型参考
  *
- * 用法：php scripts/generate-api-docs.php [--out=docs/api]
+ * 用法：php tools/scripts/generate-api-docs.php [--out=docs/api]
  */
 
-$root = dirname(__DIR__);
+$root = dirname(__DIR__, 2);
 require $root.'/vendor/autoload.php';
 
 // 扫描顺序即文档中包分组的顺序（固定，保证输出稳定）

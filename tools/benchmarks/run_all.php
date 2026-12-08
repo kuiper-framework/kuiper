@@ -3,10 +3,10 @@
 /*
  * 基准运行入口：默认跑全部三条路径，也可只跑单条。
  *
- *   php benchmarks/run_all.php                  # 全部（proxy di cache）
- *   php benchmarks/run_all.php proxy            # 单路径
- *   php benchmarks/run_all.php --write-baseline # 跑完后刷新 baseline.json
- *   php benchmarks/run_all.php --snapshot PATH  # 跑完后合并三份结果写一份带日期快照
+ *   php tools/benchmarks/run_all.php                  # 全部（proxy di cache）
+ *   php tools/benchmarks/run_all.php proxy            # 单路径
+ *   php tools/benchmarks/run_all.php --write-baseline # 跑完后刷新 baseline.json
+ *   php tools/benchmarks/run_all.php --snapshot PATH  # 跑完后合并三份结果写一份带日期快照
  *
  * 基准必须关闭 Xdebug（其 512 栈深限制会杀掉深依赖链的解析，且影响性能），
  * 这里统一以 `php -d xdebug.mode=off` 子进程执行各 bench 脚本。

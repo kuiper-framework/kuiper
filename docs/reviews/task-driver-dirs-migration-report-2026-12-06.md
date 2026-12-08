@@ -107,7 +107,7 @@ Tests: 4500, Assertions: 12883, Warnings: 8, Deprecations: 1, PHPUnit Deprecatio
   与 `http-client/src/HttpRpcExecutorFactory.php:146,162`——基线已有（本次改动集不触碰这两个包），
   **零新增**
 - php-cs-fixer：`--dry-run` 0 待修（迁移插入的 use 已由 ordered_imports 排序）
-- `composer validate`：根与 task 包均 valid；`bin/composer-json-fixer --check` 通过
+- `composer validate`：根与 task 包均 valid；`tools/bin/composer-json-fixer --check` 通过
 - VitePress build：成功；`docs/modules/task/index.md` 唯一页内锚点 `#task-internals`
   在 dist 产物中有对应 `id`，无死链
 

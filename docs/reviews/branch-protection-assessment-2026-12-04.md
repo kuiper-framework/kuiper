@@ -20,7 +20,7 @@
 | 未经测试的代码直接进默认分支 | push 者 = 维护者本人（worker 不 push） | 低：本地 verify + push 后主 CI 兜底 |
 | force push 改写历史 | 无保护，但单人流程无对抗场景 | 低：误操作概率随操作量线性，无外部贡献者 |
 | 分支/tag 误删 | 无保护 | 低：同上，且 reflog / 远端 fork 可恢复 |
-| token 泄露后强推拆包仓 | SPLIT_TOKEN 全仓 contents:write（见 `ci/split-repo/README.md` TODO #21 记录） | 中：真实敞口，缓解靠 token 最小化与拆包仓分支保护 |
+| token 泄露后强推拆包仓 | SPLIT_TOKEN 全仓 contents:write（见 `tools/ci/split-repo/README.md` TODO #21 记录） | 中：真实敞口，缓解靠 token 最小化与拆包仓分支保护 |
 
 ## 结论：暂不启用
 

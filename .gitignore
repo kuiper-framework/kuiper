@@ -11,7 +11,7 @@ node_modules/
 
 # phpDocumentor 本地生成产物与本地安装副本（见 tools/bin/generate-phpdoc.sh）
 /docs/build/
-/bin/.phpdocumentor/
+/tools/bin/.phpdocumentor/
 /.phpunit.cache/
 # Valinor FileSystemCache 的默认缓存目录（测试运行产物）
 /cache/valinor/

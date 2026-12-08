@@ -3,7 +3,7 @@
 /*
  * 基准统计工具：hrtime 计时 + 百分位分布 + 结果 JSON 输出。
  *
- * 自建轻量基准（未引入 phpbench）的理由见 benchmarks/README.md。
+ * 自建轻量基准（未引入 phpbench）的理由见 tools/benchmarks/README.md。
  */
 
 declare(strict_types=1);
@@ -151,7 +151,7 @@ final class Stats
     }
 
     /**
-     * 写结果文件：benchmarks/results/<path>.json。
+     * 写结果文件：tools/benchmarks/results/<path>.json。
      *
      * @param array<string, array{metrics: array<string, float>, details: array<string, float>}> $groups
      */

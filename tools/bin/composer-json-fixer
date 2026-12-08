@@ -14,12 +14,12 @@ declare(strict_types=1);
  *                 并集，防止「子包用了、根没声明」的漂移（如 guzzle 缺声明漏装）
  *
  * 用法：
- *   php bin/composer-json-fixer             同步根 composer.json
- *   php bin/composer-json-fixer --normalize 同步 + 规范化（根与所有子包）
- *   php bin/composer-json-fixer --dry-run   只打印将要发生的变更，不写文件
- *   php bin/composer-json-fixer --check     校验是否已同步、已规范化且根 require 覆盖
+ *   php tools/bin/composer-json-fixer             同步根 composer.json
+ *   php tools/bin/composer-json-fixer --normalize 同步 + 规范化（根与所有子包）
+ *   php tools/bin/composer-json-fixer --dry-run   只打印将要发生的变更，不写文件
+ *   php tools/bin/composer-json-fixer --check     校验是否已同步、已规范化且根 require 覆盖
  *                 子包第三方依赖并集（不一致退出码 1，供 CI 使用）
- *   php bin/composer-json-fixer --verbose   输出每个包的明细
+ *   php tools/bin/composer-json-fixer --verbose   输出每个包的明细
  */
 
 const EXIT_OK = 0;
@@ -66,7 +66,7 @@ foreach ($args as $arg) {
     }
 }
 
-$baseDir = dirname(__DIR__);
+$baseDir = dirname(__DIR__, 2);
 $rootFile = $baseDir.'/composer.json';
 
 /**
@@ -444,7 +444,7 @@ if ($check) {
         fwrite(STDERR, "\n错误：根 composer.json 的 require 未覆盖子包第三方依赖并集（缺失清单见上），请在根 require 补齐声明\n");
         exit(EXIT_OUT_OF_SYNC);
     }
-    fwrite(STDERR, "\n错误：composer.json 未同步或未规范化，请运行 php bin/composer-json-fixer --normalize\n");
+    fwrite(STDERR, "\n错误：composer.json 未同步或未规范化，请运行 php tools/bin/composer-json-fixer --normalize\n");
     exit(EXIT_OUT_OF_SYNC);
 }
 

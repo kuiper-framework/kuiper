@@ -13,7 +13,7 @@
  * 进程内缓存路径，复用同一类族会让后面的迭代测到空壳；全新类族保证
  * 每次迭代都走完整的定义规范化 + 依赖解析，组间也互不污染。
  *
- * 用法：php benchmarks/bench_di.php [--iterations N] [--json PATH]
+ * 用法：php tools/benchmarks/bench_di.php [--iterations N] [--json PATH]
  */
 
 declare(strict_types=1);
@@ -23,13 +23,13 @@ use kuiper\benchmarks\Stats;
 use kuiper\di\ContainerBuilder;
 use kuiper\helper\Config;
 
-require __DIR__.'/../vendor/autoload.php';
+require __DIR__.'/../../vendor/autoload.php';
 require __DIR__.'/lib/Stats.php';
 
 $options = getopt('', ['iterations:', 'json:']);
 $iterations = max(5, (int) ($options['iterations'] ?? 30));
 $warmup = 2;
-$classLoader = require __DIR__.'/../vendor/autoload.php';
+$classLoader = require __DIR__.'/../../vendor/autoload.php';
 if (!$classLoader instanceof ClassLoader) {
     throw new RuntimeException('vendor/autoload.php 未返回 ClassLoader');
 }

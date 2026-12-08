@@ -22,7 +22,7 @@ owner 已批准「逐项完成」中的第一批 3 仓（均为 v0.9 现代结�
 3. **替代写路径（SSH git）**：gh auth 配置的 git protocol 为 ssh，本机 SSH key
    认证为 wenbinye。改用等价写路径：浅 clone 各仓 v0.9 → 渲染 ci.yml.tmpl
    （{{PACKAGE}} 替换）→ 提交（message 与 apply.sh 一致：
-   `ci: add package CI workflow (from monorepo ci/split-repo)`）→ push 到 v0.9。
+   `ci: add package CI workflow (from monorepo tools/ci/split-repo)`）→ push 到 v0.9。
    写入前用 gh api 复查 ci.yml 不存在（幂等语义与脚本一致）。
 
    | 仓 | 提交 | 远端 sha（验证用） |
@@ -72,7 +72,7 @@ owner 已批准「逐项完成」中的第一批 3 仓（均为 v0.9 现代结�
 
 ### 复跑条件（第一批 3 仓转绿的路径）
 
-1. monorepo fix/split-test-paths 合入 v0.9 → `bin/split.sh` 发布到 3 仓
+1. monorepo fix/split-test-paths 合入 v0.9 → `tools/bin/split.sh` 发布到 3 仓
    （console 立即受益：路径假设已修）；
 2. otel：补 require-dev 声明（或守卫化用例）后随 split 发布；
 3. runtime：composer.json 加 allow-plugins 后随 split 发布（其测试本身
@@ -175,7 +175,7 @@ redis/pcntl/posix/sqlite/pdo_pgsql，且**不装 swoole**）。
 
 - php8.2（`-d xdebug.mode=off`）`vendor/bin/phpunit --testsuite unit`：
   **3804 tests OK**（0 failure / 0 error；8 warnings / 51 skipped 为既有项）。
-- `php bin/composer-json-fixer --check`：通过（16 个包；根 composer.json 已
+- `php tools/bin/composer-json-fixer --check`：通过（16 个包；根 composer.json 已
   同步、已规范化，根 require ⊇ 子包 require 第三方并集一致——本轮只动
   require-dev 与 config，不在校验范围）。
 

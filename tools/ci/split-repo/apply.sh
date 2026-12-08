@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # 把 ci.yml.tmpl 渲染后创建到各拆包仓的 .github/workflows/ci.yml
-# （应用脚本——实际推送需 owner 批准后手动执行，见 ci/split-repo/README.md）
+# （应用脚本——实际推送需 owner 批准后手动执行，见 tools/ci/split-repo/README.md）
 #
 # 用法：
 #   ./apply.sh                             # 默认 DRY-RUN：只列出执行计划，不写任何东西
@@ -21,7 +21,7 @@ DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TMPL="$DIR/ci.yml.tmpl"
 PACKAGES_FILE="$DIR/packages.txt"
 TARGET_PATH=".github/workflows/ci.yml"
-COMMIT_MSG="ci: add package CI workflow (from monorepo ci/split-repo)"
+COMMIT_MSG="ci: add package CI workflow (from monorepo tools/ci/split-repo)"
 
 APPLY=0; FORCE=0; INCLUDE_LEGACY=0; ONLY=""
 

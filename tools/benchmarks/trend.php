@@ -3,9 +3,9 @@
 /*
  * 趋势对比：本次基准快照 vs 上一份带日期快照（bench-weekly CI 用，本地亦可手动跑）。
  *
- *   php benchmarks/trend.php --current results/2026-12-08.json --previous results/2026-12-01.json
- *   php benchmarks/trend.php --current ... --previous ... --markdown "$GITHUB_STEP_SUMMARY" --color always
- *   php benchmarks/trend.php --current ...            # 无上一份（首跑），仅提示不对比
+ *   php tools/benchmarks/trend.php --current results/2026-12-08.json --previous results/2026-12-01.json
+ *   php tools/benchmarks/trend.php --current ... --previous ... --markdown "$GITHUB_STEP_SUMMARY" --color always
+ *   php tools/benchmarks/trend.php --current ...            # 无上一份（首跑），仅提示不对比
  *
  * 与 compare.php（vs baseline.json 参考点、回归即非零退出）不同：
  *   - 对比对象是上一份带日期快照（周环比）：两边同为 CI runner + 同 PHP 版本

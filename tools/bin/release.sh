@@ -3,10 +3,10 @@
 # 给各拆包仓库打版本 tag 并推送。
 #
 # 前置：monorepo 当前 HEAD 已打版本号 tag（例如 git tag v0.9.0），
-#       且已用 bin/split.sh 推送过对应分支。
+#       且已用 tools/bin/split.sh 推送过对应分支。
 #
 # 用法：
-#   bin/release.sh [包名 ...]      # 缺省处理 composer.json repositories 里的全部 path 包
+#   tools/bin/release.sh [包名 ...]     # 缺省处理 composer.json repositories 里的全部 path 包
 #
 # 环境变量：
 #   BRANCH      拆包仓库上要打 tag 的分支（默认：当前分支名）
@@ -15,12 +15,12 @@
 #               （默认跳过，不移动已发布的 tag）
 #
 # 示例：
-#   bin/release.sh                      # 全部包
-#   bin/release.sh rpc web              # 只发指定包
-#   RETAG=1 bin/release.sh rpc          # v0.9 未稳定、同一版本号重发
+#   tools/bin/release.sh                 # 全部包
+#   tools/bin/release.sh rpc web         # 只发指定包
+#   RETAG=1 tools/bin/release.sh rpc     # v0.9 未稳定、同一版本号重发
 set -euo pipefail
 
-REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$REPO_ROOT"
 
 NOW=$(date +%s)

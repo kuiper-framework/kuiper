@@ -1,12 +1,12 @@
 <?php
 
 /*
- * 对比脚本：当前基准结果 vs benchmarks/baseline.json。
+ * 对比脚本：当前基准结果 vs tools/benchmarks/baseline.json。
  *
- *   php benchmarks/compare.php                     # 缺结果则现场跑基准，再对比
- *   php benchmarks/compare.php --no-run            # 只对比已有 results/*.json
- *   php benchmarks/compare.php --path proxy        # 只对比单路径
- *   php benchmarks/compare.php --threshold 10      # 回归阈值改 ±10%（默认 ±20%）
+ *   php tools/benchmarks/compare.php                # 缺结果则现场跑基准，再对比
+ *   php tools/benchmarks/compare.php --no-run       # 只对比已有 results/*.json
+ *   php tools/benchmarks/compare.php --path proxy   # 只对比单路径
+ *   php tools/benchmarks/compare.php --threshold 10 # 回归阈值改 ±10%（默认 ±20%）
  *
  * 判定（阈值 T）：
  *   - ops_per_sec（吞吐）：跌幅超 T% 标红（回归），涨幅超 T% 标绿（提升）
@@ -72,7 +72,7 @@ $yellow = static fn (string $t): string => $color('33', $t);
 
 printf(
     "对比基线 %s（HEAD %s，%s）｜阈值 ±%s%%\n",
-    'benchmarks/baseline.json',
+    'tools/benchmarks/baseline.json',
     substr((string) ($baseline['meta']['git_head'] ?? '?'), 0, 8),
     substr((string) ($baseline['meta']['date'] ?? '?'), 0, 10),
     $threshold,
