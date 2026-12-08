@@ -548,9 +548,11 @@ class PriorityController extends AbstractController
 - **路由级**与**全局**中间件一致：优先级数值**越小越先执行**（升序）
 - `AttributeProcessor` 内部按 `getPriority()` 升序排序后反转，再依次 `Route::add()`；
   Slim 的路由中间件栈是 LIFO，反转即补偿压栈顺序，使数值小的落在栈顶先执行
+- **相同 priority 时类级中间件先于方法级执行**（与 v0.8 语义一致）。例如类级
+  `#[Jwt]` 先运行并写入 `SecurityContext` 身份，方法级 `#[PreAuthorize]` 再基于该身份鉴权；
+  同一层级（同为类级或同为方法级）内保持声明/收集顺序
 - 工厂默认优先级为 1024（见 `kuiper\web\middleware\AbstractMiddlewareFactory` 构造函数）
 - 自定义中间件属性可通过构造参数 `$priority` 覆盖默认值
-- 尽量不要依赖相同优先级中间件之间的执行顺序
 :::
 
 ## 自定义中间件
