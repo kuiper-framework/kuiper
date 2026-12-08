@@ -299,7 +299,7 @@ generated with `composer docs:api`.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development guide —
+See [CONTRIBUTING.md](docs/CONTRIBUTING.md) for the full development guide —
 local environment, `just` commands, branching convention, split-repo & release
 flow, testing conventions, and AI worker collaboration rules.
 

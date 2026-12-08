@@ -88,39 +88,34 @@ fix:
 autoload:
     composer dump-autoload
 
-# 启用仓库内 git hooks：提交前自动补 docreader 头部 + php-cs-fixer
-hooks:
-    git config core.hooksPath .githooks
-    @echo "已启用 .githooks/pre-commit（git config core.hooksPath）"
-
 # 同步根 composer.json（autoload / 配置清单以各包 composer.json 为源）
 composer-sync:
-    php bin/composer-json-fixer
+    php tools/bin/composer-json-fixer
 
 # 同步 + 规范化：按 composer schema 排顶层键序、排序 require/require-dev/keywords/psr-4（根与所有子包）
 composer-normalize:
-    php bin/composer-json-fixer --normalize
+    php tools/bin/composer-json-fixer --normalize
 
 # 校验根 composer.json 与各包是否一致且已规范化（CI 用，不一致则失败）
 composer-check:
-    php bin/composer-json-fixer --check
+    php tools/bin/composer-json-fixer --check
 
 # 发布前校验：静态检查 + 风格检查 + composer 同步校验 + 全量测试
 verify: lint cs composer-check test
 
 # ---------------------------------------------------------------- 性能基准
 
-# 跑性能基准（默认全部三条路径；可选 proxy|di|cache 单路径），结果写 benchmarks/results/
+# 跑性能基准（默认全部三条路径；可选 proxy|di|cache 单路径），结果写 tools/benchmarks/results/
 bench path='':
-    php benchmarks/run_all.php {{path}}
+    php tools/benchmarks/run_all.php {{path}}
 
-# 跑基准并与 benchmarks/baseline.json 对比（偏差超 ±THRESHOLD% 标红，退出码 2 表示有回归）
+# 跑基准并与 tools/benchmarks/baseline.json 对比（偏差超 ±THRESHOLD% 标红，退出码 2 表示有回归）
 bench-compare path='' threshold='20':
-    php benchmarks/compare.php {{ if path == '' { '' } else { '--path ' + path } }} --threshold {{threshold}}
+    php tools/benchmarks/compare.php {{ if path == '' { '' } else { '--path ' + path } }} --threshold {{threshold}}
 
 # 跑全部基准并刷新 baseline.json 基线快照（有意重新记录基线时使用）
 bench-write-baseline:
-    php benchmarks/run_all.php --write-baseline
+    php tools/benchmarks/run_all.php --write-baseline
 
 # ---------------------------------------------------------------- 文档
 
@@ -132,7 +127,7 @@ docs-dev:
 docs-build:
     composer docs:build
 
-# 生成 API 文档（依赖 scripts/generate-api-docs.php，目前仅存在于 v0.9 源仓）
+# 生成 API 文档（依赖 tools/scripts/generate-api-docs.php）
 docs-api:
     composer docs:api
 
@@ -145,12 +140,12 @@ packages:
 # 拆分当前 HEAD 并推送到各拆包仓（分支用 BRANCH 环境变量，默认 v0.9）
 # 示例：just split rpc web
 split *packages:
-    BRANCH=${BRANCH:-v0.9} bin/split.sh {{packages}}
+    BRANCH=${BRANCH:-v0.9} tools/bin/split.sh {{packages}}
 
 # 给各拆包仓打 tag（分支用 BRANCH 环境变量，默认 v0.9；要求 HEAD 已打版本 tag）
 # 同一版本号需重发时加 RETAG=1（删除旧 tag 后重打）
 release *packages:
-    BRANCH=${BRANCH:-v0.9} bin/release.sh {{packages}}
+    BRANCH=${BRANCH:-v0.9} tools/bin/release.sh {{packages}}
 
 # 在 monorepo 当前 HEAD 打版本 tag
 tag version:
@@ -161,7 +156,7 @@ publish version *packages: verify
     @if [ -n "$(git status --porcelain)" ]; then echo "错误：工作区不干净，请先提交改动"; exit 1; fi
     @if git rev-parse -q --verify "refs/tags/{{version}}" >/dev/null; then echo "错误：tag {{version}} 已存在"; exit 1; fi
     git tag {{version}}
-    BRANCH=${BRANCH:-v0.9} bin/split.sh {{packages}}
-    BRANCH=${BRANCH:-v0.9} bin/release.sh {{packages}}
+    BRANCH=${BRANCH:-v0.9} tools/bin/split.sh {{packages}}
+    BRANCH=${BRANCH:-v0.9} tools/bin/release.sh {{packages}}
     @echo ""
     @echo "发布完成：{{version}}（分支 ${BRANCH:-v0.9}）。packagist 通常数分钟内完成抓取。"

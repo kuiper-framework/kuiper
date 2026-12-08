@@ -9,14 +9,10 @@ logs/
 /swoole/demo/
 node_modules/
 
-# phpDocumentor 本地生成产物与本地安装副本（见 bin/generate-phpdoc.sh）
+# phpDocumentor 本地生成产物与本地安装副本（见 tools/bin/generate-phpdoc.sh）
 /docs/build/
-/bin/.phpdocumentor/
-# Infection 变异测试中间产物（#30 试点，勿入库）
-/infection.log
-/infection-summary.log
+/tools/bin/.phpdocumentor/
 /.phpunit.cache/
-/infection-tmp/
 # Valinor FileSystemCache 的默认缓存目录（测试运行产物）
 /cache/valinor/
 

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Kuiper Framework API 参考文档配置（phpDocumentor v3）
+
+  覆盖 16 个组件包的 src/，输出到 docs/build/api/（已 gitignore，产物不进 git）。
+  本文件位于 tools/，下列相对路径均以本文件所在目录为基准（由 tools/bin/generate-phpdoc.sh 切目录执行）。
+
+  用法见 docs/reviews/api-docs-phpdocumentor-2026-12-04.md 或 tools/bin/generate-phpdoc.sh。
+  API 站点整合（部署到 kuiper-framework.github.io/api/）后续再议。
+-->
+<phpdocumentor
+    configVersion="3"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:noNamespaceSchemaLocation="https://schema.phpdoc.org/3.0/phpdoc.xsd"
+>
+    <title>Kuiper Framework API</title>
+    <paths>
+        <output>../docs/build/api</output>
+        <cache>../docs/build/.phpdoc-cache</cache>
+    </paths>
+    <version number="0.9.4">
+        <api>
+            <source>
+                <path>../cache/src</path>
+                <path>../console/src</path>
+                <path>../db/src</path>
+                <path>../di/src</path>
+                <path>../event/src</path>
+                <path>../helper/src</path>
+                <path>../http-client/src</path>
+                <path>../logger/src</path>
+                <path>../otel/src</path>
+                <path>../reflection/src</path>
+                <path>../resilience/src</path>
+                <path>../rpc/src</path>
+                <path>../runtime/src</path>
+                <path>../serializer/src</path>
+                <path>../swoole/src</path>
+                <path>../web/src</path>
+            </source>
+            <output>html</output>
+            <default-package-name>Kuiper</default-package-name>
+        </api>
+    </version>
+</phpdocumentor>

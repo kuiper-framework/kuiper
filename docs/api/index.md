@@ -50,5 +50,5 @@ Kuiper 框架的完整 API 参考。
 属性、接口与异常参考由脚本自动生成，与代码保持同步。如需重新生成，请运行：
 
 ```bash
-php scripts/generate-api-docs.php
+php tools/scripts/generate-api-docs.php
 ```

@@ -4,14 +4,14 @@ name: Bench Weekly
 #
 # 定位与主 CI / deps-weekly 的区别：不做正确性验证，只回答「性能随时间
 # 往哪个方向走」。每周跑一轮三路径基准（代理生成 / DI 容器 / 缓存驱动），
-# 快照以日期命名入库（benchmarks/results/<ISO 日期>.json），并与仓库里
+# 快照以日期命名入库（tools/benchmarks/results/<ISO 日期>.json），并与仓库里
 # 上一份快照做周环比：
 #
 #   - 超过 ±20% 的指标在 job log 标红 + 写入 step summary（趋势观察用）；
 #   - 非门禁：趋势回归不 fail。把顶层 env TREND_GATE 改为 'true' 可切换为
 #     门禁模式（回归使 job 转红），默认关。
 #   - 与 baseline.json 的对比（compare.php）是「当前 vs 参考点」的门禁语义，
-#     属于本地开发流程，见 benchmarks/README.md；本 job 是「本周 vs 上周」
+#     属于本地开发流程，见 tools/benchmarks/README.md；本 job 是「本周 vs 上周」
 #     的趋势语义，两者判定规则共享 lib/Diff.php，口径不会漂移。
 #
 # runner 环境同构（同 ubuntu-latest + 同 PHP 8.3 + 同 Redis service），周
@@ -85,7 +85,7 @@ jobs:
         id: bench
         run: |
           date=$(date -u +%F)
-          php benchmarks/run_all.php --snapshot "benchmarks/results/$date.json"
+          php tools/benchmarks/run_all.php --snapshot "tools/benchmarks/results/$date.json"
           echo "snapshot_date=$date" >> "$GITHUB_OUTPUT"
 
       # 快照入库（committer = github-actions[bot]）：同日重跑覆盖同一天的
@@ -95,13 +95,13 @@ jobs:
         env:
           SNAPSHOT_DATE: ${{ steps.bench.outputs.snapshot_date }}
         run: |
-          if [ -z "$(git status --porcelain -- benchmarks/results)" ]; then
+          if [ -z "$(git status --porcelain -- tools/benchmarks/results)" ]; then
             echo "快照与已入库版本一致，跳过提交"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add benchmarks/results/
+          git add tools/benchmarks/results/
           git commit -m "⏱️ ci(bench): 周度基准快照 ${SNAPSHOT_DATE}"
           git push
 
@@ -113,10 +113,10 @@ jobs:
         env:
           SNAPSHOT_DATE: ${{ steps.bench.outputs.snapshot_date }}
         run: |
-          prev=$(git ls-files 'benchmarks/results/2???-??-??.json' \
+          prev=$(git ls-files 'tools/benchmarks/results/2???-??-??.json' \
             | grep -v "/${SNAPSHOT_DATE}.json$" | sort | tail -1 || true)
-          php benchmarks/trend.php \
-            --current "benchmarks/results/${SNAPSHOT_DATE}.json" \
+          php tools/benchmarks/trend.php \
+            --current "tools/benchmarks/results/${SNAPSHOT_DATE}.json" \
             --previous "$prev" \
             --markdown "$GITHUB_STEP_SUMMARY" \
             --color always

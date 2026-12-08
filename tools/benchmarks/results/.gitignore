@@ -1,0 +1,5 @@
+*
+!.gitignore
+# 周度趋势快照（bench-weekly CI 产出，tools/benchmarks/results/<ISO 日期>.json）入库；
+# 其余（results/{proxy,di,cache}.json 等本地产物）继续忽略
+!20??-??-??.json

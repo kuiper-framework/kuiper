@@ -1,0 +1,19 @@
+# 拆包仓清单（来自根 composer.json 的 path repositories，与 tools/bin/split.sh 同源）。
+# 每行一个包名，# 开头为注释，apply.sh 逐行读取。
+cache
+console
+db
+di
+event
+helper
+http-client
+logger
+otel
+reflection
+resilience
+rpc
+serializer
+swoole
+task
+web
+runtime

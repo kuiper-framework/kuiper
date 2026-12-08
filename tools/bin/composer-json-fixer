@@ -1,0 +1,470 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * 维护 monorepo 的 composer.json：
+ *
+ *   同步（默认）：根 composer.json 的 autoload / autoload-dev / extra.kuiper.configuration
+ *                 以各子包 <包>/composer.json 为源
+ *   规范化（--normalize）：按 composer schema 规范排顶层键序、排序 require/require-dev、
+ *                 keywords 与 psr-4；根文件与各子包一起处理
+ *   依赖并集校验：根 require 必须覆盖全部子包 require 的第三方依赖（非 kuiper/*）
+ *                 并集，防止「子包用了、根没声明」的漂移（如 guzzle 缺声明漏装）
+ *
+ * 用法：
+ *   php tools/bin/composer-json-fixer             同步根 composer.json
+ *   php tools/bin/composer-json-fixer --normalize 同步 + 规范化（根与所有子包）
+ *   php tools/bin/composer-json-fixer --dry-run   只打印将要发生的变更，不写文件
+ *   php tools/bin/composer-json-fixer --check     校验是否已同步、已规范化且根 require 覆盖
+ *                 子包第三方依赖并集（不一致退出码 1，供 CI 使用）
+ *   php tools/bin/composer-json-fixer --verbose   输出每个包的明细
+ */
+
+const EXIT_OK = 0;
+const EXIT_OUT_OF_SYNC = 1;
+const EXIT_USAGE = 2;
+
+/**
+ * 根 composer.json 自己拥有、无法由子包推导的 psr-4 映射。
+ * 子包删除声明时，这些映射仍需保留（如根 tests/ 目录的 kuiper\ 命名空间）。
+ */
+const ROOT_PSR4 = [
+    'autoload-dev' => [
+        'kuiper\\' => 'tests/',
+    ],
+];
+
+/** 顶层键的规范顺序（取自 composer 的 composer-schema.json 属性顺序） */
+const KEY_ORDER = [
+    'name', 'description', 'license', 'type', 'abandoned', 'version', 'default-branch',
+    'non-feature-branches', 'keywords', 'readme', 'time', 'authors', 'homepage', 'support',
+    'funding', 'source', 'dist', '_comment', 'require', 'require-dev', 'replace', 'conflict',
+    'provide', 'suggest', 'repositories', 'minimum-stability', 'prefer-stable', 'autoload',
+    'autoload-dev', 'target-dir', 'include-path', 'bin', 'archive', 'php-ext', 'config',
+    'extra', 'scripts', 'scripts-descriptions', 'scripts-aliases',
+];
+
+/** 需要按平台包优先 + 字母序排序的依赖字段 */
+const SORTED_DEPENDENCY_FIELDS = ['require', 'require-dev', 'suggest', 'conflict', 'replace', 'provide'];
+
+$args = array_slice($_SERVER['argv'] ?? [], 1);
+$dryRun = in_array('--dry-run', $args, true);
+$check = in_array('--check', $args, true);
+$normalize = in_array('--normalize', $args, true);
+$verbose = in_array('--verbose', $args, true) || in_array('-v', $args, true);
+
+if ($dryRun && $check) {
+    fwrite(STDERR, "错误：--dry-run 与 --check 不能同时使用\n");
+    exit(EXIT_USAGE);
+}
+foreach ($args as $arg) {
+    if (!in_array($arg, ['--dry-run', '--check', '--normalize', '--verbose', '-v'], true)) {
+        fwrite(STDERR, "错误：未知参数 {$arg}\n");
+        exit(EXIT_USAGE);
+    }
+}
+
+$baseDir = dirname(__DIR__, 2);
+$rootFile = $baseDir.'/composer.json';
+
+/**
+ * 按 schema 顺序重排顶层键，未在顺序表中的键按原顺序追加到末尾。
+ */
+function reorderKeys(stdClass $data): stdClass
+{
+    $out = new stdClass();
+    foreach (KEY_ORDER as $key) {
+        if (property_exists($data, $key)) {
+            $out->{$key} = $data->{$key};
+        }
+    }
+    foreach (get_object_vars($data) as $key => $value) {
+        if (!property_exists($out, $key)) {
+            $out->{$key} = $value;
+        }
+    }
+
+    return $out;
+}
+
+/**
+ * 依赖字段的排序权重：php → ext-* → lib-* → 其余字母序。
+ */
+function dependencySortKey(string $name): array
+{
+    if ('php' === $name) {
+        return [0, ''];
+    }
+    if (str_starts_with($name, 'ext-')) {
+        return [1, strtolower($name)];
+    }
+    if (str_starts_with($name, 'lib-')) {
+        return [2, strtolower($name)];
+    }
+
+    return [3, strtolower($name)];
+}
+
+/**
+ * 对依赖映射（require 等）排序。
+ */
+function sortDependencies(stdClass $map): stdClass
+{
+    $vars = get_object_vars($map);
+    uksort($vars, static fn (string $a, string $b): int => dependencySortKey($a) <=> dependencySortKey($b));
+    $out = new stdClass();
+    foreach ($vars as $key => $value) {
+        $out->{$key} = $value;
+    }
+
+    return $out;
+}
+
+/**
+ * 对命名空间映射（psr-4 等）按字母序排序。
+ */
+function sortNamespaces(stdClass $map): stdClass
+{
+    $vars = get_object_vars($map);
+    uksort($vars, static fn (string $a, string $b): int => strcasecmp($a, $b));
+    $out = new stdClass();
+    foreach ($vars as $key => $value) {
+        $out->{$key} = $value;
+    }
+
+    return $out;
+}
+
+/**
+ * 规范化一个 composer.json 的内容（顶层键序 + 依赖/命名空间/keywords 排序）。
+ */
+function normalizeComposerJson(stdClass $data): stdClass
+{
+    $data = reorderKeys($data);
+
+    foreach (SORTED_DEPENDENCY_FIELDS as $field) {
+        if (property_exists($data, $field) && $data->{$field} instanceof stdClass) {
+            $data->{$field} = sortDependencies($data->{$field});
+        }
+    }
+
+    foreach (['autoload', 'autoload-dev'] as $section) {
+        if (!property_exists($data, $section) || !$data->{$section} instanceof stdClass) {
+            continue;
+        }
+        if (property_exists($data->{$section}, 'psr-4') && $data->{$section}->{'psr-4'} instanceof stdClass) {
+            $data->{$section}->{'psr-4'} = sortNamespaces($data->{$section}->{'psr-4'});
+        }
+        // files 的顺序有加载顺序含义，保持原样
+    }
+
+    if (property_exists($data, 'keywords') && is_array($data->keywords)) {
+        $keywords = $data->keywords;
+        usort($keywords, static fn (string $a, string $b): int => strcasecmp($a, $b));
+        $data->keywords = $keywords;
+    }
+
+    return $data;
+}
+
+/**
+ * @param array<string, mixed> $rootMap    根 composer.json 中已有的映射
+ * @param array<string, string> $packageMap 子包声明的映射
+ * @param array<string, string> $owned      根自有映射（ROOT_PSR4）
+ *
+ * @return array{0: array<string, string>, 1: array<string, string>} 合并结果与被丢弃的条目
+ */
+function mergePsr4(array $rootMap, array $packageMap, array $owned): array
+{
+    $merged = [];
+    $dropped = [];
+
+    // 保持根文件既有键序；值以子包声明为准
+    foreach ($rootMap as $ns => $path) {
+        if (array_key_exists($ns, $packageMap)) {
+            $merged[$ns] = $packageMap[$ns];
+
+            continue;
+        }
+        if (array_key_exists($ns, $owned)) {
+            $merged[$ns] = $owned[$ns];
+
+            continue;
+        }
+        // 既非子包声明、也非根自有声明：视为过期条目，丢弃并告警
+        $dropped[$ns] = $path;
+    }
+
+    // 新增键按命名空间字母序追加，避免无意义的顺序 diff
+    $added = array_diff_key($packageMap + $owned, $rootMap);
+    ksort($added);
+    foreach ($added as $ns => $path) {
+        $merged[$ns] = $path;
+    }
+
+    return [$merged, $dropped];
+}
+
+/**
+ * 比较两个映射，输出变更明细。
+ */
+function reportChanges(string $section, array $before, array $after): array
+{
+    $changes = [];
+    foreach ($after as $key => $value) {
+        if (!array_key_exists($key, $before)) {
+            $changes[] = "+ {$section}.{$key} = {$value}";
+        } elseif ($before[$key] !== $value) {
+            $changes[] = "~ {$section}.{$key}: {$before[$key]} -> {$value}";
+        }
+    }
+    foreach ($before as $key => $value) {
+        if (!array_key_exists($key, $after)) {
+            $changes[] = "- {$section}.{$key} = {$value}";
+        }
+    }
+
+    return $changes;
+}
+
+/**
+ * 把内容编码为规范 JSON 文本。
+ */
+function encodeComposerJson(stdClass $data): string
+{
+    return json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR).PHP_EOL;
+}
+
+/**
+ * 原子写入：先写同目录临时文件，composer validate 通过后再替换。
+ *
+ * @return array{0: bool, 1: string} [是否成功, 错误信息]
+ */
+function writeComposerJson(string $file, string $content): array
+{
+    $tmpFile = $file.'.tmp';
+    if (false === file_put_contents($tmpFile, $content)) {
+        return [false, "无法写入临时文件 {$tmpFile}"];
+    }
+
+    $composer = trim((string) shell_exec('command -v composer 2>/dev/null'));
+    if ('' !== $composer) {
+        $output = [];
+        exec(escapeshellcmd($composer).' validate '.escapeshellarg($tmpFile).' --no-check-all --no-check-lock --no-check-publish 2>&1', $output, $status);
+        if (0 !== $status) {
+            unlink($tmpFile);
+
+            return [false, "生成的 composer.json 未通过 composer validate\n".implode("\n", $output)];
+        }
+    }
+
+    if (!rename($tmpFile, $file)) {
+        unlink($tmpFile);
+
+        return [false, "无法替换 {$file}"];
+    }
+
+    return [true, ''];
+}
+
+$packageFiles = glob($baseDir.'/*/composer.json');
+if (false === $packageFiles) {
+    fwrite(STDERR, "错误：无法枚举包目录 {$baseDir}/*/composer.json\n");
+    exit(EXIT_OUT_OF_SYNC);
+}
+
+$packageAutoload = [];
+$packageAutoloadDev = [];
+$packageConfigs = [];
+$packageRequires = [];
+$packages = [];
+
+foreach ($packageFiles as $file) {
+    $component = basename(dirname($file));
+    $packages[] = $component;
+    if ($verbose) {
+        echo "读取 {$component}\n";
+    }
+
+    $data = json_decode((string) file_get_contents($file), true);
+    if (!is_array($data)) {
+        fwrite(STDERR, "错误：无法解析 {$file}\n");
+        exit(EXIT_OUT_OF_SYNC);
+    }
+
+    foreach (($data['autoload']['psr-4'] ?? []) as $ns => $dir) {
+        $packageAutoload[(string) $ns] = $component.'/'.trim((string) $dir, '/').'/';
+    }
+    foreach (($data['autoload-dev']['psr-4'] ?? []) as $ns => $dir) {
+        $packageAutoloadDev[(string) $ns] = $component.'/'.trim((string) $dir, '/').'/';
+    }
+
+    $packageRequires[$component] = (array) ($data['require'] ?? []);
+
+    $configurations = $data['extra']['kuiper']['configuration'] ?? [];
+    if (!is_array($configurations)) {
+        fwrite(STDERR, "错误：{$file} 的 extra.kuiper.configuration 必须是数组\n");
+        exit(EXIT_OUT_OF_SYNC);
+    }
+    foreach ($configurations as $configuration) {
+        $packageConfigs[(string) $configuration] = true;
+    }
+}
+
+$rootRaw = (string) file_get_contents($rootFile);
+$root = json_decode($rootRaw, false);
+if (!$root instanceof stdClass) {
+    fwrite(STDERR, "错误：{$rootFile} 不是合法的 JSON 对象\n");
+    exit(EXIT_OUT_OF_SYNC);
+}
+
+$rootAutoload = (array) ($root->autoload->{'psr-4'} ?? new stdClass());
+$rootAutoloadDev = (array) ($root->{'autoload-dev'}->{'psr-4'} ?? new stdClass());
+$rootConfigs = (array) ($root->extra->kuiper->configuration ?? []);
+$rootRequire = (array) ($root->require ?? []);
+
+// ── 第三方依赖并集校验：根 require ⊇ 各子包 require 的非 kuiper/* 依赖并集 ──
+// 子包间的 kuiper/* 依赖由各包自行声明，不进并集；monorepo 内子包以 path 仓库
+// 安装，第三方依赖实际由根的 require 统一解析——漏声明会导致 CI/用户安装环境
+// 与本地不一致（如 guzzle「用了但未声明」曾靠人工发现）。
+$thirdPartyRequires = [];
+foreach ($packageRequires as $component => $requires) {
+    foreach ($requires as $name => $constraint) {
+        if (str_starts_with((string) $name, 'kuiper/')) {
+            continue;
+        }
+        $thirdPartyRequires[(string) $name][$component] = (string) $constraint;
+    }
+}
+$missingRequires = array_diff_key($thirdPartyRequires, $rootRequire);
+$unionChanges = [];
+foreach ($missingRequires as $name => $users) {
+    $unionChanges[] = sprintf(
+        '+ require.%s（子包 %s 需要，根 composer.json 未声明）',
+        $name,
+        implode('、', array_keys($users))
+    );
+}
+
+[$mergedAutoload, $droppedAutoload] = mergePsr4($rootAutoload, $packageAutoload, ROOT_PSR4['autoload'] ?? []);
+[$mergedAutoloadDev, $droppedAutoloadDev] = mergePsr4($rootAutoloadDev, $packageAutoloadDev, ROOT_PSR4['autoload-dev'] ?? []);
+
+// 配置清单以子包声明为准：保留根文件既有顺序，删除已无子包声明的条目，新增条目按字母序追加
+$mergedConfigs = [];
+foreach (array_values($rootConfigs) as $configuration) {
+    if (isset($packageConfigs[$configuration])) {
+        $mergedConfigs[] = $configuration;
+    }
+}
+$droppedConfigs = array_values(array_diff(array_values($rootConfigs), $mergedConfigs));
+$newConfigs = array_diff_key($packageConfigs, array_flip($mergedConfigs));
+ksort($newConfigs);
+foreach (array_keys($newConfigs) as $configuration) {
+    $mergedConfigs[] = $configuration;
+}
+
+$changes = array_merge(
+    reportChanges('autoload.psr-4', $rootAutoload, $mergedAutoload),
+    reportChanges('autoload-dev.psr-4', $rootAutoloadDev, $mergedAutoloadDev),
+    reportChanges('extra.kuiper.configuration', $rootConfigs, $mergedConfigs)
+);
+
+foreach (['autoload.psr-4' => $droppedAutoload, 'autoload-dev.psr-4' => $droppedAutoloadDev] as $section => $dropped) {
+    foreach ($dropped as $ns => $path) {
+        $changes[] = "- {$section}.{$ns} = {$path}（既无子包声明也未登记在 ROOT_PSR4，将被丢弃）";
+    }
+}
+foreach ($droppedConfigs as $configuration) {
+    $changes[] = "- extra.kuiper.configuration.{$configuration}（无子包声明，将被丢弃）";
+}
+
+$root->autoload->{'psr-4'} = (object) $mergedAutoload;
+$root->{'autoload-dev'}->{'psr-4'} = (object) $mergedAutoloadDev;
+if (!isset($root->extra)) {
+    $root->extra = new stdClass();
+}
+if (!isset($root->extra->kuiper)) {
+    $root->extra->kuiper = new stdClass();
+}
+$root->extra->kuiper->configuration = $mergedConfigs;
+
+// 待处理的文件：同步后的根文件；规范化（或 check）模式下再加上所有子包
+// check 模式也按规范化后的内容比对，因此能同时检出「未同步」与「未规范化」
+$applyNormalization = $normalize || $check;
+$pending = [$rootFile => $root];
+if ($applyNormalization) {
+    foreach ($packageFiles as $file) {
+        $packageData = json_decode((string) file_get_contents($file), false);
+        if (!$packageData instanceof stdClass) {
+            fwrite(STDERR, "错误：无法解析 {$file}\n");
+            exit(EXIT_OUT_OF_SYNC);
+        }
+        $pending[$file] = $packageData;
+    }
+}
+
+$writes = [];
+foreach ($pending as $file => $data) {
+    $newContent = encodeComposerJson($applyNormalization ? normalizeComposerJson($data) : $data);
+    $currentContent = (string) file_get_contents($file);
+    if ($newContent === $currentContent) {
+        continue;
+    }
+    $writes[$file] = $newContent;
+}
+
+if ([] === $writes && [] === $missingRequires) {
+    echo "根 composer.json 已是最新（".count($packages)." 个包）";
+    echo $applyNormalization ? "，且已规范化、第三方依赖并集一致\n" : "\n";
+    exit(EXIT_OK);
+}
+
+if ([] !== $unionChanges) {
+    echo "第三方依赖并集不一致：\n";
+    foreach ($unionChanges as $change) {
+        echo "  {$change}\n";
+    }
+}
+
+if ([] !== $changes) {
+    echo "同步变更：\n";
+    foreach ($changes as $change) {
+        echo "  {$change}\n";
+    }
+}
+foreach ($writes as $file => $content) {
+    $relative = str_replace($baseDir.'/', '', $file);
+    echo "  ~ {$relative}：键序/排序规范化（".count(explode("\n", $content))." 行）\n";
+}
+
+if ($check) {
+    if ([] !== $missingRequires) {
+        fwrite(STDERR, "\n错误：根 composer.json 的 require 未覆盖子包第三方依赖并集（缺失清单见上），请在根 require 补齐声明\n");
+        exit(EXIT_OUT_OF_SYNC);
+    }
+    fwrite(STDERR, "\n错误：composer.json 未同步或未规范化，请运行 php tools/bin/composer-json-fixer --normalize\n");
+    exit(EXIT_OUT_OF_SYNC);
+}
+
+if ($dryRun) {
+    echo "\n--dry-run：未写入文件\n";
+    exit(EXIT_OK);
+}
+
+$failed = false;
+foreach ($writes as $file => $content) {
+    [$ok, $error] = writeComposerJson($file, $content);
+    if (!$ok) {
+        fwrite(STDERR, "错误：{$error}\n");
+        $failed = true;
+    }
+}
+
+if ($failed) {
+    exit(EXIT_OUT_OF_SYNC);
+}
+
+echo "\n已更新 ".count($writes)." 个 composer.json（".count($packages)." 个包）\n";
+exit(EXIT_OK);

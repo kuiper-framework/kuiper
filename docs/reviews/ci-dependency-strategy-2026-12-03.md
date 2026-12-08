@@ -7,10 +7,10 @@
 | 部分 | 文件 | 说明 |
 |------|------|------|
 | Part 1 | `.github/workflows/deps-weekly.yml` | 每周依赖升级巡检 workflow（已提交 de2f4621） |
-| Part 2 | `ci/split-repo/ci.yml.tmpl` | 拆包仓 CI workflow 模板（`{{PACKAGE}}` 占位符参数化） |
-| Part 2 | `ci/split-repo/packages.txt` | 16 包清单（与根 composer.json path repositories、bin/split.sh 同源） |
-| Part 2 | `ci/split-repo/apply.sh` | 应用脚本：默认 dry-run、幂等、legacy 仓隔离，**未执行 apply** |
-| Part 2 | `ci/split-repo/README.md` | 用法、权限、owner 批准后的执行步骤 |
+| Part 2 | `tools/ci/split-repo/ci.yml.tmpl` | 拆包仓 CI workflow 模板（`{{PACKAGE}}` 占位符参数化） |
+| Part 2 | `tools/ci/split-repo/packages.txt` | 16 包清单（与根 composer.json path repositories、tools/bin/split.sh 同源） |
+| Part 2 | `tools/ci/split-repo/apply.sh` | 应用脚本：默认 dry-run、幂等、legacy 仓隔离，**未执行 apply** |
+| Part 2 | `tools/ci/split-repo/README.md` | 用法、权限、owner 批准后的执行步骤 |
 
 约束遵守：composer.lock 仍被 .gitignore（本次不改，取舍分析见下文）；未推送任何拆包仓；
 未碰产品代码；分支留在本地未 push。

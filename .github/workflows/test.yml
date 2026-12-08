@@ -104,7 +104,7 @@ jobs:
       # composer.json 清单一致性：同步/规范化 + 根 require 覆盖子包第三方依赖并集
       # （脚本仅依赖 PHP 本身，放在装依赖前可最快失败）
       - name: Composer manifest consistency check
-        run: php bin/composer-json-fixer --check
+        run: php tools/bin/composer-json-fixer --check
 
       - name: Install dependencies (Symfony ${{ matrix.symfony }})
         run: |
@@ -202,7 +202,7 @@ jobs:
 
       # composer.json 清单一致性（与主矩阵相同的快速失败步骤）
       - name: Composer manifest consistency check
-        run: php bin/composer-json-fixer --check
+        run: php tools/bin/composer-json-fixer --check
 
       # 仓库不提交 composer.lock，CI 统一用 composer update 解析依赖；
       # Symfony 版本线随解析（与主矩阵 7.4 允许线一致），此处不重复矩阵

@@ -1,5 +1,4 @@
 */tests/    export-ignore
 /tests/     export-ignore
-/bin/       export-ignore
 /docs/      export-ignore
-/scripts/   export-ignore
+/tools/     export-ignore

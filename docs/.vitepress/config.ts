@@ -4,8 +4,10 @@ import { withMermaid } from "vitepress-plugin-mermaid";
 export default withMermaid({
   // 站点配置
   title: 'Kuiper Framework',
-  // 内部归档文档（审核报告 / 想法 / 流程）不对外发布，排除后不参与构建与死链检查
-  srcExclude: ['reviews/**', 'ideas/**', 'superpowers/**', 'TODO.md'],
+  // 内部归档文档（审核报告 / 想法 / 流程）不对外发布，排除后不参与构建与死链检查；
+  // CONTRIBUTING.md / SECURITY.md 是 GitHub 社区健康文件（从根目录移入 docs/），
+  // 只供仓库页面与贡献者阅读，不进站点构建（站内无入口，且会链到已排除的 reviews/）
+  srcExclude: ['reviews/**', 'ideas/**', 'superpowers/**', 'TODO.md', 'CONTRIBUTING.md', 'SECURITY.md'],
   description: '现代化的 PHP 微服务框架',
   lang: 'zh-CN',
   base: '/',
