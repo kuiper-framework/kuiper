@@ -124,6 +124,72 @@ class TarsHttpJsonRpcCodecTest extends TestCase
         $this->assertSame(-32601, $content['error']['code']);
     }
 
+    public function testExceptionWithoutCodeFallsBackToInternalError(): void
+    {
+        $content = $this->encode(new RpcResponse($this->request, [], new \RuntimeException('boom')));
+
+        $this->assertSame(JsonRpcErrorCode::INTERNAL_ERROR->value, $content['error']['code']);
+        $this->assertSame('boom', $content['error']['message']);
+    }
+
+    // --- PDOException：code 是 SQLSTATE 字符串（TODO #43） ---
+
+    public function testPdoExceptionSqlStateCodeIsPassedThrough(): void
+    {
+        $error = self::pdoException('42S02', 'SQLSTATE[42S02]: Base table or view not found');
+        $content = $this->encode(new RpcResponse($this->request, [], $error));
+
+        // 不能抛 TypeError 退化成 Internal error，也不能把 SQLSTATE 降级成标准码
+        $this->assertSame('42S02', $content['error']['code']);
+        $this->assertSame('SQLSTATE[42S02]: Base table or view not found', $content['error']['message']);
+        $decoded = json_decode(base64_decode((string) $content['error']['data'], true), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(\PDOException::class, $decoded['class']);
+        $this->assertSame('42S02', $decoded['code']);
+    }
+
+    public function testPdoExceptionNumericSqlStateCodeIsPassedThroughAsInt(): void
+    {
+        $error = self::pdoException('23000', 'SQLSTATE[23000]: Integrity constraint violation');
+        $content = $this->encode(new RpcResponse($this->request, [], $error));
+
+        // 纯数字的 SQLSTATE 无损转成 int，0.9 客户端仍能按数字码判别
+        $this->assertSame(23000, $content['error']['code']);
+    }
+
+    public function testPdoExceptionSqlStateCodeOfWrappedServerExceptionIsPassedThrough(): void
+    {
+        $error = new JsonRpcServerException(
+            JsonRpcErrorCode::INTERNAL_ERROR,
+            'db error',
+            self::pdoException('42S02', 'SQLSTATE[42S02]: Base table or view not found')
+        );
+        $content = $this->encode(new RpcResponse($this->request, [], $error));
+
+        $this->assertSame('42S02', $content['error']['code']);
+        $this->assertSame('db error', $content['error']['message']);
+    }
+
+    public function testRealPdoExceptionIsNotDowngradedToInternalError(): void
+    {
+        if (!extension_loaded('pdo') || !in_array('sqlite', \PDO::getAvailableDrivers(), true)) {
+            $this->markTestSkipped('pdo_sqlite is required');
+        }
+
+        try {
+            (new \PDO('sqlite::memory:'))->query('SELECT * FROM no_such_table');
+            $this->fail('expected PDOException');
+        } catch (\PDOException $e) {
+            $error = $e;
+        }
+        $this->assertIsString($error->getCode());
+
+        $content = $this->encode(new RpcResponse($this->request, [], $error));
+
+        $this->assertNotSame(JsonRpcErrorCode::INTERNAL_ERROR->value, $content['error']['code']);
+        $this->assertSame($error->getCode(), $content['error']['code']);
+        $this->assertSame($error->getMessage(), $content['error']['message']);
+    }
+
     // --- 服务端：请求解码 ---
 
     public function testDecodeRequestKeepsExtendedField(): void
@@ -242,6 +308,20 @@ class TarsHttpJsonRpcCodecTest extends TestCase
     }
 
     // --- 辅助 ---
+
+    /**
+     * 构造 code 为 SQLSTATE 字符串的 PDOException.
+     *
+     * PDOException 的构造函数只接受 int 码，真实的 SQLSTATE 码由 PDO 内部
+     * 直接写 protected $code；这里用反射复现同样的状态。
+     */
+    private static function pdoException(string $sqlState, string $message): \PDOException
+    {
+        $error = new \PDOException($message);
+        (new \ReflectionProperty(\PDOException::class, 'code'))->setValue($error, $sqlState);
+
+        return $error;
+    }
 
     private function transportRequest(string $content): HttpTransportRequest
     {
