@@ -70,7 +70,8 @@ class DbQueueTest extends TestCase
     protected function setUp(): void
     {
         foreach (['skip-locked', 'two-workers'] as $suffix) {
-            @unlink(sys_get_temp_dir().'/kuiper-task-db-test-'.$suffix.'.txt');
+            @unlink($this->resultsFile($suffix));
+            @unlink($this->errorFile($suffix));
         }
         $dsn = (string) (getenv('KUIPER_TEST_MYSQL_DSN') ?: self::DEFAULT_DSN);
         $user = (string) (getenv('KUIPER_TEST_MYSQL_USER') ?: self::DEFAULT_USER);
@@ -502,6 +503,9 @@ class DbQueueTest extends TestCase
             $this->queue->put(new FooTask('job-'.$i));
         }
         $resultsFile = $this->resultsFile('two-workers');
+        $errorFile = $this->errorFile('two-workers');
+        // setUp 已清理，这里再兜底一次：上一轮残留不得污染本轮
+        @unlink($errorFile);
 
         $children = [];
         for ($w = 0; $w < 2; ++$w) {
@@ -530,28 +534,44 @@ class DbQueueTest extends TestCase
                     // SIGKILL 退出：普通 exit 会析构继承自父进程的共享 PDO
                     // socket（发 QUIT 包），破坏父进程的连接（2006 gone away）
                     posix_kill(getmypid(), SIGKILL);
-                } catch (\Throwable) {
+                } catch (\Throwable $e) {
+                    // 异常留痕：类名 + 消息 + 文件行号写进 error 文件，
+                    // 父进程读进断言信息（否则只有 exit(1)，无从定位）
+                    @file_put_contents($errorFile, sprintf(
+                        "[pid %d] %s: %s at %s:%d\n%s\n",
+                        getmypid(),
+                        $e::class,
+                        $e->getMessage(),
+                        $e->getFile(),
+                        $e->getLine(),
+                        $e->getTraceAsString()
+                    ), FILE_APPEND | LOCK_EX);
                     exit(1);
                 }
             }
             $children[] = $pid;
         }
 
-        foreach ($children as $pid) {
-            pcntl_waitpid($pid, $status);
-            // SIGKILL 退出（wifsignaled）即消费成功；exit(1) 为消费异常
-            $ok = pcntl_wifsignaled($status) ? SIGKILL === pcntl_wtermsig($status)
-                : (pcntl_wifexited($status) && 0 === pcntl_wexitstatus($status));
-            self::assertTrue($ok, '子进程消费正常退出');
-        }
+        try {
+            foreach ($children as $pid) {
+                pcntl_waitpid($pid, $status);
+                // SIGKILL 退出（wifsignaled）即消费成功；exit(1) 为消费异常
+                $ok = pcntl_wifsignaled($status) ? SIGKILL === pcntl_wtermsig($status)
+                    : (pcntl_wifexited($status) && 0 === pcntl_wexitstatus($status));
+                self::assertTrue($ok, '子进程消费正常退出'.$this->childErrorDetail($errorFile));
+            }
 
-        $results = file($resultsFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
-        sort($results);
-        $expected = [];
-        for ($i = 0; $i < 10; ++$i) {
-            $expected[] = 'job-'.$i;
+            $results = file($resultsFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+            sort($results);
+            $expected = [];
+            for ($i = 0; $i < 10; ++$i) {
+                $expected[] = 'job-'.$i;
+            }
+            self::assertSame($expected, $results, '双进程并发抢占：每条任务恰好处理一次（无重复无遗漏）'.$this->childErrorDetail($errorFile));
+        } finally {
+            // 内容已带进断言信息，用完即清，重复运行互不污染
+            @unlink($errorFile);
         }
-        self::assertSame($expected, $results, '双进程并发抢占：每条任务恰好处理一次（无重复无遗漏）');
     }
 
     public function testPurgeBuriedDeletesOnlyExpiredRows(): void
@@ -771,5 +791,25 @@ class DbQueueTest extends TestCase
     {
         // 同一 suffix 固定路径：写入端与读取端取到同一文件
         return sys_get_temp_dir().'/kuiper-task-db-test-'.$suffix.'.txt';
+    }
+
+    /**
+     * 子进程未捕获异常的留痕文件（与 resultsFile 同机制）.
+     */
+    private function errorFile(string $suffix): string
+    {
+        return $this->resultsFile($suffix).'.error';
+    }
+
+    /**
+     * 子进程异常详情：拼进断言信息（无异常时为空串）.
+     */
+    private function childErrorDetail(string $errorFile): string
+    {
+        if (!\file_exists($errorFile)) {
+            return '';
+        }
+
+        return "\n子进程异常：\n".(string) file_get_contents($errorFile);
     }
 }

@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
+use kuiper\task\e2e\TaskE2ePorts;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -29,9 +30,11 @@ class ProcessTaskE2eTest extends TestCase
 {
     private const HOST = '127.0.0.1';
 
-    private const PORT_PHP = 18195;
+    /** 端口 = KUIPER_TASK_E2E_PORT_BASE（默认 18193）+ 2 */
+    private const OFFSET_PHP = 2;
 
-    private const PORT_SWOOLE = 18196;
+    /** 端口 = KUIPER_TASK_E2E_PORT_BASE（默认 18193）+ 3 */
+    private const OFFSET_SWOOLE = 3;
 
     /**
      * @var list<array{proc: resource, dir: string, name: string}>
@@ -53,12 +56,18 @@ class ProcessTaskE2eTest extends TestCase
             $this->markTestSkipped('需要 ext-pcntl 验证优雅退出');
         }
         $dir = $this->createFixtureDir('php');
+        $port = TaskE2ePorts::port(self::OFFSET_PHP);
+        // 端口占用前置检查：直接给出可读提示（含换端口方法），免得等 15s 超时
+        if (null !== ($reason = TaskE2ePorts::unavailableReason(self::HOST, $port))) {
+            $this->fail($reason);
+        }
 
         // 1. php -S 起 HTTP 服务（Psr15Runner）
-        $server = $this->spawn($dir, 'server', ['php', '-S', self::HOST.':'.self::PORT_PHP, 'public/index.php'], ['SERVER_MODE' => 'php']);
-        $probe = $this->pollFor(fn (): ?bool => 200 === $this->http(self::PORT_PHP, 'GET', '/ping')['status'] ? true : null, 15.0);
+        $server = $this->spawn($dir, 'server', ['php', '-S', self::HOST.':'.$port, 'public/index.php'], ['SERVER_MODE' => 'php']);
+        $probe = $this->pollFor(fn (): ?bool => 200 === $this->http($port, 'GET', '/ping')['status'] ? true : null, 15.0);
         if (true !== $probe) {
-            $this->fail('php -S server 未就绪：'.$this->dumpProcessOutput($dir));
+            $output = $this->dumpProcessOutput($dir);
+            $this->fail('php -S server 未就绪：'.$output.TaskE2ePorts::bindFailureHint($output));
         }
 
         // 2. task-worker 命令常驻消费进程（文件驱动）
@@ -74,7 +83,7 @@ class ProcessTaskE2eTest extends TestCase
         }, 10.0);
 
         // 3. HTTP 侧投递（put 即写文件立即返回）
-        $response = $this->http(self::PORT_PHP, 'POST', '/task');
+        $response = $this->http($port, 'POST', '/task');
         self::assertSame(200, $response['status'], '投递接口返回 200');
         $body = json_decode($response['body'], true);
         self::assertSame('file', $body['driver'] ?? null, 'php 模式走文件驱动');
@@ -114,20 +123,26 @@ class ProcessTaskE2eTest extends TestCase
             $this->markTestSkipped('需要 ext-swoole 扩展');
         }
         $dir = $this->createFixtureDir('swoole');
+        $port = TaskE2ePorts::port(self::OFFSET_SWOOLE);
+        // 端口占用前置检查：直接给出可读提示（含换端口方法），免得等 15s 超时
+        if (null !== ($reason = TaskE2ePorts::unavailableReason(self::HOST, $port))) {
+            $this->fail($reason);
+        }
 
         // swoole HTTP server（SWOOLE_TASK_WORKER_NUM 未设置 → 文件驱动兜底）
         $server = $this->spawn($dir, 'server', ['php', 'public/index.php'], [
             'SERVER_MODE' => 'swoole',
             'SWOOLE_HOST' => self::HOST,
-            'SWOOLE_PORT' => (string) self::PORT_SWOOLE,
+            'SWOOLE_PORT' => (string) $port,
             'SWOOLE_WORKER_NUM' => '1',
             'SWOOLE_LOG_LEVEL' => '4',
         ]);
-        $probe = $this->pollFor(fn (): ?bool => 200 === $this->http(self::PORT_SWOOLE, 'GET', '/ping')['status'] ? true : null, 15.0);
+        $probe = $this->pollFor(fn (): ?bool => 200 === $this->http($port, 'GET', '/ping')['status'] ? true : null, 15.0);
         if (true !== $probe) {
-            $this->fail('swoole server 未就绪：'.$this->dumpProcessOutput($dir));
+            $output = $this->dumpProcessOutput($dir);
+            $this->fail('swoole server 未就绪：'.$output.TaskE2ePorts::bindFailureHint($output));
         }
-        $capability = $this->http(self::PORT_SWOOLE, 'GET', '/task-capability');
+        $capability = $this->http($port, 'GET', '/task-capability');
         self::assertSame(
             ['taskQueue' => 'file'],
             json_decode($capability['body'], true),
@@ -142,7 +157,7 @@ class ProcessTaskE2eTest extends TestCase
             return str_contains($output, 'consumed') ? true : null;
         }, 10.0);
 
-        $response = $this->http(self::PORT_SWOOLE, 'POST', '/task');
+        $response = $this->http($port, 'POST', '/task');
         self::assertSame(200, $response['status']);
 
         $result = $this->pollFor(static fn (): ?array => \file_exists($dir.'/task-result.json')

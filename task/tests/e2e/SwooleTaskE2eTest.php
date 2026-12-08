@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
+use kuiper\task\e2e\TaskE2ePorts;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -32,9 +33,11 @@ class SwooleTaskE2eTest extends TestCase
 {
     private const HOST = '127.0.0.1';
 
-    private const PORT_TASK_ENABLED = 18193;
+    /** 端口 = KUIPER_TASK_E2E_PORT_BASE（默认 18193）+ 0 */
+    private const OFFSET_TASK_ENABLED = 0;
 
-    private const PORT_TASK_DISABLED = 18194;
+    /** 端口 = KUIPER_TASK_E2E_PORT_BASE（默认 18193）+ 1 */
+    private const OFFSET_TASK_DISABLED = 1;
 
     /**
      * @var list<array{proc: resource, dir: string}>
@@ -59,12 +62,13 @@ class SwooleTaskE2eTest extends TestCase
 
     public function testTaskWorkerExecutesHttpSubmittedTaskAndTimerTick(): void
     {
-        $fixture = $this->startServer(self::PORT_TASK_ENABLED, true);
+        $port = TaskE2ePorts::port(self::OFFSET_TASK_ENABLED);
+        $fixture = $this->startServer($port, true);
         $dir = $fixture['dir'];
 
         try {
             // 1. HTTP 侧投递任务
-            $response = $this->http(self::PORT_TASK_ENABLED, 'POST', '/task');
+            $response = $this->http($port, 'POST', '/task');
             self::assertSame(200, $response['status'], '投递接口返回 200，server 输出: '.$this->dumpServerOutput($dir));
             $taskId = json_decode($response['body'], true)['taskId'] ?? null;
             self::assertIsString($taskId, '投递返回 TaskHandle id（字符串形态）');
@@ -100,14 +104,15 @@ class SwooleTaskE2eTest extends TestCase
         // 二期驱动选择：swoole 模式 + SWOOLE_TASK_WORKER_NUM 未设置时
         // 文件驱动兜底接管 QueueInterface（投递写文件，由 task-worker
         // 命令消费；swoole 驱动零介入——server 不开 task worker）
-        $fixture = $this->startServer(self::PORT_TASK_DISABLED, false);
+        $port = TaskE2ePorts::port(self::OFFSET_TASK_DISABLED);
+        $fixture = $this->startServer($port, false);
         $dir = $fixture['dir'];
 
         try {
-            $response = $this->http(self::PORT_TASK_DISABLED, 'GET', '/ping');
+            $response = $this->http($port, 'GET', '/ping');
             self::assertSame(200, $response['status'], 'SWOOLE_TASK_WORKER_NUM 未设置时 HTTP 正常服务');
 
-            $capability = $this->http(self::PORT_TASK_DISABLED, 'GET', '/task-capability');
+            $capability = $this->http($port, 'GET', '/task-capability');
             self::assertSame(200, $capability['status']);
             self::assertSame(
                 ['taskQueue' => 'file'],
@@ -116,7 +121,7 @@ class SwooleTaskE2eTest extends TestCase
             );
 
             // HTTP 侧投递即写队列文件（立即返回，异步消费）
-            $put = $this->http(self::PORT_TASK_DISABLED, 'POST', '/task');
+            $put = $this->http($port, 'POST', '/task');
             self::assertSame(200, $put['status']);
             self::assertFileExists(
                 $dir.'/runtime/task-queue/queue.txt',
@@ -134,6 +139,11 @@ class SwooleTaskE2eTest extends TestCase
      */
     private function startServer(int $port, bool $taskEnabled): array
     {
+        // 端口占用前置检查：直接给出可读提示（含换端口方法），免得等 15s 超时
+        if (null !== ($reason = TaskE2ePorts::unavailableReason(self::HOST, $port))) {
+            $this->fail($reason);
+        }
+
         $repoRoot = dirname(__DIR__, 3);
         $dir = sys_get_temp_dir().'/kuiper-task-e2e-'.($taskEnabled ? 'enabled' : 'disabled').'-'.getmypid();
         $this->removeDir($dir);
@@ -202,7 +212,7 @@ class SwooleTaskE2eTest extends TestCase
             $output = $this->dumpServerOutput($dir);
             proc_terminate($proc);
             proc_close($proc);
-            $this->fail("server 未在 15s 内就绪（port $port）：".$output);
+            $this->fail("server 未在 15s 内就绪（port $port）：".$output.TaskE2ePorts::bindFailureHint($output));
         }
 
         return $this->servers[] = ['proc' => $proc, 'dir' => $dir];
