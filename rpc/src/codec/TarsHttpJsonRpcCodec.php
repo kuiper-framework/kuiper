@@ -44,10 +44,29 @@ use kuiper\rpc\transporter\message\TransportResponseInterface;
  *
  * 需要严格 JSON-RPC 2.0 语义（`params` 按名、`result` 为单值、标准错误码）时使用
  * {@see HttpJsonRpcCodec}。客户端通过 `#[RpcClient(serialization: 'tars')]` 选用本 codec。
+ *
+ * 双栈过渡（v0.8 客户端调用 v0.9 服务端）时，构造参数可切换错误路径的兼容行为：
+ *
+ *  - `$errorDataEncoder`：`error.data` 编码格式，默认 {@see JsonErrorDataEncoder}
+ *    （v0.9 行为）；传 {@see PhpSerializeErrorDataEncoder} 可恢复 v0.8 的
+ *    `base64(php-serialize)`，让 v0.8 客户端重建原始异常类型。
+ *  - `$errorStatusCode`：错误响应的 HTTP 状态码，默认 200（v0.9 行为）；
+ *    传 500 恢复 v0.8 的业务异常语义（供依赖 5xx 告警的部署使用）。
+ *
+ * 对应的配置项见 `application.rpc.server.error_data_encoding` /
+ * `application.rpc.server.error_http_status`（环境变量
+ * `RPC_SERVER_ERROR_DATA_ENCODING` / `RPC_SERVER_ERROR_HTTP_STATUS`）。
  */
 class TarsHttpJsonRpcCodec extends HttpJsonRpcCodec
 {
     private const SERIALIZATIONS = ['tars'];
+
+    /**
+     * 错误响应状态码：200（v0.9 默认）与 500（v0.8 业务异常语义）.
+     */
+    public const ERROR_STATUS_OK = 200;
+
+    public const ERROR_STATUS_SERVER_ERROR = 500;
 
     /**
      * 进程级静态自增作请求 id：与父类 random_int(1, PHP_INT_MAX) 的随机 id
@@ -55,6 +74,21 @@ class TarsHttpJsonRpcCodec extends HttpJsonRpcCodec
      * （用于错误响应对应请求），不依赖其全局唯一性.
      */
     private static int $sequence = 0;
+
+    private readonly ErrorDataEncoderInterface $errorDataEncoder;
+
+    /**
+     * @param ErrorDataEncoderInterface|null $errorDataEncoder error.data 编码策略，
+     *                                                         null 表示 v0.9 默认的 json 编码
+     * @param int                            $errorStatusCode  错误响应的 HTTP 状态码，
+     *                                                         默认 200（v0.9 行为）
+     */
+    public function __construct(
+        ?ErrorDataEncoderInterface $errorDataEncoder = null,
+        private readonly int $errorStatusCode = self::ERROR_STATUS_OK,
+    ) {
+        $this->errorDataEncoder = $errorDataEncoder ?? new JsonErrorDataEncoder();
+    }
 
     /**
      * 是否是 TARS 报文格式的名称.
@@ -166,7 +200,7 @@ class TarsHttpJsonRpcCodec extends HttpJsonRpcCodec
         }
 
         return new HttpTransportResponse(
-            200,
+            null === $error ? self::ERROR_STATUS_OK : $this->errorStatusCode,
             json_encode($body, JSON_THROW_ON_ERROR)."\r\n",
             ['Content-Type' => 'application/json']
         );
@@ -187,15 +221,15 @@ class TarsHttpJsonRpcCodec extends HttpJsonRpcCodec
     }
 
     /**
-     * v0.8 客户端会把 error.data 反序列化成异常对象后抛出.
+     * 编码 `error.data` 字段.
+     *
+     * 默认按注入的 {@see ErrorDataEncoderInterface}（v0.9 为
+     * {@see JsonErrorDataEncoder}）编码；protected 便于业务子类在需要时
+     * 直接覆写编码格式，而不必复制框架逻辑。
      */
-    private function encodeException(\Throwable $error): string
+    protected function encodeException(\Throwable $error): string
     {
-        return base64_encode(json_encode([
-            'class' => get_class($error),
-            'message' => $error->getMessage(),
-            'code' => $error->getCode(),
-        ], JSON_THROW_ON_ERROR));
+        return $this->errorDataEncoder->encode($error);
     }
 
     /**

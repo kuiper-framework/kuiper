@@ -72,6 +72,8 @@ class JsonRpcHttpRequestHandlerTest extends TestCase
 
         $response = $this->handler->handle($request);
 
+        // 默认保持 v0.9 行为：错误也在 HTTP 200 的响应体里
+        $this->assertSame(200, $response->getStatusCode());
         $data = json_decode((string) $response->getBody(), true, 512, JSON_THROW_ON_ERROR);
         $this->assertSame(-32700, $data['error']['code']);
         $this->assertNull($data['id']);
@@ -81,6 +83,7 @@ class JsonRpcHttpRequestHandlerTest extends TestCase
     {
         $response = $this->handler->handle($this->createRequest('{"foo":"bar"}'));
 
+        $this->assertSame(200, $response->getStatusCode());
         $data = json_decode((string) $response->getBody(), true, 512, JSON_THROW_ON_ERROR);
         $this->assertSame(-32600, $data['error']['code']);
     }
@@ -101,9 +104,60 @@ class JsonRpcHttpRequestHandlerTest extends TestCase
 
         $response = $handler->handle($this->createRequest('{}'));
 
+        $this->assertSame(200, $response->getStatusCode());
         $data = json_decode((string) $response->getBody(), true, 512, JSON_THROW_ON_ERROR);
         $this->assertSame(-32603, $data['error']['code']);
         $this->assertSame('Internal error', $data['error']['message']);
+    }
+
+    public function testLegacyModeReturns400ForMalformedJson(): void
+    {
+        $handler = $this->createLegacyHandler();
+
+        $response = $handler->handle($this->createRequest('not-json'));
+
+        $this->assertSame(400, $response->getStatusCode());
+        $data = json_decode((string) $response->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(-32700, $data['error']['code']);
+    }
+
+    public function testLegacyModeReturns400ForInvalidRequestStructure(): void
+    {
+        $handler = $this->createLegacyHandler();
+
+        $response = $handler->handle($this->createRequest('{"foo":"bar"}'));
+
+        $this->assertSame(400, $response->getStatusCode());
+    }
+
+    public function testLegacyModeReturns500ForUnexpectedServerError(): void
+    {
+        $codec = new class extends HttpJsonRpcCodec {
+            public function decodeRequest(TransportRequestInterface $message): RpcRequestInterface
+            {
+                throw new \RuntimeException('boom');
+            }
+        };
+        $rpcServer = new RpcServer(
+            new CodecRegistry([$codec]),
+            new RpcServerRpcRequestHandler(new InMemoryServiceRegistry(), new DefaultRpcServerResponseFactory())
+        );
+        $handler = new JsonRpcHttpRequestHandler($rpcServer, $this->psr17, null, true);
+
+        $response = $handler->handle($this->createRequest('{}'));
+
+        $this->assertSame(500, $response->getStatusCode());
+    }
+
+    private function createLegacyHandler(): JsonRpcHttpRequestHandler
+    {
+        $registry = new InMemoryServiceRegistry();
+        $rpcServer = new RpcServer(
+            new CodecRegistry([new HttpJsonRpcCodec()]),
+            new RpcServerRpcRequestHandler($registry, new DefaultRpcServerResponseFactory())
+        );
+
+        return new JsonRpcHttpRequestHandler($rpcServer, $this->psr17, null, true);
     }
 
     private function createRequest(string $body): ServerRequest

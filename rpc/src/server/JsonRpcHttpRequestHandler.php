@@ -42,6 +42,12 @@ final class JsonRpcHttpRequestHandler implements RequestHandlerInterface
         private readonly RpcServer $rpcServer,
         private readonly ResponseFactoryInterface $responseFactory,
         ?LoggerInterface $logger = null,
+        /**
+         * 错误响应的 HTTP 状态码语义：false（默认，v0.9）统一 200；
+         * true 恢复 v0.8 语义（请求非法 400、服务端错误 500），
+         * 供依赖 5xx 告警规则、或需要 4xx/5xx 区分客户端/服务端错误的部署使用。
+         */
+        private readonly bool $legacyErrorHttpStatus = false,
     ) {
         $this->logger = $logger ?? new NullLogger();
     }
@@ -134,10 +140,29 @@ final class JsonRpcHttpRequestHandler implements RequestHandlerInterface
             'id' => null,
         ], JSON_THROW_ON_ERROR);
 
-        $response = $this->responseFactory->createResponse(200)
+        $response = $this->responseFactory->createResponse($this->errorStatusCode($errorCode))
             ->withHeader('Content-Type', self::CONTENT_TYPE_JSON);
         $response->getBody()->write($content);
 
         return $response;
+    }
+
+    /**
+     * 错误响应的 HTTP 状态码.
+     *
+     * 默认 200（v0.9 行为，错误信息在响应体的 `error` 里）；恢复 v0.8 语义时
+     * 请求非法（JSON 解析失败 / 请求结构非法）用 400、其余错误用 500。
+     * 业务异常走 codec 的 encodeResponse，状态码由 codec 配置决定。
+     */
+    private function errorStatusCode(JsonRpcErrorCode $errorCode): int
+    {
+        if (!$this->legacyErrorHttpStatus) {
+            return 200;
+        }
+
+        return match ($errorCode) {
+            JsonRpcErrorCode::PARSE_ERROR, JsonRpcErrorCode::INVALID_REQUEST => 400,
+            default => 500,
+        };
     }
 }
