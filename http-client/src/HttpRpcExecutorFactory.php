@@ -143,7 +143,7 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
                 // header 名统一小写（与方法/类级 HttpHeader 一致）：仅大小写不同的
                 // 同名 header 会被 Guzzle 合并成一条多值 header 发出。
                 // 值统一转字符串，避免 int/null 触发 psr7 的 header 值类型问题。
-                $headers[strtolower($header->getName())] = (string) $value;
+                $headers[strtolower($header->getName())] = self::stringifyParameterValue($parameter->getName(), $value);
             }
         }
 
@@ -159,7 +159,7 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
             $consumed[$name] = true;
             $value = $parameters[$name]['value'];
 
-            return urlencode((string) $value);
+            return urlencode(self::stringifyParameterValue($name, $value));
         };
 
         foreach (array_merge(
@@ -196,6 +196,27 @@ final class HttpRpcExecutorFactory implements RpcExecutorFactoryInterface
         }
 
         return [$request, $options];
+    }
+
+    /**
+     * 把 header / path 占位符用到的参数值转成字符串.
+     *
+     * 参数值来自代理调用（mixed）。标量、null 与 Stringable 之外的类型无法安全
+     * 转成字符串：数组依赖 PHP 隐式转换会触发 "Array to string conversion" 告警
+     * 并发出 "Array"，未实现 __toString 的对象直接抛 Error。这里显式收窄类型，
+     * 对无法转换的值抛 InvalidArgumentException，让错误在调用处暴露，而不是变成
+     * 一条无意义的 header 或路径。
+     */
+    private static function stringifyParameterValue(string $name, mixed $value): string
+    {
+        if (is_scalar($value) || $value instanceof \Stringable) {
+            return (string) $value;
+        }
+        if (null === $value) {
+            return '';
+        }
+
+        throw new \InvalidArgumentException(sprintf('Parameter $%s cannot be converted to string, %s given', $name, get_debug_type($value)));
     }
 
     /**

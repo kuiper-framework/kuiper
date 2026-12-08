@@ -65,7 +65,10 @@ class InvalidationSubscriber
                 $this->subscribeOnce();
                 $this->log('warning', 'Cache invalidation subscription ended unexpectedly, reconnecting');
             } catch (\Throwable $e) {
-                if ($this->stopped) {
+                // stop() 可能在 subscribeOnce() 阻塞期间由信号处理/关闭钩子调用，
+                // 必须重新读取标志（静态分析对循环条件收窄后的属性不会因方法调用
+                // 而失效，这里通过访问器显式重新取值）
+                if ($this->isStopped()) {
                     return;
                 }
                 $this->log('warning', sprintf('Cache invalidation subscription error: %s', $e->getMessage()));
@@ -104,6 +107,11 @@ class InvalidationSubscriber
             }
             $handler($payload);
         });
+    }
+
+    private function isStopped(): bool
+    {
+        return $this->stopped;
     }
 
     private function log(string $level, string $message): void
