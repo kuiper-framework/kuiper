@@ -4,6 +4,8 @@
 #
 # 前置：monorepo 当前 HEAD 已打版本号 tag（例如 git tag v0.9.0），
 #       且已用 tools/bin/split.sh 推送过对应分支。
+#       tag 打在拆包仓目标分支的分支头上（即 split.sh 追加 LICENSE 提交后的提交），
+#       本脚本不引用任何拆分时的 SHA，因此无需随 split.sh 改动调整。
 #
 # 用法：
 #   tools/bin/release.sh [包名 ...]     # 缺省处理 composer.json repositories 里的全部 path 包
