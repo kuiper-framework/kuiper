@@ -22,6 +22,7 @@ use kuiper\task\fixture\FooTask;
 use kuiper\task\fixture\FooTaskProcessor;
 use kuiper\task\fixture\OrphanTask;
 use kuiper\task\fixture\RecordingEventDispatcher;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
@@ -36,7 +37,10 @@ use kuiper\task\redis\RedisQueue;
  * 每个用例使用独立随机键前缀，互不污染；延迟搬运 / 抢占 / 回收的
  * 并发安全用双连接顺序验证 + pcntl_fork 双进程并发消费验证
  * （Lua 脚本 ZREM 先到先得语义）.
+ *
+ * 无 redis 扩展时整类 skip（setUp 前的 \Redis 实例化即 fatal，TODO #59）。
  */
+#[RequiresPhpExtension('redis')]
 class RedisQueueTest extends TestCase
 {
     private const DEFAULT_HOST = '127.0.0.1';

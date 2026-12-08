@@ -83,19 +83,52 @@ just publish v0.9.5        # verify → git tag → 拆分推送 → 拆包仓�
 
 ## 测试约定
 
-测试有**三种形态**，环境不可用时用例自动 skip（守卫惯例），CI 不因缺环境而误报：
+测试有**四种形态**，环境不可用时用例自动 skip（守卫惯例），CI 不因缺环境而误报：
 
 | 形态 | 入口 | 守卫 |
 |---|---|---|
 | 单元 | `composer test:unit` | 无外部依赖 |
 | 集成 | `composer test:integration` | DB/Redis 用 `KUIPER_TEST_*` 环境变量探测，缺容器自动 skip；Swoole 用例由 `SwooleHelper` 守卫 |
 | 协程 | `php tests/run-with-coroutine.php …` | 用例守卫 `Coroutine::isEnabled()`，普通形态一律 skip |
+| 无扩展/无外部服务 | CI job `no-extensions`（`.github/workflows/test.yml`） | 不装 swoole/redis 扩展、不起任何 service；扩展依赖用 `#[RequiresPhpExtension]` / `class_exists` 守卫，服务不可达时 `markTestSkipped` |
 
 - 本地真实 DB/Redis：`just test-integration-local`（MySQL 23306 / PG 25432 / Redis 26379）；
 - 新增行为**必须带测试**：改什么行为就补什么用例；跳过的用例要写明守卫条件
   （见 `docs/TODO.md` 的 skip 治理结论）；
 - **随机顺序 / 重复执行尚未启用**（`--order-by=random` 试点登记在 `docs/TODO.md` #28），
   现阶段测试间仍可能共享状态，写用例时注意不要隐式依赖执行顺序。
+
+### 合并前检查清单
+
+- [ ] `just verify`：lint + cs + composer 清单校验 + 全量测试（常规形态）。
+- [ ] **无扩展 / 无外部服务形态必跑**（TODO #59）：CI job `no-extensions` 不装
+      swoole/redis 扩展、不起 MySQL/PostgreSQL/Redis/beanstalkd service，全量
+      `phpunit` 必须绿——用例全部 skip 是合法结果，但**不得出现 fatal/error**。
+      涉及扩展或外部服务的包，两种形态都要证明全绿，不能只验证本机形态。
+      本机模拟（本机已装扩展/服务时；PHP 版本路径按实际情况调整）：
+
+      ```bash
+      # 1) 构造不加载 swoole/redis 的 ini 扫描目录；PHP_INI_SCAN_DIR 必须显式
+      #    指向临时目录，否则 Debian 仍会扫描 /etc/php/<ver>/cli/conf.d
+      mkdir -p /tmp/php-no-ext/conf.d
+      for f in /etc/php/8.2/cli/conf.d/*.ini; do
+        case "$f" in *swoole*|*redis*|*xdebug*) ;; *) ln -sf "$f" /tmp/php-no-ext/conf.d/ ;; esac
+      done
+      cp /etc/php/8.2/cli/php.ini /tmp/php-no-ext/php.ini
+
+      # 2) 外部服务指向关闭端口（走"服务不可达"的 skip 分支），跑全量
+      env PHP_INI_SCAN_DIR=/tmp/php-no-ext/conf.d \
+          KUIPER_TEST_MYSQL_DSN='mysql:dbname=kuiper_test;host=127.0.0.1;port=1;charset=utf8mb4' \
+          KUIPER_TEST_PGSQL_DSN='pgsql:dbname=kuiper_test;host=127.0.0.1;port=1' \
+          KUIPER_TEST_REDIS_HOST=127.0.0.1 KUIPER_TEST_REDIS_PORT=1 \
+          TASK_BEANSTALK_TEST_DSN=127.0.0.1:1 TASK_BEANSTALK_TEST_DSN_2=127.0.0.1:2 \
+          php -c /tmp/php-no-ext vendor/bin/phpunit --no-coverage
+      ```
+
+      判据：退出码 0 且 `Errors: 0`（skip 数随环境变化）。
+- [ ] 依赖扩展的测试必须带守卫：`#[RequiresPhpExtension('xxx')]`（类/方法级）或
+      `class_exists` 检查；外部服务连不上时 `markTestSkipped`，且 setUp 失败前
+      不得留下未初始化的 typed property。
 
 ## 文档约定
 
