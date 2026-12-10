@@ -134,7 +134,7 @@ jobs:
         run: composer audit --no-interaction
 
       - name: Unit tests
-        run: vendor/bin/phpunit --testsuite unit --no-coverage
+        run: vendor/bin/phpunit --testsuite unit --no-coverage --testdox
         env:
           # task 模块的 db 驱动用例（DbQueueTest / TaskCleanupCommandTest /
           # CrossDriverConsistencyTest / TaskTracePropagationTest）挂在 unit suite，
