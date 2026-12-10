@@ -54,6 +54,22 @@ class ErrorCodeTest extends TestCase
         $this->assertTrue(ErrorCode::isDisconnectError($this->createPdoException(ErrorCode::CR_SERVER_LOST)));
     }
 
+    public function testClientInteractionTimeoutIsDisconnect(): void
+    {
+        // MySQL 8 wait_timeout 到期：客户端恰在服务端优雅关闭窗口内发出
+        // 请求时，服务端回 ER_CLIENT_INTERACTION_TIMEOUT(4031) error 包
+        // （与 FIN 先到的 2006/Packets out of order 形态随包序竞态二选一，
+        // CI 全服务 job 实测出现过后者自愈失败）
+        $this->assertTrue(ErrorCode::isDisconnectError(
+            $this->createPdoException(ErrorCode::ER_CLIENT_INTERACTION_TIMEOUT)
+        ));
+        // errorInfo 缺驱动码时的消息兜底（CI 现场 message 形态）
+        $this->assertTrue(ErrorCode::isDisconnectError(
+            new \PDOException('SQLSTATE[HY000]: General error: 4031 The client was disconnected by the server because of inactivity. See wait_timeout and interactive_timeout for configuring this behavior.')
+        ));
+        $this->assertSame(4031, ErrorCode::ER_CLIENT_INTERACTION_TIMEOUT);
+    }
+
     public function testPdoNonDisconnectErrorIsNotDisconnect(): void
     {
         // 认证失败 / 语法错误等业务侧错误不是断连，不参与重连判定

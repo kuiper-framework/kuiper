@@ -17,6 +17,11 @@ final class ErrorCode
 {
     public const CR_SERVER_GONE_ERROR = 2006;
     public const CR_SERVER_LOST = 2013;
+    // MySQL 8.0 起 wait_timeout/interactive_timeout 到期服务端主动断开时
+    // 返回 ER_CLIENT_INTERACTION_TIMEOUT（HY000 4031）——客户端恰在服务端
+    // 优雅关闭窗口内发出请求时收到该 error 包；若 FIN 先被读到则是
+    // 2006/Packets out of order 形态，两者随包序竞态二选一出现
+    public const ER_CLIENT_INTERACTION_TIMEOUT = 4031;
     public const ER_LOCK_WAIT_TIMEOUT = 1205;
     public const ER_LOCK_DEADLOCK = 1213;
 
@@ -30,6 +35,7 @@ final class ErrorCode
         'packets out of order',
         'mysql server has gone away',
         'lost connection to mysql server',
+        'the client was disconnected',
     ];
 
     public static function isRetryable(\PDOException $e): bool
@@ -60,7 +66,7 @@ final class ErrorCode
 
         if ($e instanceof \PDOException
             && isset($e->errorInfo[1])
-            && in_array($e->errorInfo[1], [self::CR_SERVER_LOST, self::CR_SERVER_GONE_ERROR], true)) {
+            && in_array($e->errorInfo[1], [self::CR_SERVER_LOST, self::CR_SERVER_GONE_ERROR, self::ER_CLIENT_INTERACTION_TIMEOUT], true)) {
             return true;
         }
 
