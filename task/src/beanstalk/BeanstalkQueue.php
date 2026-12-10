@@ -315,13 +315,29 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
     {
         $pheanstalk = $this->watchTube();
         $processed = 0;
+        // 本次调用内发生过租约丢失的 job：慢环境（单次处理耗时 > TTR）里
+        // 服务端会把 TTR 到期的 job 放回 ready，本连接下一轮 reserve 立即
+        // 再拿到它 → 处理器再超时（或 job 再被其他消费者抢走）→ delete
+        // 永远 NOT_FOUND → consume 内无限循环（活锁）。CI 2 核容器环境
+        // 实测挂死（unit 套件停在该测试后零输出直到被 cancel）；快机上
+        // 服务端对「剩余 TTR < 1s 的 reserved job」回 DEADLINE_SOON 恰好
+        // 兜底，掩盖了缺陷。再次拿到已丢失租约的 job 时 release 交还
+        // 队列并退出本轮——at-least-once 语义不变（job 仍在队列中），
+        // 防活锁。
+        $leaseLostJobIds = [];
         while (null === $shouldStop || !$shouldStop()) {
             $job = $this->reserve($pheanstalk);
             if (null === $job) {
                 // reserve 超时无任务：返回控制权给轮询循环（task-worker 命令）
                 break;
             }
-            if ($this->processJob($pheanstalk, $job)) {
+            if (isset($leaseLostJobIds[$job->getId()])) {
+                $this->logger?->warning(static::TAG.'repeatedly reserved job {jobId} whose lease was already lost (processing exceeds TTR?), release and yield this consume round to avoid livelock', ['jobId' => $job->getId()]);
+                $this->releaseJob($pheanstalk, $job, 1024, 0);
+
+                break;
+            }
+            if ($this->processJob($pheanstalk, $job, $leaseLostJobIds)) {
                 ++$processed;
             }
         }
@@ -535,7 +551,10 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
      *
      * @return bool 任务是否被成功处理（成功 delete 才计 true）
      */
-    private function processJob(Pheanstalk $pheanstalk, BeanstalkJob $job): bool
+    /**
+     * @param array<int|string, true> $leaseLostJobIds
+     */
+    private function processJob(Pheanstalk $pheanstalk, BeanstalkJob $job, array &$leaseLostJobIds): bool
     {
         $task = @unserialize($job->getData(), ['allowed_classes' => true]);
         if (!$task instanceof TaskInterface) {
@@ -557,6 +576,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
             if (!$this->deleteJob($pheanstalk, $job)) {
                 // 租约已丢失：本次处理结果作废（at-least-once），job 已回到
                 // ready 由其他消费者重跑——不再走失败处置，也不计为已处理
+                $leaseLostJobIds[$job->getId()] = true;
                 $this->telemetry?->endProcess($span, null, 'lease-lost', microtime(true) - $startedAt, $this->tube);
 
                 return false;
@@ -569,6 +589,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
             $stats = $this->statsJobOrNull($pheanstalk, $job);
             if (null === $stats) {
                 // 租约已丢失：计数不可读，重试/埋葬处置作废（仅记录，不冒泡）
+                $leaseLostJobIds[$job->getId()] = true;
                 $this->telemetry?->endProcess($span, $e, 'lease-lost', microtime(true) - $startedAt, $this->tube);
 
                 return false;
@@ -606,6 +627,7 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
                 $stats = $this->statsJobOrNull($pheanstalk, $job);
                 if (null === $stats) {
                     // 租约已丢失：处置作废（仅记录，不冒泡）
+                    $leaseLostJobIds[$job->getId()] = true;
                     $this->telemetry?->endProcess($span, $e, 'lease-lost', microtime(true) - $startedAt, $this->tube);
 
                     return false;
