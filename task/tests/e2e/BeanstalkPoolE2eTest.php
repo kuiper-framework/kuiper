@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\task;
 
 use kuiper\task\e2e\TaskE2ePorts;
+use kuiper\task\e2e\TaskE2eProcess;
 use kuiper\task\e2e\TaskE2eVendorDir;
 use PHPUnit\Framework\TestCase;
 
@@ -55,8 +56,7 @@ class BeanstalkPoolE2eTest extends TestCase
     protected function tearDown(): void
     {
         foreach ($this->processes as $process) {
-            proc_terminate($process['proc']);
-            @proc_close($process['proc']);
+            TaskE2eProcess::stop($process['proc']);
         }
         $this->processes = [];
     }
@@ -129,12 +129,11 @@ class BeanstalkPoolE2eTest extends TestCase
             }
         } while (microtime(true) < $deadline);
         self::assertFalse($status['running'] ?? true, 'SIGTERM 后池 master 退出');
-        proc_close($pool['proc']);
+        TaskE2eProcess::stop($pool['proc']);
         $this->processes = array_values(array_filter($this->processes, static fn (array $p): bool => 'task-worker-pool' !== $p['name'] || $p['dir'] !== $dir));
         self::assertStringContainsString('task consumer pool stopped gracefully', (string) @file_get_contents($dir.'/task-worker-pool-stdout.log'), '池优雅退出路径');
 
-        proc_terminate($server['proc']);
-        proc_close($server['proc']);
+        TaskE2eProcess::stop($server['proc']);
         $this->processes = array_values(array_filter($this->processes, static fn (array $p): bool => $p['dir'] !== $dir));
     }
 

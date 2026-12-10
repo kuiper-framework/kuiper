@@ -89,6 +89,12 @@ class RedisQueueTest extends TestCase
 
     protected function tearDown(): void
     {
+        // setUp 探测失败走 markTestSkipped 时 $prefix 未赋值（skipped 用例仍跑
+        // tearDown）——isset 对未初始化 typed property 返回 false 而不报错，
+        // 据此跳过清理；不依赖下方 newRedis() 抛 RedisException 短路（形态脆弱）
+        if (!isset($this->prefix)) {
+            return;
+        }
         // 子进程退出（SIGKILL 后内核关继承的 socket）可能破坏共享 TCP 连接，
         // 清理固定用独立连接；键按前缀 SCAN 删除
         try {
