@@ -14,19 +14,21 @@ declare(strict_types=1);
 namespace kuiper\task;
 
 use kuiper\db\Connection;
+use kuiper\task\beanstalk\BeanstalkQueue;
+use kuiper\task\db\DbQueue;
 use kuiper\task\exception\RetryException;
 use kuiper\task\fixture\DbTaskTableTrait;
 use kuiper\task\fixture\FooTask;
 use kuiper\task\fixture\FooTaskProcessor;
-use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\TestCase;
+use kuiper\task\redis\RedisQueue;
+use kuiper\task\support\BeanstalkConnection;
+use kuiper\task\support\Wait;
 use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\TubeName;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
-use kuiper\task\beanstalk\BeanstalkQueue;
-use kuiper\task\db\DbQueue;
-use kuiper\task\redis\RedisQueue;
 
 /**
  * 跨驱动行为一致性参数化测试（组件承诺的固化：换驱动语义不漂移）.
@@ -72,7 +74,6 @@ class CrossDriverConsistencyTest extends TestCase
     /**
      * 场景 1 投递往返：put → consume 处理一次 → 队列清空（再消费空转）→
      * stat 归 null（成功即删，无 done 残留）.
-     *
      */
     #[DataProvider('provideDrivers')]
     public function testPutConsumeRoundTrip(string $driver): void
@@ -94,21 +95,28 @@ class CrossDriverConsistencyTest extends TestCase
 
     /**
      * 场景 2 延迟投递：put(delay) 未到期不可消费，到期后正常消费.
-     *
      */
     #[DataProvider('provideDrivers')]
     public function testDelayedTaskNotConsumableUntilDue(string $driver): void
     {
         $sut = $this->createDriver($driver, ['orders']);
         try {
-            $sut->queue->put(new FooTask('later'), new PutOptions(delay: 5));
+            // beanstalkd 分支 delay 取 30s：断言的是「未到期不可消费」，
+            // 旧值 5s 在 CI 慢机上 put→consume 之间就可能跨过 5s 边界
+            // （任务已到期被消费），断言随机器负载漂移
+            $delay = 'beanstalkd' === $driver ? 30 : 5;
+            $handle = $sut->queue->put(new FooTask('later'), new PutOptions(delay: $delay));
 
             self::assertSame(0, $sut->queue->consume(), '未到期的延迟任务不可消费');
 
             // 推进到期：db / redis 推注入时钟；beanstalkd 延迟是服务端
-            // 真实时钟，sleep 越过 5s 窗口（delay 5s 覆盖调度抖动）
+            // 真实时钟，条件轮询等任务到期（delayed → ready），不赌固定
+            // sleep 的时序——delay 是 30s，轮询上限给足余量
             if ('beanstalkd' === $driver) {
-                sleep(6);
+                self::assertTrue(
+                    Wait::until(fn (): bool => 'ready' === $sut->stat($handle)?->getState(), 40.0),
+                    'delay 30s 后任务应到期回到 ready',
+                );
             } else {
                 $this->clockNow[$driver] += 6;
             }
@@ -125,7 +133,6 @@ class CrossDriverConsistencyTest extends TestCase
      * （初跑 + 2 次重试），超限落毒任务终态（buried + buries=1）——
      * 四驱动统一 `计数 > maxRetries` 判定（重试 delay=0，同一消费轮
      * 内立即重投，单次 consume 跑满三次）.
-     *
      */
     #[DataProvider('provideDrivers')]
     public function testRetryUpperBoundRunsExactlyNPlusTwoTimes(string $driver): void
@@ -134,7 +141,7 @@ class CrossDriverConsistencyTest extends TestCase
         try {
             // 始终抛 RetryException(delay=0, maxRetries=1)：delay 0 让重投
             // 立即可抢占（同一消费轮内跑满三次），不依赖时钟推进
-            $flaky = new class() implements ProcessorInterface {
+            $flaky = new class implements ProcessorInterface {
                 public int $runCount = 0;
 
                 public function process(TaskInterface $task)
@@ -165,7 +172,6 @@ class CrossDriverConsistencyTest extends TestCase
     /**
      * 场景 4 毒 payload 兜底：队列介质损坏（非 serialize 数据）不崩溃、
      * 不丢任务、保留现场（终态因存储介质各异，分驱动断言）.
-     *
      */
     #[DataProvider('provideDrivers')]
     public function testPoisonPayloadPreservedWithoutCrash(string $driver): void
@@ -198,7 +204,6 @@ class CrossDriverConsistencyTest extends TestCase
      * 场景 5 tube 隔离：投递侧指定 tube 与消费侧 tube 配置互不越界——
      * 消费 tube a 看不到 tube b 的任务，反之亦然（db / redis 共享同一
      * 存储资源验证 tube 维度隔离，而非表 / 键空间隔离）.
-     *
      */
     #[DataProvider('provideDrivers')]
     public function testTubeIsolationBetweenPutAndConsume(string $driver): void
@@ -266,7 +271,7 @@ class CrossDriverConsistencyTest extends TestCase
         fclose($conn);
 
         $tubeName = 'p0-xdrv-'.$suffix.'-'.$tube;
-        $pheanstalk = Pheanstalk::create($host, $port);
+        $pheanstalk = BeanstalkConnection::connect($host, $port);
         $queue = new BeanstalkQueue($host, $port, $tubeName);
         $this->wireQueue($queue, $processor);
 

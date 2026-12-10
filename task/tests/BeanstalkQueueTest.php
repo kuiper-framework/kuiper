@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
+use kuiper\task\beanstalk\BeanstalkQueue;
 use kuiper\task\exception\RetryException;
 use kuiper\task\exception\TaskProcessorNotFoundException;
 use kuiper\task\exception\UnsupportedCapabilityException;
@@ -20,12 +21,13 @@ use kuiper\task\fixture\FooTask;
 use kuiper\task\fixture\FooTaskProcessor;
 use kuiper\task\fixture\MarkedTask;
 use kuiper\task\fixture\OrphanTask;
+use kuiper\task\support\BeanstalkConnection;
+use kuiper\task\support\Wait;
 use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\TubeName;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
-use kuiper\task\beanstalk\BeanstalkQueue;
 
 /**
  * beanstalkd 驱动集成测试：跑真实 beanstalkd 服务（127.0.0.1:11300，
@@ -62,7 +64,7 @@ class BeanstalkQueueTest extends TestCase
         fclose($conn);
 
         $this->tube = 'p1-test-'.bin2hex(random_bytes(4));
-        $this->pheanstalk = Pheanstalk::create($this->host, $this->port);
+        $this->pheanstalk = BeanstalkConnection::connect($this->host, $this->port);
         $this->processor = new FooTaskProcessor();
         $this->queue = $this->createQueue($this->processor);
     }
@@ -112,7 +114,11 @@ class BeanstalkQueueTest extends TestCase
 
     public function testDelayedTaskStaysInDelayedState(): void
     {
-        $handle = $this->queue->put(new FooTask('later'), new PutOptions(delay: 2));
+        // delay 取 30s：断言的是「到期前不可消费」，而不是「到期前恰好
+        // 不可消费」——旧值 2s 在 CI 慢机上 put→consume 之间就可能跨过
+        // 2s 边界（任务已到期被消费），断言随机器负载漂移。30s 远大于
+        // 单次 reserve 超时（1s）与慢机调度抖动，断言稳定。
+        $handle = $this->queue->put(new FooTask('later'), new PutOptions(delay: 30));
 
         $stat = $this->queue->stat($handle);
         self::assertNotNull($stat);
@@ -138,7 +144,7 @@ class BeanstalkQueueTest extends TestCase
 
     public function testRetryExceptionReleasesThenBuriesWhenExhausted(): void
     {
-        $this->queue->registerProcessor(FooTask::class, new class() implements ProcessorInterface {
+        $this->queue->registerProcessor(FooTask::class, new class implements ProcessorInterface {
             public function process(TaskInterface $task)
             {
                 // delay 3s > reserve 超时 1s：release 进 delayed 不会被同一
@@ -156,14 +162,23 @@ class BeanstalkQueueTest extends TestCase
 
         // 退避到期：第 2 次运行 releases=1 > maxRetries? 否 → 继续 release
         // （releases > maxRetries 才 bury：maxRetries=N 总运行 N+2 次，对齐 job-queue 现网语义）
-        sleep(2);
+        // 条件轮询等退避到期（delayed → ready），不赌固定 sleep 的时序——
+        // CI 慢机上 sleep(2) 期间任务可能已到期（3s 边界被跨过），固定
+        // sleep 断言会随负载漂移
+        self::assertTrue(
+            Wait::until(fn (): bool => 'ready' === $this->queue->stat($handle)?->getState(), 15.0),
+            'release 退避 3s 后任务应回到 ready',
+        );
         self::assertSame(0, $this->queue->consume());
         $stat = $this->queue->stat($handle);
         self::assertNotNull($stat);
         self::assertSame(2, $stat->getReleases(), '未超限继续 release');
 
-        sleep(2);
         // 第 3 次运行：releases=2 > maxRetries=1 → bury（毒任务兜底）
+        self::assertTrue(
+            Wait::until(fn (): bool => 'ready' === $this->queue->stat($handle)?->getState(), 15.0),
+            '第二次 release 退避后任务回到 ready',
+        );
         self::assertSame(0, $this->queue->consume());
         $stat = $this->queue->stat($handle);
         self::assertNotNull($stat);
@@ -173,7 +188,7 @@ class BeanstalkQueueTest extends TestCase
 
     public function testUnhandledExceptionBuriesJob(): void
     {
-        $this->queue->registerProcessor(MarkedTask::class, new class() implements ProcessorInterface {
+        $this->queue->registerProcessor(MarkedTask::class, new class implements ProcessorInterface {
             public function process(TaskInterface $task)
             {
                 throw new \RuntimeException('boom');

@@ -32,9 +32,11 @@ use Pheanstalk\Exception\DeadlineSoonException;
 use Pheanstalk\Exception\JobNotFoundException;
 use Pheanstalk\Exception\ServerException;
 use Pheanstalk\Pheanstalk;
+use Pheanstalk\SocketFactory;
 use Pheanstalk\Values\Job as BeanstalkJob;
 use Pheanstalk\Values\JobId;
 use Pheanstalk\Values\JobStats;
+use Pheanstalk\Values\SocketImplementation;
 use Pheanstalk\Values\Timeout;
 use Pheanstalk\Values\TubeName;
 use Psr\Log\NullLogger;
@@ -797,7 +799,23 @@ final class BeanstalkQueue extends AbstractQueue implements ConsumerInterface, Q
     {
         $key = $host.':'.$port.':'.$tube;
 
-        return $this->connections[$key] ??= Pheanstalk::create($host, $port, new Timeout(self::CONNECT_TIMEOUT_SECONDS));
+        // 显式选 stream socket 实现：Pheanstalk 5.1.0 的默认探测在有
+        // ext-sockets 时走 SocketSocket，其 getLine() 用
+        // socket_read(..., PHP_NORMAL_READ) 逐字节读
+        // （vendor/pda/pheanstalk v5.1.0 src/Socket/SocketSocket.php:96-109），
+        // 而 PHP ext-sockets 对该模式在 EAGAIN/EWOULDBLOCK（SO_RCVTIMEO
+        // 到期）时无限重试、无视超时——服务端无响应（CI 慢机上 beanstalkd
+        // 容器与消费进程抢核迟迟不调度、网络抖动、docker 端口映射异常）
+        // 时连接永久阻塞，10s 的 receiveTimeout 完全失效（SIGSTOP
+        // beanstalkd + strace 实测：recvfrom 连续 EAGAIN 无限循环）。
+        // StreamSocket 走 stream_set_timeout，fgets 超时返回 false →
+        // 抛 ConnectionException，读操作有界。
+        return $this->connections[$key] ??= Pheanstalk::createWithFactory(new SocketFactory(
+            $host,
+            $port,
+            SocketImplementation::STREAM,
+            new Timeout(self::CONNECT_TIMEOUT_SECONDS),
+        ));
     }
 
     private function closeConnection(string $host, int $port, string $tube): void

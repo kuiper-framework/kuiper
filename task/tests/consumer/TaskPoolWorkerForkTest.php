@@ -17,6 +17,8 @@ use kuiper\task\beanstalk\BeanstalkQueue;
 use kuiper\task\ConsumerInterface;
 use kuiper\task\fixture\FooTask;
 use kuiper\task\ProcessorInterface;
+use kuiper\task\support\BeanstalkConnection;
+use kuiper\task\support\Wait;
 use kuiper\task\TaskInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
@@ -73,7 +75,7 @@ class TaskPoolWorkerForkTest extends TestCase
     {
         // 清空测试 tube 的残留任务
         try {
-            $pheanstalk = \Pheanstalk\Pheanstalk::create('127.0.0.1', 11300);
+            $pheanstalk = BeanstalkConnection::connect('127.0.0.1', 11300);
             $pheanstalk->useTube(new \Pheanstalk\Values\TubeName($this->tube));
             foreach (['peekReady', 'peekDelayed', 'peekBuried'] as $peek) {
                 while (null !== ($job = $pheanstalk->{$peek}())) {
@@ -132,7 +134,12 @@ class TaskPoolWorkerForkTest extends TestCase
 
         // SIGTERM 优雅退出：当前任务已处理完，退出码 0
         posix_kill($pid, SIGTERM);
-        pcntl_waitpid($pid, $status);
+        // 有界等待：pcntl_waitpid() 默认阻塞，worker 不响应 SIGTERM 时
+        // （CI 慢机上 fork 出的 worker 与 phpunit 抢同一对核、迟迟不调度）
+        // 就是无限等待，整个 unit 套件随之挂死——改为 WNOHANG 轮询 + 超时
+        // 升级 SIGKILL，保证父进程一定收尾
+        [$exited, $status] = Wait::childExit($pid, 15.0);
+        self::assertTrue($exited, 'worker 在 15s 内响应 SIGTERM 退出');
         self::assertTrue(pcntl_wifexited($status), 'worker 正常退出（非信号终止）');
         self::assertSame(0, pcntl_wexitstatus($status), 'SIGTERM 优雅退出退出码 0');
 

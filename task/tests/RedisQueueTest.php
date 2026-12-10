@@ -22,12 +22,13 @@ use kuiper\task\fixture\FooTask;
 use kuiper\task\fixture\FooTaskProcessor;
 use kuiper\task\fixture\OrphanTask;
 use kuiper\task\fixture\RecordingEventDispatcher;
+use kuiper\task\redis\RedisQueue;
+use kuiper\task\support\Wait;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\NullLogger;
-use kuiper\task\redis\RedisQueue;
 
 /**
  * redis 驱动集成测试：跑真实 redis（127.0.0.1:6379，可用 env
@@ -342,7 +343,7 @@ class RedisQueueTest extends TestCase
         $dispatcher = new RecordingEventDispatcher(static function (TaskEvent $event) use (&$queue): void {
             $queue->dispatch($event);
         });
-        $failing = new class() implements ProcessorInterface {
+        $failing = new class implements ProcessorInterface {
             public bool $retryable = false;
 
             public function process(TaskInterface $task)
@@ -646,9 +647,10 @@ class RedisQueueTest extends TestCase
         }
 
         foreach ($children as $pid) {
-            pcntl_waitpid($pid, $status);
-            $ok = pcntl_wifsignaled($status) ? SIGKILL === pcntl_wtermsig($status)
-                : (pcntl_wifexited($status) && 0 === pcntl_wexitstatus($status));
+            // 有界等待：pcntl_waitpid() 默认阻塞，子进程卡住时就是无限等待
+            [$exited, $status] = Wait::childExit($pid, 15.0);
+            $ok = $exited && (pcntl_wifsignaled($status) ? SIGKILL === pcntl_wtermsig($status)
+                : (pcntl_wifexited($status) && 0 === pcntl_wexitstatus($status)));
             self::assertTrue($ok, '子进程搬运正常退出');
         }
 
@@ -706,9 +708,10 @@ class RedisQueueTest extends TestCase
         }
 
         foreach ($children as $pid) {
-            pcntl_waitpid($pid, $status);
-            $ok = pcntl_wifsignaled($status) ? SIGKILL === pcntl_wtermsig($status)
-                : (pcntl_wifexited($status) && 0 === pcntl_wexitstatus($status));
+            // 有界等待：pcntl_waitpid() 默认阻塞，子进程卡住时就是无限等待
+            [$exited, $status] = Wait::childExit($pid, 15.0);
+            $ok = $exited && (pcntl_wifsignaled($status) ? SIGKILL === pcntl_wtermsig($status)
+                : (pcntl_wifexited($status) && 0 === pcntl_wexitstatus($status)));
             self::assertTrue($ok, '子进程消费正常退出');
         }
 
