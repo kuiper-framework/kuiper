@@ -15,22 +15,22 @@ namespace kuiper\task;
 
 use kuiper\db\Connection;
 use kuiper\otel\Telemetry;
+use kuiper\task\beanstalk\BeanstalkQueue;
+use kuiper\task\db\DbQueue;
+use kuiper\task\file\FileQueue;
 use kuiper\task\fixture\DbTaskTableTrait;
 use kuiper\task\fixture\FooTask;
 use kuiper\task\fixture\FooTaskProcessor;
+use kuiper\task\redis\RedisQueue;
+use kuiper\task\support\BeanstalkConnection;
 use kuiper\task\telemetry\TaskTelemetry;
 use OpenTelemetry\API\Trace\Propagation\TraceContextPropagator;
 use OpenTelemetry\SDK\Trace\SpanExporter\InMemoryExporter;
 use OpenTelemetry\SDK\Trace\SpanProcessor\SimpleSpanProcessor;
 use OpenTelemetry\SDK\Trace\TracerProvider;
-use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\TubeName;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
-use kuiper\task\beanstalk\BeanstalkQueue;
-use kuiper\task\db\DbQueue;
-use kuiper\task\file\FileQueue;
-use kuiper\task\redis\RedisQueue;
 
 /**
  * traceparent 跨进程链路测试：put 端注入 AbstractTask traceContext 槽位
@@ -122,7 +122,7 @@ class TaskTracePropagationTest extends TestCase
         $queue->put(new FooTask('traced'));
 
         // 消费前：beanstalkd payload 里任务对象的 traceContext 非空
-        $pheanstalk = Pheanstalk::create('127.0.0.1', 11300);
+        $pheanstalk = BeanstalkConnection::connect('127.0.0.1', 11300);
         $pheanstalk->useTube(new TubeName($tube));
         $job = $pheanstalk->peekReady();
         self::assertNotNull($job);

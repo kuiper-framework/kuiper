@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\task;
 
 use kuiper\db\Connection;
+use kuiper\task\db\DbQueue;
 use kuiper\task\event\TaskFailedEvent;
 use kuiper\task\event\TaskProcessedEvent;
 use kuiper\task\exception\RetryException;
@@ -25,11 +26,11 @@ use kuiper\task\fixture\FooTaskProcessor;
 use kuiper\task\fixture\MarkedTask;
 use kuiper\task\fixture\OrphanTask;
 use kuiper\task\fixture\RecordingEventDispatcher;
+use kuiper\task\support\Wait;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\NullLogger;
-use kuiper\task\db\DbQueue;
 
 /**
  * db 驱动集成测试：跑真实 MySQL 8（127.0.0.1:23306 kuiper_test，可用
@@ -161,7 +162,7 @@ class DbQueueTest extends TestCase
 
     public function testRetryExceptionRequeuesThenBuriedWhenExhausted(): void
     {
-        $this->queue->registerProcessor(FooTask::class, new class() implements ProcessorInterface {
+        $this->queue->registerProcessor(FooTask::class, new class implements ProcessorInterface {
             public function process(TaskInterface $task)
             {
                 throw new RetryException(delay: 3, maxRetries: 1);
@@ -196,7 +197,7 @@ class DbQueueTest extends TestCase
 
     public function testRetryZeroMaxRetriesStillRunsTwice(): void
     {
-        $this->queue->registerProcessor(FooTask::class, new class() implements ProcessorInterface {
+        $this->queue->registerProcessor(FooTask::class, new class implements ProcessorInterface {
             public function process(TaskInterface $task)
             {
                 throw new RetryException(delay: 0, maxRetries: 0);
@@ -220,7 +221,7 @@ class DbQueueTest extends TestCase
 
     public function testRetryKeepsOriginalPriority(): void
     {
-        $this->queue->registerProcessor(FooTask::class, new class() implements ProcessorInterface {
+        $this->queue->registerProcessor(FooTask::class, new class implements ProcessorInterface {
             public function process(TaskInterface $task)
             {
                 throw new RetryException(delay: 0, maxRetries: 3);
@@ -236,7 +237,7 @@ class DbQueueTest extends TestCase
 
     public function testUnhandledExceptionBuriesTask(): void
     {
-        $this->queue->registerProcessor(MarkedTask::class, new class() implements ProcessorInterface {
+        $this->queue->registerProcessor(MarkedTask::class, new class implements ProcessorInterface {
             public function process(TaskInterface $task)
             {
                 throw new \RuntimeException('boom');
@@ -260,7 +261,7 @@ class DbQueueTest extends TestCase
         $dispatcher = new RecordingEventDispatcher(static function (TaskEvent $event) use (&$queue): void {
             $queue->dispatch($event);
         });
-        $failing = new class() implements ProcessorInterface {
+        $failing = new class implements ProcessorInterface {
             public bool $retryable = false;
 
             public function process(TaskInterface $task)
@@ -342,7 +343,7 @@ class DbQueueTest extends TestCase
 
     public function testStatCountsReservesAcrossConsumptions(): void
     {
-        $this->queue->registerProcessor(FooTask::class, new class() implements ProcessorInterface {
+        $this->queue->registerProcessor(FooTask::class, new class implements ProcessorInterface {
             public function process(TaskInterface $task)
             {
                 throw new RetryException(delay: 5, maxRetries: 2);
@@ -471,7 +472,7 @@ class DbQueueTest extends TestCase
 
                 public function process(TaskInterface $task)
                 {
-                    \assert($task instanceof \kuiper\task\fixture\FooTask);
+                    \assert($task instanceof FooTask);
                     file_put_contents($this->file, $task->arg."\n", FILE_APPEND | LOCK_EX);
 
                     return null;
@@ -523,7 +524,7 @@ class DbQueueTest extends TestCase
 
                         public function process(TaskInterface $task)
                         {
-                            \assert($task instanceof \kuiper\task\fixture\FooTask);
+                            \assert($task instanceof FooTask);
                             file_put_contents($this->file, $task->arg."\n", FILE_APPEND | LOCK_EX);
 
                             return null;
@@ -554,10 +555,12 @@ class DbQueueTest extends TestCase
 
         try {
             foreach ($children as $pid) {
-                pcntl_waitpid($pid, $status);
+                // 有界等待：pcntl_waitpid() 默认阻塞，子进程卡住时就是无限
+                // 等待（CI 慢机上子进程与 phpunit 抢同一对核时可能迟迟不完成）
+                [$exited, $status] = Wait::childExit($pid, 15.0);
                 // SIGKILL 退出（wifsignaled）即消费成功；exit(1) 为消费异常
-                $ok = pcntl_wifsignaled($status) ? SIGKILL === pcntl_wtermsig($status)
-                    : (pcntl_wifexited($status) && 0 === pcntl_wexitstatus($status));
+                $ok = $exited && (pcntl_wifsignaled($status) ? SIGKILL === pcntl_wtermsig($status)
+                    : (pcntl_wifexited($status) && 0 === pcntl_wexitstatus($status)));
                 self::assertTrue($ok, '子进程消费正常退出'.$this->childErrorDetail($errorFile));
             }
 
@@ -594,7 +597,7 @@ class DbQueueTest extends TestCase
 
     public function testKickMovesBuriedBackToReady(): void
     {
-        $this->queue->registerProcessor(FooTask::class, new class() implements ProcessorInterface {
+        $this->queue->registerProcessor(FooTask::class, new class implements ProcessorInterface {
             public function process(TaskInterface $task)
             {
                 throw new \RuntimeException('poison');

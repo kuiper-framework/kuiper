@@ -17,6 +17,7 @@ use kuiper\task\beanstalk\BeanstalkQueue;
 use kuiper\task\beanstalk\FailRetry;
 use kuiper\task\exception\RetryException;
 use kuiper\task\fixture\FooTask;
+use kuiper\task\support\BeanstalkConnection;
 use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\Job as BeanstalkJob;
 use Pheanstalk\Values\JobId;
@@ -75,7 +76,7 @@ class BeanstalkQueueLeaseLostTest extends TestCase
      *
      * @var resource|null
      */
-    private $stealSocket = null;
+    private $stealSocket;
 
     private ?string $stealSocketJobId = null;
 
@@ -93,7 +94,7 @@ class BeanstalkQueueLeaseLostTest extends TestCase
         fclose($conn);
 
         $this->tube = 'p1-lease-'.bin2hex(random_bytes(4));
-        $this->pheanstalk = Pheanstalk::create($this->host, $this->port);
+        $this->pheanstalk = BeanstalkConnection::connect($this->host, $this->port);
         $this->logger = new RecordingLeaseLogger();
         $this->queue = null;
         $this->other = null;
@@ -241,7 +242,7 @@ class BeanstalkQueueLeaseLostTest extends TestCase
     private function stealJob(FooTask $task, bool $delete): void
     {
         $this->ownerConnection()->release(new JobId($task->getTaskId()), 1024, 0);
-        $other = Pheanstalk::create($this->host, $this->port);
+        $other = BeanstalkConnection::connect($this->host, $this->port);
         $other->watch(new TubeName($this->tube));
         $job = $other->reserveWithTimeout(2);
         self::assertNotNull($job, '另一消费者应取走放回 ready 的任务');
@@ -262,35 +263,62 @@ class BeanstalkQueueLeaseLostTest extends TestCase
      */
     private function stealJobByTtr(): bool
     {
-        $sock = stream_socket_client("tcp://{$this->host}:{$this->port}", $errno, $errstr, 2);
+        $sock = @stream_socket_client("tcp://{$this->host}:{$this->port}", $errno, $errstr, 2);
         if (false === $sock) {
             return false;
         }
-        fwrite($sock, "watch {$this->tube}\r\nignore default\r\nreserve-with-timeout 5\r\n");
-        fgets($sock);
-        fgets($sock);
+        // 非阻塞 + 有界轮询：stream_socket_client() 的 timeout 参数只约束
+        // 连接建立，不约束后续读——阻塞模式下服务端不响应（CI 慢机上
+        // beanstalkd 容器与 phpunit 抢同一对核而迟迟不调度、端口映射异常）
+        // 时 fgets() 会永久挂住，整个 unit 套件随之挂死（job 长时间
+        // in_progress 且无任何新输出：PHPUnit 逐字符写进度，挂死前一个
+        // 字符都写不出来）。这里改为非阻塞读 + deadline 轮询。
         stream_set_blocking($sock, false);
+        @fwrite($sock, "watch {$this->tube}\r\nignore default\r\nreserve-with-timeout 5\r\n");
+
         // ttr=1 秒后服务端即回收 job 交给阻塞的 reserve；deadline 4s 是 4 倍
         // 余量（CI 慢机上回收+事件循环延迟 <2s）——此前 12s 在慢环境会让
         // 3 次尝试最坏空耗 ~36s，是 unit suite 在 CI 被时间敏感用例放大的
         // 来源之一
         $deadline = microtime(true) + 4;
+        $buffer = '';
         $reserved = null;
         while (microtime(true) < $deadline && null === $reserved) {
-            $line = fgets($sock);
-            if (false !== $line && str_starts_with($line, 'RESERVED')) {
-                $reserved = $line;
-                break;
+            $chunk = @fread($sock, 8192);
+            if (is_string($chunk) && '' !== $chunk) {
+                $buffer .= $chunk;
+                // 按行解析：watch / ignore 的确认行（WATCHING）与 RESERVED
+                // 行可能落在同一批数据里，必须逐行拆分而非固定读两次
+                while (false !== ($pos = strpos($buffer, "\r\n"))) {
+                    $line = substr($buffer, 0, $pos);
+                    $buffer = substr($buffer, $pos + 2);
+                    if (str_starts_with($line, 'RESERVED')) {
+                        $reserved = $line;
+                        break;
+                    }
+                }
             }
-            usleep(100000);
+            if (null === $reserved) {
+                usleep(50000);
+            }
         }
         if (null === $reserved) {
-            fclose($sock);
+            @fclose($sock);
 
             return false;
         }
         [, $id, $bytes] = explode(' ', trim($reserved));
-        fread($sock, (int) $bytes + 2);
+        // 读掉 payload（+ 结尾 \r\n）——同样有界，避免服务端半截响应时挂死
+        $need = (int) $bytes + 2;
+        $payloadDeadline = microtime(true) + 2;
+        while (strlen($buffer) < $need && microtime(true) < $payloadDeadline) {
+            $chunk = @fread($sock, $need - strlen($buffer));
+            if (is_string($chunk) && '' !== $chunk) {
+                $buffer .= $chunk;
+                continue;
+            }
+            usleep(20000);
+        }
         $this->stealSocket = $sock;
         $this->stealSocketJobId = $id;
 

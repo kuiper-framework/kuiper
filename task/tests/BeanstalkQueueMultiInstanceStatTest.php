@@ -13,16 +13,17 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
+use kuiper\task\beanstalk\BeanstalkQueue;
 use kuiper\task\beanstalk\JobIdCodec;
 use kuiper\task\fixture\FooTask;
 use kuiper\task\fixture\FooTaskProcessor;
+use kuiper\task\support\BeanstalkConnection;
 use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\JobId;
 use Pheanstalk\Values\TubeName;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Log\NullLogger;
-use kuiper\task\beanstalk\BeanstalkQueue;
 
 /**
  * 跨实例 stat 撞号集成测试：两个真实 beanstalkd 实例（127.0.0.1:11300
@@ -270,7 +271,7 @@ class BeanstalkQueueMultiInstanceStatTest extends TestCase
         }
         fclose($conn);
 
-        return Pheanstalk::create($host, $port);
+        return BeanstalkConnection::connect($host, $port);
     }
 
     private function createQueue(array $endpoints): BeanstalkQueue
@@ -285,7 +286,7 @@ class BeanstalkQueueMultiInstanceStatTest extends TestCase
 
     private function createContainer(): ContainerInterface
     {
-        return new class() implements ContainerInterface {
+        return new class implements ContainerInterface {
             public function get(string $id): mixed
             {
                 throw new \RuntimeException("Service not found: {$id}");
@@ -314,7 +315,7 @@ class BeanstalkQueueMultiInstanceStatTest extends TestCase
                 $idB = $this->putProbe($this->endpointB);
             }
             if (++$probes > self::MAX_ALIGN_PROBES) {
-                self::fail("探针追齐超过 ".self::MAX_ALIGN_PROBES.' 次（两侧 id 差距异常）');
+                self::fail('探针追齐超过 '.self::MAX_ALIGN_PROBES.' 次（两侧 id 差距异常）');
             }
         }
     }

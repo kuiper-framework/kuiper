@@ -16,6 +16,7 @@ namespace kuiper\task;
 use kuiper\task\beanstalk\BeanstalkQueue;
 use kuiper\task\fixture\FooTask;
 use kuiper\task\fixture\FooTaskProcessor;
+use kuiper\task\support\BeanstalkConnection;
 use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\TubeName;
 use PHPUnit\Framework\TestCase;
@@ -66,7 +67,7 @@ class BeanstalkQueuePayloadHashEvictionTest extends TestCase
         fclose($conn);
 
         $this->tube = 'p1-evict-'.bin2hex(random_bytes(4));
-        $this->pheanstalk = Pheanstalk::create($this->host, $this->port);
+        $this->pheanstalk = BeanstalkConnection::connect($this->host, $this->port);
     }
 
     protected function tearDown(): void

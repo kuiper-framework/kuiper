@@ -13,17 +13,18 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
+use kuiper\task\beanstalk\BeanstalkQueue;
 use kuiper\task\event\TaskFailedEvent;
 use kuiper\task\event\TaskProcessedEvent;
 use kuiper\task\exception\RetryException;
 use kuiper\task\fixture\FooTask;
 use kuiper\task\fixture\FooTaskProcessor;
 use kuiper\task\fixture\RecordingEventDispatcher;
+use kuiper\task\support\BeanstalkConnection;
 use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\TubeName;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
-use kuiper\task\beanstalk\BeanstalkQueue;
 
 /**
  * beanstalkd 驱动生命周期事件集成测试：TaskProcessedEvent /
@@ -54,7 +55,7 @@ class BeanstalkQueueEventTest extends TestCase
         fclose($conn);
 
         $this->tube = 'p0-events-'.bin2hex(random_bytes(4));
-        $this->pheanstalk = Pheanstalk::create($this->host, $this->port);
+        $this->pheanstalk = BeanstalkConnection::connect($this->host, $this->port);
     }
 
     protected function tearDown(): void
@@ -91,7 +92,7 @@ class BeanstalkQueueEventTest extends TestCase
 
     public function testRetryExceptionDispatchesTaskFailedEventWithRetryDisposition(): void
     {
-        [$queue, $dispatcher] = $this->createQueue(new class() implements ProcessorInterface {
+        [$queue, $dispatcher] = $this->createQueue(new class implements ProcessorInterface {
             public function process(TaskInterface $task)
             {
                 throw new RetryException(delay: 30, maxRetries: 5);
@@ -110,7 +111,7 @@ class BeanstalkQueueEventTest extends TestCase
 
     public function testUnhandledExceptionDispatchesTaskFailedEventWithBuriedDisposition(): void
     {
-        [$queue, $dispatcher] = $this->createQueue(new class() implements ProcessorInterface {
+        [$queue, $dispatcher] = $this->createQueue(new class implements ProcessorInterface {
             public function process(TaskInterface $task)
             {
                 throw new \RuntimeException('boom');

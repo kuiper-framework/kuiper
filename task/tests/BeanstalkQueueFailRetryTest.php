@@ -13,14 +13,16 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
+use kuiper\task\beanstalk\BeanstalkQueue;
 use kuiper\task\beanstalk\FailRetry;
 use kuiper\task\fixture\FooTask;
 use kuiper\task\fixture\FooTaskProcessor;
+use kuiper\task\support\BeanstalkConnection;
+use kuiper\task\support\Wait;
 use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\TubeName;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
-use kuiper\task\beanstalk\BeanstalkQueue;
 
 /**
  * FailStrategy RETRY 集成测试：普通异常（非 RetryException）在
@@ -51,7 +53,7 @@ class BeanstalkQueueFailRetryTest extends TestCase
         fclose($conn);
 
         $this->tube = 'p0-failretry-'.bin2hex(random_bytes(4));
-        $this->pheanstalk = Pheanstalk::create($this->host, $this->port);
+        $this->pheanstalk = BeanstalkConnection::connect($this->host, $this->port);
     }
 
     protected function tearDown(): void
@@ -74,7 +76,7 @@ class BeanstalkQueueFailRetryTest extends TestCase
     public function testUnhandledExceptionReleasesWithBackoffThenBuries(): void
     {
         $queue = $this->createQueue(new FailRetry(maxRetries: 1, base: 2, cap: 60));
-        $queue->registerProcessor(FooTask::class, new class() implements ProcessorInterface {
+        $queue->registerProcessor(FooTask::class, new class implements ProcessorInterface {
             public function process(TaskInterface $task)
             {
                 throw new \RuntimeException('transient failure');
@@ -91,14 +93,23 @@ class BeanstalkQueueFailRetryTest extends TestCase
         self::assertSame('delayed', $stat->getState(), '指数退避 delay 进 delayed');
 
         // 退避到期：第 2 轮 releases=1 <= 1 → 继续 release（退避 base × 2¹ = 4s）
-        sleep(2);
+        // 条件轮询等退避到期（delayed → ready），不赌固定 sleep 的时序——
+        // CI 慢机上 sleep(2) 期间任务可能已到期（2s 边界被跨过），固定
+        // sleep 断言会随负载漂移
+        self::assertTrue(
+            Wait::until(fn (): bool => 'ready' === $queue->stat($handle)?->getState(), 15.0),
+            'release 退避 2s 后任务应回到 ready',
+        );
         self::assertSame(0, $queue->consume());
         $stat = $queue->stat($handle);
         self::assertNotNull($stat);
         self::assertSame(2, $stat->getReleases());
 
         // 退避到期：第 3 轮 releases=2 > maxRetries 1 → bury（毒任务兜底）
-        sleep(4);
+        self::assertTrue(
+            Wait::until(fn (): bool => 'ready' === $queue->stat($handle)?->getState(), 15.0),
+            '第二次 release 退避后任务回到 ready',
+        );
         self::assertSame(0, $queue->consume());
         $stat = $queue->stat($handle);
         self::assertNotNull($stat);
@@ -108,7 +119,7 @@ class BeanstalkQueueFailRetryTest extends TestCase
     private function createQueue(?FailRetry $failRetry): BeanstalkQueue
     {
         $queue = BeanstalkQueue::create([['host' => $this->host, 'port' => $this->port]], $this->tube, 5, $failRetry);
-        $queue->setContainer(new class() implements \Psr\Container\ContainerInterface {
+        $queue->setContainer(new class implements \Psr\Container\ContainerInterface {
             public function get(string $id): mixed
             {
                 return new FooTaskProcessor();

@@ -13,16 +13,17 @@ declare(strict_types=1);
 
 namespace kuiper\task;
 
+use kuiper\task\beanstalk\BeanstalkQueue;
 use kuiper\task\beanstalk\JobIdCodec;
 use kuiper\task\fixture\FooTask;
 use kuiper\task\fixture\FooTaskProcessor;
+use kuiper\task\support\BeanstalkConnection;
 use Pheanstalk\Exception\ConnectionException;
 use Pheanstalk\Exception\JobTooBigException;
 use Pheanstalk\Pheanstalk;
 use Pheanstalk\Values\TubeName;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
-use kuiper\task\beanstalk\BeanstalkQueue;
 
 /**
  * 多端点故障转移集成测试：真实 beanstalkd（127.0.0.1:11300，env
@@ -55,7 +56,7 @@ class BeanstalkQueueFailoverTest extends TestCase
         fclose($conn);
 
         $this->tube = 'p0-failover-'.bin2hex(random_bytes(4));
-        $this->pheanstalk = Pheanstalk::create($this->host, $this->port);
+        $this->pheanstalk = BeanstalkConnection::connect($this->host, $this->port);
     }
 
     protected function tearDown(): void
@@ -169,7 +170,7 @@ class BeanstalkQueueFailoverTest extends TestCase
             ['host' => $this->host, 'port' => self::DEAD_PORT],
         ], $this->tube);
         $queue->setLogger(new NullLogger());
-        $queue->setContainer(new class() implements \Psr\Container\ContainerInterface {
+        $queue->setContainer(new class implements \Psr\Container\ContainerInterface {
             public function get(string $id): mixed
             {
                 return null;
@@ -191,7 +192,7 @@ class BeanstalkQueueFailoverTest extends TestCase
     private function createQueue(array $endpoints): BeanstalkQueue
     {
         $queue = BeanstalkQueue::create($endpoints, $this->tube);
-        $queue->setContainer(new class() implements \Psr\Container\ContainerInterface {
+        $queue->setContainer(new class implements \Psr\Container\ContainerInterface {
             public function get(string $id): mixed
             {
                 return new FooTaskProcessor();
