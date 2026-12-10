@@ -64,7 +64,7 @@
         "phpstan/phpstan": "^2.1",
         "phpstan/phpstan-phpunit": "^2.0",
         "phpunit/phpunit": "^11.0",
-        "predis/predis": "^2.2",
+        "predis/predis": "^3.8",
         "roave/security-advisories": "dev-latest",
         "slim/psr7": "^1.7",
         "swoole/ide-helper": "^6.0",

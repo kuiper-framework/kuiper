@@ -35,7 +35,7 @@
         "kuiper/db": "self.version",
         "kuiper/otel": "self.version",
         "pda/pheanstalk": "^5.0",
-        "predis/predis": "^2.0"
+        "predis/predis": "^3.8"
     },
     "suggest": {
         "ext-pcntl": "task-worker 命令的 SIGTERM/SIGINT 优雅退出需要",
