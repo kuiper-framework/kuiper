@@ -43,10 +43,6 @@ class RedisQueueLeaseLostTest extends TestCase
 
     private const DEFAULT_PORT = 6379;
 
-    private string $host;
-
-    private int $port;
-
     private string $prefix;
 
     /**
@@ -68,18 +64,23 @@ class RedisQueueLeaseLostTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->host = (string) (getenv('KUIPER_TEST_REDIS_HOST') ?: self::DEFAULT_HOST);
-        $this->port = (int) (getenv('KUIPER_TEST_REDIS_PORT') ?: self::DEFAULT_PORT);
+        // 探测在先（host/port 用局部变量）：markTestSkipped 抛异常中断 setUp 后
+        // PHPUnit 对 skipped 用例仍会执行 tearDown——探测通过前不得给任何 typed
+        // property 赋值，否则 tearDown 里访问未初始化属性是 \Error（catch 兜不住
+        // \Error），skip 会以 ERROR 收场（TODO #59 形态差异，CI 6 job 快速失败根因）
+        $host = (string) (getenv('KUIPER_TEST_REDIS_HOST') ?: self::DEFAULT_HOST);
+        $port = (int) (getenv('KUIPER_TEST_REDIS_PORT') ?: self::DEFAULT_PORT);
         try {
-            $this->redis = new \Redis();
-            if (!$this->redis->connect($this->host, $this->port, 2.0)) {
-                throw new \RedisException("cannot connect {$this->host}:{$this->port}");
+            $redis = new \Redis();
+            if (!$redis->connect($host, $port, 2.0)) {
+                throw new \RedisException("cannot connect {$host}:{$port}");
             }
-            $this->redis->ping();
+            $redis->ping();
         } catch (\RedisException $e) {
-            $this->markTestSkipped("redis 不可用（{$this->host}:{$this->port}）：{$e->getMessage()}");
+            $this->markTestSkipped("redis 不可用（{$host}:{$port}）：{$e->getMessage()}");
         }
 
+        $this->redis = $redis;
         $this->prefix = 'kuiper-task-lease-'.bin2hex(random_bytes(4)).':';
         $this->now = 1700000000;
         $this->logger = new RecordingRedisLeaseLogger();
@@ -89,6 +90,12 @@ class RedisQueueLeaseLostTest extends TestCase
 
     protected function tearDown(): void
     {
+        // setUp 探测失败走 markTestSkipped 时属性未赋值（skipped 用例仍跑
+        // tearDown）——isset 对未初始化 typed property 返回 false 而不报错，
+        // 据此跳过清理（与 BeanstalkQueueMultiInstanceStatTest 等同批守卫一致）
+        if (!isset($this->redis, $this->prefix)) {
+            return;
+        }
         try {
             $iterator = null;
             while (false !== ($keys = $this->redis->scan($iterator, $this->prefix.'*', 100))) {

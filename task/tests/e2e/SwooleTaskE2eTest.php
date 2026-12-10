@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace kuiper\task;
 
 use kuiper\task\e2e\TaskE2ePorts;
+use kuiper\task\e2e\TaskE2eProcess;
 use kuiper\task\e2e\TaskE2eVendorDir;
 use PHPUnit\Framework\TestCase;
 
@@ -55,8 +56,7 @@ class SwooleTaskE2eTest extends TestCase
     protected function tearDown(): void
     {
         foreach ($this->servers as $server) {
-            proc_terminate($server['proc']);
-            @proc_close($server['proc']);
+            TaskE2eProcess::stop($server['proc']);
         }
         $this->servers = [];
     }
@@ -212,9 +212,8 @@ class SwooleTaskE2eTest extends TestCase
         $probe = $this->pollFor(fn (): ?bool => 200 === $this->http($port, 'GET', '/ping')['status'] ? true : null, 15.0);
         if (true !== $probe) {
             $output = $this->dumpServerOutput($dir);
-            proc_terminate($proc);
-            proc_close($proc);
-            $this->fail("server 未在 15s 内就绪（port $port）：".$output.TaskE2ePorts::bindFailureHint($output));
+            TaskE2eProcess::stop($proc);
+            $this->fail("server 未在 15s 内就绪（port {$port}）：".$output.TaskE2ePorts::bindFailureHint($output));
         }
 
         return $this->servers[] = ['proc' => $proc, 'dir' => $dir];
@@ -222,8 +221,7 @@ class SwooleTaskE2eTest extends TestCase
 
     private function stopServer(array $server): void
     {
-        proc_terminate($server['proc']);
-        proc_close($server['proc']);
+        TaskE2eProcess::stop($server['proc']);
         $this->removeDir($server['dir']);
         $this->servers = array_values(array_filter(
             $this->servers,

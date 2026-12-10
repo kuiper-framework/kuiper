@@ -266,11 +266,15 @@ class BeanstalkQueueLeaseLostTest extends TestCase
         if (false === $sock) {
             return false;
         }
-        fwrite($sock, "watch {$this->tube}\r\nignore default\r\nreserve-with-timeout 10\r\n");
+        fwrite($sock, "watch {$this->tube}\r\nignore default\r\nreserve-with-timeout 5\r\n");
         fgets($sock);
         fgets($sock);
         stream_set_blocking($sock, false);
-        $deadline = microtime(true) + 12;
+        // ttr=1 秒后服务端即回收 job 交给阻塞的 reserve；deadline 4s 是 4 倍
+        // 余量（CI 慢机上回收+事件循环延迟 <2s）——此前 12s 在慢环境会让
+        // 3 次尝试最坏空耗 ~36s，是 unit suite 在 CI 被时间敏感用例放大的
+        // 来源之一
+        $deadline = microtime(true) + 4;
         $reserved = null;
         while (microtime(true) < $deadline && null === $reserved) {
             $line = fgets($sock);
