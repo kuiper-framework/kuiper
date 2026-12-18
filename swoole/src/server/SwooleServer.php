@@ -25,6 +25,7 @@ use kuiper\swoole\http\SwooleResponseBridgeInterface;
 use kuiper\swoole\ServerPort;
 use Psr\Http\Message\ResponseFactoryInterface;
 use RuntimeException;
+use Swoole\Runtime;
 use Swoole\Server;
 use Swoole\Timer;
 use Throwable;
@@ -260,9 +261,18 @@ class SwooleServer extends AbstractServer
             }
             if ((Event::WORKER_START === $eventName)
                 && Application::getInstance()->isBootstrapContainerEnabled()) {
-                // recreate container if necessarily
-                Application::getInstance()->getContainer();
-                $this->setEventDispatcher(Application::getInstance()->getEventDispatcher());
+                // Disable coroutine hooks while rebuilding the container, so that hooked
+                // I/O blocks instead of yielding. Otherwise the event loop serves requests
+                // while the event dispatcher has just been reset and no listener is
+                // attached yet, which responds an empty 500 to every request.
+                Runtime::enableCoroutine(0);
+                try {
+                    // recreate container if necessarily
+                    Application::getInstance()->getContainer();
+                    $this->setEventDispatcher(Application::getInstance()->getEventDispatcher());
+                } finally {
+                    Runtime::enableCoroutine(Coroutine::getHookFlags());
+                }
             }
             if ($args[0] instanceof Server) {
                 array_shift($args);
@@ -282,7 +292,10 @@ class SwooleServer extends AbstractServer
         try {
             /** @var RequestEvent $event */
             $event = $this->dispatch(Event::REQUEST, [$this->getSwooleRequestBridge()->create($request)]);
-            $psrResponse = $event?->getResponse() ?? $this->getResponseFactory()->createResponse(500);
+            // No listener handled the request (e.g. the worker is still initializing),
+            // respond 503 so that callers may retry, instead of an empty 500.
+            $psrResponse = $event?->getResponse()
+                ?? $this->getResponseFactory()->createResponse(503)->withHeader('Retry-After', '1');
         } catch (Throwable $e) {
             $this->logger->error(static::TAG.'handle http request failed: '.$e->getMessage()."\n"
                 .$e->getTraceAsString());
