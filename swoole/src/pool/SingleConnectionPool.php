@@ -90,4 +90,12 @@ class SingleConnectionPool implements PoolInterface, LoggerAwareInterface
         }
         unset($this->connectionFactory, $this->connection);
     }
+
+    public function reset(): void
+    {
+        if (isset($this->connection)) {
+            $this->connection->close();
+            unset($this->connection);
+        }
+    }
 }

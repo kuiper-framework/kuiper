@@ -41,33 +41,55 @@ class HttpClientFactory implements HttpClientFactoryInterface, LoggerAwareInterf
             // set default timeout
             $options['timeout'] = 60.0;
         }
-        if (!isset($options['handler'])) {
-            $options['handler'] = HandlerStack::create();
-        }
+
+        // the original push order: logging, retry, then the input middleware
+        $middlewares = [];
         if (!empty($options['logging'])) {
             $format = strtoupper($options['log_format'] ?? 'clf');
             if (defined(MessageFormatter::class.'::'.$format)) {
                 $format = constant(MessageFormatter::class.'::'.$format);
             }
             $formatter = new MessageFormatter($format);
-            $middleware = Middleware::log($this->logger, $formatter, strtolower($options['log_level'] ?? 'info'));
-            $options['handler']->push($middleware);
+            $middlewares[] = Middleware::log($this->logger, $formatter, strtolower($options['log_level'] ?? 'info'));
         }
         if (!empty($options['retry'])) {
             if (is_callable($options['retry'])) {
-                $options['handler']->push($options['retry']);
+                $middlewares[] = $options['retry'];
             } else {
-                $options['handler']->push(Middleware::retry($this->createRetryCallback((int) $options['retry'])));
-            }
-        }
-        if (!empty($options['middleware'])) {
-            foreach ($options['middleware'] as $middleware) {
-                $options['handler']->push($middleware);
+                $middlewares[] = Middleware::retry($this->createRetryCallback((int)$options['retry']));
             }
         }
 
+        if (!empty($options['middleware'])) {
+            $middlewares = array_merge($middlewares, $options['middleware']);
+            unset($options['middleware']);
+        }
+
+        if (isset($options['handler'])) {
+            // a caller-provided handler is shared by every pooled client:
+            // apply the middleware once here, not once per connection.
+            // the handler is used as-is — the factory does not add the
+            // default middleware that HandlerStack::create() would.
+            foreach ($middlewares as $middleware) {
+                $options['handler']->push($middleware);
+            }
+            $factoryMiddlewares = [];
+        } else {
+            $factoryMiddlewares = $middlewares;
+        }
+
         /** @var ClientInterface $client */
-        $client = ConnectionProxyGenerator::create($this->poolFactory, ClientInterface::class, static function () use ($options) {
+        $client = ConnectionProxyGenerator::create($this->poolFactory, ClientInterface::class, static function () use ($options, $factoryMiddlewares) {
+            // The handler must live inside the connection factory: each pooled client
+            // gets its own handler, so that resetting the pool also discards the curl
+            // handles cached in the handler.
+            if (!isset($options['handler'])) {
+                $options['handler'] = HandlerStack::create();
+                foreach ($factoryMiddlewares as $middleware) {
+                    $options['handler']->push($middleware);
+                }
+            }
+
             return new Client($options);
         });
 

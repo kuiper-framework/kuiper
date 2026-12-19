@@ -38,6 +38,12 @@ interface PoolInterface
     public function close(): void;
 
     /**
+     * Close all connections in the pool, keeping the pool usable:
+     * connections are rebuilt on the next take().
+     */
+    public function reset(): void;
+
+    /**
      * Gets the pool name.
      *
      * @return string

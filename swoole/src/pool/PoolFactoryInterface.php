@@ -19,4 +19,10 @@ interface PoolFactoryInterface
      * Create pool.
      */
     public function create(string $poolName, callable $connectionFactory): PoolInterface;
+
+    /**
+     * Close all connections of every created pool, keeping the pools usable:
+     * connections are rebuilt lazily on the next take().
+     */
+    public function resetAll(): void;
 }

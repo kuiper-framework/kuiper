@@ -22,12 +22,15 @@ use kuiper\swoole\event\RequestEvent;
 use kuiper\swoole\http\HttpMessageFactoryHolder;
 use kuiper\swoole\http\SwooleRequestBridgeInterface;
 use kuiper\swoole\http\SwooleResponseBridgeInterface;
+use kuiper\swoole\pool\PoolFactoryInterface;
 use kuiper\swoole\ServerPort;
 use Psr\Http\Message\ResponseFactoryInterface;
 use RuntimeException;
+use Swoole\Runtime;
 use Swoole\Server;
 use Swoole\Timer;
 use Throwable;
+use function Co\run;
 
 class SwooleServer extends AbstractServer
 {
@@ -94,6 +97,19 @@ class SwooleServer extends AbstractServer
         self::check();
         $this->dispatch(Event::BOOTSTRAP, []);
         Coroutine::enable();
+        // Build the application container inside the coroutine context before
+        // the workers are forked: the workers then inherit the built container
+        // and do not rebuild it on WORKER_START, so no request can slip into a
+        // rebuild window. The master's boot-phase connections (PDO, curl,
+        // redis) cannot be shared across fork, so they are dropped here; each
+        // worker creates its own connections lazily on the first take().
+        run(function (): void {
+            if (Application::getInstance()->isBootstrapContainerEnabled()) {
+                Application::getInstance()->getContainer();
+                $this->setEventDispatcher(Application::getInstance()->getEventDispatcher());
+            }
+            $this->resetPools();
+        });
         $ports = $this->getServerConfig()->getPorts();
         $this->createSwooleServer(array_shift($ports));
         foreach ($ports as $adapter) {
@@ -258,12 +274,6 @@ class SwooleServer extends AbstractServer
 
                 return;
             }
-            if ((Event::WORKER_START === $eventName)
-                && Application::getInstance()->isBootstrapContainerEnabled()) {
-                // recreate container if necessarily
-                Application::getInstance()->getContainer();
-                $this->setEventDispatcher(Application::getInstance()->getEventDispatcher());
-            }
             if ($args[0] instanceof Server) {
                 array_shift($args);
             }
@@ -277,12 +287,24 @@ class SwooleServer extends AbstractServer
         $this->resource->on($event->value, $this->createEventHandler($event));
     }
 
+    private function resetPools(): void
+    {
+        $container = Application::getInstance()->getContainer();
+        if (!$container->has(PoolFactoryInterface::class)) {
+            return;
+        }
+        $container->get(PoolFactoryInterface::class)->resetAll();
+    }
+
     private function onRequest($request, $response): void
     {
         try {
             /** @var RequestEvent $event */
             $event = $this->dispatch(Event::REQUEST, [$this->getSwooleRequestBridge()->create($request)]);
-            $psrResponse = $event?->getResponse() ?? $this->getResponseFactory()->createResponse(500);
+            // No listener handled the request (e.g. the worker is still initializing),
+            // respond 503 so that callers may retry, instead of an empty 500.
+            $psrResponse = $event?->getResponse()
+                ?? $this->getResponseFactory()->createResponse(503)->withHeader('Retry-After', '1');
         } catch (Throwable $e) {
             $this->logger->error(static::TAG.'handle http request failed: '.$e->getMessage()."\n"
                 .$e->getTraceAsString());

@@ -30,6 +30,11 @@ class PoolFactory implements PoolFactoryInterface, LoggerAwareInterface, EventDi
     private array $poolConfigMap;
 
     /**
+     * @var PoolInterface[]
+     */
+    private array $pools = [];
+
+    /**
      * PoolFactory constructor.
      *
      * @param PoolConfig[] $poolConfigMap
@@ -62,7 +67,18 @@ class PoolFactory implements PoolFactoryInterface, LoggerAwareInterface, EventDi
             $pool = new SingleConnectionPool($poolName, $connectionFactory, $poolConfig);
         }
         $pool->setLogger($this->logger);
+        $this->pools[spl_object_id($pool)] = $pool;
 
         return $pool;
+    }
+
+    /**
+     * Close all connections of every created pool, keeping the pools usable.
+     */
+    public function resetAll(): void
+    {
+        foreach ($this->pools as $pool) {
+            $pool->reset();
+        }
     }
 }
