@@ -35,7 +35,7 @@ class SimplePool implements PoolInterface, LoggerAwareInterface
      */
     private $connectionFactory;
 
-    private readonly ChannelInterface $channel;
+    private ChannelInterface $channel;
 
     /**
      * @var ConnectionInterface[]
@@ -46,6 +46,14 @@ class SimplePool implements PoolInterface, LoggerAwareInterface
      * @var ConnectionInterface[][]
      */
     private array $coroutineConnections;
+
+    /**
+     * Connections being created but not registered yet: take() checks the
+     * budget before calling the (yielding) connection factory, and counts
+     * these so concurrent takers do not all pass the check and overshoot
+     * max_connections.
+     */
+    private int $pendingConnections = 0;
 
     /**
      * Pool constructor.
@@ -66,6 +74,18 @@ class SimplePool implements PoolInterface, LoggerAwareInterface
         unset($this->connectionFactory, $this->connections, $this->channel);
     }
 
+    public function reset(): void
+    {
+        foreach ($this->connections as $connection) {
+            $connection->close();
+        }
+        $this->connections = [];
+        $this->coroutineConnections = [];
+        // the channel may have crossed a process fork or a hook window:
+        // its internal state cannot be trusted then, rebuild it
+        $this->channel = new Channel($this->poolConfig->getMaxConnections());
+    }
+
     /**
      * {@inheritDoc}
      */
@@ -77,8 +97,14 @@ class SimplePool implements PoolInterface, LoggerAwareInterface
 
         $num = $this->channel->size();
 
-        if (0 === $num && count($this->connections) < $this->poolConfig->getMaxConnections()) {
-            return $this->deferReleaseConnection($this->createConnection());
+        if (0 === $num
+            && count($this->connections) + $this->pendingConnections < $this->poolConfig->getMaxConnections()) {
+            $this->pendingConnections++;
+            try {
+                return $this->deferReleaseConnection($this->createConnection());
+            } finally {
+                $this->pendingConnections--;
+            }
         }
 
         /** @var ConnectionInterface|false $connection */
@@ -105,12 +131,29 @@ class SimplePool implements PoolInterface, LoggerAwareInterface
             foreach ($this->coroutineConnections[$coroutineId] as $i => $conn) {
                 if ($conn->getResource() === $connection) {
                     unset($this->coroutineConnections[$coroutineId][$i]);
-                    $this->channel->push($conn);
+                    $this->returnConnection($conn);
 
                     return;
                 }
             }
         }
+    }
+
+    private function returnConnection(ConnectionInterface $connection): void
+    {
+        // the channel capacity equals max_connections: a full channel means
+        // the connection is over budget (or the pool was reset) — drop it
+        // instead of blocking the coroutine forever on the full channel
+        if ($this->channel->size() >= $this->poolConfig->getMaxConnections()) {
+            $id = $connection->getId();
+            if (isset($this->connections[$id]) && $this->connections[$id] === $connection) {
+                unset($this->connections[$id]);
+            }
+            $connection->close();
+
+            return;
+        }
+        $this->channel->push($connection);
     }
 
     public function getConnections(): array
@@ -123,6 +166,11 @@ class SimplePool implements PoolInterface, LoggerAwareInterface
         return $list;
     }
 
+    public function getConnectionsCount(): int
+    {
+        return count($this->connections);
+    }
+
     private function deferReleaseConnection(ConnectionInterface $connection): mixed
     {
         $coroutineId = $this->getCoroutineId();
@@ -130,7 +178,7 @@ class SimplePool implements PoolInterface, LoggerAwareInterface
             Coroutine::defer(function () use ($coroutineId): void {
                 if (!empty($this->coroutineConnections[$coroutineId])) {
                     foreach ($this->coroutineConnections[$coroutineId] as $conn) {
-                        $this->channel->push($conn);
+                        $this->returnConnection($conn);
                     }
                 }
                 unset($this->coroutineConnections[$coroutineId]);
